@@ -1153,9 +1153,19 @@ export class ManualOrdersService {
         });
       }
 
-      // skip invoice creation here — caller will call syncInvoiceAfterItems()
-      // once items have been added
-      if (ctx?.skipInvoice) {
+      // Invoices are Enterprise-only — skip for all other plans
+      const [planRow] = await this.db
+        .select({ planName: subscriptionPlans.name })
+        .from(companySubscriptions)
+        .innerJoin(
+          subscriptionPlans,
+          eq(companySubscriptions.planId, subscriptionPlans.id),
+        )
+        .where(eq(companySubscriptions.companyId, companyId))
+        .limit(1)
+        .execute();
+
+      if (ctx?.skipInvoice || !isEnterprisePlan(planRow?.planName)) {
         return { order: after, invoice: null };
       }
 
@@ -1203,6 +1213,19 @@ export class ManualOrdersService {
     orderId: string,
     ctx?: { tx?: TxOrDb },
   ) {
+    const [sub] = await this.db
+      .select({ planName: subscriptionPlans.name })
+      .from(companySubscriptions)
+      .innerJoin(
+        subscriptionPlans,
+        eq(companySubscriptions.planId, subscriptionPlans.id),
+      )
+      .where(eq(companySubscriptions.companyId, companyId))
+      .limit(1)
+      .execute();
+
+    if (!isEnterprisePlan(sub?.planName)) return null;
+
     const tx = ctx?.tx ?? this.db;
 
     const [existingInvoice] = await tx

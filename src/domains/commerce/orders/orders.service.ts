@@ -28,7 +28,6 @@ import { ListOrdersDto } from './dto/list-orders.dto';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.service';
 import { NotificationsService } from 'src/domains/notification/services/notifications.service';
-import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 
 @Injectable()
@@ -391,7 +390,7 @@ export class OrdersService {
   // ─────────────────────────────────────────────
   // Record payment against an order.
   // Enterprise: routes through the linked invoice (recordInvoicePayment).
-  // Free-Pro:   records directly against the order, no invoice (recordOrderPayment).
+  // Free-Pro:   records directly against the order (recordOrderPayment).
   // ─────────────────────────────────────────────
   async recordPayment(
     companyId: string,
@@ -412,7 +411,9 @@ export class OrdersService {
         status: invoices.status,
       })
       .from(invoices)
-      .where(and(eq(invoices.orderId, orderId), eq(invoices.companyId, companyId)))
+      .where(
+        and(eq(invoices.orderId, orderId), eq(invoices.companyId, companyId)),
+      )
       .limit(1)
       .execute();
 
@@ -476,9 +477,9 @@ export class OrdersService {
       .limit(1)
       .execute();
 
-    if (isEnterprisePlan(sub?.planName)) {
+    if (sub?.planName === 'Custom') {
       throw new BadRequestException(
-        'Enterprise plan accounts use the dispatch workflow. Ask your warehouse team to confirm the dispatch.',
+        'Custom plan accounts use the dispatch workflow. Ask your warehouse team to confirm the dispatch.',
       );
     }
 

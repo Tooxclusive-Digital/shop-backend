@@ -120,6 +120,7 @@ export class OrdersController extends BaseController {
   ) {
     return this.orders.recordPayment(user.companyId, id, dto, user.id);
   }
+
   @Post(':id/fulfill')
   @SetMetadata('permissions', ['orders.update'])
   fulfill(

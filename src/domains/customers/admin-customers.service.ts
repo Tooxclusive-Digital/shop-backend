@@ -14,6 +14,8 @@ import {
   customerAddresses,
   customerCredentials,
   subscribers,
+  orders,
+  payments,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import {
@@ -590,6 +592,22 @@ export class AdminCustomersService {
         loginEmail: customerCredentials.email,
         isVerified: customerCredentials.isVerified,
         lastLoginAt: customerCredentials.lastLoginAt,
+        orderCount: sql<number>`(
+          SELECT COUNT(*) FROM orders o
+          WHERE o.customer_id = ${customers.id}
+            AND o.company_id = ${companyId}
+            AND o.status NOT IN ('draft','cancelled','refunded')
+        )`,
+        totalSpendMinor: sql<number>`(
+          SELECT COALESCE(SUM(p.amount_minor), 0) FROM payments p
+          WHERE p.company_id = ${companyId}
+            AND p.status = 'succeeded'
+            AND p.order_id IN (
+              SELECT id FROM orders o2
+              WHERE o2.customer_id = ${customers.id}
+                AND o2.company_id = ${companyId}
+            )
+        )`,
       })
       .from(customers)
       .leftJoin(
@@ -611,7 +629,6 @@ export class AdminCustomersService {
                   ilike(customers.billingEmail, `%${s}%`),
                   ilike(customerCredentials.email, `%${s}%`),
                   ilike(customers.phone, `%${s}%`),
-                  // ✅ match addressee or companyName on any of their addresses
                   sql`EXISTS (
                   SELECT 1 FROM customer_addresses ca
                   WHERE ca.customer_id = ${customers.id}
@@ -780,6 +797,23 @@ export class AdminCustomersService {
             loginEmail: customerCredentials.email,
             isVerified: customerCredentials.isVerified,
             lastLoginAt: customerCredentials.lastLoginAt,
+
+            orderCount: sql<number>`(
+              SELECT COUNT(*) FROM orders o
+              WHERE o.customer_id = ${customers.id}
+                AND o.company_id = ${companyId}
+                AND o.status NOT IN ('draft','cancelled','refunded')
+            )`,
+            totalSpendMinor: sql<number>`(
+              SELECT COALESCE(SUM(p.amount_minor), 0) FROM payments p
+              WHERE p.company_id = ${companyId}
+                AND p.status = 'succeeded'
+                AND p.order_id IN (
+                  SELECT id FROM orders o2
+                  WHERE o2.customer_id = ${customers.id}
+                    AND o2.company_id = ${companyId}
+                )
+            )`,
           })
           .from(customers)
           .leftJoin(

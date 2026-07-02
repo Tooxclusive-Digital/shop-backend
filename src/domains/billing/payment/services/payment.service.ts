@@ -1643,8 +1643,7 @@ export class PaymentService {
       // Sum already-recorded payments for this order
       const [{ alreadyPaid }] = await tx
         .select({
-          alreadyPaid:
-            sql<number>`COALESCE(SUM(${payments.amountMinor}), 0)`,
+          alreadyPaid: sql<number>`COALESCE(SUM(${payments.amountMinor}), 0)`,
         })
         .from(payments)
         .where(

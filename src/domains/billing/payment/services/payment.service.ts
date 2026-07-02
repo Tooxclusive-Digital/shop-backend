@@ -1603,4 +1603,143 @@ export class PaymentService {
 
     return row;
   }
+
+  // ── Direct order payment (no invoice) ────────────────────────────────────────
+  // Used for Free/Starter/Growth/Pro plans where orders don't auto-create invoices.
+  async recordOrderPayment(
+    dto: {
+      orderId: string;
+      amount: number;
+      currency: string;
+      method: 'bank_transfer' | 'cash' | 'card_manual' | 'other' | 'gateway';
+      reference?: string | null;
+      note?: string | null;
+    },
+    companyId: string,
+    userId: string,
+  ) {
+    return this.db.transaction(async (tx) => {
+      const [order] = await tx
+        .select()
+        .from(orders)
+        .where(and(eq(orders.id, dto.orderId), eq(orders.companyId, companyId)))
+        .for('update')
+        .execute();
+
+      if (!order) throw new NotFoundException('Order not found');
+
+      const allowedStatuses = ['pending_payment', 'draft'];
+      if (!allowedStatuses.includes((order as any).status)) {
+        throw new BadRequestException('Order is not awaiting payment');
+      }
+
+      const currency = dto.currency.toUpperCase();
+
+      const requestedMinor = Math.round(Number(dto.amount) * 100);
+      if (!Number.isFinite(requestedMinor) || requestedMinor <= 0) {
+        throw new BadRequestException('Amount must be > 0');
+      }
+
+      // Sum already-recorded payments for this order
+      const [{ alreadyPaid }] = await tx
+        .select({
+          alreadyPaid:
+            sql<number>`COALESCE(SUM(${payments.amountMinor}), 0)`,
+        })
+        .from(payments)
+        .where(
+          and(
+            eq(payments.orderId, dto.orderId),
+            eq(payments.companyId, companyId),
+            eq(payments.status, 'succeeded'),
+          ),
+        )
+        .execute();
+
+      const alreadyPaidMinor = Number(alreadyPaid ?? 0);
+      // Fall back to total * 100 for orders where totalMinor was never populated
+      const orderTotalMinor =
+        Number((order as any).totalMinor) ||
+        Math.round(Number((order as any).total ?? 0) * 100);
+      const remainingMinor = Math.max(orderTotalMinor - alreadyPaidMinor, 0);
+
+      if (orderTotalMinor <= 0) {
+        throw new BadRequestException(
+          'Order total is 0 — add items before recording payment',
+        );
+      }
+      if (remainingMinor <= 0) {
+        throw new BadRequestException('Order is already fully paid');
+      }
+      if (requestedMinor > remainingMinor) {
+        throw new BadRequestException(
+          `Amount exceeds remaining balance of ${(remainingMinor / 100).toFixed(2)} ${currency}`,
+        );
+      }
+
+      const [p] = await tx
+        .insert(payments)
+        .values({
+          companyId,
+          orderId: dto.orderId,
+          invoiceId: null,
+          method: dto.method as any,
+          status: 'succeeded',
+          currency,
+          amountMinor: requestedMinor,
+          reference: dto.reference ?? null,
+          meta: dto.note ? { note: dto.note } : null,
+          receivedAt: new Date(),
+          confirmedAt: new Date(),
+          createdByUserId: userId,
+          confirmedByUserId: userId,
+        } as any)
+        .returning({ id: payments.id })
+        .execute();
+
+      await this.createReceiptForPaymentTx(tx, {
+        companyId,
+        paymentId: p.id,
+        invoiceId: null,
+        orderId: dto.orderId,
+        orderNumber: (order as any).orderNumber ?? null,
+        currency,
+        amountMinor: requestedMinor,
+        method: dto.method,
+        reference: dto.reference ?? null,
+        createdByUserId: userId,
+      });
+
+      const newPaidMinor = alreadyPaidMinor + requestedMinor;
+      const fullyPaid = newPaidMinor >= orderTotalMinor;
+
+      if (fullyPaid) {
+        await tx
+          .update(orders)
+          .set({ status: 'paid', paidAt: new Date(), updatedAt: new Date() })
+          .where(
+            and(eq(orders.id, dto.orderId), eq(orders.companyId, companyId)),
+          )
+          .execute();
+      }
+
+      await this.notifications
+        .create({
+          companyId,
+          type: 'payment_received',
+          title: fullyPaid ? 'Order fully paid' : 'Payment recorded',
+          body: `${(requestedMinor / 100).toFixed(2)} ${currency} recorded for order #${(order as any).orderNumber ?? dto.orderId}`,
+          data: { orderId: dto.orderId },
+          channel: 'in_app',
+        })
+        .catch(() => null);
+
+      return {
+        paymentId: p.id,
+        amountMinor: requestedMinor,
+        fullyPaid,
+        remainingMinor: Math.max(orderTotalMinor - newPaidMinor, 0),
+      };
+    });
+  }
 }

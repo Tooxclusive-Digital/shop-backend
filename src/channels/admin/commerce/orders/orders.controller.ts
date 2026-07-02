@@ -104,6 +104,23 @@ export class OrdersController extends BaseController {
   pay(@CurrentUser() user: User, @Param('id') id: string) {
     return this.orders.markPaid(user.companyId, id, user, undefined);
   }
+
+  @Post(':id/record-payment')
+  @SetMetadata('permissions', ['orders.update'])
+  recordPayment(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body()
+    dto: {
+      amount: number;
+      method: 'bank_transfer' | 'cash' | 'card_manual' | 'other' | 'gateway';
+      reference?: string;
+      note?: string;
+    },
+  ) {
+    return this.orders.recordPayment(user.companyId, id, dto, user.id);
+  }
+
   @Post(':id/fulfill')
   @SetMetadata('permissions', ['orders.update'])
   fulfill(

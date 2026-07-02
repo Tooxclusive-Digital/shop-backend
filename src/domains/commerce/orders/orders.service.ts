@@ -28,7 +28,7 @@ import { ListOrdersDto } from './dto/list-orders.dto';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.service';
 import { NotificationsService } from 'src/domains/notification/services/notifications.service';
-import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
+import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 
 @Injectable()
 export class OrdersService {
@@ -38,6 +38,7 @@ export class OrdersService {
     private readonly stock: InventoryStockService,
     private readonly zohoBooks: ZohoBooksService,
     private readonly notifications: NotificationsService,
+    private readonly paymentService: PaymentService,
   ) {}
 
   // -----------------------
@@ -387,6 +388,74 @@ export class OrdersService {
   }
 
   // ─────────────────────────────────────────────
+  // Record payment against an order.
+  // Enterprise: routes through the linked invoice (recordInvoicePayment).
+  // Free-Pro:   records directly against the order (recordOrderPayment).
+  // ─────────────────────────────────────────────
+  async recordPayment(
+    companyId: string,
+    orderId: string,
+    dto: {
+      amount: number;
+      method: 'bank_transfer' | 'cash' | 'card_manual' | 'other' | 'gateway';
+      reference?: string | null;
+      note?: string | null;
+    },
+    userId: string,
+  ) {
+    // Enterprise: check for an unpaid invoice linked to this order
+    const [inv] = await this.db
+      .select({
+        id: invoices.id,
+        currency: invoices.currency,
+        status: invoices.status,
+      })
+      .from(invoices)
+      .where(
+        and(eq(invoices.orderId, orderId), eq(invoices.companyId, companyId)),
+      )
+      .limit(1)
+      .execute();
+
+    if (inv && inv.status !== 'paid' && inv.status !== 'void') {
+      return this.paymentService.recordInvoicePayment(
+        {
+          invoiceId: inv.id,
+          amount: dto.amount,
+          currency: inv.currency,
+          method: dto.method,
+          reference: dto.reference,
+        },
+        companyId,
+        userId,
+      );
+    }
+
+    // Free-Pro: record directly against the order, no invoice
+    const [order] = await this.db
+      .select({ currency: orders.currency })
+      .from(orders)
+      .where(and(eq(orders.id, orderId), eq(orders.companyId, companyId)))
+      .limit(1)
+      .execute();
+
+    if (!order) throw new NotFoundException('Order not found');
+
+    return this.paymentService.recordOrderPayment(
+      {
+        orderId,
+        amount: dto.amount,
+        currency: order.currency,
+        method: dto.method,
+        reference: dto.reference,
+        note: dto.note,
+      },
+      companyId,
+      userId,
+    );
+  }
+
+  // ─────────────────────────────────────────────
   // Direct fulfillment (Free / Starter / Growth / Pro plans only)
   // Custom plan must use the two-step dispatch workflow.
   // ─────────────────────────────────────────────
@@ -408,9 +477,9 @@ export class OrdersService {
       .limit(1)
       .execute();
 
-    if (isEnterprisePlan(sub?.planName)) {
+    if (sub?.planName === 'Custom') {
       throw new BadRequestException(
-        'Enterprise plan accounts use the dispatch workflow. Ask your warehouse team to confirm the dispatch.',
+        'Custom plan accounts use the dispatch workflow. Ask your warehouse team to confirm the dispatch.',
       );
     }
 

@@ -30,6 +30,7 @@ import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.servic
 import { NotificationsService } from 'src/domains/notification/services/notifications.service';
 import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
+import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 
 @Injectable()
 export class OrdersService {
@@ -40,6 +41,7 @@ export class OrdersService {
     private readonly zohoBooks: ZohoBooksService,
     private readonly notifications: NotificationsService,
     private readonly paymentService: PaymentService,
+    private readonly invoiceService: InvoiceService,
   ) {}
 
   // -----------------------
@@ -390,8 +392,8 @@ export class OrdersService {
 
   // ─────────────────────────────────────────────
   // Record payment against an order.
-  // Enterprise: routes through the linked invoice (recordInvoicePayment).
-  // Free-Pro:   records directly against the order (recordOrderPayment).
+  // Always routes through an invoice — creates and issues one on the fly
+  // if none exists yet (covers Free-Pro orders that skipped invoice creation).
   // ─────────────────────────────────────────────
   async recordPayment(
     companyId: string,
@@ -404,7 +406,7 @@ export class OrdersService {
     },
     userId: string,
   ) {
-    // Check for an unpaid invoice linked to this order (Enterprise flow)
+    // Check for an existing unpaid invoice linked to this order
     const [inv] = await this.db
       .select({
         id: invoices.id,
@@ -430,9 +432,9 @@ export class OrdersService {
       );
     }
 
-    // Free-Pro: get order currency and record directly
+    // No usable invoice — get order and auto-create + issue one before payment
     const [order] = await this.db
-      .select({ currency: orders.currency })
+      .select({ currency: orders.currency, storeId: orders.storeId })
       .from(orders)
       .where(and(eq(orders.id, orderId), eq(orders.companyId, companyId)))
       .limit(1)
@@ -440,14 +442,25 @@ export class OrdersService {
 
     if (!order) throw new NotFoundException('Order not found');
 
-    return this.paymentService.recordOrderPayment(
+    const draft = await this.invoiceService.createDraftFromOrder(
+      { orderId, currency: order.currency, storeId: order.storeId },
+      companyId,
+    );
+
+    const issued = await this.invoiceService.issueInvoice(
+      draft.id,
+      {},
+      companyId,
+      userId,
+    );
+
+    return this.paymentService.recordInvoicePayment(
       {
-        orderId,
+        invoiceId: issued.id,
         amount: dto.amount,
-        currency: order.currency,
+        currency: issued.currency,
         method: dto.method,
         reference: dto.reference,
-        note: dto.note,
       },
       companyId,
       userId,

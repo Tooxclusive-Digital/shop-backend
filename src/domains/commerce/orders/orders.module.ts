@@ -16,9 +16,10 @@ import { OrderDispatchService } from './order-dispatch.service';
 import { NotificationModule } from 'src/domains/notification/notification.module';
 import { POSService } from './pos.service';
 import { OrderInvoiceCronService } from './order-invoice.cron.service';
+import { PaymentModule } from 'src/domains/billing/payment/payment.module';
 
 @Module({
-  imports: [NotificationModule],
+  imports: [NotificationModule, PaymentModule],
   providers: [
     OrdersService,
     POSService,

@@ -1657,9 +1657,17 @@ export class PaymentService {
         .execute();
 
       const alreadyPaidMinor = Number(alreadyPaid ?? 0);
-      const orderTotalMinor = Number((order as any).totalMinor ?? 0);
+      // Fall back to total * 100 for orders where totalMinor was never populated
+      const orderTotalMinor =
+        Number((order as any).totalMinor) ||
+        Math.round(Number((order as any).total ?? 0) * 100);
       const remainingMinor = Math.max(orderTotalMinor - alreadyPaidMinor, 0);
 
+      if (orderTotalMinor <= 0) {
+        throw new BadRequestException(
+          'Order total is 0 — add items before recording payment',
+        );
+      }
       if (remainingMinor <= 0) {
         throw new BadRequestException('Order is already fully paid');
       }

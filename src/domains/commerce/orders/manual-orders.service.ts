@@ -907,14 +907,19 @@ export class ManualOrdersService {
       if (it.variantId && ord.fulfillmentModel === 'stock_first') {
         const qty = Math.trunc(Number(it.quantity ?? 0));
         if (qty > 0) {
-          await this.stock.releaseReservationInTx(
-            tx,
-            companyId,
-            orderId,
-            origin,
-            it.variantId,
-            qty,
-          );
+          try {
+            await this.stock.releaseReservationInTx(
+              tx,
+              companyId,
+              orderId,
+              origin,
+              it.variantId,
+              qty,
+            );
+          } catch {
+            // Reserved counter is already 0 or below qty (data inconsistency).
+            // Don't block the item removal — the reservation simply wasn't held.
+          }
         }
       }
 

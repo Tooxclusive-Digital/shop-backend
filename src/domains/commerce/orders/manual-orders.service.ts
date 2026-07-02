@@ -28,6 +28,7 @@ import { CreateManualOrderDto } from './dto/create-manual-order.dto';
 import { AddManualOrderItemDto } from './dto/add-manual-order-item.dto';
 import { UpdateManualOrderItemDto } from './dto/update-manual-order-item.dto';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
+import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
 
 type TxOrDb = DbType | any;
 
@@ -147,10 +148,9 @@ export class ManualOrdersService {
         .where(eq(companySubscriptions.companyId, companyId))
         .limit(1)
         .execute();
-      const effectiveFulfillmentModel =
-        sub?.planName === 'Custom'
-          ? (input.fulfillmentModel ?? 'stock_first')
-          : 'stock_first';
+      const effectiveFulfillmentModel = isEnterprisePlan(sub?.planName)
+        ? (input.fulfillmentModel ?? 'stock_first')
+        : 'stock_first';
 
       const [created] = await tx
         .insert(orders)

@@ -28,6 +28,7 @@ import { ListOrdersDto } from './dto/list-orders.dto';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.service';
 import { NotificationsService } from 'src/domains/notification/services/notifications.service';
+import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
 
 @Injectable()
 export class OrdersService {
@@ -407,9 +408,9 @@ export class OrdersService {
       .limit(1)
       .execute();
 
-    if (sub?.planName === 'Custom') {
+    if (isEnterprisePlan(sub?.planName)) {
       throw new BadRequestException(
-        'Custom plan accounts use the dispatch workflow. Ask your warehouse team to confirm the dispatch.',
+        'Enterprise plan accounts use the dispatch workflow. Ask your warehouse team to confirm the dispatch.',
       );
     }
 

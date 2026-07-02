@@ -1,14 +1,20 @@
 import { PlanFeatureKey } from '../decorator/require-plan-feature.decorator';
+import { ENTERPRISE_PLAN_NAME } from 'src/domains/subscriptions/plan-tier';
 
-type PlanName = 'Free' | 'Starter' | 'Growth' | 'Pro' | 'Custom';
+type PlanName =
+  | 'Free'
+  | 'Starter'
+  | 'Growth'
+  | 'Pro'
+  | typeof ENTERPRISE_PLAN_NAME;
 
-// Custom plan = godfather, gets everything
+// Enterprise plan = godfather, gets everything
 const PLAN_RANK: Record<PlanName, number> = {
   Free: 0,
   Starter: 1,
   Growth: 2,
   Pro: 3,
-  Custom: 99,
+  [ENTERPRISE_PLAN_NAME]: 99,
 };
 
 // Minimum plan required per feature

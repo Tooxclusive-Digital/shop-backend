@@ -6,6 +6,7 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { companySubscriptions } from 'src/infrastructure/drizzle/schema';
 import { SubscriptionPlansService } from './subscription-plans.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { ENTERPRISE_PLAN_NAME } from '../plan-tier';
 
 const SUB_CACHE_KEY = 'subscription:with-plan';
 const SUB_TTL = 60 * 5; // 5 minutes
@@ -225,8 +226,8 @@ export class CompanySubscriptionsService {
 
   // ── Assign custom plan (Godfather/enterprise) ─────────────
   async assignCustomPlan(companyId: string): Promise<void> {
-    const customPlan = await this.plans.getByName('Custom');
-    if (!customPlan) throw new NotFoundException('Custom plan not found.');
+    const customPlan = await this.plans.getByName(ENTERPRISE_PLAN_NAME);
+    if (!customPlan) throw new NotFoundException('Enterprise plan not found.');
 
     const now = new Date();
     const periodEnd = new Date();
@@ -265,7 +266,7 @@ export class CompanySubscriptionsService {
     await this.bust(companyId);
 
     this.logger.log(
-      `[Subscriptions] Custom plan assigned to company ${companyId}`,
+      `[Subscriptions] Enterprise plan assigned to company ${companyId}`,
     );
   }
 

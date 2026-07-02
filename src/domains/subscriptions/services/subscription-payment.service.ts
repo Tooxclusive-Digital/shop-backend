@@ -13,6 +13,7 @@ import {
   subscriptionInvoices,
 } from 'src/infrastructure/drizzle/schema';
 import { BillingPaystackService } from './billing-paystack.service';
+import { isEnterprisePlan } from '../plan-tier';
 import { CompanySubscriptionsService } from './company-subscriptions.service';
 import { SubscriptionPlansService } from './subscription-plans.service';
 import { CreditService } from 'src/domains/credits/credits.service';
@@ -46,7 +47,7 @@ export class SubscriptionPaymentService {
 
     if (!plan) throw new BadRequestException('Plan not found.');
 
-    if (plan.name === 'Custom' || plan.name === 'Free') {
+    if (isEnterprisePlan(plan.name) || plan.name === 'Free') {
       throw new BadRequestException('This plan cannot be purchased online.');
     }
 
@@ -170,7 +171,7 @@ export class SubscriptionPaymentService {
     const sub = await this.subscriptions.getByCompanyOrThrow(companyId);
     const plan = await this.plans.getById(sub.planId);
 
-    if (plan.name === 'Custom' || plan.name === 'Free') {
+    if (isEnterprisePlan(plan.name) || plan.name === 'Free') {
       throw new BadRequestException('This plan cannot be renewed online.');
     }
 

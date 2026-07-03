@@ -158,31 +158,53 @@ export class CompaniesService {
 
     const company = await this.createCompany(dto);
 
-    const user = await this.db.transaction(async (trx) => {
+    const partialUser = await this.db.transaction(async (trx) => {
       return this.createUserAndBootstrapCompany(trx, company, dto);
     });
 
-    await this.postRegistration(company, user);
+    await this.postRegistration(company, partialUser);
+
+    // Re-fetch full user so we have companyRoleId for permissions
+    const [fullUser] = await this.db
+      .select({
+        id: users.id,
+        email: users.email,
+        companyId: users.companyId,
+        companyRoleId: users.companyRoleId,
+        firstName: users.firstName,
+        lastName: users.lastName,
+      })
+      .from(users)
+      .where(eq(users.id, partialUser.id))
+      .limit(1)
+      .execute();
 
     const { accessToken, refreshToken } =
-      await this.tokenGenerator.generateToken(user);
+      await this.tokenGenerator.generateToken(fullUser);
 
     await this.sessions.createSession({
-      userId: user.id,
-      companyId: user.companyId,
+      userId: fullUser.id,
+      companyId: fullUser.companyId,
       refreshToken,
       ipAddress: '',
       expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 30),
     });
 
+    const permissions = fullUser.companyRoleId
+      ? await this.permissionService.getPermissionKeysForUser(
+          fullUser.companyRoleId,
+        )
+      : [];
+
     return {
-      user,
+      user: fullUser,
       company,
       backendTokens: {
         accessToken,
         refreshToken,
         expiresIn: Date.now() + 1000 * 60 * 10,
       },
+      permissions,
     };
   }
 

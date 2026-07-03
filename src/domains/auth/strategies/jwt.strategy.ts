@@ -16,6 +16,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     const secret = config.get<string>('JWT_SECRET');
     super({
       jwtFromRequest: ExtractJwt.fromExtractors([
+        ExtractJwt.fromAuthHeaderAsBearerToken(),
         (request: any) =>
           request?.cookies?.Authentication ||
           request?.Authentication ||

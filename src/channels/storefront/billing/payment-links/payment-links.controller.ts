@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { IsEmail, IsOptional, IsString } from 'class-validator';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { PaymentLinksService } from 'src/domains/billing/payment-links/payment-links.service';
@@ -52,6 +52,20 @@ export class StorefrontPaymentLinksController extends BaseController {
       },
     });
 
+    return result;
+  }
+
+  @Get(':token/verify')
+  async verifyPayment(
+    @Param('token') token: string,
+    @Query('reference') reference: string,
+  ) {
+    const link = await this.paymentLinks.getByToken(token);
+    const result = await this.paystack.verifyTransaction(
+      link.companyId,
+      link.storeId,
+      reference,
+    );
     return result;
   }
 }

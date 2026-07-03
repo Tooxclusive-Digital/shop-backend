@@ -17,24 +17,10 @@ import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { User } from '../../common/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { PaymentLinksService } from 'src/domains/billing/payment-links/payment-links.service';
-
-class CreatePaymentLinkDto {
-  storeId: string;
-  title: string;
-  description?: string;
-  currency: string;
-  amountMinor: number;
-  maxUses?: number;
-  expiresAt?: string;
-}
-
-class UpdatePaymentLinkDto {
-  title?: string;
-  description?: string;
-  status?: 'active' | 'inactive';
-  maxUses?: number;
-  expiresAt?: string | null;
-}
+import {
+  CreatePaymentLinkDto,
+  UpdatePaymentLinkDto,
+} from './dto/payment-links.dto';
 
 @Controller('payment-links')
 @UseGuards(JwtAuthGuard, PlanGuard)

@@ -8,7 +8,7 @@ import {
 import { and, eq, desc, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
-import { paymentLinks } from 'src/infrastructure/drizzle/schema';
+import { paymentLinks, payments } from 'src/infrastructure/drizzle/schema';
 import { nanoid } from 'nanoid';
 
 export type CreatePaymentLinkDto = {
@@ -33,11 +33,7 @@ export type UpdatePaymentLinkDto = {
 export class PaymentLinksService {
   constructor(@Inject(DRIZZLE) private readonly db: DbType) {}
 
-  async create(
-    companyId: string,
-    userId: string,
-    dto: CreatePaymentLinkDto,
-  ) {
+  async create(companyId: string, userId: string, dto: CreatePaymentLinkDto) {
     if (!dto.storeId) throw new BadRequestException('storeId is required');
 
     const token = nanoid(12);
@@ -105,10 +101,20 @@ export class PaymentLinksService {
     }
 
     if (link.maxUses !== null && link.usedCount >= link.maxUses) {
-      throw new ForbiddenException('This payment link has reached its usage limit');
+      throw new ForbiddenException(
+        'This payment link has reached its usage limit',
+      );
     }
 
     return link;
+  }
+
+  async getByIdRaw(id: string) {
+    const [link] = await this.db
+      .select()
+      .from(paymentLinks)
+      .where(eq(paymentLinks.id, id));
+    return link ?? null;
   }
 
   async update(companyId: string, id: string, dto: UpdatePaymentLinkDto) {
@@ -134,9 +140,7 @@ export class PaymentLinksService {
 
   async delete(companyId: string, id: string) {
     const link = await this.getById(companyId, id);
-    await this.db
-      .delete(paymentLinks)
-      .where(eq(paymentLinks.id, link.id));
+    await this.db.delete(paymentLinks).where(eq(paymentLinks.id, link.id));
   }
 
   async incrementUsed(id: string) {
@@ -144,5 +148,58 @@ export class PaymentLinksService {
       .update(paymentLinks)
       .set({ usedCount: sql`${paymentLinks.usedCount} + 1` })
       .where(eq(paymentLinks.id, id));
+  }
+
+  async recordPayment(params: {
+    linkId: string;
+    companyId: string;
+    storeId: string;
+    providerRef: string;
+    providerEventId?: string | null;
+    amountMinor: number;
+    currency: string;
+    paidAt?: string | null;
+    email?: string | null;
+    meta?: any;
+  }) {
+    await this.db.transaction(async (tx) => {
+      // idempotency — skip if already recorded
+      const [existing] = await tx
+        .select({ id: payments.id })
+        .from(payments)
+        .where(
+          and(
+            eq(payments.companyId, params.companyId),
+            eq(payments.providerRef, params.providerRef),
+          ),
+        )
+        .limit(1);
+
+      if (existing) return;
+
+      await tx.insert(payments).values({
+        companyId: params.companyId,
+        storeId: params.storeId,
+        method: 'gateway',
+        status: 'succeeded',
+        provider: 'paystack',
+        providerRef: params.providerRef,
+        providerEventId: params.providerEventId ?? null,
+        currency: params.currency,
+        amountMinor: params.amountMinor,
+        receivedAt: params.paidAt ? new Date(params.paidAt) : new Date(),
+        confirmedAt: new Date(),
+        meta: {
+          paymentLinkId: params.linkId,
+          email: params.email ?? null,
+          ...(params.meta ?? {}),
+        },
+      });
+
+      await tx
+        .update(paymentLinks)
+        .set({ usedCount: sql`${paymentLinks.usedCount} + 1` })
+        .where(eq(paymentLinks.id, params.linkId));
+    });
   }
 }

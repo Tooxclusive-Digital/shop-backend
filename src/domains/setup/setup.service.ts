@@ -18,6 +18,7 @@ import {
   storefrontThemes,
   companies,
   inventoryLocations,
+  userStoreAccess,
 } from 'src/infrastructure/drizzle/schema';
 import { User } from 'src/channels/admin/common/types/user.type';
 import { SetupCreateStoreAndDomainDto } from './dto/setup-store.dto';
@@ -266,7 +267,20 @@ export class SetupService {
 
       if (!store) throw new BadRequestException('Failed to create store');
 
-      // 3.5) create default warehouse location for this store
+      // 3.5) grant the creating user access to this store
+      if (user?.id) {
+        await tx
+          .insert(userStoreAccess)
+          .values({
+            userId: user.id,
+            storeId: store.id,
+            grantedBy: user.id,
+          })
+          .onConflictDoNothing()
+          .execute();
+      }
+
+      // 4) create default warehouse location for this store
       // - isDefault true
       // - type = 'warehouse'
       // - code optional but should be unique per store (your createLocation enforces that)

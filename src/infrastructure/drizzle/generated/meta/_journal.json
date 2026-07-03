@@ -428,6 +428,20 @@
       "when": 1782939320166,
       "tag": "0060_smart_hobgoblin",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1783008041167,
+      "tag": "0061_strange_anita_blake",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1783021496475,
+      "tag": "0062_wonderful_the_stranger",
+      "breakpoints": true
     }
   ]
 }

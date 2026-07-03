@@ -17,9 +17,10 @@ import { NotificationModule } from 'src/domains/notification/notification.module
 import { POSService } from './pos.service';
 import { OrderInvoiceCronService } from './order-invoice.cron.service';
 import { PaymentModule } from 'src/domains/billing/payment/payment.module';
+import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
 
 @Module({
-  imports: [NotificationModule, PaymentModule],
+  imports: [NotificationModule, PaymentModule, LoyaltyModule],
   providers: [
     OrdersService,
     POSService,

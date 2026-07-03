@@ -156,3 +156,8 @@ export * from './schema/subscriptions/subscription-plans.schema';
 export * from './schema/subscriptions/company-subscriptions.schema';
 export * from './schema/subscriptions/credit-topup-requests.schema';
 export * from './schema/subscriptions/subscription-invoices.schema';
+
+// Loyalty
+export * from './schema/loyalty/loyalty-settings.schema';
+export * from './schema/loyalty/loyalty-ledger.schema';
+export * from './schema/loyalty/loyalty-balances.schema';

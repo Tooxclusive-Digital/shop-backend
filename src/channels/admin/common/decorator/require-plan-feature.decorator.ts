@@ -1,6 +1,7 @@
 import { SetMetadata } from '@nestjs/common';
 
 export type PlanFeatureKey =
+  | 'abandonedCarts'
   | 'analyticsBasic'
   | 'analyticsDeep'
   | 'apiAccess'
@@ -26,7 +27,8 @@ export type PlanFeatureKey =
   | 'subscriberManagement'
   | 'taxSettings'
   | 'webhooks'
-  | 'zohoIntegration';
+  | 'zohoIntegration'
+  | 'loyaltyProgram';
 
 export const PLAN_FEATURE_KEY = 'planFeature';
 export const RequirePlanFeature = (feature: PlanFeatureKey) =>

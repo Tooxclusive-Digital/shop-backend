@@ -32,6 +32,7 @@ import { SupportModule } from './support/support.module';
 import { CreditModule } from './credits/credits.module';
 import { CampaignsModule } from './campaigns/campaigns.module';
 import { SubscriptionsModule } from './subscriptions/subscriptions.module';
+import { LoyaltyModule } from './loyalty/loyalty.module';
 
 @Global()
 @Module({
@@ -69,6 +70,7 @@ import { SubscriptionsModule } from './subscriptions/subscriptions.module';
     CreditModule,
     CampaignsModule,
     SubscriptionsModule,
+    LoyaltyModule,
   ],
   exports: [
     AuditModule,
@@ -103,6 +105,7 @@ import { SubscriptionsModule } from './subscriptions/subscriptions.module';
     CreditModule,
     CampaignsModule,
     SubscriptionsModule,
+    LoyaltyModule,
   ],
 })
 export class DomainsModule {}

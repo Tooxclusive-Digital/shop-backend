@@ -29,6 +29,7 @@ import { InventoryStockService } from '../inventory/services/inventory-stock.ser
 import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.service';
 import { NotificationsService } from 'src/domains/notification/services/notifications.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
+import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 
 @Injectable()
 export class OrdersService {
@@ -39,6 +40,7 @@ export class OrdersService {
     private readonly zohoBooks: ZohoBooksService,
     private readonly notifications: NotificationsService,
     private readonly paymentService: PaymentService,
+    private readonly loyalty: LoyaltyService,
   ) {}
 
   // -----------------------
@@ -368,6 +370,16 @@ export class OrdersService {
     });
 
     await this.cache.bumpCompanyVersion(companyId);
+
+    // Credit loyalty points for the paying customer (fire-and-forget)
+    this.loyalty
+      .creditForOrder(
+        companyId,
+        (result as any).customerId ?? null,
+        orderId,
+        Number((result as any).total ?? 0),
+      )
+      .catch(() => null);
 
     // ✅ notification
     this.notifications

@@ -14,8 +14,6 @@ import {
   customerAddresses,
   customerCredentials,
   subscribers,
-  orders,
-  payments,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import {
@@ -599,14 +597,11 @@ export class AdminCustomersService {
             AND o.status NOT IN ('draft','cancelled','refunded')
         )`,
         totalSpendMinor: sql<number>`(
-          SELECT COALESCE(SUM(p.amount_minor), 0) FROM payments p
-          WHERE p.company_id = ${companyId}
-            AND p.status = 'succeeded'
-            AND p.order_id IN (
-              SELECT id FROM orders o2
-              WHERE o2.customer_id = ${customers.id}
-                AND o2.company_id = ${companyId}
-            )
+          SELECT COALESCE(SUM(CASE WHEN o.total_minor > 0 THEN o.total_minor ELSE ROUND(o.total::numeric * 100) END), 0)
+          FROM orders o
+          WHERE o.customer_id = ${customers.id}
+            AND o.company_id = ${companyId}
+            AND o.status IN ('paid','fulfilled','awaiting_dispatch','lay_buy')
         )`,
       })
       .from(customers)
@@ -687,7 +682,18 @@ export class AdminCustomersService {
               ${customers.isActive}              AS "isActive",
               ${customerCredentials.email}       AS "loginEmail",
               ${customerCredentials.isVerified}  AS "isVerified",
-              ${customerCredentials.lastLoginAt} AS "lastLoginAt"
+              ${customerCredentials.lastLoginAt} AS "lastLoginAt",
+              (SELECT COUNT(*) FROM orders o
+               WHERE o.customer_id = ${customers.id}
+                 AND o.company_id = ${companyId}
+                 AND o.status NOT IN ('draft','cancelled','refunded')
+              )::int                            AS "orderCount",
+              (SELECT COALESCE(SUM(CASE WHEN o.total_minor > 0 THEN o.total_minor ELSE ROUND(o.total::numeric * 100) END), 0)
+               FROM orders o
+               WHERE o.customer_id = ${customers.id}
+                 AND o.company_id = ${companyId}
+                 AND o.status IN ('paid','fulfilled','awaiting_dispatch','lay_buy')
+              )::bigint                         AS "totalSpendMinor"
             FROM ${customers}
             LEFT JOIN ${customerCredentials}
               ON ${customerCredentials.companyId} = ${customers.companyId}
@@ -725,7 +731,9 @@ export class AdminCustomersService {
               NULL::boolean     AS "isActive",
               NULL::text        AS "loginEmail",
               NULL::boolean     AS "isVerified",
-              NULL::timestamptz AS "lastLoginAt"
+              NULL::timestamptz AS "lastLoginAt",
+              NULL::int         AS "orderCount",
+              NULL::bigint      AS "totalSpendMinor"
             WHERE false
           `
       }
@@ -749,7 +757,9 @@ export class AdminCustomersService {
               NULL::boolean                      AS "isActive",
               NULL::text                         AS "loginEmail",
               NULL::boolean                      AS "isVerified",
-              NULL::timestamptz                  AS "lastLoginAt"
+              NULL::timestamptz                  AS "lastLoginAt",
+              NULL::int                          AS "orderCount",
+              NULL::bigint                       AS "totalSpendMinor"
             FROM ${subscribers}
             WHERE ${subscribers.companyId} = ${companyId}
               ${opts.storeId ? sql`AND ${subscribers.storeId} = ${opts.storeId}` : sql``}
@@ -805,14 +815,11 @@ export class AdminCustomersService {
                 AND o.status NOT IN ('draft','cancelled','refunded')
             )`,
             totalSpendMinor: sql<number>`(
-              SELECT COALESCE(SUM(p.amount_minor), 0) FROM payments p
-              WHERE p.company_id = ${companyId}
-                AND p.status = 'succeeded'
-                AND p.order_id IN (
-                  SELECT id FROM orders o2
-                  WHERE o2.customer_id = ${customers.id}
-                    AND o2.company_id = ${companyId}
-                )
+              SELECT COALESCE(SUM(CASE WHEN o.total_minor > 0 THEN o.total_minor ELSE ROUND(o.total::numeric * 100) END), 0)
+              FROM orders o
+              WHERE o.customer_id = ${customers.id}
+                AND o.company_id = ${companyId}
+                AND o.status IN ('paid','fulfilled','awaiting_dispatch','lay_buy')
             )`,
           })
           .from(customers)

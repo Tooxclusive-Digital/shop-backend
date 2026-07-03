@@ -29,7 +29,7 @@ export const FEATURE_MIN_PLAN: Record<PlanFeatureKey, PlanName> = {
   subscriberManagement: 'Starter',
   emailCampaigns: 'Starter',
   dispatch: 'Starter',
-  invoicing: 'Starter',
+  invoicing: 'Pro',
   // ── Growth ────────────────────────────────────────────────
   analyticsDeep: 'Growth',
   multiLocation: 'Growth',
@@ -44,7 +44,10 @@ export const FEATURE_MIN_PLAN: Record<PlanFeatureKey, PlanName> = {
   googleAnalytics: 'Growth',
   facebookPixel: 'Growth',
   sms: 'Growth',
+  // ── Growth ────────────────────────────────────────────────
+  loyaltyProgram: 'Growth',
   // ── Pro ───────────────────────────────────────────────────
+  abandonedCarts: 'Pro',
   customDomain: 'Pro',
   apiAccess: 'Pro',
   webhooks: 'Pro',

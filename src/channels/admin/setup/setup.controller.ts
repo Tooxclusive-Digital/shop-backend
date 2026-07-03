@@ -19,7 +19,6 @@ import { storeDomains } from 'src/infrastructure/drizzle/schema';
 import { and, eq, isNull } from 'drizzle-orm';
 
 @Controller('setup')
-@UseGuards(JwtAuthGuard)
 export class SetupController {
   constructor(
     private readonly setupService: SetupService,
@@ -46,7 +45,8 @@ export class SetupController {
    * Step 1: create store + domains + draft override (default base + default theme)
    */
   @Post('store')
-  @SetMetadata('permissions', ['setup.create']) // pick a permission key you prefer
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['setup.create'])
   createStoreWithDomains(
     @CurrentUser() user: User,
     @Body() dto: SetupCreateStoreAndDomainDto,
@@ -58,6 +58,7 @@ export class SetupController {
    * Completion: user can skip theme and continue later.
    */
   @Post('complete')
+  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['setup.complete'])
   markSetupCompleted(@CurrentUser() user: User) {
     return this.setupService.markSetupCompleted(user.id);

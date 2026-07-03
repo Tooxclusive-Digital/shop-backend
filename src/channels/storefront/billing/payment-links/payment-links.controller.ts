@@ -1,11 +1,16 @@
 import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { IsEmail, IsOptional, IsString } from 'class-validator';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { PaymentLinksService } from 'src/domains/billing/payment-links/payment-links.service';
 import { PaystackService } from 'src/domains/billing/payment/services/paystack.service';
 import { nanoid } from 'nanoid';
 
 class InitiatePaymentLinkDto {
+  @IsEmail()
   email: string;
+
+  @IsOptional()
+  @IsString()
   callbackUrl?: string;
 }
 

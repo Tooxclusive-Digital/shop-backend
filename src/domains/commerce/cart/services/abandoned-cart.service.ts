@@ -5,7 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, isNull, lte, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, isNull, lte, sql } from 'drizzle-orm';
 import { randomBytes } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
@@ -76,7 +76,9 @@ export class AbandonedCartService {
 
     if (!stale.length) return;
 
-    this.logger.log(`[AbandonedCart] Marking ${stale.length} carts as abandoned`);
+    this.logger.log(
+      `[AbandonedCart] Marking ${stale.length} carts as abandoned`,
+    );
 
     const now = new Date();
     for (const cart of stale) {
@@ -100,7 +102,9 @@ export class AbandonedCartService {
     }
 
     // Bust the list cache for every affected company
-    await Promise.all(companyIds.map((id) => this.cache.bumpCompanyVersion(id)));
+    await Promise.all(
+      companyIds.map((id) => this.cache.bumpCompanyVersion(id)),
+    );
   }
 
   // ── Admin: list abandoned carts ───────────────────────────────────────────
@@ -109,39 +113,47 @@ export class AbandonedCartService {
     companyId: string,
     opts: { limit: number; offset: number; storeId?: string | null },
   ) {
-    const cacheKey = ['abandoned-carts', opts.storeId ?? 'all', String(opts.limit), String(opts.offset)];
-    return this.cache.getOrSetVersioned(companyId, cacheKey, () =>
-      this.db
-        .select({
-          id: carts.id,
-          storeId: carts.storeId,
-          storeName: stores.name,
-          customerId: carts.customerId,
-          customerEmail: customers.billingEmail,
-          customerFirstName: customers.firstName,
-          customerLastName: customers.lastName,
-          currency: carts.currency,
-          total: carts.total,
-          abandonedAt: carts.abandonedAt,
-          recoverySentAt: carts.recoverySentAt,
-          itemCount: sql<number>`(
+    const cacheKey = [
+      'abandoned-carts',
+      opts.storeId ?? 'all',
+      String(opts.limit),
+      String(opts.offset),
+    ];
+    return this.cache.getOrSetVersioned(
+      companyId,
+      cacheKey,
+      () =>
+        this.db
+          .select({
+            id: carts.id,
+            storeId: carts.storeId,
+            storeName: stores.name,
+            customerId: carts.customerId,
+            customerEmail: customers.billingEmail,
+            customerFirstName: customers.firstName,
+            customerLastName: customers.lastName,
+            currency: carts.currency,
+            total: carts.total,
+            abandonedAt: carts.abandonedAt,
+            recoverySentAt: carts.recoverySentAt,
+            itemCount: sql<number>`(
             SELECT COUNT(*) FROM cart_items ci WHERE ci.cart_id = ${carts.id}
           )::int`,
-        })
-        .from(carts)
-        .leftJoin(customers, eq(customers.id, carts.customerId))
-        .leftJoin(stores, eq(stores.id, carts.storeId))
-        .where(
-          and(
-            eq(carts.companyId, companyId),
-            eq(carts.status, 'abandoned'),
-            sql`(SELECT COUNT(*) FROM cart_items ci WHERE ci.cart_id = ${carts.id}) > 0`,
-            opts.storeId ? eq(carts.storeId, opts.storeId) : undefined,
-          ),
-        )
-        .orderBy(sql`${carts.abandonedAt} DESC NULLS LAST`)
-        .limit(opts.limit)
-        .offset(opts.offset),
+          })
+          .from(carts)
+          .leftJoin(customers, eq(customers.id, carts.customerId))
+          .leftJoin(stores, eq(stores.id, carts.storeId))
+          .where(
+            and(
+              eq(carts.companyId, companyId),
+              eq(carts.status, 'abandoned'),
+              sql`(SELECT COUNT(*) FROM cart_items ci WHERE ci.cart_id = ${carts.id}) > 0`,
+              opts.storeId ? eq(carts.storeId, opts.storeId) : undefined,
+            ),
+          )
+          .orderBy(sql`${carts.abandonedAt} DESC NULLS LAST`)
+          .limit(opts.limit)
+          .offset(opts.offset),
       { ttlSeconds: 120 },
     );
   }
@@ -191,7 +203,11 @@ export class AbandonedCartService {
 
   async sendRecovery(companyId: string, cartId: string) {
     const [cart] = await this.db
-      .select({ id: carts.id, companyId: carts.companyId, status: carts.status })
+      .select({
+        id: carts.id,
+        companyId: carts.companyId,
+        status: carts.status,
+      })
       .from(carts)
       .where(and(eq(carts.companyId, companyId), eq(carts.id, cartId)));
 
@@ -268,7 +284,9 @@ export class AbandonedCartService {
     const detail = await this.getAbandonedCart(companyId, cartId);
 
     if (!detail.customerEmail) {
-      this.logger.debug(`[AbandonedCart] No email for cart ${cartId}, skipping`);
+      this.logger.debug(
+        `[AbandonedCart] No email for cart ${cartId}, skipping`,
+      );
       return;
     }
 
@@ -319,7 +337,14 @@ export class AbandonedCartService {
       });
     } catch (err: any) {
       // Refund the credit if the email provider failed
-      await this.credits.refund(companyId, 1, 'email', 'abandoned-cart', cartId, 'Email send failed');
+      await this.credits.refund(
+        companyId,
+        1,
+        'email',
+        'abandoned-cart',
+        cartId,
+        'Email send failed',
+      );
       throw err;
     }
 

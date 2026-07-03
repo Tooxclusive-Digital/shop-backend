@@ -11,7 +11,12 @@ export interface AbandonedCartEmailPayload {
   customerName?: string | null;
   cartTotal: string;
   currency: string;
-  items: { name: string; quantity: number; unitPrice: string; imageUrl?: string | null }[];
+  items: {
+    name: string;
+    quantity: number;
+    unitPrice: string;
+    imageUrl?: string | null;
+  }[];
   recoveryUrl: string;
   abandonedAt?: string | null;
 }
@@ -39,7 +44,10 @@ export class AbandonedCartNotificationService {
         html: abandonedCartHtml(data),
       });
     } catch (error: any) {
-      console.error('[AbandonedCartNotification] Failed to send:', error?.message);
+      console.error(
+        '[AbandonedCartNotification] Failed to send:',
+        error?.message,
+      );
       throw error;
     }
   }

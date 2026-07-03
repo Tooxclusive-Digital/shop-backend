@@ -3,7 +3,12 @@ export interface AbandonedCartTemplateData {
   customerName?: string | null;
   cartTotal: string;
   currency: string;
-  items: { name: string; quantity: number; unitPrice: string; imageUrl?: string | null }[];
+  items: {
+    name: string;
+    quantity: number;
+    unitPrice: string;
+    imageUrl?: string | null;
+  }[];
   recoveryUrl: string;
   abandonedAt?: string | null;
 }
@@ -59,13 +64,16 @@ export const abandonedCartHtml = (d: AbandonedCartTemplateData): string => `
             <tr>
               <td style="padding:20px 28px 4px 28px">
                 <div style="font-size:12px;font-weight:600;color:#94a3b8;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:14px;">Your Cart</div>
-                ${d.items.map((item) => `
+                ${d.items
+                  .map(
+                    (item) => `
                 <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:12px;">
                   <tr>
                     <td style="padding-right:12px;vertical-align:middle;width:44px">
-                      ${item.imageUrl
-                        ? `<img src="${item.imageUrl}" width="44" height="44" style="border-radius:8px;object-fit:cover;display:block;border:1px solid #e2e8f0" alt="${item.name}" />`
-                        : `<div style="width:44px;height:44px;border-radius:8px;background-color:#f1f5f9;display:flex;align-items:center;justify-content:center;border:1px solid #e2e8f0"></div>`
+                      ${
+                        item.imageUrl
+                          ? `<img src="${item.imageUrl}" width="44" height="44" style="border-radius:8px;object-fit:cover;display:block;border:1px solid #e2e8f0" alt="${item.name}" />`
+                          : `<div style="width:44px;height:44px;border-radius:8px;background-color:#f1f5f9;display:flex;align-items:center;justify-content:center;border:1px solid #e2e8f0"></div>`
                       }
                     </td>
                     <td style="vertical-align:middle">
@@ -73,7 +81,9 @@ export const abandonedCartHtml = (d: AbandonedCartTemplateData): string => `
                       <div style="font-size:12px;color:#94a3b8;margin-top:2px">Qty: ${item.quantity} · ${item.unitPrice}</div>
                     </td>
                   </tr>
-                </table>`).join('')}
+                </table>`,
+                  )
+                  .join('')}
               </td>
             </tr>
 

@@ -21,7 +21,6 @@ import { UpdateCompanyDto } from './dto/update-company.dto';
 
 @UseInterceptors(AuditInterceptor)
 @Controller('companies')
-@UseGuards(JwtAuthGuard)
 export class CompaniesController {
   constructor(private readonly companyService: CompaniesService) {}
 
@@ -39,6 +38,7 @@ export class CompaniesController {
   }
 
   @Patch()
+  @UseGuards(JwtAuthGuard)
   async updateCompany(
     @CurrentUser() user: User,
     @Body() dto: UpdateCompanyDto,

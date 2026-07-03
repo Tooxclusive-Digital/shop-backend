@@ -28,7 +28,8 @@ export type PlanFeatureKey =
   | 'taxSettings'
   | 'webhooks'
   | 'zohoIntegration'
-  | 'loyaltyProgram';
+  | 'loyaltyProgram'
+  | 'paymentLinks';
 
 export const PLAN_FEATURE_KEY = 'planFeature';
 export const RequirePlanFeature = (feature: PlanFeatureKey) =>

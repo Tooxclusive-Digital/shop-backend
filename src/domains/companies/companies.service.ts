@@ -12,7 +12,8 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { companies, users } from 'src/infrastructure/drizzle/schema';
 import { PermissionsService } from '../iam/permissions/permissions.service';
 import { CompanySettingsService } from '../company-settings/company-settings.service';
-import { VerificationService } from '../auth/services';
+import { VerificationService, TokenGeneratorService } from '../auth/services';
+import { SessionsService } from '../auth/services/sessions.service';
 import { CreateCompanyDto } from './dto/create-company.dto';
 import { UpdateCompanyDto } from './dto/update-company.dto';
 import { InvoiceService } from '../billing/invoice/invoice.service';
@@ -24,6 +25,8 @@ export class CompaniesService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly verificationService: VerificationService,
+    private readonly tokenGenerator: TokenGeneratorService,
+    private readonly sessions: SessionsService,
     private readonly permissionService: PermissionsService,
     private readonly companySettingsService: CompanySettingsService,
     private readonly invoiceService: InvoiceService,
@@ -161,7 +164,26 @@ export class CompaniesService {
 
     await this.postRegistration(company, user);
 
-    return { user, company };
+    const { accessToken, refreshToken } =
+      await this.tokenGenerator.generateToken(user);
+
+    await this.sessions.createSession({
+      userId: user.id,
+      companyId: user.companyId,
+      refreshToken,
+      ipAddress: '',
+      expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 30),
+    });
+
+    return {
+      user,
+      company,
+      backendTokens: {
+        accessToken,
+        refreshToken,
+        expiresIn: Date.now() + 1000 * 60 * 10,
+      },
+    };
   }
 
   // ── Get company ───────────────────────────────────────────

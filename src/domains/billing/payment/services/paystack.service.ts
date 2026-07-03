@@ -120,7 +120,6 @@ export class PaystackService {
       input.companyId,
       input.storeId,
     );
-
     const payload = {
       email: input.email,
       amount: this.toSubunit(input.amount),
@@ -294,6 +293,20 @@ export class PaystackService {
       ...result,
       orderId: order.id,
     };
+  }
+
+  async validateWebhookForStore(
+    rawBody: Buffer | string,
+    signature: string,
+    companyId: string,
+    storeId: string,
+  ): Promise<boolean> {
+    try {
+      const { secretKey } = await this.getSecretKey(companyId, storeId);
+      return this.validateWebhookSignature(rawBody, signature, secretKey);
+    } catch {
+      return false;
+    }
   }
 
   validateWebhookSignature(

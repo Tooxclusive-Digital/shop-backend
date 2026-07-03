@@ -33,6 +33,7 @@ export class CompaniesController {
   }
 
   @Get()
+  @UseGuards(JwtAuthGuard)
   async getPaymentSettings(@CurrentUser() user: User) {
     return this.companyService.getCompanyById(user.companyId);
   }

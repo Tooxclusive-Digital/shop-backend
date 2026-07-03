@@ -5,6 +5,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { TaxService } from 'src/domains/billing/tax/tax.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 
 const mockTx = {
   select: jest.fn().mockReturnThis(),
@@ -40,6 +41,10 @@ const mockCacheService = {
 
 const mockAuditService = {
   logAction: jest.fn().mockResolvedValue(undefined),
+};
+
+const mockCompanySettingsService = {
+  markOnboardingStep: jest.fn().mockResolvedValue(undefined),
 };
 
 const mockUser = {
@@ -88,6 +93,10 @@ describe('TaxService', () => {
         { provide: DRIZZLE, useValue: mockDb },
         { provide: CacheService, useValue: mockCacheService },
         { provide: AuditService, useValue: mockAuditService },
+        {
+          provide: CompanySettingsService,
+          useValue: mockCompanySettingsService,
+        },
       ],
     }).compile();
 

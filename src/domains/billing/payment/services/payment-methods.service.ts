@@ -153,6 +153,14 @@ export class PaymentMethodsService {
         .returning()
         .execute();
 
+      if (dto.enabled) {
+        await this.companySettings.markOnboardingStep(
+          companyId,
+          'payment_setup_complete',
+          true,
+        );
+      }
+
       return updated;
     }
 
@@ -171,6 +179,14 @@ export class PaymentMethodsService {
       } as any)
       .returning()
       .execute();
+
+    if (dto.enabled) {
+      await this.companySettings.markOnboardingStep(
+        companyId,
+        'payment_setup_complete',
+        true,
+      );
+    }
 
     return created;
   }
@@ -197,6 +213,8 @@ export class PaymentMethodsService {
 
     const nextConfig = dto.config ?? (existing?.config as any) ?? null;
 
+    let result;
+
     if (existing) {
       const [updated] = await this.db
         .update(paymentMethods)
@@ -210,23 +228,25 @@ export class PaymentMethodsService {
         .returning()
         .execute();
 
-      return updated;
-    }
+      result = updated;
+    } else {
+      const [created] = await this.db
+        .insert(paymentMethods)
+        .values({
+          companyId,
+          storeId: dto.storeId,
+          method: method as any,
+          provider: dto.provider as any,
+          isEnabled: dto.enabled,
+          config: nextConfig,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        } as any)
+        .returning()
+        .execute();
 
-    const [created] = await this.db
-      .insert(paymentMethods)
-      .values({
-        companyId,
-        storeId: dto.storeId,
-        method: method as any,
-        provider: dto.provider as any,
-        isEnabled: dto.enabled,
-        config: nextConfig,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      } as any)
-      .returning()
-      .execute();
+      result = created;
+    }
 
     await this.companySettings.markOnboardingStep(
       companyId,
@@ -234,7 +254,7 @@ export class PaymentMethodsService {
       true,
     );
 
-    return created;
+    return result;
   }
 
   async upsertBankTransfer(
@@ -263,6 +283,8 @@ export class PaymentMethodsService {
       bankDetails: dto.config,
     };
 
+    let result;
+
     if (existing) {
       const [updated] = await this.db
         .update(paymentMethods)
@@ -275,23 +297,25 @@ export class PaymentMethodsService {
         .returning()
         .execute();
 
-      return updated;
-    }
+      result = updated;
+    } else {
+      const [created] = await this.db
+        .insert(paymentMethods)
+        .values({
+          companyId,
+          storeId: dto.storeId,
+          method: method as any,
+          provider: null,
+          isEnabled: dto.enabled,
+          config: nextConfig,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        } as any)
+        .returning()
+        .execute();
 
-    const [created] = await this.db
-      .insert(paymentMethods)
-      .values({
-        companyId,
-        storeId: dto.storeId,
-        method: method as any,
-        provider: null,
-        enabled: dto.enabled,
-        config: nextConfig,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      } as any)
-      .returning()
-      .execute();
+      result = created;
+    }
 
     await this.companySettings.markOnboardingStep(
       companyId,
@@ -299,6 +323,6 @@ export class PaymentMethodsService {
       true,
     );
 
-    return created;
+    return result;
   }
 }

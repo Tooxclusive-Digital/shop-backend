@@ -45,6 +45,7 @@ import { ConfigService } from '@nestjs/config';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
 import { toCdnUrl } from 'src/infrastructure/cdn/to-cdn-url';
 import { BarcodeService } from './barcode.service';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 
 type CollectionCategory = {
   id: string;
@@ -75,6 +76,7 @@ export class ProductsService {
     private readonly configService: ConfigService,
     private readonly inventoryService: InventoryStockService,
     private readonly barcodeService: BarcodeService,
+    private readonly companySettings: CompanySettingsService,
   ) {}
 
   // ----------------- Helpers -----------------
@@ -552,6 +554,12 @@ export class ProductsService {
         },
       });
     }
+
+    await this.companySettings.markOnboardingStep(
+      companyId,
+      'products_added_complete',
+      true,
+    );
 
     return created;
   }

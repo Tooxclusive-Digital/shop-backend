@@ -11,6 +11,7 @@ import { taxes } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { User } from 'src/channels/admin/common/types/user.type';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { CreateTaxInput, UpdateTaxInput } from './inputs';
 
 @Injectable()
@@ -19,6 +20,7 @@ export class TaxService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
     private readonly auditService: AuditService,
+    private readonly companySettings: CompanySettingsService,
   ) {}
 
   private tags(companyId: string) {
@@ -44,7 +46,7 @@ export class TaxService {
     if (dto.rateBps < 0) throw new BadRequestException('rateBps must be >= 0');
     if (!dto.name?.trim()) throw new BadRequestException('name is required');
 
-    return this.db.transaction(async (tx) => {
+    const created = await this.db.transaction(async (tx) => {
       // if isDefault: unset other defaults first
       if (dto.isDefault) {
         await tx
@@ -99,6 +101,14 @@ export class TaxService {
       await this.cache.bumpCompanyVersion(companyId);
       return created;
     });
+
+    await this.companySettings.markOnboardingStep(
+      companyId,
+      'tax_review_complete',
+      true,
+    );
+
+    return created;
   }
 
   async list(

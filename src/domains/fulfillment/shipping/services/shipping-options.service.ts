@@ -4,6 +4,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { shippingOptions } from 'src/infrastructure/drizzle/schema';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 
 export interface CreateShippingOptionDto {
   storeId: string;
@@ -23,6 +24,7 @@ export class ShippingOptionsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
+    private readonly companySettings: CompanySettingsService,
   ) {}
 
   async list(companyId: string, storeId: string) {
@@ -119,6 +121,13 @@ export class ShippingOptionsService {
       .execute();
 
     await this.cache.bumpCompanyVersion(companyId);
+
+    await this.companySettings.markOnboardingStep(
+      companyId,
+      'shipping_setup_complete',
+      true,
+    );
+
     return option;
   }
 

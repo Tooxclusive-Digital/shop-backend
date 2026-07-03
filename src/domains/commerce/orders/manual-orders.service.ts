@@ -13,6 +13,7 @@ import { User } from 'src/channels/admin/common/types/user.type';
 import {
   companySubscriptions,
   inventoryItems,
+  inventoryLocations,
   inventoryReservations,
   invoices,
   orderCounters,
@@ -1050,6 +1051,53 @@ export class ManualOrdersService {
 
         // What's still needed beyond what's already reserved for this order
         const stillNeeded = Math.max(0, qty - alreadyReservedForThisOrder);
+        const sufficient = sellable >= qty;
+
+        // For insufficient items, find stock available at other locations in this store
+        let availableElsewhere: {
+          locationId: string;
+          locationName: string;
+          sellable: number;
+        }[] = [];
+
+        if (!sufficient) {
+          const otherLocations = await this.db
+            .select({
+              locationId: inventoryItems.locationId,
+              locationName: inventoryLocations.name,
+              available: inventoryItems.available,
+              reserved: inventoryItems.reserved,
+              safetyStock: inventoryItems.safetyStock,
+            })
+            .from(inventoryItems)
+            .innerJoin(
+              inventoryLocations,
+              eq(inventoryLocations.id, inventoryItems.locationId),
+            )
+            .where(
+              and(
+                eq(inventoryItems.companyId, companyId),
+                eq(inventoryItems.storeId, order.storeId),
+                eq(inventoryItems.productVariantId, item.variantId),
+                eq(inventoryLocations.isActive, true),
+              ),
+            )
+            .execute();
+
+          availableElsewhere = otherLocations
+            .filter((loc) => loc.locationId !== origin)
+            .map((loc) => ({
+              locationId: loc.locationId,
+              locationName: loc.locationName,
+              sellable: Math.max(
+                0,
+                Number(loc.available) -
+                  Number(loc.reserved) -
+                  Number(loc.safetyStock),
+              ),
+            }))
+            .filter((loc) => loc.sellable > 0);
+        }
 
         return {
           itemId: item.id,
@@ -1059,8 +1107,9 @@ export class ManualOrdersService {
           alreadyReserved: alreadyReservedForThisOrder,
           stillNeeded,
           sellable,
-          sufficient: sellable >= qty,
+          sufficient,
           shortfall: stillNeeded > 0 ? stillNeeded : 0,
+          availableElsewhere,
         };
       }),
     );

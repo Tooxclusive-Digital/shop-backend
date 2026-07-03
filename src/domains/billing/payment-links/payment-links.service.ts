@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -37,6 +38,8 @@ export class PaymentLinksService {
     userId: string,
     dto: CreatePaymentLinkDto,
   ) {
+    if (!dto.storeId) throw new BadRequestException('storeId is required');
+
     const token = nanoid(12);
 
     const [link] = await this.db

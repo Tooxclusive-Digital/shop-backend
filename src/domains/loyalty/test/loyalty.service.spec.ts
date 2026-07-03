@@ -257,7 +257,11 @@ describe('LoyaltyService', () => {
       await service.creditForOrder(COMPANY, CUSTOMER, ORDER, 5000);
 
       expect(mockTx.values).toHaveBeenCalledWith(
-        expect.objectContaining({ points: 50, type: 'earn', referenceId: ORDER }),
+        expect.objectContaining({
+          points: 50,
+          type: 'earn',
+          referenceId: ORDER,
+        }),
       );
     });
 
@@ -302,7 +306,7 @@ describe('LoyaltyService', () => {
       // Override default: customer not found
       mockDb.limit.mockReset();
       mockDb.limit
-        .mockResolvedValueOnce([])         // customer missing
+        .mockResolvedValueOnce([]) // customer missing
         .mockResolvedValueOnce([mockOrder]);
 
       await expect(
@@ -365,7 +369,13 @@ describe('LoyaltyService', () => {
       mockDb.limit
         .mockResolvedValueOnce([{ id: CUSTOMER }])
         .mockResolvedValueOnce([
-          { id: ORDER, subtotal: '100', discountTotal: '0', taxTotal: '0', shippingTotal: '0' },
+          {
+            id: ORDER,
+            subtotal: '100',
+            discountTotal: '0',
+            taxTotal: '0',
+            shippingTotal: '0',
+          },
         ]);
       mockTx.limit.mockResolvedValueOnce([{ points: 500 }]);
 
@@ -382,7 +392,13 @@ describe('LoyaltyService', () => {
       mockDb.limit
         .mockResolvedValueOnce([{ id: CUSTOMER }])
         .mockResolvedValueOnce([
-          { id: ORDER, subtotal: '5000', discountTotal: '200', taxTotal: '0', shippingTotal: '0' },
+          {
+            id: ORDER,
+            subtotal: '5000',
+            discountTotal: '200',
+            taxTotal: '0',
+            shippingTotal: '0',
+          },
         ]);
       mockTx.limit.mockResolvedValueOnce([{ points: 200 }]);
 
@@ -448,7 +464,11 @@ describe('LoyaltyService', () => {
 
       expect(mockTx.insert).toHaveBeenCalledTimes(2);
       expect(mockTx.values).toHaveBeenCalledWith(
-        expect.objectContaining({ points: -50, type: 'adjust', note: 'correction' }),
+        expect.objectContaining({
+          points: -50,
+          type: 'adjust',
+          note: 'correction',
+        }),
       );
     });
 

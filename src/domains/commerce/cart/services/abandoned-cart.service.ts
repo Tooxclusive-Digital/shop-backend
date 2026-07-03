@@ -1,0 +1,332 @@
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { and, eq, isNull, lte, isNotNull, sql } from 'drizzle-orm';
+import { randomBytes } from 'crypto';
+import { ConfigService } from '@nestjs/config';
+import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { db } from 'src/infrastructure/drizzle/types/drizzle';
+import {
+  carts,
+  cartItems,
+  customers,
+  stores,
+} from 'src/infrastructure/drizzle/schema';
+import { AbandonedCartNotificationService } from 'src/domains/notification/services/abandoned-cart-notification.service';
+import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { CreditService } from 'src/domains/credits/credits.service';
+
+// How long before an active cart is considered abandoned (ms)
+const ABANDON_AFTER_MS = 60 * 60 * 1000; // 1 hour
+// Recovery token validity
+const RECOVERY_TTL_MS = 48 * 60 * 60 * 1000; // 48 hours
+
+function formatMoney(minor: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat('en-NG', {
+      style: 'currency',
+      currency: currency || 'NGN',
+      minimumFractionDigits: 0,
+    }).format(minor / 100);
+  } catch {
+    return `${currency} ${(minor / 100).toFixed(2)}`;
+  }
+}
+
+@Injectable()
+export class AbandonedCartService {
+  private readonly logger = new Logger(AbandonedCartService.name);
+
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly notifications: AbandonedCartNotificationService,
+    private readonly config: ConfigService,
+    private readonly cache: CacheService,
+    private readonly credits: CreditService,
+  ) {}
+
+  // ── Called by cron every 30 min ───────────────────────────────────────────
+
+  async markAndNotifyAbandoned(): Promise<void> {
+    const cutoff = new Date(Date.now() - ABANDON_AFTER_MS);
+
+    // Find active carts that have gone quiet and not converted
+    const stale = await this.db
+      .select({
+        id: carts.id,
+        companyId: carts.companyId,
+        storeId: carts.storeId,
+        customerId: carts.customerId,
+        total: carts.total,
+        currency: carts.currency,
+      })
+      .from(carts)
+      .where(
+        and(
+          eq(carts.status, 'active'),
+          lte(carts.lastActivityAt, cutoff),
+          isNull(carts.convertedOrderId),
+          isNull(carts.abandonedAt),
+        ),
+      );
+
+    if (!stale.length) return;
+
+    this.logger.log(`[AbandonedCart] Marking ${stale.length} carts as abandoned`);
+
+    const now = new Date();
+    for (const cart of stale) {
+      await this.db
+        .update(carts)
+        .set({ status: 'abandoned', abandonedAt: now })
+        .where(eq(carts.id, cart.id));
+    }
+
+    // Auto-send recovery emails for carts with identified customers
+    const companyIds = [...new Set(stale.map((c) => c.companyId))];
+    for (const cart of stale) {
+      if (!cart.customerId) continue;
+      try {
+        await this.sendRecoveryEmailForCart(cart.id, cart.companyId);
+      } catch (err: any) {
+        this.logger.warn(
+          `[AbandonedCart] Failed to send recovery for cart ${cart.id}: ${err?.message}`,
+        );
+      }
+    }
+
+    // Bust the list cache for every affected company
+    await Promise.all(companyIds.map((id) => this.cache.bumpCompanyVersion(id)));
+  }
+
+  // ── Admin: list abandoned carts ───────────────────────────────────────────
+
+  async listAbandonedCarts(
+    companyId: string,
+    opts: { limit: number; offset: number; storeId?: string | null },
+  ) {
+    const cacheKey = ['abandoned-carts', opts.storeId ?? 'all', String(opts.limit), String(opts.offset)];
+    return this.cache.getOrSetVersioned(companyId, cacheKey, () =>
+      this.db
+        .select({
+          id: carts.id,
+          storeId: carts.storeId,
+          storeName: stores.name,
+          customerId: carts.customerId,
+          customerEmail: customers.billingEmail,
+          customerFirstName: customers.firstName,
+          customerLastName: customers.lastName,
+          currency: carts.currency,
+          total: carts.total,
+          abandonedAt: carts.abandonedAt,
+          recoverySentAt: carts.recoverySentAt,
+          itemCount: sql<number>`(
+            SELECT COUNT(*) FROM cart_items ci WHERE ci.cart_id = ${carts.id}
+          )::int`,
+        })
+        .from(carts)
+        .leftJoin(customers, eq(customers.id, carts.customerId))
+        .leftJoin(stores, eq(stores.id, carts.storeId))
+        .where(
+          and(
+            eq(carts.companyId, companyId),
+            eq(carts.status, 'abandoned'),
+            sql`(SELECT COUNT(*) FROM cart_items ci WHERE ci.cart_id = ${carts.id}) > 0`,
+            opts.storeId ? eq(carts.storeId, opts.storeId) : undefined,
+          ),
+        )
+        .orderBy(sql`${carts.abandonedAt} DESC NULLS LAST`)
+        .limit(opts.limit)
+        .offset(opts.offset),
+      { ttlSeconds: 120 },
+    );
+  }
+
+  // ── Admin: get single cart with items ─────────────────────────────────────
+
+  async getAbandonedCart(companyId: string, cartId: string) {
+    const [cart] = await this.db
+      .select({
+        id: carts.id,
+        storeId: carts.storeId,
+        storeName: stores.name,
+        customerId: carts.customerId,
+        customerEmail: customers.billingEmail,
+        customerFirstName: customers.firstName,
+        customerLastName: customers.lastName,
+        currency: carts.currency,
+        total: carts.total,
+        subtotal: carts.subtotal,
+        abandonedAt: carts.abandonedAt,
+        recoverySentAt: carts.recoverySentAt,
+        recoveryTokenExpiresAt: carts.recoveryTokenExpiresAt,
+      })
+      .from(carts)
+      .leftJoin(customers, eq(customers.id, carts.customerId))
+      .leftJoin(stores, eq(stores.id, carts.storeId))
+      .where(and(eq(carts.companyId, companyId), eq(carts.id, cartId)));
+
+    if (!cart) throw new NotFoundException('Cart not found');
+
+    const items = await this.db
+      .select({
+        id: cartItems.id,
+        name: cartItems.name,
+        sku: cartItems.sku,
+        quantity: cartItems.quantity,
+        unitPrice: cartItems.unitPrice,
+        lineTotal: cartItems.lineTotal,
+      })
+      .from(cartItems)
+      .where(eq(cartItems.cartId, cartId));
+
+    return { ...cart, items };
+  }
+
+  // ── Admin: manually trigger recovery email ────────────────────────────────
+
+  async sendRecovery(companyId: string, cartId: string) {
+    const [cart] = await this.db
+      .select({ id: carts.id, companyId: carts.companyId, status: carts.status })
+      .from(carts)
+      .where(and(eq(carts.companyId, companyId), eq(carts.id, cartId)));
+
+    if (!cart) throw new NotFoundException('Cart not found');
+    if (cart.status !== 'abandoned') {
+      throw new BadRequestException('Cart is not abandoned');
+    }
+
+    await this.sendRecoveryEmailForCart(cartId, companyId);
+    return { sent: true };
+  }
+
+  // ── Storefront: recover cart by token ─────────────────────────────────────
+
+  async recoverByToken(token: string) {
+    if (!token) throw new BadRequestException('Recovery token required');
+
+    const [cart] = await this.db
+      .select({
+        id: carts.id,
+        status: carts.status,
+        guestToken: carts.guestToken,
+        customerId: carts.customerId,
+        recoveryTokenExpiresAt: carts.recoveryTokenExpiresAt,
+        companyId: carts.companyId,
+        storeId: carts.storeId,
+      })
+      .from(carts)
+      .where(eq(carts.recoveryToken, token));
+
+    if (!cart) throw new NotFoundException('Invalid or expired recovery link');
+
+    if (
+      cart.recoveryTokenExpiresAt &&
+      cart.recoveryTokenExpiresAt < new Date()
+    ) {
+      throw new BadRequestException('Recovery link has expired');
+    }
+
+    // Re-activate the cart
+    const newExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    await this.db
+      .update(carts)
+      .set({
+        status: 'active',
+        abandonedAt: null,
+        recoveryToken: null,
+        recoveryTokenExpiresAt: null,
+        lastActivityAt: new Date(),
+        expiresAt: newExpiry,
+      })
+      .where(eq(carts.id, cart.id));
+
+    const items = await this.db
+      .select()
+      .from(cartItems)
+      .where(eq(cartItems.cartId, cart.id));
+
+    return {
+      cartId: cart.id,
+      guestToken: cart.guestToken,
+      customerId: cart.customerId,
+      storeId: cart.storeId,
+      items,
+    };
+  }
+
+  // ── Internal helper ───────────────────────────────────────────────────────
+
+  private async sendRecoveryEmailForCart(
+    cartId: string,
+    companyId: string,
+  ): Promise<void> {
+    const detail = await this.getAbandonedCart(companyId, cartId);
+
+    if (!detail.customerEmail) {
+      this.logger.debug(`[AbandonedCart] No email for cart ${cartId}, skipping`);
+      return;
+    }
+
+    // Debit 1 email credit — throws BadRequestException if insufficient
+    await this.credits.debit(companyId, 1, 'email', 'abandoned-cart', cartId);
+
+    // Generate / refresh recovery token
+    const token = randomBytes(32).toString('hex');
+    const tokenExpiry = new Date(Date.now() + RECOVERY_TTL_MS);
+
+    await this.db
+      .update(carts)
+      .set({
+        recoveryToken: token,
+        recoveryTokenExpiresAt: tokenExpiry,
+        recoverySentAt: new Date(),
+      })
+      .where(eq(carts.id, cartId));
+
+    const storefrontUrl =
+      this.config.get<string>('STOREFRONT_URL') ?? 'https://lsahome.co';
+    const recoveryUrl = `${storefrontUrl}/cart/recover?token=${token}`;
+
+    const customerName =
+      [detail.customerFirstName, detail.customerLastName]
+        .filter(Boolean)
+        .join(' ') || null;
+
+    const totalMinor = Math.round(Number(detail.total ?? 0) * 100);
+
+    try {
+      await this.notifications.sendRecoveryEmail({
+        to: detail.customerEmail,
+        storeName: detail.storeName ?? 'Store',
+        customerName,
+        cartTotal: formatMoney(totalMinor, detail.currency ?? 'NGN'),
+        currency: detail.currency ?? 'NGN',
+        items: detail.items.map((i) => ({
+          name: i.name,
+          quantity: i.quantity,
+          unitPrice: formatMoney(
+            Math.round(Number(i.unitPrice ?? 0) * 100),
+            detail.currency ?? 'NGN',
+          ),
+        })),
+        recoveryUrl,
+        abandonedAt: detail.abandonedAt?.toISOString() ?? null,
+      });
+    } catch (err: any) {
+      // Refund the credit if the email provider failed
+      await this.credits.refund(companyId, 1, 'email', 'abandoned-cart', cartId, 'Email send failed');
+      throw err;
+    }
+
+    await this.cache.bumpCompanyVersion(companyId);
+
+    this.logger.log(
+      `[AbandonedCart] Recovery email sent for cart ${cartId} → ${detail.customerEmail}`,
+    );
+  }
+}

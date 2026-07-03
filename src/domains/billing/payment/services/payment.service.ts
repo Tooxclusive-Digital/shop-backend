@@ -27,6 +27,7 @@ import {
   PaystackSuccessInput,
 } from '../inputs';
 import { NotificationsService } from 'src/domains/notification/services/notifications.service';
+import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 
 function sanitizeFileName(name: string) {
   return (name || 'upload')
@@ -51,7 +52,8 @@ export class PaymentService {
     @Inject(DRIZZLE) private readonly db: DbType,
     private readonly aws: AwsService,
     private readonly invoiceService: InvoiceService,
-    private readonly notifications: NotificationsService, // ← add
+    private readonly notifications: NotificationsService,
+    private readonly loyalty: LoyaltyService,
   ) {}
 
   // Get Payments, List Payments, etc. can be added here
@@ -1720,6 +1722,16 @@ export class PaymentService {
             and(eq(orders.id, dto.orderId), eq(orders.companyId, companyId)),
           )
           .execute();
+
+        // Credit loyalty points (fire-and-forget, non-fatal)
+        this.loyalty
+          .creditForOrder(
+            companyId,
+            (order as any).customerId ?? null,
+            dto.orderId,
+            Number((order as any).total ?? 0),
+          )
+          .catch(() => null);
       }
 
       await this.notifications

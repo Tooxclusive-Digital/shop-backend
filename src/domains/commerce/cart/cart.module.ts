@@ -14,10 +14,14 @@ import { CartLifecycleService } from './services/cart-lifecycle.service';
 import { CartTokenService } from './services/cart-token.service';
 import { CartItemMutationService } from './services/cart-item-mutation.service';
 import { CartTotalsService } from './services/cart-totals.service';
+import { AbandonedCartService } from './services/abandoned-cart.service';
+import { AbandonedCartCronService } from './services/abandoned-cart-cron.service';
 import { InventoryModule } from '../inventory/inventory.module';
+import { NotificationModule } from 'src/domains/notification/notification.module';
+import { CreditModule } from 'src/domains/credits/credits.module';
 
 @Module({
-  imports: [InventoryModule],
+  imports: [InventoryModule, NotificationModule, CreditModule],
   providers: [
     CartService,
     CartQueryService,
@@ -25,6 +29,8 @@ import { InventoryModule } from '../inventory/inventory.module';
     CartTokenService,
     CartItemMutationService,
     CartTotalsService,
+    AbandonedCartService,
+    AbandonedCartCronService,
     CheckoutService,
     InventoryStockService,
     InventoryLocationsService,
@@ -35,6 +41,6 @@ import { InventoryModule } from '../inventory/inventory.module';
     StoresService,
     AwsService,
   ],
-  exports: [CartService],
+  exports: [CartService, AbandonedCartService],
 })
 export class CartModule {}

@@ -10,9 +10,10 @@ import { PaymentMethodsService } from './services/payment-methods.service';
 import { PaystackService } from './services/paystack.service';
 import { HttpModule } from '@nestjs/axios';
 import { NotificationModule } from 'src/domains/notification/notification.module';
+import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
 
 @Module({
-  imports: [HttpModule],
+  imports: [HttpModule, LoyaltyModule],
   providers: [
     PaymentService,
     InvoiceService,

@@ -13,6 +13,7 @@ import { DispatchNotificationService } from './services/dispatch-notification.se
 import { FeedbackNotificationService } from './services/feedback-notification.service';
 import { NotificationsService } from './services/notifications.service';
 import { SubscriptionNotificationService } from './services/subscription-notification.service';
+import { AbandonedCartNotificationService } from './services/abandoned-cart-notification.service';
 
 @Module({
   imports: [
@@ -35,6 +36,7 @@ import { SubscriptionNotificationService } from './services/subscription-notific
     DispatchNotificationService,
     FeedbackNotificationService,
     SubscriptionNotificationService,
+    AbandonedCartNotificationService,
   ],
   exports: [
     NotificationsService,
@@ -47,6 +49,7 @@ import { SubscriptionNotificationService } from './services/subscription-notific
     DispatchNotificationService,
     FeedbackNotificationService,
     SubscriptionNotificationService,
+    AbandonedCartNotificationService,
   ],
 })
 export class NotificationModule {}

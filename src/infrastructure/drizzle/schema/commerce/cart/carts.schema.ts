@@ -110,6 +110,14 @@ export const carts = pgTable(
       onDelete: 'set null',
     }),
 
+    // ── Abandoned cart recovery ───────────────────────────────────────────────
+    abandonedAt: timestamp('abandoned_at', { withTimezone: true }),
+    recoveryToken: varchar('recovery_token', { length: 128 }),
+    recoveryTokenExpiresAt: timestamp('recovery_token_expires_at', {
+      withTimezone: true,
+    }),
+    recoverySentAt: timestamp('recovery_sent_at', { withTimezone: true }),
+
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -135,5 +143,7 @@ export const carts = pgTable(
     ),
     index('carts_fulfillment_mode_idx').on(t.companyId, t.fulfillmentMode),
     index('carts_converted_order_idx').on(t.companyId, t.convertedOrderId),
+    index('carts_abandoned_at_idx').on(t.companyId, t.abandonedAt),
+    uniqueIndex('carts_recovery_token_uniq').on(t.recoveryToken),
   ],
 );

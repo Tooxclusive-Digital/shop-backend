@@ -7,6 +7,7 @@ import {
   Patch,
   Post,
   Delete,
+  Query,
   UseGuards,
   Req,
   Res,
@@ -15,6 +16,7 @@ import { FastifyReply } from 'fastify';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { CreateCartDto, AddCartItemDto, UpdateCartItemDto } from './dto';
 import { CartService } from 'src/domains/commerce/cart/cart.service';
+import { AbandonedCartService } from 'src/domains/commerce/cart/services/abandoned-cart.service';
 import { StorefrontGuard } from '../../common/guard/storefront.guard';
 import { CurrentStoreId } from '../../common/decorators/current-store.decorator';
 import { CartTokenGuard } from '../../common/guard/cart-token.guard';
@@ -26,8 +28,16 @@ import { CurrentCompanyId } from '../../common/decorators/current-company-id.dec
 @Controller('/storefront/carts')
 @UseGuards(StorefrontGuard)
 export class StorefrontCartController extends BaseController {
-  constructor(private readonly cartService: CartService) {
+  constructor(
+    private readonly cartService: CartService,
+    private readonly abandonedCartService: AbandonedCartService,
+  ) {
     super();
+  }
+
+  @Get('recover')
+  async recoverCart(@Query('token') token: string) {
+    return this.abandonedCartService.recoverByToken(token);
   }
 
   private attachRotatedCartToken(req: any, reply: FastifyReply) {

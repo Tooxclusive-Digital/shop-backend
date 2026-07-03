@@ -10,7 +10,7 @@ export declare class PasswordResetService {
     private jwtService;
     private readonly auditService;
     constructor(db: db, passwordResetEmailService: PasswordResetEmailService, configService: ConfigService, jwtService: JwtService, auditService: AuditService);
-    generatePasswordResetToken(email: string): Promise<string>;
+    generatePasswordResetToken(email: string): Promise<string | undefined>;
     resetPassword(token: string, password: string, ip: string): Promise<{
         message: string;
     }>;

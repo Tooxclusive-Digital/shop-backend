@@ -965,7 +965,7 @@ let ProductsService = class ProductsService {
                     await tx
                         .update(schema_1.productImages)
                         .set({ deletedAt: new Date() })
-                        .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.productImages.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.productImages.productId, productId), (0, drizzle_orm_1.isNull)(schema_1.productImages.deletedAt)))
+                        .where((0, drizzle_orm_1.inArray)(schema_1.productImages.id, currentImages.map((r) => r.id)))
                         .execute();
                     for (const old of currentImages) {
                         const oldKey = this.aws.extractKeyFromUrl(old.url);
@@ -993,6 +993,23 @@ let ProductsService = class ProductsService {
                             .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.productVariants.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.productVariants.id, defaultVariant.id)))
                             .execute();
                     }
+                }
+            }
+            if (dto.defaultImageIndex !== undefined && !dto.images) {
+                const existingImages = await tx
+                    .select({ id: schema_1.productImages.id, position: schema_1.productImages.position })
+                    .from(schema_1.productImages)
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.productImages.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.productImages.productId, productId), (0, drizzle_orm_1.isNull)(schema_1.productImages.deletedAt)))
+                    .orderBy(schema_1.productImages.position)
+                    .execute();
+                const safeIndex = nextProductType === 'variable' ? 0 : dto.defaultImageIndex;
+                const chosen = existingImages[safeIndex] ?? existingImages[0] ?? null;
+                if (chosen) {
+                    await tx
+                        .update(schema_1.products)
+                        .set({ defaultImageId: chosen.id, updatedAt: new Date() })
+                        .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.products.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.products.id, productId)))
+                        .execute();
                 }
             }
             if (dto.categoryIds) {

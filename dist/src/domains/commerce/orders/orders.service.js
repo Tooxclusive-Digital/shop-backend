@@ -20,18 +20,18 @@ const cache_service_1 = require("../../../infrastructure/cache/cache.service");
 const schema_1 = require("../../../infrastructure/drizzle/schema");
 const inventory_stock_service_1 = require("../inventory/services/inventory-stock.service");
 const zoho_books_service_1 = require("../../integration/zoho/zoho-books.service");
-const shipping_zones_service_1 = require("../../fulfillment/shipping/services/shipping-zones.service");
-const shipping_rates_service_1 = require("../../fulfillment/shipping/services/shipping-rates.service");
 const notifications_service_1 = require("../../notification/services/notifications.service");
+const payment_service_1 = require("../../billing/payment/services/payment.service");
+const loyalty_service_1 = require("../../loyalty/loyalty.service");
 let OrdersService = class OrdersService {
-    constructor(db, cache, stock, zohoBooks, shippingZonesService, shippingRatesService, notifications) {
+    constructor(db, cache, stock, zohoBooks, notifications, paymentService, loyalty) {
         this.db = db;
         this.cache = cache;
         this.stock = stock;
         this.zohoBooks = zohoBooks;
-        this.shippingZonesService = shippingZonesService;
-        this.shippingRatesService = shippingRatesService;
         this.notifications = notifications;
+        this.paymentService = paymentService;
+        this.loyalty = loyalty;
     }
     async getOrder(companyId, orderId) {
         const order = await this.db
@@ -151,7 +151,7 @@ let OrdersService = class OrdersService {
             .where(where)
             .execute();
         const orderIds = rows.map((o) => o.id);
-        let itemSummaryMap = new Map();
+        const itemSummaryMap = new Map();
         if (orderIds.length > 0) {
             const itemRows = await this.db
                 .select({
@@ -223,6 +223,9 @@ let OrdersService = class OrdersService {
             return after;
         });
         await this.cache.bumpCompanyVersion(companyId);
+        this.loyalty
+            .creditForOrder(companyId, result.customerId ?? null, orderId, Number(result.total ?? 0))
+            .catch(() => null);
         this.notifications
             .create({
             companyId,
@@ -233,6 +236,115 @@ let OrdersService = class OrdersService {
                 orderId,
                 orderNumber: result.orderNumber ?? null,
             },
+            channel: 'in_app',
+        })
+            .catch(console.error);
+        return result;
+    }
+    async recordPayment(companyId, orderId, dto, userId) {
+        const [inv] = await this.db
+            .select({
+            id: schema_1.invoices.id,
+            currency: schema_1.invoices.currency,
+            status: schema_1.invoices.status,
+        })
+            .from(schema_1.invoices)
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.invoices.orderId, orderId), (0, drizzle_orm_1.eq)(schema_1.invoices.companyId, companyId)))
+            .limit(1)
+            .execute();
+        if (inv && inv.status !== 'paid' && inv.status !== 'void') {
+            return this.paymentService.recordInvoicePayment({
+                invoiceId: inv.id,
+                amount: dto.amount,
+                currency: inv.currency,
+                method: dto.method,
+                reference: dto.reference,
+            }, companyId, userId);
+        }
+        const [order] = await this.db
+            .select({ currency: schema_1.orders.currency })
+            .from(schema_1.orders)
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.orders.id, orderId), (0, drizzle_orm_1.eq)(schema_1.orders.companyId, companyId)))
+            .limit(1)
+            .execute();
+        if (!order)
+            throw new common_1.NotFoundException('Order not found');
+        return this.paymentService.recordOrderPayment({
+            orderId,
+            amount: dto.amount,
+            currency: order.currency,
+            method: dto.method,
+            reference: dto.reference,
+            note: dto.note,
+        }, companyId, userId);
+    }
+    async fulfillOrder(companyId, orderId, user, ip) {
+        const [sub] = await this.db
+            .select({ planName: schema_1.subscriptionPlans.name })
+            .from(schema_1.companySubscriptions)
+            .innerJoin(schema_1.subscriptionPlans, (0, drizzle_orm_1.eq)(schema_1.companySubscriptions.planId, schema_1.subscriptionPlans.id))
+            .where((0, drizzle_orm_1.eq)(schema_1.companySubscriptions.companyId, companyId))
+            .limit(1)
+            .execute();
+        if (sub?.planName === 'Custom') {
+            throw new common_1.BadRequestException('Custom plan accounts use the dispatch workflow. Ask your warehouse team to confirm the dispatch.');
+        }
+        const result = await this.db.transaction(async (tx) => {
+            const [order] = await tx
+                .select()
+                .from(schema_1.orders)
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.orders.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.orders.id, orderId)))
+                .for('update')
+                .execute();
+            if (!order)
+                throw new common_1.NotFoundException('Order not found');
+            if (order.status !== 'paid' && order.status !== 'lay_buy') {
+                throw new common_1.BadRequestException('Only paid or lay-buy orders can be fulfilled');
+            }
+            const origin = order.originInventoryLocationId;
+            if (!origin) {
+                throw new common_1.BadRequestException('Order is missing an inventory location — cannot deduct stock');
+            }
+            const items = await tx
+                .select()
+                .from(schema_1.orderItems)
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.orderItems.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.orderItems.orderId, orderId)))
+                .execute();
+            for (const it of items) {
+                if (!it.variantId)
+                    continue;
+                const qty = Number(it.quantity ?? 0);
+                if (qty <= 0)
+                    continue;
+                await this.stock.reserveForOrderInTx(tx, companyId, orderId, origin, it.variantId, qty, `Reserved for direct fulfillment of order ${order.orderNumber ?? orderId}`);
+            }
+            await this.stock.fulfillOrderReservationsInTx(tx, companyId, orderId);
+            const [updated] = await tx
+                .update(schema_1.orders)
+                .set({ status: 'fulfilled', updatedAt: new Date() })
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.orders.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.orders.id, orderId)))
+                .returning()
+                .execute();
+            await tx.insert(schema_1.orderEvents).values({
+                companyId,
+                orderId,
+                type: 'dispatched',
+                fromStatus: order.status,
+                toStatus: 'fulfilled',
+                actorUserId: user?.id ?? null,
+                ipAddress: ip ?? null,
+                message: 'Order fulfilled directly — stock deducted',
+            });
+            return updated;
+        });
+        await this.cache.bumpCompanyVersion(companyId);
+        this.notifications
+            .create({
+            companyId,
+            type: 'order_fulfilled',
+            title: 'Order fulfilled',
+            body: `Order #${result.orderNumber ?? orderId} has been fulfilled`,
+            data: { orderId, orderNumber: result.orderNumber ?? null },
             channel: 'in_app',
         })
             .catch(console.error);
@@ -463,7 +575,7 @@ let OrdersService = class OrdersService {
             if (!customerAddressRows.length) {
                 throw new common_1.BadRequestException('Customer has no saved addresses');
             }
-            let shippingAddress = payload.shippingAddressId
+            const shippingAddress = payload.shippingAddressId
                 ? (customerAddressRows.find((a) => a.id === payload.shippingAddressId) ?? null)
                 : (customerAddressRows.find((a) => a.isDefaultShipping) ??
                     customerAddressRows[0] ??
@@ -541,22 +653,8 @@ let OrdersService = class OrdersService {
             };
             const shippingQuoteSnapshot = shippingQuote
                 ? {
-                    zone: shippingQuote.zone
-                        ? {
-                            id: shippingQuote.zone.id,
-                            name: shippingQuote.zone.name,
-                            priority: shippingQuote.zone.priority ?? null,
-                        }
-                        : null,
-                    rate: shippingQuote.rate
-                        ? {
-                            id: shippingQuote.rate.id,
-                            name: shippingQuote.rate.name,
-                            calc: shippingQuote.rate.calc ?? null,
-                            isDefault: shippingQuote.rate.isDefault ?? false,
-                            type: shippingQuote.rate.type ?? null,
-                        }
-                        : null,
+                    zone: null,
+                    rate: null,
                     amount: shippingQuote.amount ?? 0,
                     totalWeightGrams,
                 }
@@ -565,11 +663,11 @@ let OrdersService = class OrdersService {
                 .update(schema_1.orders)
                 .set({
                 customerId,
-                shippingZoneId: shippingQuote.zone?.id ?? null,
-                selectedShippingRateId: shippingQuote.rate?.id ?? null,
+                shippingZoneId: null,
+                selectedShippingRateId: null,
                 shippingAddress: shippingSnapshot,
                 billingAddress: billingSnapshot,
-                shippingMethodLabel: shippingQuote.rate?.name ?? null,
+                shippingMethodLabel: null,
                 deliveryMethodType: 'shipping',
                 shippingQuote: shippingQuoteSnapshot,
                 shippingTotal: String(shippingTotal),
@@ -644,46 +742,8 @@ let OrdersService = class OrdersService {
         await this.cache.bumpCompanyVersion(companyId);
         return result;
     }
-    async getShippingQuoteForOrder(companyId, args) {
-        const normalizeCountryCode = (value) => {
-            const v = (value ?? '').trim().toUpperCase();
-            if (v === 'UNITED KINGDOM' || v === 'UK' || v === 'GB')
-                return 'GB';
-            if (v === 'NIGERIA' || v === 'NG')
-                return 'NG';
-            if (v === 'UNITED STATES' || v === 'USA' || v === 'US')
-                return 'US';
-            return v;
-        };
-        const zone = await this.shippingZonesService.resolveZone(companyId, args.storeId, normalizeCountryCode(args.shippingAddress.country ?? 'NG'), args.shippingAddress.state ?? undefined, args.shippingAddress.city ?? undefined);
-        if (!zone) {
-            return {
-                zone: null,
-                rate: null,
-                amount: 0,
-            };
-        }
-        const allRates = await this.shippingRatesService.listRates(companyId, {
-            zoneId: zone.id,
-            storeId: args.storeId,
-        });
-        const activeRates = allRates.filter((r) => r.isActive);
-        let selectedRate = args.shippingRateId
-            ? activeRates.find((r) => r.id === args.shippingRateId)
-            : (activeRates.find((r) => r.isDefault) ?? activeRates[0]);
-        if (!selectedRate) {
-            return {
-                zone,
-                rate: null,
-                amount: 0,
-            };
-        }
-        const amount = await this.shippingRatesService.computeRateAmount(companyId, selectedRate.id, selectedRate.calc, args.totalWeightGrams);
-        return {
-            zone,
-            rate: selectedRate,
-            amount: Number(amount ?? 0),
-        };
+    async getShippingQuoteForOrder(_companyId, _args) {
+        return { zone: null, rate: null, amount: 0 };
     }
 };
 exports.OrdersService = OrdersService;
@@ -693,8 +753,8 @@ exports.OrdersService = OrdersService = __decorate([
     __metadata("design:paramtypes", [Object, cache_service_1.CacheService,
         inventory_stock_service_1.InventoryStockService,
         zoho_books_service_1.ZohoBooksService,
-        shipping_zones_service_1.ShippingZonesService,
-        shipping_rates_service_1.ShippingRatesService,
-        notifications_service_1.NotificationsService])
+        notifications_service_1.NotificationsService,
+        payment_service_1.PaymentService,
+        loyalty_service_1.LoyaltyService])
 ], OrdersService);
 //# sourceMappingURL=orders.service.js.map

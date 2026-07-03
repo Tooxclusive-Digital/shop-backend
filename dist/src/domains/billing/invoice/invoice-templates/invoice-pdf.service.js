@@ -325,7 +325,9 @@ let InvoicePdfService = class InvoicePdfService {
                     accountNumber: '',
                     tin: '',
                     label: '',
-                    ...(inv.supplierSnapshot?.bankDetails ?? branding?.bankDetails ?? {}),
+                    ...(inv.supplierSnapshot?.bankDetails ??
+                        branding?.bankDetails ??
+                        {}),
                 },
                 footerNote: inv.supplierSnapshot?.footerNote ?? branding?.footerNote,
             },

@@ -29,7 +29,12 @@ let PlanGuard = class PlanGuard {
         if (!companyId)
             throw new common_1.ForbiddenException('No company on request.');
         const sub = await this.subscriptions.getWithPlan(companyId);
-        if (!sub || !['active', 'trialing'].includes(sub.status)) {
+        const isActiveOrTrialing = sub && ['active', 'trialing'].includes(sub.status);
+        const isInGracePeriod = sub &&
+            sub.currentPeriodEnd &&
+            Date.now() - new Date(sub.currentPeriodEnd).getTime() <=
+                10 * 24 * 60 * 60 * 1000;
+        if (!isActiveOrTrialing && !isInGracePeriod) {
             throw new common_1.ForbiddenException({
                 code: 'SUBSCRIPTION_INACTIVE',
                 message: 'No active subscription.',

@@ -8,24 +8,14 @@ var __decorate = (this && this.__decorate) || function (decorators, target, key,
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ShippingModule = void 0;
 const common_1 = require("@nestjs/common");
-const shipping_carriers_service_1 = require("./services/shipping-carriers.service");
-const shipping_rates_service_1 = require("./services/shipping-rates.service");
-const shipping_zones_service_1 = require("./services/shipping-zones.service");
+const shipping_options_service_1 = require("./services/shipping-options.service");
 let ShippingModule = class ShippingModule {
 };
 exports.ShippingModule = ShippingModule;
 exports.ShippingModule = ShippingModule = __decorate([
     (0, common_1.Module)({
-        providers: [
-            shipping_carriers_service_1.ShippingCarriersService,
-            shipping_rates_service_1.ShippingRatesService,
-            shipping_zones_service_1.ShippingZonesService,
-        ],
-        exports: [
-            shipping_carriers_service_1.ShippingCarriersService,
-            shipping_rates_service_1.ShippingRatesService,
-            shipping_zones_service_1.ShippingZonesService,
-        ],
+        providers: [shipping_options_service_1.ShippingOptionsService],
+        exports: [shipping_options_service_1.ShippingOptionsService],
     })
 ], ShippingModule);
 //# sourceMappingURL=shipping.module.js.map

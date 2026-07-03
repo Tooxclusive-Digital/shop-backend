@@ -50,18 +50,18 @@ export declare class AdminCustomersService {
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
+        label: string | null;
         firstName: string | null;
         lastName: string | null;
         companyName: string | null;
         phone: string | null;
         customerId: string;
-        label: string | null;
+        city: string;
+        postalCode: string | null;
+        state: string | null;
         addressee: string | null;
         line1: string;
         line2: string | null;
-        city: string;
-        state: string | null;
-        postalCode: string | null;
         isDefaultBilling: boolean;
         isDefaultShipping: boolean;
     }>;
@@ -78,6 +78,8 @@ export declare class AdminCustomersService {
         loginEmail: string | null;
         isVerified: boolean | null;
         lastLoginAt: Date | null;
+        orderCount: any;
+        totalSpendMinor: any;
     }[]>;
     listPeople(companyId: string, opts: ListCustomersDto): Promise<QueryResult<import("drizzle-orm").Assume<this["row"], QueryResultRow>>>;
     getCustomer(companyId: string, customerId: string): Promise<{
@@ -114,6 +116,8 @@ export declare class AdminCustomersService {
         loginEmail: string | null;
         isVerified: boolean | null;
         lastLoginAt: Date | null;
+        orderCount: any;
+        totalSpendMinor: any;
     }>;
     updateCustomer(companyId: string, customerId: string, dto: UpdateCustomerAdminDto, actorUserId: string | null): Promise<{
         id: string;

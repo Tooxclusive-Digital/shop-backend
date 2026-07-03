@@ -7,13 +7,20 @@ export declare class CompaniesController {
     constructor(companyService: CompaniesService);
     Register(dto: CreateCompanyDto): Promise<{
         user: {
+            role: string;
             id: string;
             email: string;
             companyId: string;
+            companyRoleId: string;
+            firstName: string | null;
+            lastName: string | null;
         };
         company: {
             id: string;
             name: string;
+            isActive: boolean;
+            createdAt: Date;
+            updatedAt: Date;
             slug: string;
             legalName: string | null;
             country: string | null;
@@ -29,11 +36,14 @@ export declare class CompaniesController {
             industry: string | null;
             useCase: string | null;
             trialEndsAt: Date | null;
-            isActive: boolean;
-            createdAt: Date;
-            updatedAt: Date;
             deletedAt: Date | null;
         };
+        backendTokens: {
+            accessToken: string;
+            refreshToken: string;
+            expiresIn: number;
+        };
+        permissions: string[];
     }>;
     getPaymentSettings(user: User): Promise<{
         id: string;

@@ -25,6 +25,7 @@ let JwtStrategy = class JwtStrategy extends (0, passport_1.PassportStrategy)(pas
         const secret = config.get('JWT_SECRET');
         super({
             jwtFromRequest: passport_jwt_1.ExtractJwt.fromExtractors([
+                passport_jwt_1.ExtractJwt.fromAuthHeaderAsBearerToken(),
                 (request) => request?.cookies?.Authentication ||
                     request?.Authentication ||
                     request?.headers.Authentication,

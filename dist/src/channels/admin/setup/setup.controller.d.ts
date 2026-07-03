@@ -1,9 +1,14 @@
 import { User } from "../common/types/user.type";
 import { SetupCreateStoreAndDomainDto } from './dto/setup-store.dto';
 import { SetupService } from "../../../domains/setup/setup.service";
+import { db as DbType } from "../../../infrastructure/drizzle/types/drizzle";
 export declare class SetupController {
     private readonly setupService;
-    constructor(setupService: SetupService);
+    private readonly db;
+    constructor(setupService: SetupService, db: DbType);
+    checkDomain(domain: string): Promise<{
+        available: boolean;
+    }>;
     createStoreWithDomains(user: User, dto: SetupCreateStoreAndDomainDto): Promise<{
         company: {
             id: string;
@@ -42,15 +47,15 @@ export declare class SetupController {
             updatedAt: Date;
             deletedAt: Date | null;
             companyId: string;
-            type: string;
             storeId: string;
-            city: string | null;
-            postalCode: string | null;
+            type: string;
             code: string | null;
             isDefault: boolean;
             addressLine1: string | null;
             addressLine2: string | null;
+            city: string | null;
             region: string | null;
+            postalCode: string | null;
         };
         domains: {
             id: string;
@@ -67,16 +72,16 @@ export declare class SetupController {
             updatedAt: Date;
             companyId: string;
             storeId: string;
-            status: "draft" | "published";
-            publishedAt: Date | null;
             theme: unknown;
-            header: unknown;
-            pages: unknown;
             ui: unknown;
             seo: unknown;
+            header: unknown;
             footer: unknown;
+            pages: unknown;
             baseId: string;
             themeId: string | null;
+            status: "draft" | "published";
+            publishedAt: Date | null;
         };
     }>;
     markSetupCompleted(user: User): Promise<{

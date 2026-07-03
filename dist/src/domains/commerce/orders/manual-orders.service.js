@@ -21,6 +21,7 @@ const audit_service_1 = require("../../audit/audit.service");
 const schema_1 = require("../../../infrastructure/drizzle/schema");
 const inventory_stock_service_1 = require("../inventory/services/inventory-stock.service");
 const invoice_service_1 = require("../../billing/invoice/invoice.service");
+const plan_tier_1 = require("../../subscriptions/plan-tier");
 let ManualOrdersService = class ManualOrdersService {
     constructor(db, cache, audit, stock, invoiceService) {
         this.db = db;
@@ -94,6 +95,16 @@ let ManualOrdersService = class ManualOrdersService {
                 }
             }
             const isFromQuote = !!input.quoteRequestId;
+            const [sub] = await tx
+                .select({ planName: schema_1.subscriptionPlans.name })
+                .from(schema_1.companySubscriptions)
+                .innerJoin(schema_1.subscriptionPlans, (0, drizzle_orm_1.eq)(schema_1.companySubscriptions.planId, schema_1.subscriptionPlans.id))
+                .where((0, drizzle_orm_1.eq)(schema_1.companySubscriptions.companyId, companyId))
+                .limit(1)
+                .execute();
+            const effectiveFulfillmentModel = (0, plan_tier_1.isEnterprisePlan)(sub?.planName)
+                ? (input.fulfillmentModel ?? 'stock_first')
+                : 'stock_first';
             const [created] = await tx
                 .insert(schema_1.orders)
                 .values({
@@ -108,7 +119,7 @@ let ManualOrdersService = class ManualOrdersService {
                 shippingAddress: input.shippingAddress ?? null,
                 billingAddress: input.billingAddress ?? null,
                 originInventoryLocationId: input.originInventoryLocationId,
-                fulfillmentModel: input.fulfillmentModel ?? 'stock_first',
+                fulfillmentModel: effectiveFulfillmentModel,
                 ...(isFromQuote
                     ? {
                         quoteRequestId: input.quoteRequestId ?? null,
@@ -608,7 +619,11 @@ let ManualOrdersService = class ManualOrdersService {
             if (it.variantId && ord.fulfillmentModel === 'stock_first') {
                 const qty = Math.trunc(Number(it.quantity ?? 0));
                 if (qty > 0) {
-                    await this.stock.releaseReservationInTx(tx, companyId, orderId, origin, it.variantId, qty);
+                    try {
+                        await this.stock.releaseReservationInTx(tx, companyId, orderId, origin, it.variantId, qty);
+                    }
+                    catch {
+                    }
                 }
             }
             await tx.delete(schema_1.orderItems).where((0, drizzle_orm_1.eq)(schema_1.orderItems.id, itemId)).execute();
@@ -697,6 +712,32 @@ let ManualOrdersService = class ManualOrdersService {
             const alreadyReservedForThisOrder = Number(existingReservation?.quantity ?? 0);
             const sellable = available - reserved - safetyStock + alreadyReservedForThisOrder;
             const stillNeeded = Math.max(0, qty - alreadyReservedForThisOrder);
+            const sufficient = sellable >= qty;
+            let availableElsewhere = [];
+            if (!sufficient) {
+                const otherLocations = await this.db
+                    .select({
+                    locationId: schema_1.inventoryItems.locationId,
+                    locationName: schema_1.inventoryLocations.name,
+                    available: schema_1.inventoryItems.available,
+                    reserved: schema_1.inventoryItems.reserved,
+                    safetyStock: schema_1.inventoryItems.safetyStock,
+                })
+                    .from(schema_1.inventoryItems)
+                    .innerJoin(schema_1.inventoryLocations, (0, drizzle_orm_1.eq)(schema_1.inventoryLocations.id, schema_1.inventoryItems.locationId))
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.inventoryItems.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.inventoryItems.storeId, order.storeId), (0, drizzle_orm_1.eq)(schema_1.inventoryItems.productVariantId, item.variantId), (0, drizzle_orm_1.eq)(schema_1.inventoryLocations.isActive, true)))
+                    .execute();
+                availableElsewhere = otherLocations
+                    .filter((loc) => loc.locationId !== origin)
+                    .map((loc) => ({
+                    locationId: loc.locationId,
+                    locationName: loc.locationName,
+                    sellable: Math.max(0, Number(loc.available) -
+                        Number(loc.reserved) -
+                        Number(loc.safetyStock)),
+                }))
+                    .filter((loc) => loc.sellable > 0);
+            }
             return {
                 itemId: item.id,
                 variantId: item.variantId,
@@ -705,8 +746,9 @@ let ManualOrdersService = class ManualOrdersService {
                 alreadyReserved: alreadyReservedForThisOrder,
                 stillNeeded,
                 sellable,
-                sufficient: sellable >= qty,
+                sufficient,
                 shortfall: stillNeeded > 0 ? stillNeeded : 0,
+                availableElsewhere,
             };
         }));
         const filtered = results.filter(Boolean);
@@ -774,7 +816,14 @@ let ManualOrdersService = class ManualOrdersService {
                     },
                 });
             }
-            if (ctx?.skipInvoice) {
+            const [planRow] = await this.db
+                .select({ planName: schema_1.subscriptionPlans.name })
+                .from(schema_1.companySubscriptions)
+                .innerJoin(schema_1.subscriptionPlans, (0, drizzle_orm_1.eq)(schema_1.companySubscriptions.planId, schema_1.subscriptionPlans.id))
+                .where((0, drizzle_orm_1.eq)(schema_1.companySubscriptions.companyId, companyId))
+                .limit(1)
+                .execute();
+            if (ctx?.skipInvoice || !(0, plan_tier_1.isEnterprisePlan)(planRow?.planName)) {
                 return { order: after, invoice: null };
             }
             const [existingInvoice] = await tx
@@ -800,6 +849,15 @@ let ManualOrdersService = class ManualOrdersService {
         return result;
     }
     async syncInvoiceAfterItems(companyId, orderId, ctx) {
+        const [sub] = await this.db
+            .select({ planName: schema_1.subscriptionPlans.name })
+            .from(schema_1.companySubscriptions)
+            .innerJoin(schema_1.subscriptionPlans, (0, drizzle_orm_1.eq)(schema_1.companySubscriptions.planId, schema_1.subscriptionPlans.id))
+            .where((0, drizzle_orm_1.eq)(schema_1.companySubscriptions.companyId, companyId))
+            .limit(1)
+            .execute();
+        if (!(0, plan_tier_1.isEnterprisePlan)(sub?.planName))
+            return null;
         const tx = ctx?.tx ?? this.db;
         const [existingInvoice] = await tx
             .select({
@@ -889,8 +947,8 @@ let ManualOrdersService = class ManualOrdersService {
             if (!order) {
                 throw new common_1.NotFoundException('Order not found');
             }
-            if (!['manual', 'pos'].includes(order.channel)) {
-                throw new common_1.BadRequestException('Only manual or POS orders can be deleted');
+            if (order.channel === 'online') {
+                throw new common_1.BadRequestException('Online store orders cannot be deleted');
             }
             if (!['draft', 'pending_payment'].includes(order.status)) {
                 throw new common_1.BadRequestException(`Cannot delete order in status "${order.status}"`);

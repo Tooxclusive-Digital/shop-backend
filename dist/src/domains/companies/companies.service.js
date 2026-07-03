@@ -21,13 +21,16 @@ const schema_1 = require("../../infrastructure/drizzle/schema");
 const permissions_service_1 = require("../iam/permissions/permissions.service");
 const company_settings_service_1 = require("../company-settings/company-settings.service");
 const services_1 = require("../auth/services");
+const sessions_service_1 = require("../auth/services/sessions.service");
 const invoice_service_1 = require("../billing/invoice/invoice.service");
 const manual_orders_service_1 = require("../commerce/orders/manual-orders.service");
 const company_subscriptions_service_1 = require("../subscriptions/services/company-subscriptions.service");
 let CompaniesService = class CompaniesService {
-    constructor(db, verificationService, permissionService, companySettingsService, invoiceService, manualOrdersService, subscriptions) {
+    constructor(db, verificationService, tokenGenerator, sessions, permissionService, companySettingsService, invoiceService, manualOrdersService, subscriptions) {
         this.db = db;
         this.verificationService = verificationService;
+        this.tokenGenerator = tokenGenerator;
+        this.sessions = sessions;
         this.permissionService = permissionService;
         this.companySettingsService = companySettingsService;
         this.invoiceService = invoiceService;
@@ -114,11 +117,47 @@ let CompaniesService = class CompaniesService {
         await this.checkCompanySlugAvailable(dto.slug);
         await this.checkUserNotExists(dto.email);
         const company = await this.createCompany(dto);
-        const user = await this.db.transaction(async (trx) => {
+        const partialUser = await this.db.transaction(async (trx) => {
             return this.createUserAndBootstrapCompany(trx, company, dto);
         });
-        await this.postRegistration(company, user);
-        return { user, company };
+        await this.postRegistration(company, partialUser);
+        const [fullUser] = await this.db
+            .select({
+            id: schema_1.users.id,
+            email: schema_1.users.email,
+            companyId: schema_1.users.companyId,
+            companyRoleId: schema_1.users.companyRoleId,
+            firstName: schema_1.users.firstName,
+            lastName: schema_1.users.lastName,
+        })
+            .from(schema_1.users)
+            .where((0, drizzle_orm_1.eq)(schema_1.users.id, partialUser.id))
+            .limit(1)
+            .execute();
+        const { accessToken, refreshToken } = await this.tokenGenerator.generateToken(fullUser);
+        await this.sessions.createSession({
+            userId: fullUser.id,
+            companyId: fullUser.companyId,
+            refreshToken,
+            ipAddress: '',
+            expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 30),
+        });
+        const permissions = fullUser.companyRoleId
+            ? await this.permissionService.getPermissionKeysForUser(fullUser.companyRoleId)
+            : [];
+        return {
+            user: {
+                ...fullUser,
+                role: 'owner',
+            },
+            company,
+            backendTokens: {
+                accessToken,
+                refreshToken,
+                expiresIn: Date.now() + 1000 * 60 * 10,
+            },
+            permissions,
+        };
     }
     async getCompanyById(companyId) {
         const [company] = await this.db
@@ -171,6 +210,8 @@ exports.CompaniesService = CompaniesService = __decorate([
     (0, common_1.Injectable)(),
     __param(0, (0, common_1.Inject)(drizzle_module_1.DRIZZLE)),
     __metadata("design:paramtypes", [Object, services_1.VerificationService,
+        services_1.TokenGeneratorService,
+        sessions_service_1.SessionsService,
         permissions_service_1.PermissionsService,
         company_settings_service_1.CompanySettingsService,
         invoice_service_1.InvoiceService,

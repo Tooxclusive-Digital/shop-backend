@@ -9,12 +9,13 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.StorefrontFulfillmentModule = void 0;
 const common_1 = require("@nestjs/common");
 const pickup_module_1 = require("./pickup/pickup.module");
+const shipping_module_1 = require("./shipping/shipping.module");
 let StorefrontFulfillmentModule = class StorefrontFulfillmentModule {
 };
 exports.StorefrontFulfillmentModule = StorefrontFulfillmentModule;
 exports.StorefrontFulfillmentModule = StorefrontFulfillmentModule = __decorate([
     (0, common_1.Module)({
-        imports: [pickup_module_1.StorefrontPickupModule],
+        imports: [pickup_module_1.StorefrontPickupModule, shipping_module_1.StorefrontShippingModule],
     })
 ], StorefrontFulfillmentModule);
 //# sourceMappingURL=fulfillment.module.js.map

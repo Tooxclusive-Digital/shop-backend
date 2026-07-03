@@ -55,7 +55,7 @@ export declare class PaystackService {
         raw: any;
     }>;
     verifyAndSyncOrder(companyId: string, storeId: string, reference: string): Promise<{
-        orderId: any;
+        orderId: string;
         provider: string;
         verified: boolean;
         reference: any;
@@ -69,6 +69,7 @@ export declare class PaystackService {
         authorization: any;
         raw: any;
     }>;
+    validateWebhookForStore(rawBody: Buffer | string, signature: string, companyId: string, storeId: string): Promise<boolean>;
     validateWebhookSignature(rawBody: Buffer | string, signature: string, secretKey: string): boolean;
     processWebhook(companyId: string, storeId: string, rawBody: Buffer | string, signature: string): Promise<{
         valid: boolean;

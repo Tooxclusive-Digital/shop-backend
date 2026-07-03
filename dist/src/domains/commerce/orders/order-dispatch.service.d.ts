@@ -15,14 +15,14 @@ export declare class OrderDispatchService {
     private readonly notifications;
     constructor(db: db, stock: InventoryStockService, cache: CacheService, dispatchNotification: DispatchNotificationService, notifications: NotificationsService);
     requestDispatch(companyId: string, storeId: string, orderId: string, actor: Actor, note?: string): Promise<{
-        status: "pending" | "cancelled" | "dispatched";
         id: string;
         createdAt: Date | null;
         updatedAt: Date | null;
         companyId: string;
         storeId: string;
-        note: string | null;
+        status: "cancelled" | "pending" | "dispatched";
         orderId: string;
+        note: string | null;
         requestedByUserId: string | null;
         confirmedByUserId: string | null;
         dispatchedAt: Date | null;
@@ -36,7 +36,7 @@ export declare class OrderDispatchService {
             companyId: string;
             storeId: string;
             orderId: string;
-            status: "pending" | "cancelled" | "dispatched";
+            status: "cancelled" | "pending" | "dispatched";
             requestedByUserId: string | null;
             confirmedByUserId: string | null;
             note: string | null;
@@ -50,7 +50,7 @@ export declare class OrderDispatchService {
         companyId: string;
         storeId: string;
         orderId: string;
-        status: "pending" | "cancelled" | "dispatched";
+        status: "cancelled" | "pending" | "dispatched";
         requestedByUserId: string | null;
         confirmedByUserId: string | null;
         note: string | null;
@@ -71,7 +71,7 @@ export declare class OrderDispatchService {
         companyId: string;
         storeId: string;
         orderId: string;
-        status: "pending" | "cancelled" | "dispatched";
+        status: "cancelled" | "pending" | "dispatched";
         requestedByUserId: string | null;
         confirmedByUserId: string | null;
         note: string | null;
@@ -96,7 +96,7 @@ export declare class OrderDispatchService {
         companyId: string;
         storeId: string;
         orderId: string;
-        status: "pending" | "cancelled" | "dispatched";
+        status: "cancelled" | "pending" | "dispatched";
         requestedByUserId: string | null;
         confirmedByUserId: string | null;
         note: string | null;

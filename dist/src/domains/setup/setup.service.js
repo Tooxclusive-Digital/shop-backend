@@ -184,6 +184,17 @@ let SetupService = class SetupService {
                 .execute();
             if (!store)
                 throw new common_1.BadRequestException('Failed to create store');
+            if (user?.id) {
+                await tx
+                    .insert(schema_1.userStoreAccess)
+                    .values({
+                    userId: user.id,
+                    storeId: store.id,
+                    grantedBy: user.id,
+                })
+                    .onConflictDoNothing()
+                    .execute();
+            }
             const [warehouse] = await tx
                 .insert(schema_1.inventoryLocations)
                 .values({

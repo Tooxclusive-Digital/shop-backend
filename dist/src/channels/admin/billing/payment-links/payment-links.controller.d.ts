@@ -1,0 +1,77 @@
+import { User } from '../../common/types/user.type';
+import { BaseController } from "../../../../infrastructure/interceptor/base.controller";
+import { PaymentLinksService } from "../../../../domains/billing/payment-links/payment-links.service";
+import { CreatePaymentLinkDto, UpdatePaymentLinkDto } from './dto/payment-links.dto';
+export declare class PaymentLinksController extends BaseController {
+    private readonly paymentLinks;
+    constructor(paymentLinks: PaymentLinksService);
+    create(user: User, dto: CreatePaymentLinkDto): Promise<{
+        id: string;
+        createdAt: Date;
+        updatedAt: Date;
+        companyId: string;
+        storeId: string;
+        token: string;
+        title: string;
+        description: string | null;
+        currency: string;
+        amountMinor: number;
+        status: "active" | "inactive";
+        maxUses: number | null;
+        usedCount: number;
+        expiresAt: Date | null;
+        createdByUserId: string | null;
+    }>;
+    list(user: User, storeId?: string): Promise<{
+        id: string;
+        companyId: string;
+        storeId: string;
+        token: string;
+        title: string;
+        description: string | null;
+        currency: string;
+        amountMinor: number;
+        status: "active" | "inactive";
+        maxUses: number | null;
+        usedCount: number;
+        expiresAt: Date | null;
+        createdByUserId: string | null;
+        createdAt: Date;
+        updatedAt: Date;
+    }[]>;
+    get(user: User, id: string): Promise<{
+        id: string;
+        companyId: string;
+        storeId: string;
+        token: string;
+        title: string;
+        description: string | null;
+        currency: string;
+        amountMinor: number;
+        status: "active" | "inactive";
+        maxUses: number | null;
+        usedCount: number;
+        expiresAt: Date | null;
+        createdByUserId: string | null;
+        createdAt: Date;
+        updatedAt: Date;
+    }>;
+    update(user: User, id: string, dto: UpdatePaymentLinkDto): Promise<{
+        id: string;
+        companyId: string;
+        storeId: string;
+        token: string;
+        title: string;
+        description: string | null;
+        currency: string;
+        amountMinor: number;
+        status: "active" | "inactive";
+        maxUses: number | null;
+        usedCount: number;
+        expiresAt: Date | null;
+        createdByUserId: string | null;
+        createdAt: Date;
+        updatedAt: Date;
+    }>;
+    remove(user: User, id: string): Promise<void>;
+}

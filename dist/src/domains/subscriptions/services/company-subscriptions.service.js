@@ -20,6 +20,7 @@ const drizzle_module_1 = require("../../../infrastructure/drizzle/drizzle.module
 const schema_1 = require("../../../infrastructure/drizzle/schema");
 const subscription_plans_service_1 = require("./subscription-plans.service");
 const cache_service_1 = require("../../../infrastructure/cache/cache.service");
+const plan_tier_1 = require("../plan-tier");
 const SUB_CACHE_KEY = 'subscription:with-plan';
 const SUB_TTL = 60 * 5;
 let CompanySubscriptionsService = CompanySubscriptionsService_1 = class CompanySubscriptionsService {
@@ -168,9 +169,9 @@ let CompanySubscriptionsService = CompanySubscriptionsService_1 = class CompanyS
         this.logger.log(`[Subscriptions] Cancelled subscription for company ${companyId}`);
     }
     async assignCustomPlan(companyId) {
-        const customPlan = await this.plans.getByName('Custom');
+        const customPlan = await this.plans.getByName(plan_tier_1.ENTERPRISE_PLAN_NAME);
         if (!customPlan)
-            throw new common_1.NotFoundException('Custom plan not found.');
+            throw new common_1.NotFoundException('Enterprise plan not found.');
         const now = new Date();
         const periodEnd = new Date();
         periodEnd.setFullYear(periodEnd.getFullYear() + 100);
@@ -204,7 +205,7 @@ let CompanySubscriptionsService = CompanySubscriptionsService_1 = class CompanyS
                 .execute();
         }
         await this.bust(companyId);
-        this.logger.log(`[Subscriptions] Custom plan assigned to company ${companyId}`);
+        this.logger.log(`[Subscriptions] Enterprise plan assigned to company ${companyId}`);
     }
     async isActive(companyId) {
         const sub = await this.getByCompany(companyId);

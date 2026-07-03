@@ -4,6 +4,7 @@ export declare class SetCheckoutShippingDto {
     countryCode: string;
     state?: string;
     area?: string;
+    shippingOptionId?: string;
     shippingRateId?: string;
     carrierId?: string;
     totalWeightGrams?: number;

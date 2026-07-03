@@ -19,6 +19,7 @@ const drizzle_orm_1 = require("drizzle-orm");
 const drizzle_module_1 = require("../../../infrastructure/drizzle/drizzle.module");
 const schema_1 = require("../../../infrastructure/drizzle/schema");
 const billing_paystack_service_1 = require("./billing-paystack.service");
+const plan_tier_1 = require("../plan-tier");
 const company_subscriptions_service_1 = require("./company-subscriptions.service");
 const subscription_plans_service_1 = require("./subscription-plans.service");
 const credits_service_1 = require("../../credits/credits.service");
@@ -41,7 +42,7 @@ let SubscriptionPaymentService = SubscriptionPaymentService_1 = class Subscripti
             .execute();
         if (!plan)
             throw new common_1.BadRequestException('Plan not found.');
-        if (plan.name === 'Custom' || plan.name === 'Free') {
+        if ((0, plan_tier_1.isEnterprisePlan)(plan.name) || plan.name === 'Free') {
             throw new common_1.BadRequestException('This plan cannot be purchased online.');
         }
         const amountNGN = billingCycle === 'annual' ? plan.annualPriceNGN : plan.monthlyPriceNGN;
@@ -109,7 +110,7 @@ let SubscriptionPaymentService = SubscriptionPaymentService_1 = class Subscripti
     async initiateRenewal(companyId, userEmail) {
         const sub = await this.subscriptions.getByCompanyOrThrow(companyId);
         const plan = await this.plans.getById(sub.planId);
-        if (plan.name === 'Custom' || plan.name === 'Free') {
+        if ((0, plan_tier_1.isEnterprisePlan)(plan.name) || plan.name === 'Free') {
             throw new common_1.BadRequestException('This plan cannot be renewed online.');
         }
         const amountNGN = sub.billingCycle === 'annual'

@@ -32,7 +32,7 @@ export declare class PaystackStorefrontController extends BaseController {
     }>;
     verify(companyId: string, storeId: string, reference: string): Promise<{
         data: {
-            orderId: any;
+            orderId: string;
             provider: string;
             verified: boolean;
             reference: any;

@@ -414,7 +414,9 @@ let InventoryStockService = class InventoryStockService {
             const reserved = Number(inv?.reserved ?? 0);
             const safetyStock = Number(inv?.safetyStock ?? 0);
             const sellable = available - reserved - safetyStock;
-            throw new common_1.BadRequestException(`Insufficient sellable stock to reserve.`);
+            if (sellable <= 0) {
+                throw new common_1.BadRequestException(`Insufficient sellable stock to reserve.`);
+            }
         }
         await this.ledger.logInTx(tx, {
             companyId,

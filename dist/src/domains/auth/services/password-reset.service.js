@@ -48,7 +48,7 @@ let PasswordResetService = class PasswordResetService {
             .innerJoin(schema_1.companyRoles, (0, drizzle_orm_1.eq)(schema_1.users.companyRoleId, schema_1.companyRoles.id))
             .where((0, drizzle_orm_1.eq)(schema_1.users.email, email));
         if (!user || user.length === 0) {
-            throw new common_1.BadRequestException('User does not exist.');
+            return;
         }
         const inviteLink = `${this.configService.get('CLIENT_URL')}/reset-password/${token}`;
         await this.passwordResetEmailService.sendPasswordResetEmail(email, user[0].firstName || 'User', inviteLink);

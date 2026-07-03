@@ -40,6 +40,11 @@ __decorate([
     (0, class_validator_1.IsOptional)(),
     (0, class_validator_1.IsUUID)(),
     __metadata("design:type", String)
+], SetCheckoutShippingDto.prototype, "shippingOptionId", void 0);
+__decorate([
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsUUID)(),
+    __metadata("design:type", String)
 ], SetCheckoutShippingDto.prototype, "shippingRateId", void 0);
 __decorate([
     (0, class_validator_1.IsOptional)(),

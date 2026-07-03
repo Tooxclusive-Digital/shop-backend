@@ -3,22 +3,17 @@ export declare class SearchService {
     private readonly db;
     constructor(db: db);
     globalSearch(companyId: string, q: string, type?: 'all' | 'orders' | 'invoices' | 'quotes' | 'customers'): Promise<{
-        orders: ({
-            id: any;
-            number: any;
+        orders: {
+            id: string;
+            number: string;
             customer: any;
-            status: any;
-        } | {
-            id: any;
-            number: any;
-            customer: any;
-            status: any;
-        })[];
+            status: string;
+        }[];
         invoices: {
             id: string;
             number: string | null;
             customer: any;
-            status: "draft" | "issued" | "partially_paid" | "paid" | "void";
+            status: "draft" | "paid" | "issued" | "partially_paid" | "void";
         }[];
         quotes: {
             id: string;

@@ -23,12 +23,12 @@ export declare class BankAccountsController extends BaseController {
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
+        sortOrder: number;
         label: string;
         bankName: string;
         accountName: string;
         accountNumber: string;
         tin: string | null;
-        sortOrder: number;
     }>;
     update(user: User, id: string, dto: UpdateBankAccountDto): Promise<{
         id: string;

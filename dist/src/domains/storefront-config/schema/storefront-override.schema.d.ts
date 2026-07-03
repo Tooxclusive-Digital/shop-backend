@@ -424,11 +424,11 @@ export declare const StorefrontOverridesV1Schema: z.ZodObject<{
                     } | undefined;
                 } | undefined;
                 enabled?: boolean | undefined;
+                variant?: string | undefined;
                 image?: {
                     alt?: string | undefined;
                     src?: string | undefined;
                 } | undefined;
-                variant?: string | undefined;
                 bottomStrip?: {
                     enabled?: boolean | undefined;
                     text?: string | undefined;
@@ -447,11 +447,11 @@ export declare const StorefrontOverridesV1Schema: z.ZodObject<{
                     } | undefined;
                 } | undefined;
                 enabled?: boolean | undefined;
+                variant?: string | undefined;
                 image?: {
                     alt?: string | undefined;
                     src?: string | undefined;
                 } | undefined;
-                variant?: string | undefined;
                 bottomStrip?: {
                     enabled?: boolean | undefined;
                     text?: string | undefined;
@@ -475,11 +475,11 @@ export declare const StorefrontOverridesV1Schema: z.ZodObject<{
                     } | undefined;
                 } | undefined;
                 enabled?: boolean | undefined;
+                variant?: string | undefined;
                 image?: {
                     alt?: string | undefined;
                     src?: string | undefined;
                 } | undefined;
-                variant?: string | undefined;
                 bottomStrip?: {
                     enabled?: boolean | undefined;
                     text?: string | undefined;
@@ -502,11 +502,11 @@ export declare const StorefrontOverridesV1Schema: z.ZodObject<{
                     } | undefined;
                 } | undefined;
                 enabled?: boolean | undefined;
+                variant?: string | undefined;
                 image?: {
                     alt?: string | undefined;
                     src?: string | undefined;
                 } | undefined;
-                variant?: string | undefined;
                 bottomStrip?: {
                     enabled?: boolean | undefined;
                     text?: string | undefined;
@@ -557,11 +557,11 @@ export declare const StorefrontOverridesV1Schema: z.ZodObject<{
                     } | undefined;
                 } | undefined;
                 enabled?: boolean | undefined;
+                variant?: string | undefined;
                 image?: {
                     alt?: string | undefined;
                     src?: string | undefined;
                 } | undefined;
-                variant?: string | undefined;
                 bottomStrip?: {
                     enabled?: boolean | undefined;
                     text?: string | undefined;
@@ -596,11 +596,11 @@ export declare const StorefrontOverridesV1Schema: z.ZodObject<{
                     } | undefined;
                 } | undefined;
                 enabled?: boolean | undefined;
+                variant?: string | undefined;
                 image?: {
                     alt?: string | undefined;
                     src?: string | undefined;
                 } | undefined;
-                variant?: string | undefined;
                 bottomStrip?: {
                     enabled?: boolean | undefined;
                     text?: string | undefined;
@@ -672,11 +672,11 @@ export declare const StorefrontOverridesV1Schema: z.ZodObject<{
                     } | undefined;
                 } | undefined;
                 enabled?: boolean | undefined;
+                variant?: string | undefined;
                 image?: {
                     alt?: string | undefined;
                     src?: string | undefined;
                 } | undefined;
-                variant?: string | undefined;
                 bottomStrip?: {
                     enabled?: boolean | undefined;
                     text?: string | undefined;
@@ -789,11 +789,11 @@ export declare const StorefrontOverridesV1Schema: z.ZodObject<{
                     } | undefined;
                 } | undefined;
                 enabled?: boolean | undefined;
+                variant?: string | undefined;
                 image?: {
                     alt?: string | undefined;
                     src?: string | undefined;
                 } | undefined;
-                variant?: string | undefined;
                 bottomStrip?: {
                     enabled?: boolean | undefined;
                     text?: string | undefined;

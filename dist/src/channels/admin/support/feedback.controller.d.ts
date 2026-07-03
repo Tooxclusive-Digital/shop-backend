@@ -9,8 +9,8 @@ export declare class SupportFeedbackController extends BaseController {
         id: string;
         createdAt: Date;
         companyId: string;
-        message: string;
         category: string;
+        message: string;
         platform: string;
     }>;
 }

@@ -64,6 +64,12 @@ exports.carts = (0, pg_core_1.pgTable)('carts', {
     convertedOrderId: (0, pg_core_1.uuid)('converted_order_id').references(() => orders_schema_1.orders.id, {
         onDelete: 'set null',
     }),
+    abandonedAt: (0, pg_core_1.timestamp)('abandoned_at', { withTimezone: true }),
+    recoveryToken: (0, pg_core_1.varchar)('recovery_token', { length: 128 }),
+    recoveryTokenExpiresAt: (0, pg_core_1.timestamp)('recovery_token_expires_at', {
+        withTimezone: true,
+    }),
+    recoverySentAt: (0, pg_core_1.timestamp)('recovery_sent_at', { withTimezone: true }),
     createdAt: (0, pg_core_1.timestamp)('created_at', { withTimezone: true })
         .notNull()
         .defaultNow(),
@@ -80,5 +86,7 @@ exports.carts = (0, pg_core_1.pgTable)('carts', {
     (0, pg_core_1.index)('carts_selected_shipping_rate_idx').on(t.companyId, t.selectedShippingRateId),
     (0, pg_core_1.index)('carts_fulfillment_mode_idx').on(t.companyId, t.fulfillmentMode),
     (0, pg_core_1.index)('carts_converted_order_idx').on(t.companyId, t.convertedOrderId),
+    (0, pg_core_1.index)('carts_abandoned_at_idx').on(t.companyId, t.abandonedAt),
+    (0, pg_core_1.uniqueIndex)('carts_recovery_token_uniq').on(t.recoveryToken),
 ]);
 //# sourceMappingURL=carts.schema.js.map

@@ -4,18 +4,18 @@ import { User } from "../../../channels/admin/common/types/user.type";
 import { ListOrdersDto } from './dto/list-orders.dto';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { ZohoBooksService } from "../../integration/zoho/zoho-books.service";
-import { ShippingZonesService } from "../../fulfillment/shipping/services/shipping-zones.service";
-import { ShippingRatesService } from "../../fulfillment/shipping/services/shipping-rates.service";
 import { NotificationsService } from "../../notification/services/notifications.service";
+import { PaymentService } from "../../billing/payment/services/payment.service";
+import { LoyaltyService } from "../../loyalty/loyalty.service";
 export declare class OrdersService {
     private readonly db;
     private readonly cache;
     private readonly stock;
     private readonly zohoBooks;
-    private readonly shippingZonesService;
-    private readonly shippingRatesService;
     private readonly notifications;
-    constructor(db: db, cache: CacheService, stock: InventoryStockService, zohoBooks: ZohoBooksService, shippingZonesService: ShippingZonesService, shippingRatesService: ShippingRatesService, notifications: NotificationsService);
+    private readonly paymentService;
+    private readonly loyalty;
+    constructor(db: db, cache: CacheService, stock: InventoryStockService, zohoBooks: ZohoBooksService, notifications: NotificationsService, paymentService: PaymentService, loyalty: LoyaltyService);
     getOrder(companyId: string, orderId: string): Promise<{
         items: {
             imageUrl: any;
@@ -83,7 +83,7 @@ export declare class OrdersService {
             evidenceCount: number;
             lastEvidenceUrl: string | null;
             id: string;
-            method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
+            method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
             status: "pending" | "succeeded" | "reversed";
             provider: string | null;
             amountMinor: number;
@@ -102,6 +102,73 @@ export declare class OrdersService {
         offset: number;
     }>;
     markPaid(companyId: string, orderId: string, user?: User, ip?: string): Promise<{
+        [x: string]: any;
+    }>;
+    recordPayment(companyId: string, orderId: string, dto: {
+        amount: number;
+        method: 'bank_transfer' | 'cash' | 'card_manual' | 'other' | 'gateway';
+        reference?: string | null;
+        note?: string | null;
+    }, userId: string): Promise<{
+        invoice: {
+            id: string;
+            companyId: string;
+            storeId: string | null;
+            orderId: string | null;
+            quoteRequestId: string | null;
+            type: "invoice" | "credit_note";
+            status: "draft" | "paid" | "issued" | "partially_paid" | "void";
+            customerId: string | null;
+            billingAddressId: string | null;
+            shippingAddressId: string | null;
+            customerSnapshot: unknown;
+            supplierSnapshot: unknown;
+            seriesId: string | null;
+            sequenceNumber: number | null;
+            number: string | null;
+            issuedAt: Date | null;
+            dueAt: Date | null;
+            currency: string;
+            exchangeRate: string | null;
+            subtotalMinor: number;
+            discountMinor: number;
+            shippingMinor: number;
+            taxMinor: number;
+            adjustmentMinor: number;
+            roundingMinor: number;
+            totalMinor: number;
+            paidMinor: number;
+            balanceMinor: number;
+            lockedAt: Date | null;
+            voidedAt: Date | null;
+            voidReason: string | null;
+            meta: unknown;
+            zohoOrganizationId: string | null;
+            zohoContactId: string | null;
+            zohoEstimateId: string | null;
+            zohoEstimateNumber: string | null;
+            zohoEstimateStatus: string | null;
+            zohoInvoiceId: string | null;
+            zohoInvoiceNumber: string | null;
+            zohoInvoiceStatus: string | null;
+            zohoSyncedAt: Date | null;
+            zohoSyncError: string | null;
+            zohoSentAt: Date | null;
+            createdAt: Date;
+            updatedAt: Date;
+        };
+        paymentId: string;
+        receipt: any;
+        receiptId: any;
+        appliedMinor: number;
+        evidence: any;
+    } | {
+        paymentId: string;
+        amountMinor: number;
+        fullyPaid: boolean;
+        remainingMinor: number;
+    }>;
+    fulfillOrder(companyId: string, orderId: string, user?: User, ip?: string): Promise<{
         [x: string]: any;
     }>;
     cancel(companyId: string, orderId: string, user?: User, ip?: string, opts?: {

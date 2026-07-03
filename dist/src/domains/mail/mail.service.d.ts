@@ -31,15 +31,15 @@ export declare class MailService {
         };
     }>;
     getSubscriber(companyId: string, id: string): Promise<{
-        status: string;
         id: string;
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
-        email: string;
         storeId: string | null;
-        phone: string | null;
+        status: string;
         metadata: Record<string, any> | null;
+        email: string;
+        phone: string | null;
         source: string | null;
     }>;
     updateSubscriberStatus(companyId: string, id: string, status: 'subscribed' | 'unsubscribed' | 'pending'): Promise<{
@@ -80,16 +80,13 @@ export declare class MailService {
         offset: number;
     }>;
     getContactMessage(companyId: string, id: string): Promise<{
-        message: string;
-        status: string;
         id: string;
         name: string | null;
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
-        email: string;
         storeId: string | null;
-        phone: string | null;
+        status: string;
         metadata: {
             [k: string]: any;
             ip?: string;
@@ -97,8 +94,11 @@ export declare class MailService {
             pageUrl?: string;
             referrer?: string;
         } | null;
-        company: string | null;
+        email: string;
         subject: string | null;
+        message: string;
+        phone: string | null;
+        company: string | null;
     }>;
     updateContactMessageStatus(companyId: string, id: string, status: 'new' | 'read' | 'archived' | 'spam'): Promise<{
         id: string;
@@ -126,15 +126,15 @@ export declare class MailService {
         storeId?: string;
         source?: string;
     }, metadata?: any): Promise<{
-        status: string;
         id: string;
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
-        email: string;
         storeId: string | null;
-        phone: string | null;
+        status: string;
         metadata: Record<string, any> | null;
+        email: string;
+        phone: string | null;
         source: string | null;
     }>;
     createContactMessage(companyId: string, dto: {
@@ -146,16 +146,13 @@ export declare class MailService {
         message: string;
         subject?: string;
     }, metadata?: any): Promise<{
-        message: string;
-        status: string;
         id: string;
         name: string | null;
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
-        email: string;
         storeId: string | null;
-        phone: string | null;
+        status: string;
         metadata: {
             [k: string]: any;
             ip?: string;
@@ -163,8 +160,11 @@ export declare class MailService {
             pageUrl?: string;
             referrer?: string;
         } | null;
-        company: string | null;
+        email: string;
         subject: string | null;
+        message: string;
+        phone: string | null;
+        company: string | null;
     } | {
         id: null;
         spam: boolean;

@@ -100,45 +100,54 @@ let InventoryController = class InventoryController extends base_controller_1.Ba
             : undefined;
         return this.svc.list(user.companyId, { ...q, types });
     }
-    exportStockLevels(user, storeId, locationId, status, lowStockOnly, format) {
-        return this.inventoryReportService.exportStockLevels(user.companyId, {
-            storeId,
+    exportStockSnapshot(user, locationId, format) {
+        return this.inventoryReportService.exportStockSnapshot(user.companyId, {
             locationId,
-            status,
-            lowStockOnly: lowStockOnly === 'true',
             format,
         });
     }
-    exportMovements(user, storeId, locationId, types, from, to, format) {
+    exportLowStock(user, format) {
+        return this.inventoryReportService.exportLowStock(user.companyId, {
+            format,
+        });
+    }
+    exportMovements(user, from, to, types, locationId, format) {
         return this.inventoryReportService.exportMovements(user.companyId, {
-            storeId,
-            locationId,
+            from,
+            to,
             types: types ? types.split(',') : undefined,
+            locationId,
+            format,
+        });
+    }
+    exportTransferSummary(user, from, to, format) {
+        return this.inventoryReportService.exportTransferSummary(user.companyId, {
             from,
             to,
             format,
         });
     }
-    exportLowStockSummary(user, storeId, format) {
-        return this.inventoryReportService.exportLowStockSummary(user.companyId, {
-            storeId,
+    exportValuation(user, locationId, format) {
+        return this.inventoryReportService.exportValuation(user.companyId, {
+            locationId,
             format,
         });
     }
-    exportProductStockLevels(user, productId, storeId, locationId, status, lowStockOnly, format) {
-        return this.inventoryReportService.exportProductStockLevels(user.companyId, productId, {
-            storeId,
-            locationId,
-            status,
-            lowStockOnly: lowStockOnly === 'true',
+    exportDispatchSummary(user, from, to, format) {
+        return this.inventoryReportService.exportDispatchSummary(user.companyId, {
+            from,
+            to,
             format,
         });
     }
-    exportProductMovements(user, productId, storeId, locationId, types, from, to, format) {
-        return this.inventoryReportService.exportProductMovements(user.companyId, productId, {
-            storeId,
-            locationId,
-            types: types ? types.split(',') : undefined,
+    exportDeadStock(user, days, format) {
+        return this.inventoryReportService.exportDeadStock(user.companyId, {
+            days: days ? parseInt(days, 10) : undefined,
+            format,
+        });
+    }
+    exportStockPeriod(user, from, to, format) {
+        return this.inventoryReportService.exportStockPeriod(user.companyId, {
             from,
             to,
             format,
@@ -335,76 +344,98 @@ __decorate([
     __metadata("design:returntype", void 0)
 ], InventoryController.prototype, "list", null);
 __decorate([
-    (0, common_1.Get)('reports/stock-levels'),
+    (0, common_1.Get)('reports/stock-snapshot'),
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['inventory.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
-    __param(1, (0, common_1.Query)('storeId')),
-    __param(2, (0, common_1.Query)('locationId')),
-    __param(3, (0, common_1.Query)('status')),
-    __param(4, (0, common_1.Query)('lowStockOnly')),
-    __param(5, (0, common_1.Query)('format')),
+    __param(1, (0, common_1.Query)('locationId')),
+    __param(2, (0, common_1.Query)('format')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String, String, String, String, String]),
+    __metadata("design:paramtypes", [Object, String, String]),
     __metadata("design:returntype", void 0)
-], InventoryController.prototype, "exportStockLevels", null);
-__decorate([
-    (0, common_1.Get)('reports/movements'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
-    (0, common_1.SetMetadata)('permissions', ['inventory.read']),
-    __param(0, (0, current_user_decorator_1.CurrentUser)()),
-    __param(1, (0, common_1.Query)('storeId')),
-    __param(2, (0, common_1.Query)('locationId')),
-    __param(3, (0, common_1.Query)('types')),
-    __param(4, (0, common_1.Query)('from')),
-    __param(5, (0, common_1.Query)('to')),
-    __param(6, (0, common_1.Query)('format')),
-    __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String, String, String, String, String, String]),
-    __metadata("design:returntype", void 0)
-], InventoryController.prototype, "exportMovements", null);
+], InventoryController.prototype, "exportStockSnapshot", null);
 __decorate([
     (0, common_1.Get)('reports/low-stock'),
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['inventory.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
-    __param(1, (0, common_1.Query)('storeId')),
+    __param(1, (0, common_1.Query)('format')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String]),
+    __metadata("design:returntype", void 0)
+], InventoryController.prototype, "exportLowStock", null);
+__decorate([
+    (0, common_1.Get)('reports/movements'),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.SetMetadata)('permissions', ['inventory.read']),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Query)('from')),
+    __param(2, (0, common_1.Query)('to')),
+    __param(3, (0, common_1.Query)('types')),
+    __param(4, (0, common_1.Query)('locationId')),
+    __param(5, (0, common_1.Query)('format')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, String, String, String, String]),
+    __metadata("design:returntype", void 0)
+], InventoryController.prototype, "exportMovements", null);
+__decorate([
+    (0, common_1.Get)('reports/transfer-summary'),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.SetMetadata)('permissions', ['inventory.read']),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Query)('from')),
+    __param(2, (0, common_1.Query)('to')),
+    __param(3, (0, common_1.Query)('format')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, String, String]),
+    __metadata("design:returntype", void 0)
+], InventoryController.prototype, "exportTransferSummary", null);
+__decorate([
+    (0, common_1.Get)('reports/valuation'),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.SetMetadata)('permissions', ['inventory.read']),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Query)('locationId')),
     __param(2, (0, common_1.Query)('format')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [Object, String, String]),
     __metadata("design:returntype", void 0)
-], InventoryController.prototype, "exportLowStockSummary", null);
+], InventoryController.prototype, "exportValuation", null);
 __decorate([
-    (0, common_1.Get)('reports/products/:productId/stock-levels'),
+    (0, common_1.Get)('reports/dispatch-summary'),
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['inventory.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
-    __param(1, (0, common_1.Param)('productId')),
-    __param(2, (0, common_1.Query)('storeId')),
-    __param(3, (0, common_1.Query)('locationId')),
-    __param(4, (0, common_1.Query)('status')),
-    __param(5, (0, common_1.Query)('lowStockOnly')),
-    __param(6, (0, common_1.Query)('format')),
+    __param(1, (0, common_1.Query)('from')),
+    __param(2, (0, common_1.Query)('to')),
+    __param(3, (0, common_1.Query)('format')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String, String, String, String, String, String]),
+    __metadata("design:paramtypes", [Object, String, String, String]),
     __metadata("design:returntype", void 0)
-], InventoryController.prototype, "exportProductStockLevels", null);
+], InventoryController.prototype, "exportDispatchSummary", null);
 __decorate([
-    (0, common_1.Get)('reports/products/:productId/movements'),
+    (0, common_1.Get)('reports/dead-stock'),
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['inventory.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
-    __param(1, (0, common_1.Param)('productId')),
-    __param(2, (0, common_1.Query)('storeId')),
-    __param(3, (0, common_1.Query)('locationId')),
-    __param(4, (0, common_1.Query)('types')),
-    __param(5, (0, common_1.Query)('from')),
-    __param(6, (0, common_1.Query)('to')),
-    __param(7, (0, common_1.Query)('format')),
+    __param(1, (0, common_1.Query)('days')),
+    __param(2, (0, common_1.Query)('format')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String, String, String, String, String, String, String]),
+    __metadata("design:paramtypes", [Object, String, String]),
     __metadata("design:returntype", void 0)
-], InventoryController.prototype, "exportProductMovements", null);
+], InventoryController.prototype, "exportDeadStock", null);
+__decorate([
+    (0, common_1.Get)('reports/stock-period'),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.SetMetadata)('permissions', ['inventory.read']),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Query)('from')),
+    __param(2, (0, common_1.Query)('to')),
+    __param(3, (0, common_1.Query)('format')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, String, String]),
+    __metadata("design:returntype", void 0)
+], InventoryController.prototype, "exportStockPeriod", null);
 exports.InventoryController = InventoryController = __decorate([
     (0, common_1.Controller)('inventory'),
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),

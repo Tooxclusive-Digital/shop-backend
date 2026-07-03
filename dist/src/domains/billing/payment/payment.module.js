@@ -19,12 +19,13 @@ const payment_methods_service_1 = require("./services/payment-methods.service");
 const paystack_service_1 = require("./services/paystack.service");
 const axios_1 = require("@nestjs/axios");
 const notification_module_1 = require("../../notification/notification.module");
+const loyalty_module_1 = require("../../loyalty/loyalty.module");
 let PaymentModule = class PaymentModule {
 };
 exports.PaymentModule = PaymentModule;
 exports.PaymentModule = PaymentModule = __decorate([
     (0, common_1.Module)({
-        imports: [axios_1.HttpModule],
+        imports: [axios_1.HttpModule, loyalty_module_1.LoyaltyModule],
         providers: [
             payment_service_1.PaymentService,
             invoice_service_1.InvoiceService,

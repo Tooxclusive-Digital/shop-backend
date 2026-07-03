@@ -1,7 +1,8 @@
 import { db } from "../../infrastructure/drizzle/types/drizzle";
 import { PermissionsService } from '../iam/permissions/permissions.service';
 import { CompanySettingsService } from '../company-settings/company-settings.service';
-import { VerificationService } from '../auth/services';
+import { VerificationService, TokenGeneratorService } from '../auth/services';
+import { SessionsService } from '../auth/services/sessions.service';
 import { CreateCompanyDto } from './dto/create-company.dto';
 import { UpdateCompanyDto } from './dto/update-company.dto';
 import { InvoiceService } from '../billing/invoice/invoice.service';
@@ -10,12 +11,14 @@ import { CompanySubscriptionsService } from '../subscriptions/services/company-s
 export declare class CompaniesService {
     private readonly db;
     private readonly verificationService;
+    private readonly tokenGenerator;
+    private readonly sessions;
     private readonly permissionService;
     private readonly companySettingsService;
     private readonly invoiceService;
     private readonly manualOrdersService;
     private readonly subscriptions;
-    constructor(db: db, verificationService: VerificationService, permissionService: PermissionsService, companySettingsService: CompanySettingsService, invoiceService: InvoiceService, manualOrdersService: ManualOrdersService, subscriptions: CompanySubscriptionsService);
+    constructor(db: db, verificationService: VerificationService, tokenGenerator: TokenGeneratorService, sessions: SessionsService, permissionService: PermissionsService, companySettingsService: CompanySettingsService, invoiceService: InvoiceService, manualOrdersService: ManualOrdersService, subscriptions: CompanySubscriptionsService);
     private checkCompanySlugAvailable;
     private checkUserNotExists;
     private createCompany;
@@ -23,13 +26,20 @@ export declare class CompaniesService {
     private postRegistration;
     register(dto: CreateCompanyDto): Promise<{
         user: {
+            role: string;
             id: string;
             email: string;
             companyId: string;
+            companyRoleId: string;
+            firstName: string | null;
+            lastName: string | null;
         };
         company: {
             id: string;
             name: string;
+            isActive: boolean;
+            createdAt: Date;
+            updatedAt: Date;
             slug: string;
             legalName: string | null;
             country: string | null;
@@ -45,11 +55,14 @@ export declare class CompaniesService {
             industry: string | null;
             useCase: string | null;
             trialEndsAt: Date | null;
-            isActive: boolean;
-            createdAt: Date;
-            updatedAt: Date;
             deletedAt: Date | null;
         };
+        backendTokens: {
+            accessToken: string;
+            refreshToken: string;
+            expiresIn: number;
+        };
+        permissions: string[];
     }>;
     getCompanyById(companyId: string): Promise<{
         id: string;

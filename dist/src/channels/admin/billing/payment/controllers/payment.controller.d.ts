@@ -22,7 +22,7 @@ export declare class PaymentController extends BaseController {
             orderId: string | null;
             quoteRequestId: string | null;
             type: "invoice" | "credit_note";
-            status: "draft" | "issued" | "partially_paid" | "paid" | "void";
+            status: "draft" | "paid" | "issued" | "partially_paid" | "void";
             customerId: string | null;
             billingAddressId: string | null;
             shippingAddressId: string | null;
@@ -71,7 +71,7 @@ export declare class PaymentController extends BaseController {
         companyId: string;
         orderId: string | null;
         invoiceId: string | null;
-        method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
+        method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
         status: "pending" | "succeeded" | "reversed";
         currency: string;
         amountMinor: number;
@@ -86,7 +86,7 @@ export declare class PaymentController extends BaseController {
         meta: unknown;
         createdAt: Date;
         invoiceNumber: string | null;
-        invoiceStatus: "draft" | "issued" | "partially_paid" | "paid" | "void" | null;
+        invoiceStatus: "draft" | "paid" | "issued" | "partially_paid" | "void" | null;
         invoiceMeta: unknown;
         customerSnapshot: unknown;
         supplierSnapshot: unknown;
@@ -99,7 +99,7 @@ export declare class PaymentController extends BaseController {
             orderId: string | null;
             amountMinor: number;
             currency: string;
-            method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
+            method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
             status: "pending" | "succeeded" | "reversed";
             reference: string | null;
             createdAt: Date;
@@ -110,7 +110,7 @@ export declare class PaymentController extends BaseController {
             orderId: string | null;
             amountMinor: number;
             currency: string;
-            method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
+            method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
             status: "pending" | "succeeded" | "reversed";
             reference: string | null;
             createdAt: Date;
@@ -124,7 +124,7 @@ export declare class PaymentController extends BaseController {
             orderId: string | null;
             amountMinor: number;
             currency: string;
-            method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
+            method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
             status: "pending" | "succeeded" | "reversed";
             reference: string | null;
             createdAt: Date;
@@ -135,7 +135,7 @@ export declare class PaymentController extends BaseController {
             orderId: string | null;
             amountMinor: number;
             currency: string;
-            method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
+            method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
             status: "pending" | "succeeded" | "reversed";
             reference: string | null;
             createdAt: Date;
@@ -179,7 +179,7 @@ export declare class PaymentController extends BaseController {
                 amountMinor: number;
                 pdfUrl: string | null;
                 pdfStorageKey: string | null;
-                method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
+                method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
                 reference: string | null;
                 customerSnapshot: unknown;
                 storeSnapshot: unknown;
@@ -215,7 +215,7 @@ export declare class PaymentController extends BaseController {
                 amountMinor: number;
                 pdfUrl: string | null;
                 pdfStorageKey: string | null;
-                method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
+                method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
                 reference: string | null;
                 customerSnapshot: unknown;
                 storeSnapshot: unknown;

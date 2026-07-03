@@ -16,14 +16,14 @@ export declare class BlogController extends BaseController {
         updatedAt: Date;
         storeId: string;
         status: string;
+        title: string;
         seoTitle: string | null;
         seoDescription: string | null;
-        title: string;
+        publishedAt: Date | null;
         content: string;
         excerpt: string | null;
         coverImageUrl: string | null;
         focusKeyword: string | null;
-        publishedAt: Date | null;
         isFeatured: boolean;
     }>;
     listAdmin(user: User, filters?: BlogPostsAdminQueryDto): Promise<{
@@ -53,14 +53,14 @@ export declare class BlogController extends BaseController {
         updatedAt: Date;
         storeId: string;
         status: string;
+        title: string;
         seoTitle: string | null;
         seoDescription: string | null;
-        title: string;
+        publishedAt: Date | null;
         content: string;
         excerpt: string | null;
         coverImageUrl: string | null;
         focusKeyword: string | null;
-        publishedAt: Date | null;
         isFeatured: boolean;
         products: any;
     }>;

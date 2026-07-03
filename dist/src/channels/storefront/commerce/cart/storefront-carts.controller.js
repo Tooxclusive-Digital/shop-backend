@@ -17,6 +17,7 @@ const common_1 = require("@nestjs/common");
 const base_controller_1 = require("../../../../infrastructure/interceptor/base.controller");
 const dto_1 = require("./dto");
 const cart_service_1 = require("../../../../domains/commerce/cart/cart.service");
+const abandoned_cart_service_1 = require("../../../../domains/commerce/cart/services/abandoned-cart.service");
 const storefront_guard_1 = require("../../common/guard/storefront.guard");
 const current_store_decorator_1 = require("../../common/decorators/current-store.decorator");
 const cart_token_guard_1 = require("../../common/guard/cart-token.guard");
@@ -24,9 +25,13 @@ const customer_jwt_guard_1 = require("../../common/guard/customer-jwt.guard");
 const current_customer_decorator_1 = require("../../common/decorators/current-customer.decorator");
 const current_company_id_decorator_1 = require("../../common/decorators/current-company-id.decorator");
 let StorefrontCartController = class StorefrontCartController extends base_controller_1.BaseController {
-    constructor(cartService) {
+    constructor(cartService, abandonedCartService) {
         super();
         this.cartService = cartService;
+        this.abandonedCartService = abandonedCartService;
+    }
+    async recoverCart(token) {
+        return this.abandonedCartService.recoverByToken(token);
     }
     attachRotatedCartToken(req, reply) {
         if (req?.cartTokenRotated && req?.cartToken) {
@@ -73,6 +78,13 @@ let StorefrontCartController = class StorefrontCartController extends base_contr
     }
 };
 exports.StorefrontCartController = StorefrontCartController;
+__decorate([
+    (0, common_1.Get)('recover'),
+    __param(0, (0, common_1.Query)('token')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String]),
+    __metadata("design:returntype", Promise)
+], StorefrontCartController.prototype, "recoverCart", null);
 __decorate([
     (0, common_1.Post)(),
     __param(0, (0, current_company_id_decorator_1.CurrentCompanyId)()),
@@ -167,6 +179,7 @@ __decorate([
 exports.StorefrontCartController = StorefrontCartController = __decorate([
     (0, common_1.Controller)('/storefront/carts'),
     (0, common_1.UseGuards)(storefront_guard_1.StorefrontGuard),
-    __metadata("design:paramtypes", [cart_service_1.CartService])
+    __metadata("design:paramtypes", [cart_service_1.CartService,
+        abandoned_cart_service_1.AbandonedCartService])
 ], StorefrontCartController);
 //# sourceMappingURL=storefront-carts.controller.js.map

@@ -18,9 +18,24 @@ const setup_store_dto_1 = require("./dto/setup-store.dto");
 const setup_service_1 = require("../../../domains/setup/setup.service");
 const current_user_decorator_1 = require("../common/decorator/current-user.decorator");
 const jwt_auth_guard_1 = require("../common/guards/jwt-auth.guard");
+const drizzle_module_1 = require("../../../infrastructure/drizzle/drizzle.module");
+const common_2 = require("@nestjs/common");
+const schema_1 = require("../../../infrastructure/drizzle/schema");
+const drizzle_orm_1 = require("drizzle-orm");
 let SetupController = class SetupController {
-    constructor(setupService) {
+    constructor(setupService, db) {
         this.setupService = setupService;
+        this.db = db;
+    }
+    async checkDomain(domain) {
+        if (!domain)
+            return { available: false };
+        const [existing] = await this.db
+            .select({ id: schema_1.storeDomains.id })
+            .from(schema_1.storeDomains)
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.storeDomains.domain, domain.toLowerCase().trim()), (0, drizzle_orm_1.isNull)(schema_1.storeDomains.deletedAt)))
+            .limit(1);
+        return { available: !existing };
     }
     createStoreWithDomains(user, dto) {
         return this.setupService.createStoreWithDomains(user.companyId, dto, user);
@@ -31,7 +46,15 @@ let SetupController = class SetupController {
 };
 exports.SetupController = SetupController;
 __decorate([
+    (0, common_1.Get)('check-domain'),
+    __param(0, (0, common_1.Query)('domain')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String]),
+    __metadata("design:returntype", Promise)
+], SetupController.prototype, "checkDomain", null);
+__decorate([
     (0, common_1.Post)('store'),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['setup.create']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Body)()),
@@ -41,6 +64,7 @@ __decorate([
 ], SetupController.prototype, "createStoreWithDomains", null);
 __decorate([
     (0, common_1.Post)('complete'),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['setup.complete']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __metadata("design:type", Function),
@@ -49,7 +73,7 @@ __decorate([
 ], SetupController.prototype, "markSetupCompleted", null);
 exports.SetupController = SetupController = __decorate([
     (0, common_1.Controller)('setup'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
-    __metadata("design:paramtypes", [setup_service_1.SetupService])
+    __param(1, (0, common_2.Inject)(drizzle_module_1.DRIZZLE)),
+    __metadata("design:paramtypes", [setup_service_1.SetupService, Object])
 ], SetupController);
 //# sourceMappingURL=setup.controller.js.map

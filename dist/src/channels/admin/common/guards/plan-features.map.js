@@ -2,12 +2,13 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.FEATURE_MIN_PLAN = void 0;
 exports.planHasFeature = planHasFeature;
+const plan_tier_1 = require("../../../../domains/subscriptions/plan-tier");
 const PLAN_RANK = {
     Free: 0,
     Starter: 1,
     Growth: 2,
     Pro: 3,
-    Custom: 99,
+    [plan_tier_1.ENTERPRISE_PLAN_NAME]: 99,
 };
 exports.FEATURE_MIN_PLAN = {
     analyticsBasic: 'Free',
@@ -18,7 +19,7 @@ exports.FEATURE_MIN_PLAN = {
     subscriberManagement: 'Starter',
     emailCampaigns: 'Starter',
     dispatch: 'Starter',
-    invoicing: 'Starter',
+    invoicing: 'Pro',
     analyticsDeep: 'Growth',
     multiLocation: 'Growth',
     pos: 'Growth',
@@ -32,6 +33,9 @@ exports.FEATURE_MIN_PLAN = {
     googleAnalytics: 'Growth',
     facebookPixel: 'Growth',
     sms: 'Growth',
+    loyaltyProgram: 'Growth',
+    paymentLinks: 'Growth',
+    abandonedCarts: 'Pro',
     customDomain: 'Pro',
     apiAccess: 'Pro',
     webhooks: 'Pro',

@@ -10,8 +10,7 @@ exports.CheckoutModule = void 0;
 const common_1 = require("@nestjs/common");
 const checkout_service_1 = require("./checkout.service");
 const inventory_stock_service_1 = require("../inventory/services/inventory-stock.service");
-const shipping_rates_service_1 = require("../../fulfillment/shipping/services/shipping-rates.service");
-const shipping_zones_service_1 = require("../../fulfillment/shipping/services/shipping-zones.service");
+const shipping_options_service_1 = require("../../fulfillment/shipping/services/shipping-options.service");
 const inventory_locations_service_1 = require("../inventory/services/inventory-locations.service");
 const api_keys_service_1 = require("../../iam/api-keys/api-keys.service");
 const inventory_ledger_service_1 = require("../inventory/services/inventory-ledger.service");
@@ -30,8 +29,7 @@ exports.CheckoutModule = CheckoutModule = __decorate([
         providers: [
             checkout_service_1.CheckoutService,
             inventory_stock_service_1.InventoryStockService,
-            shipping_rates_service_1.ShippingRatesService,
-            shipping_zones_service_1.ShippingZonesService,
+            shipping_options_service_1.ShippingOptionsService,
             inventory_locations_service_1.InventoryLocationsService,
             api_keys_service_1.ApiKeysService,
             inventory_ledger_service_1.InventoryLedgerService,

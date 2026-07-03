@@ -4,7 +4,7 @@ export declare class CreateManualOrderDto {
     currency: string;
     fulfillmentModel: 'payment_first' | 'stock_first';
     skipDraft?: boolean;
-    channel?: 'manual' | 'pos';
+    channel?: 'manual' | 'pos' | 'whatsapp' | 'instagram' | 'facebook' | 'tiktok' | 'chowdeck' | 'glovo' | 'jumia' | 'konga' | 'amazon';
     originInventoryLocationId: string;
     shippingAddress?: Record<string, any> | null;
     billingAddress?: Record<string, any> | null;

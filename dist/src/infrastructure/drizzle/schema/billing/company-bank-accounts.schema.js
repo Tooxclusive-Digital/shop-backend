@@ -21,7 +21,5 @@ exports.companyBankAccounts = (0, pg_core_1.pgTable)('company_bank_accounts', {
     updatedAt: (0, pg_core_1.timestamp)('updated_at', { withTimezone: true })
         .defaultNow()
         .notNull(),
-}, (t) => [
-    (0, pg_core_1.index)('company_bank_accounts_company_idx').on(t.companyId),
-]);
+}, (t) => [(0, pg_core_1.index)('company_bank_accounts_company_idx').on(t.companyId)]);
 //# sourceMappingURL=company-bank-accounts.schema.js.map

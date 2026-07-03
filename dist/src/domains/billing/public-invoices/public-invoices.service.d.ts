@@ -15,11 +15,11 @@ export declare class PublicInvoicesService {
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
-        token: string;
         expiresAt: Date | null;
         meta: unknown;
-        invoiceId: string;
         enabled: boolean;
+        token: string;
+        invoiceId: string;
         viewCount: number;
         lastViewedAt: Date | null;
         createdBy: string;

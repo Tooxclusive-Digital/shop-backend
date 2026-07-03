@@ -22,6 +22,7 @@ const schema_1 = require("../../../infrastructure/drizzle/schema");
 const drizzle_orm_1 = require("drizzle-orm");
 const company_subscriptions_service_1 = require("./company-subscriptions.service");
 const subscription_notification_service_1 = require("../../notification/services/subscription-notification.service");
+const date_fns_1 = require("date-fns");
 let SubscriptionCronService = SubscriptionCronService_1 = class SubscriptionCronService {
     constructor(db, subscriptions, notifications) {
         this.db = db;
@@ -32,6 +33,55 @@ let SubscriptionCronService = SubscriptionCronService_1 = class SubscriptionCron
     async processExpiredSubscriptions() {
         const now = new Date();
         this.logger.log('[SubscriptionCron] Checking expired subscriptions...');
+        const justExpired = await this.db
+            .select({
+            companyId: schema_1.companySubscriptions.companyId,
+            billingCycle: schema_1.companySubscriptions.billingCycle,
+            planName: schema_1.subscriptionPlans.name,
+            monthlyPriceNGN: schema_1.subscriptionPlans.monthlyPriceNGN,
+            annualPriceNGN: schema_1.subscriptionPlans.annualPriceNGN,
+        })
+            .from(schema_1.companySubscriptions)
+            .innerJoin(schema_1.subscriptionPlans, (0, drizzle_orm_1.eq)(schema_1.companySubscriptions.planId, schema_1.subscriptionPlans.id))
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.companySubscriptions.status, 'active'), (0, drizzle_orm_1.sql) `${schema_1.companySubscriptions.currentPeriodEnd}::date = (now() - interval '1 day')::date`))
+            .execute();
+        for (const row of justExpired) {
+            try {
+                const recipients = await this.getBillingRecipients(row.companyId);
+                if (!recipients.length)
+                    continue;
+                const amountNGN = row.billingCycle === 'annual'
+                    ? row.annualPriceNGN
+                    : row.monthlyPriceNGN;
+                const period = (0, date_fns_1.format)(now, 'MMMM yyyy');
+                for (const recipient of recipients) {
+                    await this.notifications.sendSubscriptionInvoice({
+                        email: recipient.email,
+                        ownerName: `${recipient.firstName} ${recipient.lastName}`.trim(),
+                        companyName: recipient.companyName,
+                        planName: row.planName,
+                        amountNGN,
+                        period,
+                        daysUntilExpiry: 10,
+                    });
+                }
+                this.logger.log(`[SubscriptionCron] Invoice sent to ${recipients.length} recipient(s): ${row.companyId}`);
+            }
+            catch (err) {
+                this.logger.error(`[SubscriptionCron] Failed to send invoice for ${row.companyId}: ${err?.message}`);
+            }
+        }
+        const threeDaysAgo = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000);
+        const overdueActive = await this.db
+            .select({ companyId: schema_1.companySubscriptions.companyId })
+            .from(schema_1.companySubscriptions)
+            .innerJoin(schema_1.subscriptionPlans, (0, drizzle_orm_1.eq)(schema_1.companySubscriptions.planId, schema_1.subscriptionPlans.id))
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.companySubscriptions.status, 'active'), (0, drizzle_orm_1.lte)(schema_1.companySubscriptions.currentPeriodEnd, threeDaysAgo)))
+            .execute();
+        for (const { companyId } of overdueActive) {
+            await this.subscriptions.markPastDue(companyId);
+            this.logger.log(`[SubscriptionCron] Active → past_due: ${companyId}`);
+        }
         const expiredTrials = await this.db
             .select({ companyId: schema_1.companySubscriptions.companyId })
             .from(schema_1.companySubscriptions)
@@ -42,18 +92,18 @@ let SubscriptionCronService = SubscriptionCronService_1 = class SubscriptionCron
             await this.subscriptions.markExpired(companyId);
             this.logger.log(`[SubscriptionCron] Trial expired: ${companyId}`);
         }
-        const twentyDaysAgo = new Date(now.getTime() - 20 * 24 * 60 * 60 * 1000);
+        const tenDaysAgo = new Date(now.getTime() - 10 * 24 * 60 * 60 * 1000);
         const expiredPastDue = await this.db
             .select({ companyId: schema_1.companySubscriptions.companyId })
             .from(schema_1.companySubscriptions)
             .innerJoin(schema_1.subscriptionPlans, (0, drizzle_orm_1.eq)(schema_1.companySubscriptions.planId, schema_1.subscriptionPlans.id))
-            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.companySubscriptions.status, 'past_due'), (0, drizzle_orm_1.lte)(schema_1.companySubscriptions.currentPeriodEnd, twentyDaysAgo), (0, drizzle_orm_1.ne)(schema_1.subscriptionPlans.name, 'Custom')))
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.companySubscriptions.status, 'past_due'), (0, drizzle_orm_1.lte)(schema_1.companySubscriptions.currentPeriodEnd, tenDaysAgo), (0, drizzle_orm_1.ne)(schema_1.subscriptionPlans.name, 'Custom')))
             .execute();
         for (const { companyId } of expiredPastDue) {
             await this.subscriptions.markExpired(companyId);
             this.logger.log(`[SubscriptionCron] Past due expired: ${companyId}`);
         }
-        this.logger.log(`[SubscriptionCron] Done — ${expiredTrials.length} trials + ${expiredPastDue.length} past_due expired`);
+        this.logger.log(`[SubscriptionCron] Done — ${overdueActive.length} active→past_due, ${expiredTrials.length} trials expired, ${expiredPastDue.length} past_due expired`);
     }
     async sendSubscriptionReminders() {
         const now = new Date();
@@ -77,21 +127,23 @@ let SubscriptionCronService = SubscriptionCronService_1 = class SubscriptionCron
                 .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.companySubscriptions.status, 'trialing'), (0, drizzle_orm_1.gte)(schema_1.companySubscriptions.trialEndsAt, windowStart), (0, drizzle_orm_1.lte)(schema_1.companySubscriptions.trialEndsAt, windowEnd), (0, drizzle_orm_1.ne)(schema_1.subscriptionPlans.name, 'Custom')))
                 .execute();
             for (const row of trialRows) {
-                const owner = await this.getCompanyOwner(row.companyId);
-                if (!owner)
+                const recipients = await this.getBillingRecipients(row.companyId);
+                if (!recipients.length)
                     continue;
-                await this.notifications.sendTrialEnding({
-                    email: owner.email,
-                    ownerName: `${owner.firstName} ${owner.lastName}`.trim(),
-                    companyName: owner.companyName,
-                    daysLeft: days,
-                    trialEndsAt: new Date(row.trialEndsAt),
-                });
-                trialRemindersSent++;
-                this.logger.log(`[SubscriptionCron] Trial reminder sent to ${owner.email} — ${days} days left`);
+                for (const recipient of recipients) {
+                    await this.notifications.sendTrialEnding({
+                        email: recipient.email,
+                        ownerName: `${recipient.firstName} ${recipient.lastName}`.trim(),
+                        companyName: recipient.companyName,
+                        daysLeft: days,
+                        trialEndsAt: new Date(row.trialEndsAt),
+                    });
+                }
+                trialRemindersSent += recipients.length;
+                this.logger.log(`[SubscriptionCron] Trial reminder sent to ${recipients.length} recipient(s) — ${days} days left`);
             }
         }
-        const pastDueReminderDays = [1, 4, 7, 10, 13, 16, 18, 19];
+        const pastDueReminderDays = [3, 5, 7, 9];
         for (const daysSince of pastDueReminderDays) {
             const windowStart = new Date(now.getTime() - daysSince * 24 * 60 * 60 * 1000);
             windowStart.setHours(0, 0, 0, 0);
@@ -108,25 +160,27 @@ let SubscriptionCronService = SubscriptionCronService_1 = class SubscriptionCron
                 .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.companySubscriptions.status, 'past_due'), (0, drizzle_orm_1.gte)(schema_1.companySubscriptions.currentPeriodEnd, windowStart), (0, drizzle_orm_1.lte)(schema_1.companySubscriptions.currentPeriodEnd, windowEnd)))
                 .execute();
             for (const row of pastDueRows) {
-                const owner = await this.getCompanyOwner(row.companyId);
-                if (!owner)
+                const recipients = await this.getBillingRecipients(row.companyId);
+                if (!recipients.length)
                     continue;
-                const daysUntilExpiry = 20 - daysSince;
-                await this.notifications.sendPastDue({
-                    email: owner.email,
-                    ownerName: `${owner.firstName} ${owner.lastName}`.trim(),
-                    companyName: owner.companyName,
-                    planName: row.planName,
-                    daysUntilExpiry,
-                });
-                pastDueRemindersSent++;
-                this.logger.log(`[SubscriptionCron] Past due reminder sent to ${owner.email} — ${daysUntilExpiry} days until expiry`);
+                const daysUntilExpiry = 10 - daysSince;
+                for (const recipient of recipients) {
+                    await this.notifications.sendPastDue({
+                        email: recipient.email,
+                        ownerName: `${recipient.firstName} ${recipient.lastName}`.trim(),
+                        companyName: recipient.companyName,
+                        planName: row.planName,
+                        daysUntilExpiry,
+                    });
+                }
+                pastDueRemindersSent += recipients.length;
+                this.logger.log(`[SubscriptionCron] Past due reminder sent to ${recipients.length} recipient(s) — ${daysUntilExpiry} days until expiry`);
             }
         }
         this.logger.log(`[SubscriptionCron] Reminders sent — ${trialRemindersSent} trial + ${pastDueRemindersSent} past_due`);
     }
-    async getCompanyOwner(companyId) {
-        const [row] = await this.db
+    async getBillingRecipients(companyId) {
+        return this.db
             .select({
             email: schema_1.users.email,
             firstName: schema_1.users.firstName,
@@ -137,14 +191,12 @@ let SubscriptionCronService = SubscriptionCronService_1 = class SubscriptionCron
             .innerJoin(schema_1.companies, (0, drizzle_orm_1.eq)(schema_1.users.companyId, schema_1.companies.id))
             .innerJoin(schema_1.companyRoles, (0, drizzle_orm_1.eq)(schema_1.users.companyRoleId, schema_1.companyRoles.id))
             .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.users.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.companyRoles.name, 'owner')))
-            .limit(1)
             .execute();
-        return row ?? null;
     }
 };
 exports.SubscriptionCronService = SubscriptionCronService;
 __decorate([
-    (0, schedule_1.Cron)('0 0 * * *'),
+    (0, schedule_1.Cron)('0 9 * * *'),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", []),
     __metadata("design:returntype", Promise)

@@ -10,7 +10,7 @@ export declare class AuthEmailController {
     constructor(verification: VerificationService, password: PasswordResetService, loginVerification: LoginVerificationService);
     resendVerificationEmail(user: User): Promise<string>;
     verifyEmail(dto: TokenDto): Promise<object>;
-    passwordReset(dto: RequestPasswordResetDto): Promise<string>;
+    passwordReset(dto: RequestPasswordResetDto): Promise<void>;
     resetPassword(dto: PasswordResetDto, ip: string): Promise<{
         message: string;
     }>;

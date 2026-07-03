@@ -197,7 +197,10 @@ export class CompaniesService {
       : [];
 
     return {
-      user: fullUser,
+      user: {
+        ...fullUser,
+        role: 'owner',
+      },
       company,
       backendTokens: {
         accessToken,

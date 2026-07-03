@@ -32,11 +32,11 @@ export declare class MailController {
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
-        email: string;
         storeId: string | null;
-        phone: string | null;
         status: string;
         metadata: Record<string, any> | null;
+        email: string;
+        phone: string | null;
         source: string | null;
     }>;
     updateSubscriberStatusAdmin(user: User, params: IdParamDto, dto: UpdateSubscriberStatusDto): Promise<{
@@ -76,9 +76,7 @@ export declare class MailController {
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
-        email: string;
         storeId: string | null;
-        phone: string | null;
         status: string;
         metadata: {
             [k: string]: any;
@@ -87,9 +85,11 @@ export declare class MailController {
             pageUrl?: string;
             referrer?: string;
         } | null;
-        message: string;
-        company: string | null;
+        email: string;
         subject: string | null;
+        message: string;
+        phone: string | null;
+        company: string | null;
     }>;
     updateContactMessageStatusAdmin(user: User, params: IdParamDto, dto: UpdateContactMessageStatusDto): Promise<{
         id: string;

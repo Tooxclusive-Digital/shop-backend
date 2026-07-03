@@ -13,20 +13,20 @@ export declare class BlogService {
     private readonly aws;
     constructor(db: db, cache: CacheService, auditService: AuditService, aws: AwsService);
     create(user: User, dto: CreateBlogPostDto, ip: string): Promise<{
-        status: string;
         id: string;
         slug: string;
         createdAt: Date;
         updatedAt: Date;
         storeId: string;
+        status: string;
+        title: string;
         seoTitle: string | null;
         seoDescription: string | null;
-        title: string;
+        publishedAt: Date | null;
         content: string;
         excerpt: string | null;
         coverImageUrl: string | null;
         focusKeyword: string | null;
-        publishedAt: Date | null;
         isFeatured: boolean;
     }>;
     listAdmin(user: User, filters?: BlogPostsAdminQueryDto): Promise<{
@@ -50,20 +50,20 @@ export declare class BlogService {
         count: number;
     }>;
     getByIdAdmin(user: User, id: string): Promise<{
-        status: string;
         id: string;
         slug: string;
         createdAt: Date;
         updatedAt: Date;
         storeId: string;
+        status: string;
+        title: string;
         seoTitle: string | null;
         seoDescription: string | null;
-        title: string;
+        publishedAt: Date | null;
         content: string;
         excerpt: string | null;
         coverImageUrl: string | null;
         focusKeyword: string | null;
-        publishedAt: Date | null;
         isFeatured: boolean;
         products: any;
     }>;
@@ -94,20 +94,20 @@ export declare class BlogService {
         totalPages: number;
     }>;
     getBySlugPublic(storeId: string, slug: string): Promise<{
-        status: string;
         id: string;
         slug: string;
         createdAt: Date;
         updatedAt: Date;
         storeId: string;
+        status: string;
+        title: string;
         seoTitle: string | null;
         seoDescription: string | null;
-        title: string;
+        publishedAt: Date | null;
         content: string;
         excerpt: string | null;
         coverImageUrl: string | null;
         focusKeyword: string | null;
-        publishedAt: Date | null;
         isFeatured: boolean;
         products: any;
     }>;

@@ -40,7 +40,19 @@ __decorate([
 ], CreateManualOrderDto.prototype, "skipDraft", void 0);
 __decorate([
     (0, class_validator_1.IsOptional)(),
-    (0, class_validator_1.IsIn)(['manual', 'pos']),
+    (0, class_validator_1.IsIn)([
+        'manual',
+        'pos',
+        'whatsapp',
+        'instagram',
+        'facebook',
+        'tiktok',
+        'chowdeck',
+        'glovo',
+        'jumia',
+        'konga',
+        'amazon',
+    ]),
     __metadata("design:type", String)
 ], CreateManualOrderDto.prototype, "channel", void 0);
 __decorate([

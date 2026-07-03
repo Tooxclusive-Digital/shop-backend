@@ -62,9 +62,15 @@ let CompanyBankAccountsService = class CompanyBankAccountsService {
             .update(schema_1.companyBankAccounts)
             .set({
             ...(input.label !== undefined && { label: input.label.trim() }),
-            ...(input.bankName !== undefined && { bankName: input.bankName.trim() }),
-            ...(input.accountName !== undefined && { accountName: input.accountName.trim() }),
-            ...(input.accountNumber !== undefined && { accountNumber: input.accountNumber.trim() }),
+            ...(input.bankName !== undefined && {
+                bankName: input.bankName.trim(),
+            }),
+            ...(input.accountName !== undefined && {
+                accountName: input.accountName.trim(),
+            }),
+            ...(input.accountNumber !== undefined && {
+                accountNumber: input.accountNumber.trim(),
+            }),
             ...(input.tin !== undefined && { tin: input.tin?.trim() ?? null }),
             ...(input.sortOrder !== undefined && { sortOrder: input.sortOrder }),
             updatedAt: new Date(),

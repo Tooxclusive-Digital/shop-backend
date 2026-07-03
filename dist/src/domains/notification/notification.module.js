@@ -22,6 +22,7 @@ const dispatch_notification_service_1 = require("./services/dispatch-notificatio
 const feedback_notification_service_1 = require("./services/feedback-notification.service");
 const notifications_service_1 = require("./services/notifications.service");
 const subscription_notification_service_1 = require("./services/subscription-notification.service");
+const abandoned_cart_notification_service_1 = require("./services/abandoned-cart-notification.service");
 let NotificationModule = class NotificationModule {
 };
 exports.NotificationModule = NotificationModule;
@@ -47,6 +48,7 @@ exports.NotificationModule = NotificationModule = __decorate([
             dispatch_notification_service_1.DispatchNotificationService,
             feedback_notification_service_1.FeedbackNotificationService,
             subscription_notification_service_1.SubscriptionNotificationService,
+            abandoned_cart_notification_service_1.AbandonedCartNotificationService,
         ],
         exports: [
             notifications_service_1.NotificationsService,
@@ -59,6 +61,7 @@ exports.NotificationModule = NotificationModule = __decorate([
             dispatch_notification_service_1.DispatchNotificationService,
             feedback_notification_service_1.FeedbackNotificationService,
             subscription_notification_service_1.SubscriptionNotificationService,
+            abandoned_cart_notification_service_1.AbandonedCartNotificationService,
         ],
     })
 ], NotificationModule);

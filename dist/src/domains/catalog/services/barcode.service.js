@@ -370,7 +370,7 @@ let BarcodeService = class BarcodeService {
         };
     }
     async bulkGenerateForStore(companyId, storeId, format = 'code128', opts = { skipExisting: true }) {
-        let query = this.db
+        const query = this.db
             .select({
             id: schema_1.productVariants.id,
             title: schema_1.productVariants.title,

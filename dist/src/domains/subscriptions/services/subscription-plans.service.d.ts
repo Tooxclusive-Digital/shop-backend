@@ -1,5 +1,4 @@
 import { db } from "../../../infrastructure/drizzle/types/drizzle";
-import { PlanFeatures } from "../../../infrastructure/drizzle/schema";
 export declare class SubscriptionPlansService {
     private readonly db;
     private readonly logger;
@@ -13,7 +12,7 @@ export declare class SubscriptionPlansService {
         monthlyPriceNGN: number;
         annualPriceNGN: number;
         monthlyCredits: number;
-        features: PlanFeatures;
+        features: import("src/infrastructure/drizzle/schema").PlanFeatures;
         paystackMonthlyPlanCode: string | null;
         paystackAnnualPlanCode: string | null;
         isActive: boolean;
@@ -28,7 +27,7 @@ export declare class SubscriptionPlansService {
         monthlyPriceNGN: number;
         annualPriceNGN: number;
         monthlyCredits: number;
-        features: PlanFeatures;
+        features: import("src/infrastructure/drizzle/schema").PlanFeatures;
         paystackMonthlyPlanCode: string | null;
         paystackAnnualPlanCode: string | null;
         isActive: boolean;
@@ -43,7 +42,7 @@ export declare class SubscriptionPlansService {
         monthlyPriceNGN: number;
         annualPriceNGN: number;
         monthlyCredits: number;
-        features: PlanFeatures;
+        features: import("src/infrastructure/drizzle/schema").PlanFeatures;
         paystackMonthlyPlanCode: string | null;
         paystackAnnualPlanCode: string | null;
         isActive: boolean;
@@ -58,7 +57,7 @@ export declare class SubscriptionPlansService {
         monthlyPriceNGN: number;
         annualPriceNGN: number;
         monthlyCredits: number;
-        features: PlanFeatures;
+        features: import("src/infrastructure/drizzle/schema").PlanFeatures;
         paystackMonthlyPlanCode: string | null;
         paystackAnnualPlanCode: string | null;
         isActive: boolean;

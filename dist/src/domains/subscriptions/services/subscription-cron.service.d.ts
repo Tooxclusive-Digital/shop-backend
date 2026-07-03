@@ -9,5 +9,5 @@ export declare class SubscriptionCronService {
     constructor(db: db, subscriptions: CompanySubscriptionsService, notifications: SubscriptionNotificationService);
     processExpiredSubscriptions(): Promise<void>;
     sendSubscriptionReminders(): Promise<void>;
-    private getCompanyOwner;
+    private getBillingRecipients;
 }

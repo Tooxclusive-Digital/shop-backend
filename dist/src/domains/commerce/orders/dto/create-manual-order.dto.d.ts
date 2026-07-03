@@ -3,7 +3,7 @@ export declare class CreateManualOrderDto {
     customerId?: string | null;
     currency: string;
     fulfillmentModel?: 'stock_first' | 'payment_first';
-    channel?: 'manual' | 'pos';
+    channel?: 'manual' | 'pos' | 'whatsapp' | 'instagram' | 'facebook' | 'tiktok' | 'chowdeck' | 'glovo' | 'jumia' | 'konga' | 'amazon';
     skipDraft?: boolean;
     sourceType?: 'manual' | 'quote' | 'pos' | 'checkout';
     originInventoryLocationId: string;

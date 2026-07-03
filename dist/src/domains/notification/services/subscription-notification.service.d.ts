@@ -10,6 +10,15 @@ export declare class SubscriptionNotificationService {
         daysLeft: number;
         trialEndsAt: Date;
     }): Promise<void>;
+    sendSubscriptionInvoice(input: {
+        email: string;
+        ownerName: string;
+        companyName: string;
+        planName: string;
+        amountNGN: number;
+        period: string;
+        daysUntilExpiry: number;
+    }): Promise<void>;
     sendPastDue(input: {
         email: string;
         ownerName: string;

@@ -40,12 +40,12 @@ export declare class CompanyBankAccountsService {
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
+        sortOrder: number;
         label: string;
         bankName: string;
         accountName: string;
         accountNumber: string;
         tin: string | null;
-        sortOrder: number;
     }>;
     update(companyId: string, id: string, input: UpdateBankAccountInput): Promise<{
         id: string;

@@ -9,11 +9,13 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.StorefrontCartModule = void 0;
 const common_1 = require("@nestjs/common");
 const storefront_carts_controller_1 = require("./storefront-carts.controller");
+const cart_module_1 = require("../../../../domains/commerce/cart/cart.module");
 let StorefrontCartModule = class StorefrontCartModule {
 };
 exports.StorefrontCartModule = StorefrontCartModule;
 exports.StorefrontCartModule = StorefrontCartModule = __decorate([
     (0, common_1.Module)({
+        imports: [cart_module_1.CartModule],
         controllers: [storefront_carts_controller_1.StorefrontCartController],
     })
 ], StorefrontCartModule);

@@ -56,6 +56,12 @@ let OrdersController = class OrdersController extends base_controller_1.BaseCont
     pay(user, id) {
         return this.orders.markPaid(user.companyId, id, user, undefined);
     }
+    recordPayment(user, id, dto) {
+        return this.orders.recordPayment(user.companyId, id, dto, user.id);
+    }
+    fulfill(user, id, ip) {
+        return this.orders.fulfillOrder(user.companyId, id, user, ip);
+    }
     cancel(user, id, ip, body) {
         return this.orders.cancel(user.companyId, id, user, ip, body);
     }
@@ -183,6 +189,26 @@ __decorate([
     __metadata("design:paramtypes", [Object, String]),
     __metadata("design:returntype", void 0)
 ], OrdersController.prototype, "pay", null);
+__decorate([
+    (0, common_1.Post)(':id/record-payment'),
+    (0, common_1.SetMetadata)('permissions', ['orders.update']),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Param)('id')),
+    __param(2, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, Object]),
+    __metadata("design:returntype", void 0)
+], OrdersController.prototype, "recordPayment", null);
+__decorate([
+    (0, common_1.Post)(':id/fulfill'),
+    (0, common_1.SetMetadata)('permissions', ['orders.update']),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Param)('id')),
+    __param(2, (0, common_1.Ip)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, String]),
+    __metadata("design:returntype", void 0)
+], OrdersController.prototype, "fulfill", null);
 __decorate([
     (0, common_1.Post)(':id/cancel'),
     (0, common_1.SetMetadata)('permissions', ['orders.update']),

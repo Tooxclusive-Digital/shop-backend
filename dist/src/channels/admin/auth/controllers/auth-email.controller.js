@@ -35,7 +35,7 @@ let AuthEmailController = class AuthEmailController {
         return this.verification.verifyToken(dto);
     }
     async passwordReset(dto) {
-        return this.password.generatePasswordResetToken(dto.email);
+        await this.password.generatePasswordResetToken(dto.email);
     }
     async resetPassword(dto, ip) {
         return this.password.resetPassword(dto.token, dto.password, ip);

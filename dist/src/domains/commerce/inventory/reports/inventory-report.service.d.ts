@@ -1,59 +1,82 @@
 import { db } from "../../../../infrastructure/drizzle/types/drizzle";
 import { AwsService } from "../../../../infrastructure/aws/aws.service";
+type Format = 'csv' | 'excel' | 'pdf';
 export declare class InventoryReportService {
     private readonly db;
     private readonly aws;
     constructor(db: db, aws: AwsService);
-    private todayString;
-    private exportAndUpload;
-    private buildFilename;
-    exportStockLevels(companyId: string, opts?: {
-        storeId?: string;
+    private getBranding;
+    private renderPdf;
+    private uploadCsvExcel;
+    private uploadPdf;
+    private name;
+    exportStockSnapshot(companyId: string, opts?: {
         locationId?: string;
-        status?: 'active' | 'draft' | 'archived';
-        lowStockOnly?: boolean;
-        format?: 'csv' | 'excel';
+        storeId?: string;
+        format?: Format;
+    }): Promise<{
+        key: string;
+        url: string;
+    }>;
+    exportLowStock(companyId: string, opts?: {
+        storeId?: string;
+        format?: Format;
     }): Promise<{
         key: string;
         url: string;
     }>;
     exportMovements(companyId: string, opts?: {
-        storeId?: string;
         locationId?: string;
-        types?: string[];
+        storeId?: string;
         from?: string;
         to?: string;
-        format?: 'csv' | 'excel';
-    }): Promise<{
-        key: string;
-        url: string;
-    }>;
-    exportLowStockSummary(companyId: string, opts?: {
-        storeId?: string;
-        format?: 'csv' | 'excel';
-    }): Promise<{
-        key: string;
-        url: string;
-    }>;
-    exportProductStockLevels(companyId: string, productId: string, opts?: {
-        storeId?: string;
-        locationId?: string;
-        status?: 'active' | 'draft' | 'archived';
-        lowStockOnly?: boolean;
-        format?: 'csv' | 'excel';
-    }): Promise<{
-        key: string;
-        url: string;
-    }>;
-    exportProductMovements(companyId: string, productId: string, opts?: {
-        storeId?: string;
-        locationId?: string;
         types?: string[];
+        format?: Format;
+    }): Promise<{
+        key: string;
+        url: string;
+    }>;
+    exportTransferSummary(companyId: string, opts?: {
         from?: string;
         to?: string;
-        format?: 'csv' | 'excel';
+        status?: string;
+        format?: Format;
+    }): Promise<{
+        key: string;
+        url: string;
+    }>;
+    exportValuation(companyId: string, opts?: {
+        locationId?: string;
+        storeId?: string;
+        format?: Format;
+    }): Promise<{
+        key: string;
+        url: string;
+    }>;
+    exportDispatchSummary(companyId: string, opts?: {
+        storeId?: string;
+        from?: string;
+        to?: string;
+        format?: Format;
+    }): Promise<{
+        key: string;
+        url: string;
+    }>;
+    exportDeadStock(companyId: string, opts?: {
+        days?: number;
+        storeId?: string;
+        format?: Format;
+    }): Promise<{
+        key: string;
+        url: string;
+    }>;
+    exportStockPeriod(companyId: string, opts?: {
+        from?: string;
+        to?: string;
+        format?: Format;
     }): Promise<{
         key: string;
         url: string;
     }>;
 }
+export {};

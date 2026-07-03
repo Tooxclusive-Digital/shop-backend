@@ -40,18 +40,18 @@ export declare class AdminCustomersController extends BaseController {
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
+        label: string | null;
         firstName: string | null;
         lastName: string | null;
         companyName: string | null;
         phone: string | null;
         customerId: string;
-        label: string | null;
+        city: string;
+        postalCode: string | null;
+        state: string | null;
         addressee: string | null;
         line1: string;
         line2: string | null;
-        city: string;
-        state: string | null;
-        postalCode: string | null;
         isDefaultBilling: boolean;
         isDefaultShipping: boolean;
     }>;
@@ -90,6 +90,8 @@ export declare class AdminCustomersController extends BaseController {
         loginEmail: string | null;
         isVerified: boolean | null;
         lastLoginAt: Date | null;
+        orderCount: any;
+        totalSpendMinor: any;
     }[]>;
     get(user: User, customerId: string): Promise<{
         addresses: {
@@ -125,6 +127,8 @@ export declare class AdminCustomersController extends BaseController {
         loginEmail: string | null;
         isVerified: boolean | null;
         lastLoginAt: Date | null;
+        orderCount: any;
+        totalSpendMinor: any;
     }>;
     update(user: User, customerId: string, dto: UpdateCustomerAdminDto): Promise<{
         id: string;

@@ -151,14 +151,15 @@ let AdminCustomersService = class AdminCustomersService {
         if (loginEmails.length) {
             const EMAIL_CHUNK = 5000;
             const chunks = this.chunk(loginEmails, EMAIL_CHUNK);
-            const results = await Promise.all(chunks.map((part) => this.db
+            const storeResults = await Promise.all(chunks.map((part) => this.db
                 .select({ email: schema_1.customerCredentials.email })
                 .from(schema_1.customerCredentials)
-                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.customerCredentials.companyId, companyId), (0, drizzle_orm_1.inArray)(schema_1.customerCredentials.email, part)))
+                .innerJoin(schema_1.customers, (0, drizzle_orm_1.eq)(schema_1.customerCredentials.customerId, schema_1.customers.id))
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.customerCredentials.companyId, companyId), storeId ? (0, drizzle_orm_1.eq)(schema_1.customers.storeId, storeId) : undefined, (0, drizzle_orm_1.inArray)(schema_1.customerCredentials.email, part)))
                 .execute()));
-            const existing = results.flat();
-            if (existing.length) {
-                throw new common_1.BadRequestException(`Already exist: ${existing.map((r) => r.email).join(', ')}`);
+            const existingInStore = storeResults.flat().map((r) => r.email);
+            if (existingInStore.length) {
+                throw new common_1.BadRequestException(`Already exist: ${[...new Set(existingInStore)].join(', ')}`);
             }
         }
         const canLoginDerived = derived
@@ -183,9 +184,13 @@ let AdminCustomersService = class AdminCustomersService {
                 lastName: d.lastName ?? null,
                 billingEmail: derived[i].rawEmail ?? null,
                 phone: d.phone ?? null,
-                marketingOptIn: false,
+                marketingOptIn: !!derived[i].rawEmail,
                 isActive: true,
             })))
+                .onConflictDoUpdate({
+                target: [schema_1.customers.companyId, schema_1.customers.billingEmail],
+                set: { storeId: (0, drizzle_orm_1.sql) `excluded.store_id`, updatedAt: (0, drizzle_orm_1.sql) `now()` },
+            })
                 .returning({
                 id: schema_1.customers.id,
                 displayName: schema_1.customers.displayName,
@@ -208,6 +213,7 @@ let AdminCustomersService = class AdminCustomersService {
                 await trx
                     .insert(schema_1.customerCredentials)
                     .values(credentialValues)
+                    .onConflictDoNothing()
                     .execute();
             }
             const addressValues = dtos
@@ -257,7 +263,10 @@ let AdminCustomersService = class AdminCustomersService {
             }));
         });
         await this.cache.bumpCompanyVersion(companyId);
-        return { insertedCount: inserted.length, items: inserted };
+        return {
+            insertedCount: inserted.length,
+            items: inserted,
+        };
     }
     async adminCreateCustomer(companyId, dto, actorUserId) {
         const loginEmail = this.normalizeEmail(dto.email);
@@ -403,6 +412,19 @@ let AdminCustomersService = class AdminCustomersService {
             loginEmail: schema_1.customerCredentials.email,
             isVerified: schema_1.customerCredentials.isVerified,
             lastLoginAt: schema_1.customerCredentials.lastLoginAt,
+            orderCount: (0, drizzle_orm_1.sql) `(
+          SELECT COUNT(*) FROM orders o
+          WHERE o.customer_id = ${schema_1.customers.id}
+            AND o.company_id = ${companyId}
+            AND o.status NOT IN ('draft','cancelled','refunded')
+        )`,
+            totalSpendMinor: (0, drizzle_orm_1.sql) `(
+          SELECT COALESCE(SUM(CASE WHEN o.total_minor > 0 THEN o.total_minor ELSE ROUND(o.total::numeric * 100) END), 0)
+          FROM orders o
+          WHERE o.customer_id = ${schema_1.customers.id}
+            AND o.company_id = ${companyId}
+            AND o.status IN ('paid','fulfilled','awaiting_dispatch','lay_buy')
+        )`,
         })
             .from(schema_1.customers)
             .leftJoin(schema_1.customerCredentials, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.customerCredentials.companyId, schema_1.customers.companyId), (0, drizzle_orm_1.eq)(schema_1.customerCredentials.customerId, schema_1.customers.id)))
@@ -454,7 +476,18 @@ let AdminCustomersService = class AdminCustomersService {
               ${schema_1.customers.isActive}              AS "isActive",
               ${schema_1.customerCredentials.email}       AS "loginEmail",
               ${schema_1.customerCredentials.isVerified}  AS "isVerified",
-              ${schema_1.customerCredentials.lastLoginAt} AS "lastLoginAt"
+              ${schema_1.customerCredentials.lastLoginAt} AS "lastLoginAt",
+              (SELECT COUNT(*) FROM orders o
+               WHERE o.customer_id = ${schema_1.customers.id}
+                 AND o.company_id = ${companyId}
+                 AND o.status NOT IN ('draft','cancelled','refunded')
+              )::int                            AS "orderCount",
+              (SELECT COALESCE(SUM(CASE WHEN o.total_minor > 0 THEN o.total_minor ELSE ROUND(o.total::numeric * 100) END), 0)
+               FROM orders o
+               WHERE o.customer_id = ${schema_1.customers.id}
+                 AND o.company_id = ${companyId}
+                 AND o.status IN ('paid','fulfilled','awaiting_dispatch','lay_buy')
+              )::bigint                         AS "totalSpendMinor"
             FROM ${schema_1.customers}
             LEFT JOIN ${schema_1.customerCredentials}
               ON ${schema_1.customerCredentials.companyId} = ${schema_1.customers.companyId}
@@ -490,7 +523,9 @@ let AdminCustomersService = class AdminCustomersService {
               NULL::boolean     AS "isActive",
               NULL::text        AS "loginEmail",
               NULL::boolean     AS "isVerified",
-              NULL::timestamptz AS "lastLoginAt"
+              NULL::timestamptz AS "lastLoginAt",
+              NULL::int         AS "orderCount",
+              NULL::bigint      AS "totalSpendMinor"
             WHERE false
           `}
 
@@ -512,7 +547,9 @@ let AdminCustomersService = class AdminCustomersService {
               NULL::boolean                      AS "isActive",
               NULL::text                         AS "loginEmail",
               NULL::boolean                      AS "isVerified",
-              NULL::timestamptz                  AS "lastLoginAt"
+              NULL::timestamptz                  AS "lastLoginAt",
+              NULL::int                          AS "orderCount",
+              NULL::bigint                       AS "totalSpendMinor"
             FROM ${schema_1.subscribers}
             WHERE ${schema_1.subscribers.companyId} = ${companyId}
               ${opts.storeId ? (0, drizzle_orm_1.sql) `AND ${schema_1.subscribers.storeId} = ${opts.storeId}` : (0, drizzle_orm_1.sql) ``}
@@ -551,6 +588,19 @@ let AdminCustomersService = class AdminCustomersService {
                 loginEmail: schema_1.customerCredentials.email,
                 isVerified: schema_1.customerCredentials.isVerified,
                 lastLoginAt: schema_1.customerCredentials.lastLoginAt,
+                orderCount: (0, drizzle_orm_1.sql) `(
+              SELECT COUNT(*) FROM orders o
+              WHERE o.customer_id = ${schema_1.customers.id}
+                AND o.company_id = ${companyId}
+                AND o.status NOT IN ('draft','cancelled','refunded')
+            )`,
+                totalSpendMinor: (0, drizzle_orm_1.sql) `(
+              SELECT COALESCE(SUM(CASE WHEN o.total_minor > 0 THEN o.total_minor ELSE ROUND(o.total::numeric * 100) END), 0)
+              FROM orders o
+              WHERE o.customer_id = ${schema_1.customers.id}
+                AND o.company_id = ${companyId}
+                AND o.status IN ('paid','fulfilled','awaiting_dispatch','lay_buy')
+            )`,
             })
                 .from(schema_1.customers)
                 .leftJoin(schema_1.customerCredentials, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.customerCredentials.companyId, schema_1.customers.companyId), (0, drizzle_orm_1.eq)(schema_1.customerCredentials.customerId, schema_1.customers.id)))

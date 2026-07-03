@@ -21,6 +21,7 @@ const storefront_config_module_1 = require("./storefront-config/storefront-confi
 const reviews_module_1 = require("./reviews/reviews.module");
 const storefront_global_guard_1 = require("./common/guard/storefront-global.guard");
 const payment_module_1 = require("./billing/storefront-payment/payment.module");
+const payment_links_module_1 = require("./billing/payment-links/payment-links.module");
 let StorefrontModule = class StorefrontModule {
 };
 exports.StorefrontModule = StorefrontModule;
@@ -40,6 +41,7 @@ exports.StorefrontModule = StorefrontModule = __decorate([
             storefront_config_module_1.StorefrontConfigModule,
             reviews_module_1.StorefrontReviewsModule,
             payment_module_1.StorefrontPaymentModule,
+            payment_links_module_1.StorefrontPaymentLinksModule,
         ],
     })
 ], StorefrontModule);

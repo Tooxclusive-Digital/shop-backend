@@ -38,15 +38,15 @@ export declare class InventoryController extends BaseController {
         updatedAt: Date;
         deletedAt: Date | null;
         companyId: string;
-        type: string;
         storeId: string;
-        city: string | null;
-        postalCode: string | null;
-        code: string | null;
+        type: string;
         isDefault: boolean;
+        code: string | null;
         addressLine1: string | null;
         addressLine2: string | null;
+        city: string | null;
         region: string | null;
+        postalCode: string | null;
     }>;
     updateLocation(user: User, locationId: string, dto: UpdateLocationDto, ip: string): Promise<{
         id: string;
@@ -221,11 +221,11 @@ export declare class InventoryController extends BaseController {
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
+        status: string;
         notes: string | null;
         fromLocationId: string;
         toLocationId: string;
         reference: string | null;
-        status: string;
         completedAt: Date | null;
     }>;
     updateTransferStatus(user: User, transferId: string, dto: UpdateTransferStatusDto, ip: string): Promise<{
@@ -284,23 +284,35 @@ export declare class InventoryController extends BaseController {
         limit: number;
         offset: number;
     }>;
-    exportStockLevels(user: User, storeId?: string, locationId?: string, status?: 'active' | 'draft' | 'archived', lowStockOnly?: string, format?: 'csv' | 'excel'): Promise<{
+    exportStockSnapshot(user: User, locationId?: string, format?: 'csv' | 'excel' | 'pdf'): Promise<{
         key: string;
         url: string;
     }>;
-    exportMovements(user: User, storeId?: string, locationId?: string, types?: string, from?: string, to?: string, format?: 'csv' | 'excel'): Promise<{
+    exportLowStock(user: User, format?: 'csv' | 'excel' | 'pdf'): Promise<{
         key: string;
         url: string;
     }>;
-    exportLowStockSummary(user: User, storeId?: string, format?: 'csv' | 'excel'): Promise<{
+    exportMovements(user: User, from?: string, to?: string, types?: string, locationId?: string, format?: 'csv' | 'excel' | 'pdf'): Promise<{
         key: string;
         url: string;
     }>;
-    exportProductStockLevels(user: User, productId: string, storeId?: string, locationId?: string, status?: 'active' | 'draft' | 'archived', lowStockOnly?: string, format?: 'csv' | 'excel'): Promise<{
+    exportTransferSummary(user: User, from?: string, to?: string, format?: 'csv' | 'excel' | 'pdf'): Promise<{
         key: string;
         url: string;
     }>;
-    exportProductMovements(user: User, productId: string, storeId?: string, locationId?: string, types?: string, from?: string, to?: string, format?: 'csv' | 'excel'): Promise<{
+    exportValuation(user: User, locationId?: string, format?: 'csv' | 'excel' | 'pdf'): Promise<{
+        key: string;
+        url: string;
+    }>;
+    exportDispatchSummary(user: User, from?: string, to?: string, format?: 'csv' | 'excel' | 'pdf'): Promise<{
+        key: string;
+        url: string;
+    }>;
+    exportDeadStock(user: User, days?: string, format?: 'csv' | 'excel' | 'pdf'): Promise<{
+        key: string;
+        url: string;
+    }>;
+    exportStockPeriod(user: User, from?: string, to?: string, format?: 'csv' | 'excel' | 'pdf'): Promise<{
         key: string;
         url: string;
     }>;

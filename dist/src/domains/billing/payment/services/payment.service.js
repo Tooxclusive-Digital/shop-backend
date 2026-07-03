@@ -21,6 +21,7 @@ const aws_service_1 = require("../../../../infrastructure/aws/aws.service");
 const invoice_service_1 = require("../../invoice/invoice.service");
 const id_1 = require("../../../../infrastructure/drizzle/id");
 const notifications_service_1 = require("../../../notification/services/notifications.service");
+const loyalty_service_1 = require("../../../loyalty/loyalty.service");
 function sanitizeFileName(name) {
     return (name || 'upload')
         .trim()
@@ -37,11 +38,12 @@ function assertEvidenceMime(mimeType) {
     }
 }
 let PaymentService = class PaymentService {
-    constructor(db, aws, invoiceService, notifications) {
+    constructor(db, aws, invoiceService, notifications, loyalty) {
         this.db = db;
         this.aws = aws;
         this.invoiceService = invoiceService;
         this.notifications = notifications;
+        this.loyalty = loyalty;
     }
     async listPayments(companyId, filter) {
         const conditions = [(0, drizzle_orm_1.eq)(schema_1.payments.companyId, companyId)];
@@ -1062,6 +1064,106 @@ let PaymentService = class PaymentService {
             .execute();
         return row;
     }
+    async recordOrderPayment(dto, companyId, userId) {
+        return this.db.transaction(async (tx) => {
+            const [order] = await tx
+                .select()
+                .from(schema_1.orders)
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.orders.id, dto.orderId), (0, drizzle_orm_1.eq)(schema_1.orders.companyId, companyId)))
+                .for('update')
+                .execute();
+            if (!order)
+                throw new common_1.NotFoundException('Order not found');
+            const allowedStatuses = ['pending_payment', 'draft'];
+            if (!allowedStatuses.includes(order.status)) {
+                throw new common_1.BadRequestException('Order is not awaiting payment');
+            }
+            const currency = dto.currency.toUpperCase();
+            const requestedMinor = Math.round(Number(dto.amount) * 100);
+            if (!Number.isFinite(requestedMinor) || requestedMinor <= 0) {
+                throw new common_1.BadRequestException('Amount must be > 0');
+            }
+            const [{ alreadyPaid }] = await tx
+                .select({
+                alreadyPaid: (0, drizzle_orm_1.sql) `COALESCE(SUM(${schema_1.payments.amountMinor}), 0)`,
+            })
+                .from(schema_1.payments)
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.payments.orderId, dto.orderId), (0, drizzle_orm_1.eq)(schema_1.payments.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.payments.status, 'succeeded')))
+                .execute();
+            const alreadyPaidMinor = Number(alreadyPaid ?? 0);
+            const orderTotalMinor = Number(order.totalMinor) ||
+                Math.round(Number(order.total ?? 0) * 100);
+            const remainingMinor = Math.max(orderTotalMinor - alreadyPaidMinor, 0);
+            if (orderTotalMinor <= 0) {
+                throw new common_1.BadRequestException('Order total is 0 — add items before recording payment');
+            }
+            if (remainingMinor <= 0) {
+                throw new common_1.BadRequestException('Order is already fully paid');
+            }
+            if (requestedMinor > remainingMinor) {
+                throw new common_1.BadRequestException(`Amount exceeds remaining balance of ${(remainingMinor / 100).toFixed(2)} ${currency}`);
+            }
+            const [p] = await tx
+                .insert(schema_1.payments)
+                .values({
+                companyId,
+                orderId: dto.orderId,
+                invoiceId: null,
+                method: dto.method,
+                status: 'succeeded',
+                currency,
+                amountMinor: requestedMinor,
+                reference: dto.reference ?? null,
+                meta: dto.note ? { note: dto.note } : null,
+                receivedAt: new Date(),
+                confirmedAt: new Date(),
+                createdByUserId: userId,
+                confirmedByUserId: userId,
+            })
+                .returning({ id: schema_1.payments.id })
+                .execute();
+            await this.createReceiptForPaymentTx(tx, {
+                companyId,
+                paymentId: p.id,
+                invoiceId: null,
+                orderId: dto.orderId,
+                orderNumber: order.orderNumber ?? null,
+                currency,
+                amountMinor: requestedMinor,
+                method: dto.method,
+                reference: dto.reference ?? null,
+                createdByUserId: userId,
+            });
+            const newPaidMinor = alreadyPaidMinor + requestedMinor;
+            const fullyPaid = newPaidMinor >= orderTotalMinor;
+            if (fullyPaid) {
+                await tx
+                    .update(schema_1.orders)
+                    .set({ status: 'paid', paidAt: new Date(), updatedAt: new Date() })
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.orders.id, dto.orderId), (0, drizzle_orm_1.eq)(schema_1.orders.companyId, companyId)))
+                    .execute();
+                this.loyalty
+                    .creditForOrder(companyId, order.customerId ?? null, dto.orderId, Number(order.total ?? 0))
+                    .catch(() => null);
+            }
+            await this.notifications
+                .create({
+                companyId,
+                type: 'payment_received',
+                title: fullyPaid ? 'Order fully paid' : 'Payment recorded',
+                body: `${(requestedMinor / 100).toFixed(2)} ${currency} recorded for order #${order.orderNumber ?? dto.orderId}`,
+                data: { orderId: dto.orderId },
+                channel: 'in_app',
+            })
+                .catch(() => null);
+            return {
+                paymentId: p.id,
+                amountMinor: requestedMinor,
+                fullyPaid,
+                remainingMinor: Math.max(orderTotalMinor - newPaidMinor, 0),
+            };
+        });
+    }
 };
 exports.PaymentService = PaymentService;
 exports.PaymentService = PaymentService = __decorate([
@@ -1069,6 +1171,7 @@ exports.PaymentService = PaymentService = __decorate([
     __param(0, (0, common_1.Inject)(drizzle_module_1.DRIZZLE)),
     __metadata("design:paramtypes", [Object, aws_service_1.AwsService,
         invoice_service_1.InvoiceService,
-        notifications_service_1.NotificationsService])
+        notifications_service_1.NotificationsService,
+        loyalty_service_1.LoyaltyService])
 ], PaymentService);
 //# sourceMappingURL=payment.service.js.map

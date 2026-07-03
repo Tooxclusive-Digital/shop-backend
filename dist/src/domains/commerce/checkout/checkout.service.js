@@ -20,20 +20,18 @@ const cache_service_1 = require("../../../infrastructure/cache/cache.service");
 const audit_service_1 = require("../../audit/audit.service");
 const schema_1 = require("../../../infrastructure/drizzle/schema");
 const cart_service_1 = require("../cart/cart.service");
-const shipping_rates_service_1 = require("../../fulfillment/shipping/services/shipping-rates.service");
-const shipping_zones_service_1 = require("../../fulfillment/shipping/services/shipping-zones.service");
+const shipping_options_service_1 = require("../../fulfillment/shipping/services/shipping-options.service");
 const inventory_stock_service_1 = require("../inventory/services/inventory-stock.service");
 const crypto_1 = require("crypto");
 const invoice_service_1 = require("../../billing/invoice/invoice.service");
 let CheckoutService = class CheckoutService {
-    constructor(db, cache, audit, cartService, stock, rates, zones, invoiceService) {
+    constructor(db, cache, audit, cartService, stock, shippingOptions, invoiceService) {
         this.db = db;
         this.cache = cache;
         this.audit = audit;
         this.cartService = cartService;
         this.stock = stock;
-        this.rates = rates;
-        this.zones = zones;
+        this.shippingOptions = shippingOptions;
         this.invoiceService = invoiceService;
     }
     toMoney(v) {
@@ -364,9 +362,6 @@ let CheckoutService = class CheckoutService {
     assertMutableStatusOrThrow(row) {
         if (!row?.status)
             return;
-        console.log('[checkout] assertMutableStatusOrThrow', {
-            status: row.status,
-        });
         if (row.status === 'expired') {
             throw new common_1.GoneException({
                 message: 'Checkout has expired',
@@ -394,117 +389,58 @@ let CheckoutService = class CheckoutService {
     async setShipping(companyId, checkoutId, dto, user, ip) {
         const checkout = await this.getCheckout(companyId, checkoutId);
         this.assertMutableStatusOrThrow(checkout);
-        const items = checkout.items;
-        const totalWeightGrams = dto.totalWeightGrams ??
-            this.computeTotalWeightGrams(items.map((it) => ({
-                quantity: it.quantity,
-                weightKg: it.metadata?.weightKg ?? 0,
-            })));
-        const zone = await this.zones.resolveZone(companyId, checkout.storeId, dto.countryCode, dto.state, dto.area);
-        if (!zone) {
+        if (dto.shippingOptionId) {
+            const option = await this.shippingOptions.getById(dto.shippingOptionId, companyId);
+            const subtotal = this.toMoney(checkout.subtotal);
+            const discountTotal = this.toMoney(checkout.discountTotal);
+            const taxTotal = this.toMoney(checkout.taxTotal);
+            const shippingTotal = this.toMoney(option.price);
+            const total = this.addMoney(this.addMoney(this.addMoney(subtotal, shippingTotal), taxTotal), (-Number(discountTotal)).toFixed(2));
+            await this.db
+                .update(schema_1.checkouts)
+                .set({
+                deliveryMethodType: 'shipping',
+                pickupLocationId: null,
+                shippingAddress: dto.shippingAddress,
+                shippingZoneId: null,
+                selectedShippingRateId: null,
+                shippingMethodLabel: option.name,
+                shippingTotal,
+                total,
+                shippingQuote: {
+                    countryCode: dto.countryCode?.toUpperCase?.() ?? dto.countryCode,
+                    state: dto.state ?? null,
+                    area: dto.area ?? null,
+                    totalWeightGrams: 0,
+                    shippingOptionId: option.id,
+                    computedAt: new Date().toISOString(),
+                    rateSnapshot: { name: option.name },
+                },
+                updatedAt: new Date(),
+            })
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.checkouts.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.checkouts.id, checkoutId)))
+                .execute();
+            await this.cache.bumpCompanyVersion(companyId);
+            if (user && ip) {
+                await this.audit.logAction({
+                    action: 'update',
+                    entity: 'checkout',
+                    entityId: checkoutId,
+                    userId: user.id,
+                    ipAddress: ip,
+                    details: 'Set checkout delivery method to shipping (option)',
+                    changes: {
+                        companyId,
+                        checkoutId,
+                        shippingOptionId: option.id,
+                        shippingTotal,
+                        total,
+                    },
+                });
+            }
             return this.getCheckout(companyId, checkoutId);
         }
-        let rate = null;
-        if (dto.shippingRateId) {
-            rate = await this.db.query.shippingRates.findFirst({
-                where: (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.shippingRates.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.shippingRates.id, dto.shippingRateId), (0, drizzle_orm_1.eq)(schema_1.shippingRates.zoneId, zone.id), (0, drizzle_orm_1.eq)(schema_1.shippingRates.isActive, true)),
-            });
-            if (!rate)
-                throw new common_1.BadRequestException('Shipping rate not found for zone');
-        }
-        else {
-            const quoted = await this.rates.quote(companyId, {
-                storeId: checkout.storeId,
-                countryCode: dto.countryCode,
-                state: dto.state,
-                area: dto.area,
-                carrierId: dto.carrierId ?? null,
-                totalWeightGrams,
-            });
-            rate = quoted.rate;
-            if (!rate)
-                throw new common_1.BadRequestException('No shipping rate available');
-        }
-        const calc = rate.calc ?? 'flat';
-        let tierId = null;
-        let amount = '0';
-        if (calc === 'flat') {
-            amount = rate.flatAmount ?? '0';
-        }
-        else if (calc === 'weight') {
-            const tiers = await this.db
-                .select()
-                .from(schema_1.shippingRateTiers)
-                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.shippingRateTiers.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.shippingRateTiers.rateId, rate.id)))
-                .orderBy((0, drizzle_orm_1.desc)(schema_1.shippingRateTiers.priority))
-                .execute();
-            const tier = tiers.find((t) => {
-                const min = t.minWeightGrams ?? null;
-                const max = t.maxWeightGrams ?? null;
-                if (min === null || max === null)
-                    return false;
-                return totalWeightGrams >= min && totalWeightGrams <= max;
-            });
-            tierId = tier?.id ?? null;
-            amount = tier?.amount ?? '0';
-        }
-        const subtotal = this.toMoney(checkout.subtotal);
-        const discountTotal = this.toMoney(checkout.discountTotal);
-        const taxTotal = this.toMoney(checkout.taxTotal);
-        const shippingTotal = this.toMoney(amount);
-        const total = this.addMoney(this.addMoney(this.addMoney(subtotal, shippingTotal), taxTotal), (-Number(discountTotal)).toFixed(2));
-        await this.db
-            .update(schema_1.checkouts)
-            .set({
-            deliveryMethodType: 'shipping',
-            pickupLocationId: null,
-            shippingAddress: dto.shippingAddress,
-            shippingZoneId: zone.id,
-            selectedShippingRateId: rate.id,
-            shippingMethodLabel: rate.name,
-            shippingTotal,
-            total,
-            shippingQuote: {
-                countryCode: dto.countryCode?.toUpperCase?.() ?? dto.countryCode,
-                state: dto.state ?? null,
-                area: dto.area ?? null,
-                totalWeightGrams,
-                calc: calc,
-                tierId,
-                carrierId: dto.carrierId ?? null,
-                rateId: rate.id,
-                zoneId: zone.id,
-                computedAt: new Date().toISOString(),
-                rateSnapshot: {
-                    name: rate.name,
-                    minDeliveryDays: rate.minDeliveryDays ?? null,
-                    maxDeliveryDays: rate.maxDeliveryDays ?? null,
-                },
-            },
-            updatedAt: new Date(),
-        })
-            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.checkouts.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.checkouts.id, checkoutId)))
-            .execute();
-        await this.cache.bumpCompanyVersion(companyId);
-        if (user && ip) {
-            await this.audit.logAction({
-                action: 'update',
-                entity: 'checkout',
-                entityId: checkoutId,
-                userId: user.id,
-                ipAddress: ip,
-                details: 'Set checkout delivery method to shipping',
-                changes: {
-                    companyId,
-                    checkoutId,
-                    shippingZoneId: zone.id,
-                    selectedShippingRateId: rate.id,
-                    shippingTotal,
-                    total,
-                },
-            });
-        }
-        return this.getCheckout(companyId, checkoutId);
+        throw new common_1.BadRequestException('No shipping option selected');
     }
     async setPickup(companyId, checkoutId, dto, user, ip) {
         const checkout = await this.getCheckout(companyId, checkoutId);
@@ -566,10 +502,11 @@ let CheckoutService = class CheckoutService {
         if (checkout.deliveryMethodType === 'shipping') {
             if (!checkout.shippingAddress)
                 throw new common_1.BadRequestException('Shipping address is required');
-            if (!checkout.selectedShippingRateId)
+            const hasShippingOption = !!checkout.shippingQuote?.shippingOptionId;
+            const hasShippingRate = !!checkout.selectedShippingRateId;
+            const hasShippingLabel = !!checkout.shippingMethodLabel;
+            if (!hasShippingOption && !hasShippingRate && !hasShippingLabel)
                 throw new common_1.BadRequestException('Shipping rate is required');
-            if (!checkout.shippingZoneId)
-                throw new common_1.BadRequestException('Shipping zone is required');
         }
         if (checkout.deliveryMethodType === 'pickup') {
             if (!checkout.pickupLocationId)
@@ -676,7 +613,10 @@ let CheckoutService = class CheckoutService {
             if (co.deliveryMethodType === 'shipping') {
                 if (!co.shippingAddress)
                     throw new common_1.BadRequestException('Shipping address is required');
-                if (!co.selectedShippingRateId)
+                const hasShippingOption = !!co.shippingQuote?.shippingOptionId;
+                const hasShippingRate = !!co.selectedShippingRateId;
+                const hasShippingLabel = !!co.shippingMethodLabel;
+                if (!hasShippingOption && !hasShippingRate && !hasShippingLabel)
                     throw new common_1.BadRequestException('Shipping rate is required');
             }
             else if (co.deliveryMethodType === 'pickup') {
@@ -1088,8 +1028,7 @@ exports.CheckoutService = CheckoutService = __decorate([
         audit_service_1.AuditService,
         cart_service_1.CartService,
         inventory_stock_service_1.InventoryStockService,
-        shipping_rates_service_1.ShippingRatesService,
-        shipping_zones_service_1.ShippingZonesService,
+        shipping_options_service_1.ShippingOptionsService,
         invoice_service_1.InvoiceService])
 ], CheckoutService);
 //# sourceMappingURL=checkout.service.js.map

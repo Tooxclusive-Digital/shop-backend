@@ -41,6 +41,7 @@ const support_module_1 = require("./support/support.module");
 const credits_module_1 = require("./credits/credits.module");
 const campaigns_module_1 = require("./campaigns/campaigns.module");
 const subscriptions_module_1 = require("./subscriptions/subscriptions.module");
+const loyalty_module_1 = require("./loyalty/loyalty.module");
 let DomainsModule = class DomainsModule {
 };
 exports.DomainsModule = DomainsModule;
@@ -81,6 +82,7 @@ exports.DomainsModule = DomainsModule = __decorate([
             credits_module_1.CreditModule,
             campaigns_module_1.CampaignsModule,
             subscriptions_module_1.SubscriptionsModule,
+            loyalty_module_1.LoyaltyModule,
         ],
         exports: [
             audit_module_1.AuditModule,
@@ -115,6 +117,7 @@ exports.DomainsModule = DomainsModule = __decorate([
             credits_module_1.CreditModule,
             campaigns_module_1.CampaignsModule,
             subscriptions_module_1.SubscriptionsModule,
+            loyalty_module_1.LoyaltyModule,
         ],
     })
 ], DomainsModule);

@@ -53,6 +53,7 @@ __exportStar(require("./schema/shipping/shipping-zone-locations.schema"), export
 __exportStar(require("./schema/shipping/carriers.schema"), exports);
 __exportStar(require("./schema/shipping/shipping-rates.schema"), exports);
 __exportStar(require("./schema/shipping/shipping-rate-tiers.schema"), exports);
+__exportStar(require("./schema/shipping/shipping-options.schema"), exports);
 __exportStar(require("./schema/commerce/cart/cart.enums"), exports);
 __exportStar(require("./schema/commerce/cart/carts.schema"), exports);
 __exportStar(require("./schema/commerce/cart/cart-items.schema"), exports);
@@ -84,6 +85,7 @@ __exportStar(require("./schema/billing/payment/payment-receipts.schema"), export
 __exportStar(require("./schema/billing/payment/payment-methods.schema"), exports);
 __exportStar(require("./schema/billing/payment/bank-transfer-details.schema"), exports);
 __exportStar(require("./schema/billing/payment/payment-provider-connections.schema"), exports);
+__exportStar(require("./schema/billing/payment/payment-links.schema"), exports);
 __exportStar(require("./schema/billing/tax/taxes.schema"), exports);
 __exportStar(require("./schema/content/blog/blog.schema"), exports);
 __exportStar(require("./schema/analytics/analytics-tags.schema"), exports);
@@ -106,4 +108,7 @@ __exportStar(require("./schema/subscriptions/subscription-plans.schema"), export
 __exportStar(require("./schema/subscriptions/company-subscriptions.schema"), exports);
 __exportStar(require("./schema/subscriptions/credit-topup-requests.schema"), exports);
 __exportStar(require("./schema/subscriptions/subscription-invoices.schema"), exports);
+__exportStar(require("./schema/loyalty/loyalty-settings.schema"), exports);
+__exportStar(require("./schema/loyalty/loyalty-ledger.schema"), exports);
+__exportStar(require("./schema/loyalty/loyalty-balances.schema"), exports);
 //# sourceMappingURL=schema.js.map

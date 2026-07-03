@@ -207,6 +207,15 @@ let PaystackService = class PaystackService {
             orderId: order.id,
         };
     }
+    async validateWebhookForStore(rawBody, signature, companyId, storeId) {
+        try {
+            const { secretKey } = await this.getSecretKey(companyId, storeId);
+            return this.validateWebhookSignature(rawBody, signature, secretKey);
+        }
+        catch {
+            return false;
+        }
+    }
     validateWebhookSignature(rawBody, signature, secretKey) {
         if (!signature)
             return false;

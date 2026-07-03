@@ -34,6 +34,7 @@ const notifications_module_1 = require("./notifications/notifications.module");
 const credits_module_1 = require("./credits/credits.module");
 const campaigns_admin_module_1 = require("./campaigns/campaigns-admin.module");
 const subscriptions_module_1 = require("./subscriptions/subscriptions.module");
+const loyalty_admin_module_1 = require("./loyalty/loyalty-admin.module");
 let AdminModule = class AdminModule {
 };
 exports.AdminModule = AdminModule;
@@ -64,6 +65,7 @@ exports.AdminModule = AdminModule = __decorate([
             credits_module_1.AdminCreditsModule,
             campaigns_admin_module_1.CampaignsAdminModule,
             subscriptions_module_1.AdminSubscriptionsModule,
+            loyalty_admin_module_1.LoyaltyAdminModule,
         ],
         providers: [aws_service_1.AwsService],
         exports: [aws_service_1.AwsService],

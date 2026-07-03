@@ -124,7 +124,7 @@ export declare class SubscriptionsController extends BaseController {
         companyId: string;
         credits: number;
         amountNGN: number;
-        status: "paid" | "pending" | "failed" | "refunded";
+        status: "pending" | "paid" | "failed" | "refunded";
         paystackReference: string;
         paystackAccessCode: string | null;
         paidAt: Date | null;
@@ -185,7 +185,7 @@ export declare class SubscriptionsController extends BaseController {
             companyId: string;
             credits: number;
             amountNGN: number;
-            status: "paid" | "pending" | "failed" | "refunded";
+            status: "pending" | "paid" | "failed" | "refunded";
             paystackReference: string;
             paystackAccessCode: string | null;
             paidAt: Date | null;

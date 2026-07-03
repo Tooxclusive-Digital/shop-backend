@@ -33,7 +33,7 @@ let InvitationsService = class InvitationsService {
         this.userStoreAccessService = userStoreAccessService;
     }
     async inviteUser(dto, user) {
-        const { companyId, id: userId } = user;
+        const { companyId } = user;
         const [company] = await this.db
             .select({ name: schema_1.companies.name })
             .from(schema_1.companies)

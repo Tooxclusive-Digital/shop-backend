@@ -15,6 +15,7 @@ const common_1 = require("@nestjs/common");
 const resend_provider_1 = require("../resend.provider");
 const subscription_trial_ending_html_1 = require("../templates/subscription-trial-ending.html");
 const subscription_past_due_html_1 = require("../templates/subscription-past-due.html");
+const subscription_invoice_html_1 = require("../templates/subscription-invoice.html");
 const date_fns_1 = require("date-fns");
 const FROM = 'MyCenta <billing@mycenta.com>';
 const BILLING_URL = process.env.FRONTEND_URL
@@ -49,6 +50,20 @@ let SubscriptionNotificationService = SubscriptionNotificationService_1 = class 
         }
         catch (error) {
             this.logger.error(`[SubscriptionNotification] Failed to send trial ending to ${input.email}`, error);
+        }
+    }
+    async sendSubscriptionInvoice(input) {
+        try {
+            await this.resend.client.emails.send({
+                to: input.email,
+                from: FROM,
+                subject: `Invoice: ${input.planName} subscription — ${input.period}`,
+                html: (0, subscription_invoice_html_1.subscriptionInvoiceHtml)(input),
+            });
+            this.logger.log(`[SubscriptionNotification] Invoice sent to ${input.email} — ${input.planName} ${input.period}`);
+        }
+        catch (error) {
+            this.logger.error(`[SubscriptionNotification] Failed to send invoice to ${input.email}`, error);
         }
     }
     async sendPastDue(input) {

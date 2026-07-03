@@ -61,7 +61,9 @@ export class PaymentLinksWebhookController extends BaseController {
     if (!isValid) return { received: true };
 
     const amountMinor =
-      typeof data.amount === 'number' ? data.amount : Math.round(Number(data.amount ?? 0));
+      typeof data.amount === 'number'
+        ? data.amount
+        : Math.round(Number(data.amount ?? 0));
 
     await this.paymentLinks.recordPayment({
       linkId: link.id,

@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Post, Query, SetMetadata, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Post,
+  Query,
+  SetMetadata,
+  UseGuards,
+} from '@nestjs/common';
 import { User } from 'src/channels/admin/common/types/user.type';
 import { SetupCreateStoreAndDomainDto } from './dto/setup-store.dto';
 import { SetupService } from 'src/domains/setup/setup.service';

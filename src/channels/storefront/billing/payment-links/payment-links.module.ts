@@ -6,6 +6,9 @@ import { PaymentModule } from 'src/domains/billing/payment/payment.module';
 
 @Module({
   imports: [DomainModule, PaymentModule],
-  controllers: [StorefrontPaymentLinksController, PaymentLinksWebhookController],
+  controllers: [
+    StorefrontPaymentLinksController,
+    PaymentLinksWebhookController,
+  ],
 })
 export class StorefrontPaymentLinksModule {}

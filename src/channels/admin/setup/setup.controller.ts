@@ -16,7 +16,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { Inject } from '@nestjs/common';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import { storeDomains } from 'src/infrastructure/drizzle/schema';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 
 @Controller('setup')
 @UseGuards(JwtAuthGuard)
@@ -32,7 +32,12 @@ export class SetupController {
     const [existing] = await this.db
       .select({ id: storeDomains.id })
       .from(storeDomains)
-      .where(eq(storeDomains.domain, domain.toLowerCase().trim()))
+      .where(
+        and(
+          eq(storeDomains.domain, domain.toLowerCase().trim()),
+          isNull(storeDomains.deletedAt),
+        ),
+      )
       .limit(1);
     return { available: !existing };
   }

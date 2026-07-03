@@ -1,0 +1,77 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+  SetMetadata,
+} from '@nestjs/common';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { CurrentUser } from '../../common/decorator/current-user.decorator';
+import { User } from '../../common/types/user.type';
+import { BaseController } from 'src/infrastructure/interceptor/base.controller';
+import { PaymentLinksService } from 'src/domains/billing/payment-links/payment-links.service';
+
+class CreatePaymentLinkDto {
+  storeId: string;
+  title: string;
+  description?: string;
+  currency: string;
+  amountMinor: number;
+  maxUses?: number;
+  expiresAt?: string;
+}
+
+class UpdatePaymentLinkDto {
+  title?: string;
+  description?: string;
+  status?: 'active' | 'inactive';
+  maxUses?: number;
+  expiresAt?: string | null;
+}
+
+@Controller('payment-links')
+@UseGuards(JwtAuthGuard)
+export class PaymentLinksController extends BaseController {
+  constructor(private readonly paymentLinks: PaymentLinksService) {
+    super();
+  }
+
+  @Post()
+  @SetMetadata('permissions', ['orders.create'])
+  create(@CurrentUser() user: User, @Body() dto: CreatePaymentLinkDto) {
+    return this.paymentLinks.create(user.companyId, user.id, dto);
+  }
+
+  @Get()
+  @SetMetadata('permissions', ['orders.read'])
+  list(@CurrentUser() user: User, @Query('storeId') storeId?: string) {
+    return this.paymentLinks.list(user.companyId, storeId);
+  }
+
+  @Get(':id')
+  @SetMetadata('permissions', ['orders.read'])
+  get(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.paymentLinks.getById(user.companyId, id);
+  }
+
+  @Patch(':id')
+  @SetMetadata('permissions', ['orders.update'])
+  update(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body() dto: UpdatePaymentLinkDto,
+  ) {
+    return this.paymentLinks.update(user.companyId, id, dto);
+  }
+
+  @Delete(':id')
+  @SetMetadata('permissions', ['orders.delete'])
+  remove(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.paymentLinks.delete(user.companyId, id);
+  }
+}

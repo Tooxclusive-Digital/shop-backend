@@ -113,6 +113,7 @@ export * from './schema/billing/payment/payment-receipts.schema';
 export * from './schema/billing/payment/payment-methods.schema';
 export * from './schema/billing/payment/bank-transfer-details.schema';
 export * from './schema/billing/payment/payment-provider-connections.schema';
+export * from './schema/billing/payment/payment-links.schema';
 // TAXES
 export * from './schema/billing/tax/taxes.schema';
 

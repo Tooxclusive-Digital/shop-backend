@@ -35,6 +35,7 @@ export const FEATURE_MIN_PLAN: Record<PlanFeatureKey, PlanName> = {
   multiLocation: 'Growth',
   pos: 'Growth',
   barcodes: 'Growth',
+  bundles: 'Growth',
   bulkActions: 'Growth',
   customerGroups: 'Growth',
   shippingIntegrations: 'Growth',

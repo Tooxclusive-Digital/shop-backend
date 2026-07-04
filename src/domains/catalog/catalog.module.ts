@@ -15,6 +15,7 @@ import { ProductDiscoveryService } from './services/product-discovery.service';
 import { MediaService } from '../media/media.service';
 import { ProductsReportService } from './reports/products-report.service';
 import { BarcodeService } from './services/barcode.service';
+import { BundleAvailabilityService } from './services/bundle-availability.service';
 
 @Module({
   providers: [
@@ -34,6 +35,7 @@ import { BarcodeService } from './services/barcode.service';
     ProductDiscoveryService,
     MediaService,
     ProductsReportService,
+    BundleAvailabilityService,
   ],
   exports: [
     ProductsService,
@@ -45,6 +47,7 @@ import { BarcodeService } from './services/barcode.service';
     LinkedProductsService,
     ProductDiscoveryService,
     ProductsReportService,
+    BundleAvailabilityService,
   ],
 })
 export class CatalogModule {}

@@ -17,6 +17,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 
 import { CartQueryService } from './cart-query.service';
+import { InventoryAvailabilityService } from '../../inventory/services/inventory-availability.service';
 
 type Money = string;
 type WeightValue = string | number | null;
@@ -27,6 +28,7 @@ export class CartTotalsService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cartQuery: CartQueryService,
     private readonly auditService: AuditService,
+    private readonly inventoryAvailability: InventoryAvailabilityService,
   ) {}
 
   // -----------------------------
@@ -260,12 +262,21 @@ export class CartTotalsService {
     const missingVariant = items.some((it) => !it.variantId);
     if (missingVariant) return null;
 
+    // ✅ A bundle's own variant carries no inventory row — expand it into
+    // its components first, or no location would ever appear to "stock" it.
+    const expandedItems = await this.inventoryAvailability.expandBundleItems(
+      companyId,
+      items.map((it) => ({
+        variantId: it.variantId!,
+        quantity: Number(it.quantity ?? 0),
+      })),
+    );
+
     const requiredQtyByVariant = new Map<string, number>();
-    for (const it of items) {
-      const vid = it.variantId!;
+    for (const it of expandedItems) {
       requiredQtyByVariant.set(
-        vid,
-        (requiredQtyByVariant.get(vid) ?? 0) + Number(it.quantity ?? 0),
+        it.variantId,
+        (requiredQtyByVariant.get(it.variantId) ?? 0) + it.quantity,
       );
     }
 

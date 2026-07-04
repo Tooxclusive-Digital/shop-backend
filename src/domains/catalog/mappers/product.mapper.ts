@@ -37,6 +37,14 @@ type ProductWithRelations = ProductRow & {
   })[];
 
   defaultVariant?: VariantRow | null;
+
+  bundleComponents?: {
+    productId: string;
+    name: string;
+    slug: string;
+    quantity: number;
+    image: { id: string; src: string; alt: string | null } | null;
+  }[];
 };
 
 // ---- Woo-like detail response (matches your frontend log; excludes meta_data) ----
@@ -107,6 +115,16 @@ export type ProductDetailResponse = {
   stock_quantity: number | null;
   weight: string;
   stock_status: 'instock' | 'outofstock' | 'onbackorder';
+
+  // ✅ present only for productType === 'bundle' — the components that
+  // make up this bundle, so the storefront can show what's included.
+  bundle_components?: {
+    product_id: string;
+    name: string;
+    slug: string;
+    quantity: number;
+    image: { id: string; src: string; alt: string | null } | null;
+  }[];
 
   price_html: string;
 
@@ -354,6 +372,19 @@ export function mapProductToDetailResponse(
     alt: img.altText ?? null,
   }));
 
+  // ✅ bundles have no images of their own beyond a borrowed hero image —
+  // fold in every component's image so the gallery shows what's included.
+  const bundleComponents = product.bundleComponents ?? [];
+  if (bundleComponents.length) {
+    const seen = new Set(images.map((i) => i.id));
+    for (const c of bundleComponents) {
+      if (c.image && !seen.has(c.image.id)) {
+        seen.add(c.image.id);
+        images.push(c.image);
+      }
+    }
+  }
+
   // categories (dedup + infer hub + parent->child order)
   const rawCats = (product.productCategories ?? [])
     .map((pc) => pc.category)
@@ -485,7 +516,12 @@ export function mapProductToDetailResponse(
     slug: product.slug,
     permalink: buildPermalink(product.slug),
     moq: (product as any).moq ?? 1,
-    type: isVariable ? 'variable' : 'simple',
+    type:
+      product.productType === 'bundle'
+        ? 'bundle'
+        : isVariable
+          ? 'variable'
+          : 'simple',
 
     price: String(
       isVariable ? minEffective : simpleOnSale ? simpleSale : simpleRegular,
@@ -520,6 +556,18 @@ export function mapProductToDetailResponse(
     stock_status: productStockQty > 0 ? 'instock' : 'outofstock',
 
     weight: '',
+
+    ...(bundleComponents.length
+      ? {
+          bundle_components: bundleComponents.map((c) => ({
+            product_id: c.productId,
+            name: c.name,
+            slug: c.slug,
+            quantity: c.quantity,
+            image: c.image,
+          })),
+        }
+      : {}),
 
     price_html: buildPriceHtmlRange(minEffective, maxEffective),
 

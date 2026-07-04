@@ -34,6 +34,20 @@ export class PlanGuard implements CanActivate {
     const companyId = request.user?.companyId;
     if (!companyId) throw new ForbiddenException('No company on request.');
 
+    await this.assertFeature(companyId, feature);
+    return true;
+  }
+
+  /**
+   * Same check as canActivate(), exposed for routes that are shared by
+   * gated and ungated flows (e.g. one endpoint that creates both a regular
+   * product and — only when the request asks for it — a bundle), where the
+   * feature can't be determined declaratively via a route-level decorator.
+   */
+  async assertFeature(
+    companyId: string,
+    feature: PlanFeatureKey,
+  ): Promise<void> {
     const sub = await this.subscriptions.getWithPlan(companyId);
 
     const isActiveOrTrialing =
@@ -53,7 +67,7 @@ export class PlanGuard implements CanActivate {
     }
 
     // Trial gets everything
-    if (sub.status === 'trialing') return true;
+    if (sub.status === 'trialing') return;
 
     const planName = sub.plan?.name;
 
@@ -66,7 +80,5 @@ export class PlanGuard implements CanActivate {
         message: `Your ${planName} plan does not include ${feature}. Upgrade to ${FEATURE_MIN_PLAN[feature]} or higher.`,
       });
     }
-
-    return true;
   }
 }

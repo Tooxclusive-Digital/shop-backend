@@ -8,6 +8,7 @@ import {
   IsUUID,
   ValidateNested,
   ArrayMaxSize,
+  ArrayMinSize,
   IsInt,
   Min,
   ValidateIf,
@@ -26,7 +27,7 @@ import {
 export class CreateProductImageDto {
   // ✅ preferred: server-issued S3 key (safe + validates ownership)
   @IsString()
-  key: string;
+  key!: string;
 
   @IsOptional()
   @IsString()
@@ -51,14 +52,27 @@ export class CreateProductImageDto {
 }
 
 /* -----------------------------------
+ * Bundle component DTO
+ * ----------------------------------- */
+export class BundleItemDto {
+  @IsUUID('7')
+  componentVariantId!: string;
+
+  @Type(() => Number)
+  @IsInt({ message: 'quantity must be an integer' })
+  @Min(1, { message: 'quantity must be at least 1' })
+  quantity!: number;
+}
+
+/* -----------------------------------
  * Product DTO
  * ----------------------------------- */
 export class CreateProductDto {
   @IsUUID('7')
-  storeId: string;
+  storeId!: string;
 
   @IsString()
-  name: string;
+  name!: string;
 
   @IsOptional()
   @IsString()
@@ -130,10 +144,12 @@ export class CreateProductDto {
 
   // =====================================================
   // ✅ Simple product "variant" fields (top-level)
-  // Only validated/used when productType === 'simple'
+  // sku/regularPrice/salePrice also apply to bundles (their own
+  // sellable price); the rest (barcode, stock, dimensions) only
+  // make sense for a real physical "simple" product.
   // =====================================================
 
-  @ValidateIf((o) => o.productType === 'simple')
+  @ValidateIf((o) => o.productType === 'simple' || o.productType === 'bundle')
   @IsOptional()
   @IsString()
   sku?: string;
@@ -144,12 +160,12 @@ export class CreateProductDto {
   barcode?: string;
 
   // pricing
-  @ValidateIf((o) => o.productType === 'simple')
+  @ValidateIf((o) => o.productType === 'simple' || o.productType === 'bundle')
   @IsOptional()
   @IsNumberString({}, { message: 'regularPrice must be a numeric string' })
   regularPrice?: string;
 
-  @ValidateIf((o) => o.productType === 'simple')
+  @ValidateIf((o) => o.productType === 'simple' || o.productType === 'bundle')
   @IsOptional()
   @IsNumberString({}, { message: 'salePrice must be a numeric string' })
   salePrice?: string;
@@ -185,4 +201,16 @@ export class CreateProductDto {
   @IsOptional()
   @IsNumberString({}, { message: 'height must be a numeric string' })
   height?: string;
+
+  // =====================================================
+  // ✅ Bundle fields (top-level)
+  // Only validated/used when productType === 'bundle'
+  // =====================================================
+
+  @ValidateIf((o) => o.productType === 'bundle')
+  @IsArray()
+  @ArrayMinSize(2, { message: 'A bundle needs at least 2 components' })
+  @ValidateNested({ each: true })
+  @Type(() => BundleItemDto)
+  bundleItems?: BundleItemDto[];
 }

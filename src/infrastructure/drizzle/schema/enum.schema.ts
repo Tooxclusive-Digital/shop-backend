@@ -18,7 +18,11 @@ export const productStatusEnum = pgEnum('product_status', [
   'archived',
 ]);
 
-export const productTypeEnum = pgEnum('product_type', ['simple', 'variable']);
+export const productTypeEnum = pgEnum('product_type', [
+  'simple',
+  'variable',
+  'bundle',
+]);
 
 export const productLinkTypeEnum = pgEnum('product_link_type', [
   'related',

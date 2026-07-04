@@ -6,7 +6,7 @@ import {
   MethodNotAllowedException,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, ilike, or, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -23,6 +23,9 @@ import {
   orderCounters,
   orderEvents,
   payments,
+  products,
+  productVariants,
+  bundleItems,
 } from 'src/infrastructure/drizzle/schema'; // adjust barrel exports
 import { CartService } from 'src/domains/commerce/cart/cart.service';
 import { ShippingOptionsService } from 'src/domains/fulfillment/shipping/services/shipping-options.service';
@@ -116,7 +119,13 @@ export class CheckoutService {
         return this.getCheckout(companyId, existing.id);
       }
 
-      const expiredByStatus = existing.status === 'expired';
+      // ✅ Cancelled checkouts are also renewed here rather than reused as-is
+      // — checkouts are 1:1 with carts (unique on companyId+cartId), so if we
+      // didn't renew it, a cancelled checkout would keep coming back forever
+      // for this cart (resnapshotted but still immutable) with no way for
+      // the customer to check out again short of abandoning the cart.
+      const expiredByStatus =
+        existing.status === 'expired' || existing.status === 'cancelled';
       const expiredByTime = isTimeExpired(existing);
 
       // Load cart + items (used for both expired-renew and normal resnapshot)
@@ -1143,24 +1152,109 @@ export class CheckoutService {
 
       // 7) Inventory commit AFTER order exists
       for (const it of items) {
-        const variantId = it.variantId;
-        if (!variantId) {
+        if (!it.variantId) {
           throw new BadRequestException(
             'All checkout items must have variantId',
           );
         }
+      }
 
-        const qty = Number(it.quantity ?? 0);
-        if (qty <= 0) continue;
+      // Expand any bundle line items into their component {variantId, qty}
+      // pairs for the stock effect only — order_items below still records
+      // the original bundle line, not its exploded components. Two extra
+      // queries total when a bundle is present, regardless of cart size or
+      // component count (no N+1).
+      const rawItems = items
+        .map((it) => ({
+          variantId: it.variantId as string,
+          quantity: Number(it.quantity ?? 0),
+        }))
+        .filter((it) => it.quantity > 0);
 
+      const variantIds = rawItems.map((it) => it.variantId);
+
+      const typeRows = variantIds.length
+        ? await tx
+            .select({
+              variantId: productVariants.id,
+              productId: productVariants.productId,
+              productType: products.productType,
+            })
+            .from(productVariants)
+            .innerJoin(products, eq(products.id, productVariants.productId))
+            .where(
+              and(
+                eq(productVariants.companyId, companyId),
+                inArray(productVariants.id, variantIds),
+              ),
+            )
+            .execute()
+        : [];
+
+      const bundleProductIdByVariant = new Map<string, string>();
+      for (const r of typeRows) {
+        if (r.productType === 'bundle') {
+          bundleProductIdByVariant.set(r.variantId, r.productId);
+        }
+      }
+
+      const componentsByBundle = new Map<
+        string,
+        { componentVariantId: string; quantity: number }[]
+      >();
+
+      if (bundleProductIdByVariant.size > 0) {
+        const bundleProductIds = Array.from(
+          new Set(bundleProductIdByVariant.values()),
+        );
+
+        const componentRows = await tx
+          .select({
+            bundleProductId: bundleItems.bundleProductId,
+            componentVariantId: bundleItems.componentVariantId,
+            quantity: bundleItems.quantity,
+          })
+          .from(bundleItems)
+          .where(
+            and(
+              eq(bundleItems.companyId, companyId),
+              inArray(bundleItems.bundleProductId, bundleProductIds),
+            ),
+          )
+          .execute();
+
+        for (const c of componentRows) {
+          const list = componentsByBundle.get(c.bundleProductId);
+          if (list) list.push(c);
+          else componentsByBundle.set(c.bundleProductId, [c]);
+        }
+      }
+
+      const stockEffectItems: { variantId: string; quantity: number }[] = [];
+      for (const it of rawItems) {
+        const bundleProductId = bundleProductIdByVariant.get(it.variantId);
+        if (!bundleProductId) {
+          stockEffectItems.push(it);
+          continue;
+        }
+
+        for (const c of componentsByBundle.get(bundleProductId) ?? []) {
+          stockEffectItems.push({
+            variantId: c.componentVariantId,
+            quantity: c.quantity * it.quantity,
+          });
+        }
+      }
+
+      for (const effect of stockEffectItems) {
         if (channel === 'online') {
           await this.stock.reserveInTx(
             tx,
             companyId,
             orderRow.id,
             origin,
-            variantId,
-            qty,
+            effect.variantId,
+            effect.quantity,
           );
         } else {
           if ((this.stock as any).deductAvailableInTx) {
@@ -1168,16 +1262,16 @@ export class CheckoutService {
               tx,
               companyId,
               origin,
-              variantId,
-              qty,
+              effect.variantId,
+              effect.quantity,
             );
           } else {
             await this.stock.fulfillFromReservationInTx(
               tx,
               companyId,
               origin,
-              variantId,
-              qty,
+              effect.variantId,
+              effect.quantity,
             );
           }
         }
@@ -1587,6 +1681,13 @@ export class CheckoutService {
       .execute();
 
     // 4) update totals
+    // ✅ Also re-sync originInventoryLocationId from the cart. A checkout can
+    // be created before the cart's own origin resolution has caught up
+    // (e.g. right after the first item is added), which would otherwise
+    // freeze a null origin on the checkout row forever — this function is
+    // only ever called for 'open'/'expired' checkouts (locked/completed
+    // checkouts return earlier), so it's always safe to take the cart's
+    // latest resolved value here.
     await tx
       .update(checkouts)
       .set({
@@ -1595,6 +1696,8 @@ export class CheckoutService {
         taxTotal: this.toMoney((cart as any).taxTotal),
         shippingTotal: this.toMoney(cart.shippingTotal),
         total: this.toMoney(cart.total),
+        originInventoryLocationId:
+          (cart as any).originInventoryLocationId ?? null,
         updatedAt: new Date(),
       } as any)
       .where(

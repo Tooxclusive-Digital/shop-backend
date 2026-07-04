@@ -7,6 +7,7 @@ export type PlanFeatureKey =
   | 'apiAccess'
   | 'bulkActions'
   | 'barcodes'
+  | 'bundles'
   | 'customDomain'
   | 'customOrders'
   | 'customerGroups'

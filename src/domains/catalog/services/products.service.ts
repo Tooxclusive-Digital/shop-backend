@@ -23,6 +23,7 @@ import {
   productOptions,
   productOptionValues,
   media,
+  bundleItems,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
@@ -46,6 +47,7 @@ import { InventoryStockService } from 'src/domains/commerce/inventory/services/i
 import { toCdnUrl } from 'src/infrastructure/cdn/to-cdn-url';
 import { BarcodeService } from './barcode.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
+import { BundleAvailabilityService } from './bundle-availability.service';
 
 type CollectionCategory = {
   id: string;
@@ -77,6 +79,7 @@ export class ProductsService {
     private readonly inventoryService: InventoryStockService,
     private readonly barcodeService: BarcodeService,
     private readonly companySettings: CompanySettingsService,
+    private readonly bundleAvailabilityService: BundleAvailabilityService,
   ) {}
 
   // ----------------- Helpers -----------------
@@ -271,10 +274,62 @@ export class ProductsService {
     const safeDefaultIndex =
       productType === 'variable' ? 0 : (dto.defaultImageIndex ?? 0);
 
-    // ✅ If simple product, ensure SKU uniqueness (if provided)
+    // ✅ If simple product or bundle, ensure SKU uniqueness (if provided)
     // (Matches createVariant() behavior)
-    if (productType === 'simple' && dto.sku?.trim()) {
+    if (
+      (productType === 'simple' || productType === 'bundle') &&
+      dto.sku?.trim()
+    ) {
       await this.ensureSkuUnique(companyId, dto.sku.trim());
+    }
+
+    // ✅ If bundle: validate components up-front (fail fast, before the tx)
+    let bundleComponentVariants: {
+      id: string;
+      productId: string;
+      productType: string;
+    }[] = [];
+
+    if (productType === 'bundle') {
+      const items = dto.bundleItems ?? [];
+
+      const uniqueComponentIds = new Set(
+        items.map((i) => i.componentVariantId),
+      );
+      if (uniqueComponentIds.size !== items.length) {
+        throw new BadRequestException(
+          'A bundle cannot list the same component twice — increase its quantity instead.',
+        );
+      }
+
+      bundleComponentVariants = await this.db
+        .select({
+          id: productVariants.id,
+          productId: productVariants.productId,
+          productType: products.productType,
+        })
+        .from(productVariants)
+        .innerJoin(products, eq(products.id, productVariants.productId))
+        .where(
+          and(
+            eq(productVariants.companyId, companyId),
+            inArray(productVariants.id, Array.from(uniqueComponentIds)),
+          ),
+        )
+        .execute();
+
+      if (bundleComponentVariants.length !== uniqueComponentIds.size) {
+        throw new BadRequestException(
+          'One or more bundle components were not found for this company.',
+        );
+      }
+
+      // No nesting: a bundle can't contain another bundle.
+      if (bundleComponentVariants.some((v) => v.productType === 'bundle')) {
+        throw new BadRequestException(
+          'A bundle cannot contain another bundle as a component.',
+        );
+      }
     }
 
     // We’ll use this to decide if we need to sync the sales category after creation
@@ -488,6 +543,100 @@ export class ProductsService {
         );
       }
 
+      // 6) ✅ If BUNDLE: create its own sellable variant (no inventory —
+      // availability is computed from components) + the bundle_items rows.
+      if (productType === 'bundle') {
+        const [variant] = await tx
+          .insert(productVariants)
+          .values({
+            companyId,
+            productId: product.id,
+            storeId: dto.storeId,
+            imageId: defaultImageId,
+
+            title: null,
+            sku: dto.sku?.trim() ? dto.sku.trim() : null,
+            barcode: null,
+
+            option1: null,
+            option2: null,
+            option3: null,
+
+            isActive: true,
+
+            regularPrice: dto.regularPrice ?? '0',
+            salePrice: dto.salePrice?.trim() ? dto.salePrice.trim() : null,
+            currency: 'NGN',
+
+            metadata: {},
+          })
+          .returning()
+          .execute();
+
+        if (!variant.sku) {
+          const autoSku = this.generateVariantSku(product.id, variant.id);
+          await tx
+            .update(productVariants)
+            .set({ sku: autoSku, updatedAt: new Date() })
+            .where(eq(productVariants.id, variant.id))
+            .execute();
+        }
+
+        // Single batched insert for every component — O(1) round trip
+        // regardless of how many items the bundle has.
+        await tx
+          .insert(bundleItems)
+          .values(
+            (dto.bundleItems ?? []).map((item, index) => ({
+              companyId,
+              bundleProductId: product.id,
+              componentVariantId: item.componentVariantId,
+              quantity: item.quantity,
+              sortOrder: index,
+            })),
+          )
+          .execute();
+
+        // ✅ Bundles don't upload their own images — borrow the first
+        // component's default image so the bundle isn't a blank thumbnail.
+        // One batched query regardless of component count.
+        const componentIds = (dto.bundleItems ?? []).map(
+          (i) => i.componentVariantId,
+        );
+
+        const componentProducts = await tx
+          .select({
+            variantId: productVariants.id,
+            defaultImageId: products.defaultImageId,
+          })
+          .from(productVariants)
+          .innerJoin(products, eq(products.id, productVariants.productId))
+          .where(inArray(productVariants.id, componentIds))
+          .execute();
+
+        const imageByVariant = new Map(
+          componentProducts.map((c) => [c.variantId, c.defaultImageId]),
+        );
+
+        const borrowedImageId = componentIds
+          .map((id) => imageByVariant.get(id))
+          .find((imageId): imageId is string => !!imageId);
+
+        if (borrowedImageId) {
+          await tx
+            .update(products)
+            .set({ defaultImageId: borrowedImageId, updatedAt: new Date() })
+            .where(eq(products.id, product.id))
+            .execute();
+
+          await tx
+            .update(productVariants)
+            .set({ imageId: borrowedImageId, updatedAt: new Date() })
+            .where(eq(productVariants.id, variant.id))
+            .execute();
+        }
+      }
+
       return product;
     });
 
@@ -564,11 +713,166 @@ export class ProductsService {
     return created;
   }
 
+  // ----------------- Bundles -----------------
+
+  /**
+   * Replaces the full component list for an existing bundle product.
+   * (Bundle price/SKU are just the bundle's default variant — update
+   * those via the normal variant-update path.)
+   */
+  async updateBundleItems(
+    companyId: string,
+    bundleProductId: string,
+    items: { componentVariantId: string; quantity: number }[],
+    user?: User,
+    ip?: string,
+  ) {
+    const product = await this.db.query.products.findFirst({
+      where: and(
+        eq(products.companyId, companyId),
+        eq(products.id, bundleProductId),
+      ),
+      columns: { id: true, productType: true, defaultImageId: true },
+    });
+
+    if (!product) throw new NotFoundException('Product not found');
+    if (product.productType !== 'bundle') {
+      throw new BadRequestException('This product is not a bundle');
+    }
+
+    if (items.length < 2) {
+      throw new BadRequestException('A bundle needs at least 2 components');
+    }
+
+    const uniqueComponentIds = new Set(items.map((i) => i.componentVariantId));
+    if (uniqueComponentIds.size !== items.length) {
+      throw new BadRequestException(
+        'A bundle cannot list the same component twice — increase its quantity instead.',
+      );
+    }
+
+    const componentVariants = await this.db
+      .select({
+        id: productVariants.id,
+        productId: productVariants.productId,
+        productType: products.productType,
+        defaultImageId: products.defaultImageId,
+      })
+      .from(productVariants)
+      .innerJoin(products, eq(products.id, productVariants.productId))
+      .where(
+        and(
+          eq(productVariants.companyId, companyId),
+          inArray(productVariants.id, Array.from(uniqueComponentIds)),
+        ),
+      )
+      .execute();
+
+    if (componentVariants.length !== uniqueComponentIds.size) {
+      throw new BadRequestException(
+        'One or more bundle components were not found for this company.',
+      );
+    }
+
+    if (componentVariants.some((v) => v.productType === 'bundle')) {
+      throw new BadRequestException(
+        'A bundle cannot contain another bundle as a component.',
+      );
+    }
+
+    if (componentVariants.some((v) => v.productId === bundleProductId)) {
+      throw new BadRequestException(
+        'A bundle cannot contain itself as a component.',
+      );
+    }
+
+    await this.db.transaction(async (tx) => {
+      await tx
+        .delete(bundleItems)
+        .where(eq(bundleItems.bundleProductId, bundleProductId))
+        .execute();
+
+      await tx
+        .insert(bundleItems)
+        .values(
+          items.map((item, index) => ({
+            companyId,
+            bundleProductId,
+            componentVariantId: item.componentVariantId,
+            quantity: item.quantity,
+            sortOrder: index,
+          })),
+        )
+        .execute();
+
+      if (!product.defaultImageId) {
+        const imageByVariant = new Map(
+          componentVariants.map((v) => [v.id, v.defaultImageId]),
+        );
+
+        const borrowedImageId = items
+          .map((i) => imageByVariant.get(i.componentVariantId))
+          .find((imageId): imageId is string => !!imageId);
+
+        if (borrowedImageId) {
+          await tx
+            .update(productVariants)
+            .set({ imageId: borrowedImageId, updatedAt: new Date() })
+            .where(
+              and(
+                eq(productVariants.productId, bundleProductId),
+                isNull(productVariants.title),
+              ),
+            )
+            .execute();
+        }
+
+        await tx
+          .update(products)
+          .set({
+            defaultImageId: borrowedImageId ?? undefined,
+            updatedAt: new Date(),
+          })
+          .where(eq(products.id, bundleProductId))
+          .execute();
+      } else {
+        await tx
+          .update(products)
+          .set({ updatedAt: new Date() })
+          .where(eq(products.id, bundleProductId))
+          .execute();
+      }
+    });
+
+    await this.cache.bumpCompanyVersion(companyId);
+
+    if (user && ip) {
+      await this.auditService.logAction({
+        action: 'update',
+        entity: 'product',
+        entityId: bundleProductId,
+        userId: user.id,
+        ipAddress: ip,
+        details: 'Updated bundle components',
+        changes: { companyId, bundleProductId, componentCount: items.length },
+      });
+    }
+
+    return { bundleProductId, items };
+  }
+
   // ----------------- Read / Query -----------------
 
   // Admin panel
   async listProductsAdmin(companyId: string, query: ProductQueryDto) {
-    const { search, status, storeId, limit = 50, offset = 0 } = query;
+    const {
+      search,
+      status,
+      storeId,
+      productType,
+      limit = 50,
+      offset = 0,
+    } = query;
 
     return this.cache.getOrSetVersioned(
       companyId,
@@ -580,6 +884,7 @@ export class ProductsService {
           storeId: storeId ?? null,
           search: search ?? null,
           status: status ?? null,
+          productType: productType ?? null,
           limit,
           offset,
         }),
@@ -593,6 +898,8 @@ export class ProductsService {
         ];
 
         if (storeId) whereClauses.push(eq(products.storeId, storeId));
+        if (productType)
+          whereClauses.push(eq(products.productType, productType));
 
         if (status === 'archived')
           whereClauses.push(sql`${products.deletedAt} IS NOT NULL`);
@@ -660,7 +967,14 @@ export class ProductsService {
     storeId: string,
     query: ProductQueryDto,
   ) {
-    const { search, status, categoryId, limit = 50, offset = 0 } = query;
+    const {
+      search,
+      status,
+      categoryId,
+      productType,
+      limit = 50,
+      offset = 0,
+    } = query;
 
     return this.cache.getOrSetVersioned(
       companyId,
@@ -672,6 +986,7 @@ export class ProductsService {
           search: search ?? null,
           status: status ?? null,
           categoryId: categoryId ?? null,
+          productType: productType ?? null,
           limit,
           offset,
         }),
@@ -685,6 +1000,8 @@ export class ProductsService {
         ];
 
         if (storeId) whereClauses.push(eq(products.storeId, storeId));
+        if (productType)
+          whereClauses.push(eq(products.productType, productType));
 
         if (status === 'archived') {
           whereClauses.push(sql`${products.deletedAt} IS NOT NULL`);
@@ -1114,6 +1431,92 @@ export class ProductsService {
       stock: stockByVariantId.get(v.id) ?? 0,
     }));
 
+    // ✅ Bundles don't carry their own inventory — their "stock" is derived
+    // live from component availability, and the storefront should also see
+    // every component's image so shoppers know what's inside.
+    let bundleComponents: {
+      productId: string;
+      name: string;
+      slug: string;
+      quantity: number;
+      image: { id: string; src: string; alt: string | null } | null;
+    }[] = [];
+
+    if (product.productType === 'bundle') {
+      const available =
+        await this.bundleAvailabilityService.getAvailabilityForOne(
+          companyId,
+          product.id,
+        );
+
+      // The bundle's own variant carries no real inventory row, so the
+      // mapper's normal stock logic (which reads variant.stock) would
+      // otherwise always see 0. Overriding it here lets every downstream
+      // consumer (mapper, cart, etc.) treat a bundle like any other
+      // single-variant product without a separate code path.
+      (product as any).variants = (product.variants ?? []).map((v: any) => ({
+        ...v,
+        stock: available,
+      }));
+
+      const componentRows = await this.db
+        .select({
+          quantity: bundleItems.quantity,
+          sortOrder: bundleItems.sortOrder,
+          productId: products.id,
+          productName: products.name,
+          productSlug: products.slug,
+          variantImageId: productVariants.imageId,
+          productDefaultImageId: products.defaultImageId,
+        })
+        .from(bundleItems)
+        .innerJoin(
+          productVariants,
+          eq(productVariants.id, bundleItems.componentVariantId),
+        )
+        .innerJoin(products, eq(products.id, productVariants.productId))
+        .where(
+          and(
+            eq(bundleItems.companyId, companyId),
+            eq(bundleItems.bundleProductId, product.id),
+          ),
+        )
+        .orderBy(bundleItems.sortOrder)
+        .execute();
+
+      const imageIds = Array.from(
+        new Set(
+          componentRows
+            .map((c) => c.variantImageId ?? c.productDefaultImageId)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      );
+
+      const imageById = new Map<string, (typeof product.images)[number]>();
+      if (imageIds.length) {
+        const imageRows = await this.db
+          .select()
+          .from(productImages)
+          .where(inArray(productImages.id, imageIds))
+          .execute();
+        for (const img of imageRows) imageById.set(img.id, img as any);
+      }
+
+      bundleComponents = componentRows.map((c) => {
+        const imgId = c.variantImageId ?? c.productDefaultImageId;
+        const img = imgId ? imageById.get(imgId) : null;
+        return {
+          productId: c.productId,
+          name: c.productName,
+          slug: c.productSlug,
+          quantity: c.quantity,
+          image: img
+            ? { id: img.id, src: toCdnUrl(img.url), alt: img.altText ?? null }
+            : null,
+        };
+      });
+    }
+
     // ✅ Correct + fast ratings (no join multiplication)
     const [r] = await this.db
       .select({
@@ -1137,6 +1540,7 @@ export class ProductsService {
       ...product,
       rating_count: Number(r?.ratingCount ?? 0),
       average_rating: Number(r?.averageRating ?? 0),
+      bundleComponents,
     };
   }
 
@@ -1281,6 +1685,44 @@ export class ProductsService {
           .limit(1)
           .execute();
 
+        // ✅ bundle components (with enough component info for the edit UI)
+        let bundleComponents: {
+          componentVariantId: string;
+          quantity: number;
+          sortOrder: number;
+          productName: string;
+          variantTitle: string | null;
+          sku: string | null;
+          regularPrice: string;
+        }[] = [];
+
+        if (product.productType === 'bundle') {
+          bundleComponents = await this.db
+            .select({
+              componentVariantId: bundleItems.componentVariantId,
+              quantity: bundleItems.quantity,
+              sortOrder: bundleItems.sortOrder,
+              productName: products.name,
+              variantTitle: productVariants.title,
+              sku: productVariants.sku,
+              regularPrice: productVariants.regularPrice,
+            })
+            .from(bundleItems)
+            .innerJoin(
+              productVariants,
+              eq(productVariants.id, bundleItems.componentVariantId),
+            )
+            .innerJoin(products, eq(products.id, productVariants.productId))
+            .where(
+              and(
+                eq(bundleItems.companyId, companyId),
+                eq(bundleItems.bundleProductId, productId),
+              ),
+            )
+            .orderBy(bundleItems.sortOrder)
+            .execute();
+        }
+
         return {
           id: product.id,
           name: product.name,
@@ -1288,6 +1730,7 @@ export class ProductsService {
           status: product.status,
           productType: product.productType,
           moq: product.moq,
+          bundleItems: bundleComponents,
           images: images.map((img) => ({
             id: img.id,
             url: img.url,

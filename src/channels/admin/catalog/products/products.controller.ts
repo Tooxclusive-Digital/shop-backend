@@ -18,8 +18,14 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { ProductQueryDto } from './dto/product-query.dto';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { mapProductToDetailResponse } from 'src/domains/catalog/mappers/product.mapper';
-import { CreateProductDto, UpdateProductDto } from './dto';
+import {
+  CreateProductDto,
+  UpdateProductDto,
+  UpdateBundleItemsDto,
+} from './dto';
 import { ProductsReportService } from 'src/domains/catalog/reports/products-report.service';
+import { BundleAvailabilityService } from 'src/domains/catalog/services/bundle-availability.service';
+import { PlanGuard } from '../../common/guards/plan.guard';
 
 @Controller('catalog/products')
 @UseGuards(JwtAuthGuard)
@@ -27,6 +33,8 @@ export class ProductsController extends BaseController {
   constructor(
     private readonly productsService: ProductsService,
     private readonly productsReportService: ProductsReportService,
+    private readonly bundleAvailabilityService: BundleAvailabilityService,
+    private readonly planGuard: PlanGuard,
   ) {
     super();
   }
@@ -95,6 +103,21 @@ export class ProductsController extends BaseController {
     return this.productsService.getProductForEdit(user.companyId, productId);
   }
 
+  @Get(':productId/bundle-availability')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['products.read'])
+  async getBundleAvailability(
+    @CurrentUser() user: User,
+    @Param('productId') productId: string,
+  ) {
+    const available =
+      await this.bundleAvailabilityService.getAvailabilityForOne(
+        user.companyId,
+        productId,
+      );
+    return { productId, available };
+  }
+
   // ----------------- Create Product (draft) -----------------
   @Post()
   @SetMetadata('permissions', ['products.create'])
@@ -103,6 +126,13 @@ export class ProductsController extends BaseController {
     @Body() dto: CreateProductDto,
     @Ip() ip: string,
   ) {
+    // Bundles are a Growth-plan feature. Simple/variable products aren't
+    // gated, so this can't be a route-level decorator — only bundle
+    // requests need the check.
+    if (dto.productType === 'bundle') {
+      await this.planGuard.assertFeature(user.companyId, 'bundles');
+    }
+
     const product = await this.productsService.createProduct(
       user.companyId,
       dto,
@@ -130,6 +160,27 @@ export class ProductsController extends BaseController {
       ip,
     );
     return mapProductToDetailResponse(product as any);
+  }
+
+  // ----------------- Bundles -----------------
+  @Patch(':productId/bundle-items')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['products.update'])
+  async updateBundleItems(
+    @CurrentUser() user: User,
+    @Param('productId') productId: string,
+    @Body() dto: UpdateBundleItemsDto,
+    @Ip() ip: string,
+  ) {
+    await this.planGuard.assertFeature(user.companyId, 'bundles');
+
+    return this.productsService.updateBundleItems(
+      user.companyId,
+      productId,
+      dto.items,
+      user,
+      ip,
+    );
   }
 
   // ----------------- Delete Product (soft delete) -----------------

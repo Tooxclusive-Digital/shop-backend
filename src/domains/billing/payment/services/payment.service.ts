@@ -17,6 +17,9 @@ import {
   orders,
   paymentReceipts,
   receiptCounters,
+  checkouts,
+  customers,
+  stores,
 } from 'src/infrastructure/drizzle/schema';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { InvoiceService } from '../../invoice/invoice.service';
@@ -28,6 +31,8 @@ import {
 } from '../inputs';
 import { NotificationsService } from 'src/domains/notification/services/notifications.service';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
+import { OrderPaymentConfirmedNotificationService } from 'src/domains/notification/services/order-payment-confirmed.service';
+import { BankTransferEvidenceUploadedNotificationService } from 'src/domains/notification/services/bank-transfer-evidence-uploaded.service';
 
 function sanitizeFileName(name: string) {
   return (name || 'upload')
@@ -54,7 +59,101 @@ export class PaymentService {
     private readonly invoiceService: InvoiceService,
     private readonly notifications: NotificationsService,
     private readonly loyalty: LoyaltyService,
+    private readonly paymentConfirmedEmail: OrderPaymentConfirmedNotificationService,
+    private readonly evidenceUploadedEmail: BankTransferEvidenceUploadedNotificationService,
   ) {}
+
+  // ── Email helpers ─────────────────────────────────────────────────────────
+
+  /**
+   * Orders created online never have customerId set (see checkout.service.ts),
+   * so the reliable recipient is the checkout's own email; customers.billingEmail
+   * is only a fallback for orders created outside online checkout (POS/manual).
+   */
+  private async resolveOrderCustomerEmail(
+    companyId: string,
+    order: { checkout_id?: string | null; customer_id?: string | null },
+  ): Promise<string | null> {
+    const checkoutId = order.checkout_id ?? null;
+    if (checkoutId) {
+      const [checkout] = await this.db
+        .select({ email: checkouts.email })
+        .from(checkouts)
+        .where(
+          and(eq(checkouts.companyId, companyId), eq(checkouts.id, checkoutId)),
+        )
+        .execute();
+      if (checkout?.email) return checkout.email;
+    }
+
+    const customerId = order.customer_id ?? null;
+    if (customerId) {
+      const [customer] = await this.db
+        .select({ email: customers.billingEmail })
+        .from(customers)
+        .where(
+          and(eq(customers.companyId, companyId), eq(customers.id, customerId)),
+        )
+        .execute();
+      if (customer?.email) return customer.email;
+    }
+
+    return null;
+  }
+
+  private async getStore(companyId: string, storeId?: string | null) {
+    if (!storeId) return null;
+    const [store] = await this.db
+      .select({ name: stores.name, storeEmail: stores.storeEmail })
+      .from(stores)
+      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+      .execute();
+    return store ?? null;
+  }
+
+  /**
+   * Shared by both the gateway (Paystack) and bank-transfer confirmation
+   * paths — the customer never gets an email today; this is the one place
+   * that fixes that for both. Never throws: an email hiccup must not affect
+   * the payment/order state that already committed.
+   */
+  private async sendPaymentConfirmedCustomerEmail(
+    companyId: string,
+    input: {
+      orderNumber: string | null;
+      checkoutId?: string | null;
+      customerId?: string | null;
+      storeId?: string | null;
+      amountMinor: number;
+      currency: string;
+      method: 'bank_transfer' | 'gateway' | 'cash' | 'card_manual' | 'other';
+      paidAt: string | null;
+    },
+  ) {
+    try {
+      if (!input.orderNumber) return;
+
+      const email = await this.resolveOrderCustomerEmail(companyId, {
+        checkout_id: input.checkoutId ?? null,
+        customer_id: input.customerId ?? null,
+      });
+      if (!email) return;
+
+      const store = await this.getStore(companyId, input.storeId);
+
+      await this.paymentConfirmedEmail.sendOrderPaymentConfirmedEmail({
+        toEmail: email,
+        orderNumber: input.orderNumber,
+        amount: input.amountMinor / 100,
+        currency: input.currency,
+        method: input.method,
+        paidAt: input.paidAt,
+        storeName: store?.name,
+      });
+    } catch (error) {
+      console.error('Failed to send order payment confirmed email:', error);
+    }
+  }
 
   // Get Payments, List Payments, etc. can be added here
 
@@ -1137,6 +1236,12 @@ export class PaymentService {
         receiptId: receipt.id,
         receipt,
         alreadyConfirmed: false,
+        orderId: order.id,
+        checkoutId: order.checkout_id ?? null,
+        customerId: order.customer_id ?? null,
+        storeId: order.store_id ?? null,
+        amountMinor: Number(p.amount_minor ?? 0),
+        currency: p.currency ?? order.currency ?? 'NGN',
       };
     });
 
@@ -1157,6 +1262,17 @@ export class PaymentService {
           channel: 'in_app',
         })
         .catch(console.error);
+
+      void this.sendPaymentConfirmedCustomerEmail(companyId, {
+        orderNumber: result.receipt?.orderNumber ?? null,
+        checkoutId: (result as any).checkoutId ?? null,
+        customerId: (result as any).customerId ?? null,
+        storeId: (result as any).storeId ?? null,
+        amountMinor: (result as any).amountMinor ?? 0,
+        currency: (result as any).currency ?? 'NGN',
+        method: 'bank_transfer',
+        paidAt: new Date().toISOString(),
+      });
     }
 
     return result;
@@ -1189,7 +1305,7 @@ export class PaymentService {
       confirmedByUserId = null,
     } = params;
 
-    return this.db.transaction(async (tx) => {
+    const result = await this.db.transaction(async (tx) => {
       if (!orderId) throw new BadRequestException('orderId is required');
       if (!provider) throw new BadRequestException('provider is required');
       if (!providerRef)
@@ -1344,8 +1460,29 @@ export class PaymentService {
         receipt,
         receiptId: receipt.id,
         alreadyProcessed: false,
+        checkoutId: order.checkout_id ?? null,
+        customerId: order.customer_id ?? null,
+        storeId: storeId ?? order.store_id ?? null,
+        amountMinor: normalizedAmountMinor,
+        currency,
       };
     });
+
+    // ✅ After transaction commits
+    if (!result.alreadyProcessed) {
+      void this.sendPaymentConfirmedCustomerEmail(companyId, {
+        orderNumber: result.receipt?.orderNumber ?? null,
+        checkoutId: (result as any).checkoutId ?? null,
+        customerId: (result as any).customerId ?? null,
+        storeId: (result as any).storeId ?? null,
+        amountMinor: (result as any).amountMinor ?? 0,
+        currency: (result as any).currency ?? 'NGN',
+        method: 'gateway',
+        paidAt: new Date().toISOString(),
+      });
+    }
+
+    return result;
   }
 
   async listPendingOrderPaymentsForReview(companyId: string) {
@@ -1547,6 +1684,9 @@ export class PaymentService {
         id: payments.id,
         method: payments.method,
         status: payments.status,
+        orderId: payments.orderId,
+        amountMinor: payments.amountMinor,
+        currency: payments.currency,
       })
       .from(payments)
       .where(and(eq(payments.companyId, companyId), eq(payments.id, paymentId)))
@@ -1603,7 +1743,60 @@ export class PaymentService {
       .returning()
       .execute();
 
+    // ✅ Merchants weren't told when proof came in — they only found out by
+    // remembering to check the pending-review queue. Email whoever confirms
+    // payments so evidence gets reviewed instead of sitting unnoticed.
+    if (p.method === 'bank_transfer' && p.status === 'pending' && p.orderId) {
+      void this.sendEvidenceUploadedMerchantEmail(companyId, {
+        orderId: p.orderId,
+        amountMinor: p.amountMinor ?? 0,
+        currency: p.currency ?? 'NGN',
+        fileName: safeName,
+      });
+    }
+
     return row;
+  }
+
+  private async sendEvidenceUploadedMerchantEmail(
+    companyId: string,
+    input: {
+      orderId: string;
+      amountMinor: number;
+      currency: string;
+      fileName: string;
+    },
+  ) {
+    try {
+      const [order] = await this.db
+        .select({
+          orderNumber: orders.orderNumber,
+          storeId: orders.storeId,
+        })
+        .from(orders)
+        .where(
+          and(eq(orders.companyId, companyId), eq(orders.id, input.orderId)),
+        )
+        .execute();
+      if (!order) return;
+
+      const store = await this.getStore(companyId, order.storeId);
+      if (!store?.storeEmail) return;
+
+      await this.evidenceUploadedEmail.sendEvidenceUploadedEmail({
+        toEmail: store.storeEmail,
+        orderNumber: order.orderNumber ?? input.orderId,
+        amount: input.amountMinor / 100,
+        currency: input.currency,
+        fileName: input.fileName,
+        storeName: store.name,
+      });
+    } catch (error) {
+      console.error(
+        'Failed to send bank transfer evidence uploaded email:',
+        error,
+      );
+    }
   }
 
   // ── Direct order payment (no invoice) ────────────────────────────────────────

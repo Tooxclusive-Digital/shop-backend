@@ -53,11 +53,13 @@ export class PaymentController extends BaseController {
   @Get('admin/orders/bank-transfer/pending-review')
   @SetMetadata('permissions', ['payments.write'])
   async listPendingOrderPaymentsForReview(@CurrentUser() user: User) {
-    const result = await this.paymentsService.listPendingOrderPaymentsForReview(
+    // ✅ Not wrapped in { data } here — BaseController's ResponseInterceptor
+    // already envelopes every return value as { status, data }; wrapping
+    // again here double-nests it (`res.data.data` would be an object, not
+    // the array the frontend expects).
+    return this.paymentsService.listPendingOrderPaymentsForReview(
       user.companyId,
     );
-
-    return { data: result };
   }
 
   @Get(':paymentId/review')
@@ -66,12 +68,10 @@ export class PaymentController extends BaseController {
     @CurrentUser() user: User,
     @Param('paymentId') paymentId: string,
   ) {
-    const result = await this.paymentsService.getPendingOrderPaymentById(
+    return this.paymentsService.getPendingOrderPaymentById(
       user.companyId,
       paymentId,
     );
-
-    return { data: result };
   }
 
   @Get(':paymentId/evidence')
@@ -80,12 +80,7 @@ export class PaymentController extends BaseController {
     @CurrentUser() user: User,
     @Param('paymentId') paymentId: string,
   ) {
-    const result = await this.paymentsService.getPaymentEvidence(
-      user.companyId,
-      paymentId,
-    );
-
-    return { data: result };
+    return this.paymentsService.getPaymentEvidence(user.companyId, paymentId);
   }
 
   @Post('admin/orders/bank-transfer/finalize')
@@ -113,7 +108,7 @@ export class PaymentController extends BaseController {
       );
     }
 
-    return { data: result };
+    return result;
   }
 
   @Post('admin/payments/bank-transfer/finalize')
@@ -136,6 +131,6 @@ export class PaymentController extends BaseController {
       );
     }
 
-    return { data: result };
+    return result;
   }
 }

@@ -14,6 +14,8 @@ import { FeedbackNotificationService } from './services/feedback-notification.se
 import { NotificationsService } from './services/notifications.service';
 import { SubscriptionNotificationService } from './services/subscription-notification.service';
 import { AbandonedCartNotificationService } from './services/abandoned-cart-notification.service';
+import { OrderPaymentConfirmedNotificationService } from './services/order-payment-confirmed.service';
+import { BankTransferEvidenceUploadedNotificationService } from './services/bank-transfer-evidence-uploaded.service';
 
 @Module({
   imports: [
@@ -37,6 +39,8 @@ import { AbandonedCartNotificationService } from './services/abandoned-cart-noti
     FeedbackNotificationService,
     SubscriptionNotificationService,
     AbandonedCartNotificationService,
+    OrderPaymentConfirmedNotificationService,
+    BankTransferEvidenceUploadedNotificationService,
   ],
   exports: [
     NotificationsService,
@@ -50,6 +54,8 @@ import { AbandonedCartNotificationService } from './services/abandoned-cart-noti
     FeedbackNotificationService,
     SubscriptionNotificationService,
     AbandonedCartNotificationService,
+    OrderPaymentConfirmedNotificationService,
+    BankTransferEvidenceUploadedNotificationService,
   ],
 })
 export class NotificationModule {}

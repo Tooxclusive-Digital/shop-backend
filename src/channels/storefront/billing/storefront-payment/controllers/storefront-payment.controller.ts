@@ -54,7 +54,9 @@ export class PaymentController extends BaseController {
     if (!dto?.key) throw new BadRequestException('key is required');
 
     // IMPORTANT: ensure payment belongs to this store (via order join)
-    const row = await this.paymentsService.finalizePaymentEvidenceUpload({
+    // Not wrapped in { data } — BaseController's ResponseInterceptor already
+    // envelopes the return value as { status, data }.
+    return this.paymentsService.finalizePaymentEvidenceUpload({
       companyId,
       paymentId,
       key: dto.key,
@@ -63,7 +65,5 @@ export class PaymentController extends BaseController {
       mimeType: dto.mimeType ?? null,
       note: dto.note ?? null,
     });
-
-    return { data: row };
   }
 }

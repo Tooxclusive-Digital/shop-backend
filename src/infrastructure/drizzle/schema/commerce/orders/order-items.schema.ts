@@ -49,6 +49,12 @@ export const orderItems = pgTable(
 
     attributes: jsonb('attributes'),
 
+    // ✅ NEW: carries structured line-item context that doesn't fit
+    // `attributes` (e.g. a bundle row's `bundleSelections` — the customer's
+    // chosen component variants) through from checkout_items/cart_items,
+    // which already have this column.
+    metadata: jsonb('metadata'),
+
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
   },
   (t) => [

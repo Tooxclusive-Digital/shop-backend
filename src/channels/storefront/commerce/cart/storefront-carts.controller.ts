@@ -126,6 +126,34 @@ export class StorefrontCartController extends BaseController {
   }
 
   @UseGuards(CartTokenGuard)
+  @Post(':cartId/bundle-items')
+  async addBundleItem(
+    @Req() req: any,
+    @Res() reply: FastifyReply,
+    @CurrentCompanyId() companyId: string,
+    @CurrentStoreId() storeId: string,
+    @Param('cartId') cartId: string,
+    @Body()
+    dto: {
+      bundleProductId: string;
+      quantity: number;
+      selections: { componentProductId: string; variantId: string }[];
+    },
+    @Ip() ip: string,
+  ) {
+    this.attachRotatedCartToken(req, reply);
+    const updated = await this.cartService.addBundleItem(
+      companyId,
+      storeId,
+      cartId,
+      dto,
+      undefined,
+      ip,
+    );
+    return reply.send(updated);
+  }
+
+  @UseGuards(CartTokenGuard)
   @Patch(':cartId/items/:cartItemId')
   async updateItemQty(
     @Req() req: any,

@@ -14,9 +14,11 @@ import { CreateCustomerAddressDto } from './dto/create-address.dto';
 import { UpdateCustomerAddressDto } from './dto/update-address.dto';
 import { RegisterCustomerDto } from './dto/register-customer.dto';
 import { LoginCustomerDto } from './dto/login-customer.dto';
+import { RefreshCustomerTokenDto } from 'src/domains/customers/dto/refresh-customer-token.dto';
 import { StorefrontGuard } from '../common/guard/storefront.guard';
 import { CustomersService } from 'src/domains/customers/customers.service';
 import { CustomerAuthService } from 'src/domains/customers/customer-auth.service';
+import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { CurrentCompanyId } from '../common/decorators/current-company-id.decorator';
 import { CustomerJwtGuard } from '../common/guard/customer-jwt.guard';
 import { CurrentCustomer } from '../common/decorators/current-customer.decorator';
@@ -29,6 +31,7 @@ export class CustomersController {
   constructor(
     private readonly customersService: CustomersService,
     private readonly customerAuthService: CustomerAuthService,
+    private readonly loyaltyService: LoyaltyService,
   ) {}
 
   // -----------------------------
@@ -46,6 +49,16 @@ export class CustomersController {
   @Post('login')
   login(@Body() dto: LoginCustomerDto, @CurrentCompanyId() companyId: string) {
     return this.customerAuthService.login(companyId, dto);
+  }
+
+  // ✅ Exchanges a refresh token for a new access/refresh pair — lets the
+  // storefront keep the customer signed in past the access token's TTL.
+  @Post('refresh')
+  refresh(
+    @Body() dto: RefreshCustomerTokenDto,
+    @CurrentCompanyId() companyId: string,
+  ) {
+    return this.customerAuthService.refresh(companyId, dto.refreshToken);
   }
 
   // -----------------------------
@@ -172,6 +185,34 @@ export class CustomersController {
     @Query() q: { limit?: string; offset?: string },
   ) {
     return this.customersService.listCustomerReviews(customer, storeId, {
+      limit: q.limit ? Number(q.limit) : undefined,
+      offset: q.offset ? Number(q.offset) : undefined,
+    });
+  }
+
+  // -----------------------------
+  // Loyalty / credits
+  // -----------------------------
+
+  @UseGuards(CustomerJwtGuard)
+  @Get('loyalty/settings')
+  getMyLoyaltySettings(@CurrentCustomer() customer: AuthCustomer) {
+    return this.loyaltyService.getSettings(customer.companyId);
+  }
+
+  @UseGuards(CustomerJwtGuard)
+  @Get('loyalty/balance')
+  getMyLoyaltyBalance(@CurrentCustomer() customer: AuthCustomer) {
+    return this.loyaltyService.getBalance(customer.companyId, customer.id);
+  }
+
+  @UseGuards(CustomerJwtGuard)
+  @Get('loyalty/ledger')
+  getMyLoyaltyLedger(
+    @CurrentCustomer() customer: AuthCustomer,
+    @Query() q: { limit?: string; offset?: string },
+  ) {
+    return this.loyaltyService.getLedger(customer.companyId, customer.id, {
       limit: q.limit ? Number(q.limit) : undefined,
       offset: q.offset ? Number(q.offset) : undefined,
     });

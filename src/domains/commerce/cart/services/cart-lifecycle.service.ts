@@ -147,7 +147,12 @@ export class CartLifecycleService {
 
     const now = new Date();
 
-    return this.db.transaction(async (tx) => {
+    // ✅ Only touch the cart row inside the transaction. `cartQuery.getCart`
+    // reads through a separate pooled connection (and caches the result) —
+    // calling it before this transaction commits reads pre-commit state
+    // under READ COMMITTED isolation, silently returning/caching the stale
+    // (still-guest) cart. Read it back only after commit.
+    const cartId = await this.db.transaction(async (tx) => {
       const cart = await tx.query.carts.findFirst({
         where: and(
           eq(carts.companyId, companyId),
@@ -163,8 +168,7 @@ export class CartLifecycleService {
         cart.customerId === customerId &&
         cart.ownerType === ('customer' as any)
       ) {
-        await this.cache.bumpCompanyVersion(companyId);
-        return this.cartQuery.getCart(companyId, storeId, cart.id);
+        return cart.id;
       }
 
       await tx
@@ -178,8 +182,6 @@ export class CartLifecycleService {
         .where(and(eq(carts.companyId, companyId), eq(carts.id, cart.id)))
         .execute();
 
-      await this.cache.bumpCompanyVersion(companyId);
-
       if (user && ip) {
         await this.auditService.logAction({
           action: 'update',
@@ -192,7 +194,10 @@ export class CartLifecycleService {
         });
       }
 
-      return this.cartQuery.getCart(companyId, storeId, cart.id);
+      return cart.id;
     });
+
+    await this.cache.bumpCompanyVersion(companyId);
+    return this.cartQuery.getCart(companyId, storeId, cartId);
   }
 }

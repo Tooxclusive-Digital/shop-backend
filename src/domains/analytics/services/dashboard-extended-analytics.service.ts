@@ -475,8 +475,10 @@ export class DashboardExtendedAnalyticsService {
 
         return invRows.map((r) => {
           const unitsSold = soldByVariant.get(r.variantId) ?? 0;
-          const unitsAvailable =
-            Number(r.available ?? 0) + Number(r.reserved ?? 0);
+          // `available` is already the gross on-hand count — `reserved` is
+          // a subset of it, not additional stock (see reserveInTx) — so
+          // adding it here double-counted reserved units.
+          const unitsAvailable = Number(r.available ?? 0);
           const totalUnits = unitsSold + unitsAvailable;
           const sellThroughRate = totalUnits > 0 ? unitsSold / totalUnits : 0;
 

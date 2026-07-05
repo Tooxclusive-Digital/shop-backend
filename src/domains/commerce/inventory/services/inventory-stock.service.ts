@@ -511,16 +511,25 @@ export class InventoryStockService {
         .execute();
 
       return rows.map((r) => {
+        // `available` is the gross/total physical count at this location
+        // (reservations don't decrement it — see reserveInTx, which only
+        // increments `reserved`). So `onHand` IS `available`, not
+        // available + reserved (that double-counts, since reserved is a
+        // subset of available, not additional to it) — and what's truly
+        // sellable right now is available minus what's committed and held
+        // back as a safety buffer, same formula as the cart's own hard
+        // check (InventoryAvailabilityService.assertAvailable).
         const available = Number(r.available ?? 0);
         const reserved = Number(r.reserved ?? 0);
         const safetyStock = Number(r.safetyStock ?? 0);
+        const sellable = Math.max(0, available - reserved - safetyStock);
 
         return {
           ...r,
-          inStock: available,
+          inStock: sellable,
           committed: reserved,
-          onHand: available + reserved,
-          lowStock: available <= safetyStock,
+          onHand: available,
+          lowStock: available - reserved <= safetyStock,
         };
       });
     });

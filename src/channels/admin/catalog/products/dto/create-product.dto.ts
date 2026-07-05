@@ -8,7 +8,6 @@ import {
   IsUUID,
   ValidateNested,
   ArrayMaxSize,
-  ArrayMinSize,
   IsInt,
   Min,
   ValidateIf,
@@ -49,19 +48,6 @@ export class CreateProductImageDto {
   @IsInt()
   @Min(0)
   position?: number;
-}
-
-/* -----------------------------------
- * Bundle component DTO
- * ----------------------------------- */
-export class BundleItemDto {
-  @IsUUID('7')
-  componentVariantId!: string;
-
-  @Type(() => Number)
-  @IsInt({ message: 'quantity must be an integer' })
-  @Min(1, { message: 'quantity must be at least 1' })
-  quantity!: number;
 }
 
 /* -----------------------------------
@@ -201,16 +187,4 @@ export class CreateProductDto {
   @IsOptional()
   @IsNumberString({}, { message: 'height must be a numeric string' })
   height?: string;
-
-  // =====================================================
-  // ✅ Bundle fields (top-level)
-  // Only validated/used when productType === 'bundle'
-  // =====================================================
-
-  @ValidateIf((o) => o.productType === 'bundle')
-  @IsArray()
-  @ArrayMinSize(2, { message: 'A bundle needs at least 2 components' })
-  @ValidateNested({ each: true })
-  @Type(() => BundleItemDto)
-  bundleItems?: BundleItemDto[];
 }

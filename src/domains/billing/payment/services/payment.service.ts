@@ -1785,6 +1785,7 @@ export class PaymentService {
 
       await this.evidenceUploadedEmail.sendEvidenceUploadedEmail({
         toEmail: store.storeEmail,
+        orderId: input.orderId,
         orderNumber: order.orderNumber ?? input.orderId,
         amount: input.amountMinor / 100,
         currency: input.currency,

@@ -349,6 +349,8 @@ export class CheckoutService {
             variantTitle: (it as any).variantTitle ?? null,
             weightKg: (it as any).weightKg ?? null,
             image: (it as any).image ?? null,
+            bundleSelections: (it as any).metadata?.bundleSelections ?? null,
+            bundleName: (it as any).metadata?.bundleName ?? null,
           },
         })),
       )
@@ -474,6 +476,8 @@ export class CheckoutService {
               variantTitle: (it as any).variantTitle ?? null,
               weightKg: (it as any).weightKg ?? null,
               image: (it as any).image ?? null,
+              bundleSelections: (it as any).metadata?.bundleSelections ?? null,
+              bundleName: (it as any).metadata?.bundleName ?? null,
             },
           })),
         )
@@ -535,18 +539,34 @@ export class CheckoutService {
 
     if (!checkout) throw new NotFoundException('Checkout not found');
 
+    // Primary image per product: variant-level linkage (productVariants.imageId
+    // or productImages.variantId) is frequently unpopulated in this schema, so
+    // fall back to the product's lowest-`position` image.
+    const primaryImages = this.db
+      .selectDistinctOn([productImages.productId], {
+        productId: productImages.productId,
+        url: productImages.url,
+      })
+      .from(productImages)
+      .where(eq(productImages.companyId, companyId))
+      .orderBy(productImages.productId, productImages.position)
+      .as('primary_images');
+
     const rows = await this.db
       .select({
         item: checkoutItems,
-        imageUrl: productImages.url,
+        variantImageUrl: productImages.url,
+        productImageUrl: primaryImages.url,
       })
       .from(checkoutItems)
       .leftJoin(
-        productImages,
-        and(
-          eq(productImages.companyId, companyId),
-          eq(productImages.variantId, checkoutItems.variantId),
-        ),
+        productVariants,
+        eq(productVariants.id, checkoutItems.variantId),
+      )
+      .leftJoin(productImages, eq(productImages.id, productVariants.imageId))
+      .leftJoin(
+        primaryImages,
+        eq(primaryImages.productId, checkoutItems.productId),
       )
       .where(
         and(
@@ -558,7 +578,11 @@ export class CheckoutService {
 
     const items: CheckoutItemRow[] = rows.map((r) => ({
       ...(r.item as any),
-      image: (r.item?.metadata?.image as any) ?? null,
+      image:
+        r.variantImageUrl ??
+        r.productImageUrl ??
+        (r.item?.metadata?.image as any) ??
+        null,
     }));
 
     return { ...(checkout as CheckoutRow), items };
@@ -1068,7 +1092,7 @@ export class CheckoutService {
             channel: co.channel as any,
             currency: co.currency,
 
-            customerId: null,
+            customerId: (cart as any).customerId ?? null,
 
             deliveryMethodType: co.deliveryMethodType as any,
             pickupLocationId: co.pickupLocationId ?? null,
@@ -1230,8 +1254,24 @@ export class CheckoutService {
         }
       }
 
+      // A row carrying live metadata.bundleSelections is a premium bundle —
+      // handled entirely by the dedicated loop below. Skip it here even if
+      // stale legacy bundle_items rows also happen to exist for the same
+      // bundle product, so it can't be expanded (and reserved) twice.
+      const variantIdsWithLiveSelections = new Set(
+        (items as any[])
+          .filter(
+            (it) =>
+              Array.isArray(it.metadata?.bundleSelections) &&
+              it.metadata.bundleSelections.length,
+          )
+          .map((it) => it.variantId),
+      );
+
       const stockEffectItems: { variantId: string; quantity: number }[] = [];
       for (const it of rawItems) {
+        if (variantIdsWithLiveSelections.has(it.variantId)) continue;
+
         const bundleProductId = bundleProductIdByVariant.get(it.variantId);
         if (!bundleProductId) {
           stockEffectItems.push(it);
@@ -1242,6 +1282,24 @@ export class CheckoutService {
           stockEffectItems.push({
             variantId: c.componentVariantId,
             quantity: c.quantity * it.quantity,
+          });
+        }
+      }
+
+      // Premium (mix-and-match) bundle rows: the real component variants
+      // the customer picked live in metadata.bundleSelections (each already
+      // carrying its per-bundle-unit quantity, captured at add-to-cart
+      // time) — not the legacy bundle_items table, so they need their own
+      // expansion alongside the one above.
+      for (const it of items as any[]) {
+        const bundleSelections = it.metadata?.bundleSelections;
+        if (!Array.isArray(bundleSelections)) continue;
+
+        for (const sel of bundleSelections) {
+          if (!sel?.variantId) continue;
+          stockEffectItems.push({
+            variantId: sel.variantId,
+            quantity: Number(sel.quantity ?? 1) * Number(it.quantity ?? 0),
           });
         }
       }
@@ -1675,6 +1733,8 @@ export class CheckoutService {
             variantTitle: (it as any).variantTitle ?? null,
             weightKg: (it as any).weightKg ?? null,
             image: (it as any).image ?? null,
+            bundleSelections: (it as any).metadata?.bundleSelections ?? null,
+            bundleName: (it as any).metadata?.bundleName ?? null,
           },
         })),
       )

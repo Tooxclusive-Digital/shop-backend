@@ -414,12 +414,13 @@ export class CustomersService {
       authCustomer.companyId,
       cacheKey,
       async () => {
-        // 1) Orders
+        // 1) Orders — all statuses, so the dashboard matches the dedicated
+        // orders/products pages instead of only ever showing pending-payment
+        // orders (which also silently starved the products preview below).
         const orderWhere = and(
           eq(orders.companyId, authCustomer.companyId),
           eq((orders as any).customerId, authCustomer.id), // adjust if column name differs
           storeId ? eq(orders.storeId, storeId) : undefined,
-          eq(orders.status, 'pending_payment' as any),
         );
 
         const ordersRows = await this.db

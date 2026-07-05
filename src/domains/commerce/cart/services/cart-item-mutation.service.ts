@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { AuditService } from 'src/domains/audit/audit.service';
@@ -17,6 +17,7 @@ import {
   cartItems,
   products,
   productVariants,
+  productOptions,
   inventoryLocations,
 } from 'src/infrastructure/drizzle/schema';
 
@@ -24,6 +25,11 @@ import { CartQueryService } from './cart-query.service';
 import { AddCartItemDto, UpdateCartItemDto } from '../dto';
 import { CartTotalsService } from './cart-totals.service';
 import { InventoryAvailabilityService } from '../../inventory/services/inventory-availability.service';
+import {
+  BundleAvailabilityService,
+  type BundleComponentSelection,
+} from 'src/domains/catalog/services/bundle-availability.service';
+import { BundleComponentsService } from 'src/domains/catalog/services/bundle-components.service';
 
 type Money = string;
 
@@ -36,6 +42,8 @@ export class CartItemMutationService {
     private readonly cartQuery: CartQueryService,
     private readonly cartTotals: CartTotalsService,
     private readonly availability: InventoryAvailabilityService,
+    private readonly bundleAvailability: BundleAvailabilityService,
+    private readonly bundleComponentsService: BundleComponentsService,
   ) {}
 
   async addItem(
@@ -282,6 +290,293 @@ export class CartItemMutationService {
     return updated;
   }
 
+  /**
+   * Adds a "premium" mix-and-match bundle to the cart as ONE cart_items row:
+   * productId = the bundle's own product, variantId = null, price = the
+   * dynamic sum-of-selections-minus-discount, and the customer's chosen
+   * component variants riding in `metadata.bundleSelections`. Deliberately
+   * NOT separate rows per component — that would collide with the
+   * (cart_id, variant_id) unique index if a component's variant is also a
+   * standalone cart line, and existing subtotal/tax/shipping logic already
+   * just sums `lineTotal`, so a single priced row needs no other changes.
+   */
+  async addBundleItem(
+    companyId: string,
+    storeId: string,
+    cartId: string,
+    dto: {
+      bundleProductId: string;
+      quantity: number;
+      selections: BundleComponentSelection[];
+    },
+    user?: User,
+    ip?: string,
+  ) {
+    const cart = await this.cartQuery.getCartByIdOrThrow(
+      companyId,
+      storeId,
+      cartId,
+    );
+
+    const incomingQty = Number(dto.quantity ?? 0);
+    if (!Number.isFinite(incomingQty) || incomingQty < 1) {
+      throw new BadRequestException('Quantity must be >= 1');
+    }
+
+    const bundle = await this.db.query.products.findFirst({
+      where: and(
+        eq(products.companyId, companyId),
+        eq(products.id, dto.bundleProductId),
+      ),
+    });
+    if (!bundle) throw new BadRequestException('Bundle product not found');
+    if (bundle.productType !== 'bundle') {
+      throw new BadRequestException('This product is not a bundle');
+    }
+
+    // A bundle product still has its own (single, price-less) variant row,
+    // like every product does — using it here (instead of a null variantId)
+    // means checkout's "every item needs a variantId" invariant and the
+    // (cart_id, variant_id) unique index both keep working unchanged. The
+    // real inventory effects come from `metadata.bundleSelections`, not
+    // this variant.
+    const bundleVariant = bundle.defaultVariantId
+      ? await this.db.query.productVariants.findFirst({
+          where: and(
+            eq(productVariants.companyId, companyId),
+            eq(productVariants.id, bundle.defaultVariantId),
+          ),
+        })
+      : await this.db.query.productVariants.findFirst({
+          where: and(
+            eq(productVariants.companyId, companyId),
+            eq(productVariants.productId, dto.bundleProductId),
+          ),
+        });
+    if (!bundleVariant) {
+      throw new BadRequestException('Bundle has no variant configured');
+    }
+
+    let originLocationId = cart.originInventoryLocationId;
+    if (cart.channel === 'online') {
+      originLocationId = await this.availability.getWarehouseLocationId(
+        companyId,
+        storeId,
+      );
+      if (!cart.originInventoryLocationId) {
+        await this.db
+          .update(carts)
+          .set({ originInventoryLocationId: originLocationId })
+          .where(and(eq(carts.companyId, companyId), eq(carts.id, cartId)))
+          .execute();
+      }
+    }
+    if (!originLocationId) {
+      throw new BadRequestException('Cart has no origin location configured');
+    }
+
+    const mergeWhere = and(
+      eq(cartItems.companyId, companyId),
+      eq(cartItems.cartId, cartId),
+      eq(cartItems.variantId, bundleVariant.id),
+    );
+    const existingRow = await this.db.query.cartItems.findFirst({
+      where: mergeWhere,
+    });
+    const existingQty = Number(existingRow?.quantity ?? 0);
+    const desiredQty = existingQty + incomingQty;
+
+    await this.bundleAvailability.assertSelectionAvailable(
+      companyId,
+      originLocationId,
+      dto.bundleProductId,
+      dto.selections,
+      desiredQty,
+    );
+
+    const unitPrice = String(
+      await this.bundleAvailability.computeSelectionPrice(
+        companyId,
+        dto.bundleProductId,
+        dto.selections,
+      ),
+    );
+
+    // Enrich each selection with its per-bundle-unit component quantity so
+    // checkout completion can compute real reservation quantities later
+    // without a live re-lookup (and without drifting if bundle_components
+    // changes after this was added to the cart), plus enough display
+    // snapshot (name/image/variant title/attributes) for the cart/checkout
+    // UI to show what's actually inside the bundle without a re-fetch —
+    // same "snapshot at time of action" convention already used for
+    // variantTitle/weightKg/image on normal cart items.
+    const { components: bundleComponentRows } =
+      await this.bundleComponentsService.getBundleComponents(
+        companyId,
+        dto.bundleProductId,
+      );
+    const componentInfoById = new Map(
+      bundleComponentRows.map((c) => [c.componentProductId, c]),
+    );
+
+    const selectedVariantIds = dto.selections.map((s) => s.variantId);
+    const selectedVariants = selectedVariantIds.length
+      ? await this.db.query.productVariants.findMany({
+          where: and(
+            eq(productVariants.companyId, companyId),
+            inArray(productVariants.id, selectedVariantIds),
+          ),
+        })
+      : [];
+    const variantById = new Map(selectedVariants.map((v) => [v.id, v]));
+
+    const componentProductIds = dto.selections.map((s) => s.componentProductId);
+    const optionRows = componentProductIds.length
+      ? await this.db
+          .select({
+            productId: productOptions.productId,
+            name: productOptions.name,
+            position: productOptions.position,
+          })
+          .from(productOptions)
+          .where(inArray(productOptions.productId, componentProductIds))
+          .execute()
+      : [];
+    const optionsByProduct = new Map<string, typeof optionRows>();
+    for (const o of optionRows) {
+      const list = optionsByProduct.get(o.productId);
+      if (list) list.push(o);
+      else optionsByProduct.set(o.productId, [o]);
+    }
+
+    const now = new Date();
+    const metadata = {
+      bundleSelections: dto.selections.map((sel) => {
+        const info = componentInfoById.get(sel.componentProductId);
+        const variant = variantById.get(sel.variantId);
+        const opts = (optionsByProduct.get(sel.componentProductId) ?? [])
+          .slice()
+          .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+
+        const attributes: Record<string, string> = {};
+        if (variant?.option1) {
+          attributes[opts[0]?.name ?? 'Option 1'] = variant.option1;
+        }
+        if (variant?.option2) {
+          attributes[opts[1]?.name ?? 'Option 2'] = variant.option2;
+        }
+        if (variant?.option3) {
+          attributes[opts[2]?.name ?? 'Option 3'] = variant.option3;
+        }
+
+        return {
+          ...sel,
+          quantity:
+            componentInfoById.get(sel.componentProductId)?.quantity ?? 1,
+          componentName: info?.productName ?? null,
+          componentSlug: info?.productSlug ?? null,
+          componentImage: info?.imageUrl ?? null,
+          variantTitle: variant?.title ?? null,
+          attributes,
+        };
+      }),
+      bundleName: bundle.name,
+    };
+
+    let cartItemId: string | null = null;
+
+    await this.db.transaction(async (tx) => {
+      const prevDb = this.db as any;
+      (this as any).db = tx;
+
+      try {
+        const updatedRows = await this.db
+          .update(cartItems)
+          .set({
+            name: bundle.name,
+            unitPrice,
+            quantity: sql<number>`${cartItems.quantity} + ${incomingQty}`,
+            lineSubtotal: sql`(${unitPrice}::numeric) * (${cartItems.quantity} + ${incomingQty})::numeric`,
+            lineTotal: sql`(${unitPrice}::numeric) * (${cartItems.quantity} + ${incomingQty})::numeric`,
+            metadata,
+            updatedAt: now,
+          })
+          .where(mergeWhere)
+          .returning({ id: cartItems.id })
+          .execute();
+
+        cartItemId = updatedRows?.[0]?.id ?? null;
+
+        if (!cartItemId) {
+          const lineSubtotal = this.mulMoney(unitPrice, incomingQty);
+          const inserted = await this.db
+            .insert(cartItems)
+            .values({
+              companyId,
+              cartId,
+              productId: dto.bundleProductId,
+              variantId: bundleVariant.id,
+              sku: null,
+              name: bundle.name,
+              quantity: incomingQty,
+              unitPrice,
+              lineSubtotal,
+              lineDiscountTotal: '0',
+              lineTaxTotal: '0',
+              lineTotal: lineSubtotal,
+              metadata,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .returning({ id: cartItems.id })
+            .execute();
+          cartItemId = inserted?.[0]?.id ?? null;
+        }
+      } finally {
+        (this as any).db = prevDb;
+      }
+    });
+
+    await this.db
+      .update(carts)
+      .set({ lastActivityAt: new Date() })
+      .where(and(eq(carts.companyId, companyId), eq(carts.id, cartId)))
+      .execute();
+
+    const updated = await this.cartTotals.recalculateTotals(
+      companyId,
+      storeId,
+      cartId,
+      user,
+      ip,
+      { reason: 'ADD_BUNDLE_ITEM' },
+    );
+
+    await this.cache.bumpCompanyVersion(companyId);
+
+    if (user && ip && cartItemId) {
+      await this.auditService.logAction({
+        action: 'upsert',
+        entity: 'cart_item',
+        entityId: cartItemId,
+        userId: user.id,
+        ipAddress: ip,
+        details: 'Added bundle to cart',
+        changes: {
+          companyId,
+          cartId,
+          cartItemId,
+          bundleProductId: dto.bundleProductId,
+          selections: dto.selections,
+          quantityAdded: incomingQty,
+          unitPrice,
+        },
+      });
+    }
+
+    return updated;
+  }
+
   async updateItemQuantity(
     companyId: string,
     storeId: string,
@@ -340,7 +635,21 @@ export class CartItemMutationService {
         throw new BadRequestException('POS cart requires an origin location');
     }
 
-    if (originLocationId) {
+    const bundleSelections = (existing.metadata as any)?.bundleSelections;
+
+    if (originLocationId && Array.isArray(bundleSelections)) {
+      // Premium bundle row — its own variantId is just a price-less
+      // placeholder (see addBundleItem), so the generic assertAvailable
+      // would wrongly route into the legacy bundle_items check. Validate
+      // against the real component selections instead.
+      await this.bundleAvailability.assertSelectionAvailable(
+        companyId,
+        originLocationId,
+        existing.productId,
+        bundleSelections,
+        dto.quantity,
+      );
+    } else if (originLocationId) {
       await this.availability.assertAvailable(
         companyId,
         originLocationId,

@@ -1,8 +1,32 @@
-import { Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { bundleItems, inventoryItems } from 'src/infrastructure/drizzle/schema';
+import {
+  bundleItems,
+  bundleComponents,
+  bundleSettings,
+  inventoryItems,
+  products,
+} from 'src/infrastructure/drizzle/schema';
+import {
+  mapProductAttributes,
+  mapVariantToWooLike,
+  type ProductWithRelations,
+} from '../mappers/product.mapper';
+import { getEffectivePrice } from '../utils/pricing';
+import { toCdnUrl } from 'src/infrastructure/cdn/to-cdn-url';
+import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
+
+export type BundleComponentSelection = {
+  componentProductId: string;
+  variantId: string;
+};
 
 /**
  * Computes how many units of a bundle can actually be sold, derived live
@@ -14,7 +38,29 @@ import { bundleItems, inventoryItems } from 'src/infrastructure/drizzle/schema';
  */
 @Injectable()
 export class BundleAvailabilityService {
-  constructor(@Inject(DRIZZLE) private readonly db: db) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly inventoryAvailability: InventoryAvailabilityService,
+  ) {}
+
+  // Mirrors ProductsService.resolveOnlineLocationId: storefront stock/price
+  // must reflect what online checkout can actually fulfil from (the single
+  // warehouse location), never a company-wide sum. Falls back to no
+  // location filter if no warehouse is configured, so browsing a bundle
+  // doesn't hard-crash for a misconfigured store.
+  private async resolveOnlineLocationId(
+    companyId: string,
+    storeId: string,
+  ): Promise<string | null> {
+    try {
+      return await this.inventoryAvailability.getWarehouseLocationId(
+        companyId,
+        storeId,
+      );
+    } catch {
+      return null;
+    }
+  }
 
   async getAvailability(
     companyId: string,
@@ -100,5 +146,414 @@ export class BundleAvailabilityService {
   ): Promise<number> {
     const map = await this.getAvailability(companyId, [bundleProductId]);
     return map[bundleProductId] ?? 0;
+  }
+
+  // ─────────────────────────────────────────────────────────────────────
+  // Premium (mix-and-match) bundles — component is a whole PRODUCT, the
+  // customer picks its variant on the storefront using the exact same
+  // attributes[]/variations[] shape a normal variable product exposes.
+  // ─────────────────────────────────────────────────────────────────────
+
+  /**
+   * Batch-fetches sellable stock (scoped to the online-fulfilment location)
+   * for a set of variant ids, and attaches it as `.stock` on each variant —
+   * mirroring what ProductsService.getProductWithRelationsBySlug does for a
+   * normal PDP, so mapVariantToWooLike's stock_quantity/stock_status come
+   * out consistent with the rest of the storefront.
+   */
+  private async attachVariantStock(
+    companyId: string,
+    onlineLocationId: string | null,
+    productsWithVariants: (ProductWithRelations & {
+      variants?: any[];
+    })[],
+  ) {
+    const variantIds = productsWithVariants.flatMap((p) =>
+      (p.variants ?? []).map((v) => v.id).filter(Boolean),
+    );
+    if (!variantIds.length) return;
+
+    const stockRows = await this.db
+      .select({
+        variantId: inventoryItems.productVariantId,
+        stock: sql<number>`
+          GREATEST(
+            COALESCE(SUM(${inventoryItems.available}), 0)
+            - COALESCE(SUM(${inventoryItems.reserved}), 0)
+            - COALESCE(SUM(${inventoryItems.safetyStock}), 0),
+            0
+          )
+        `,
+      })
+      .from(inventoryItems)
+      .where(
+        and(
+          eq(inventoryItems.companyId, companyId),
+          inArray(inventoryItems.productVariantId, variantIds),
+          onlineLocationId
+            ? eq(inventoryItems.locationId, onlineLocationId)
+            : undefined,
+        ),
+      )
+      .groupBy(inventoryItems.productVariantId)
+      .execute();
+
+    const stockByVariantId = new Map(
+      stockRows.map((r) => [r.variantId, Number(r.stock ?? 0)]),
+    );
+
+    for (const p of productsWithVariants) {
+      for (const v of p.variants ?? []) {
+        v.stock = stockByVariantId.get(v.id) ?? 0;
+      }
+    }
+  }
+
+  /**
+   * Full bundle detail for the storefront: each component's own
+   * attributes[]/variations[] (reusing the normal-product mapper), plus the
+   * bundle's discount % and a min/max price range across every possible
+   * variant combination — valid to compute as independent per-component
+   * min/max since pricing is purely additive across components.
+   */
+  async getBundleDetailBySlug(companyId: string, slug: string) {
+    const bundle = await this.db.query.products.findFirst({
+      where: and(eq(products.companyId, companyId), eq(products.slug, slug)),
+      columns: { id: true },
+    });
+    if (!bundle) throw new NotFoundException('Bundle not found');
+    return this.getBundleDetail(companyId, bundle.id);
+  }
+
+  async getBundleDetail(companyId: string, bundleProductId: string) {
+    const bundle = await this.db.query.products.findFirst({
+      where: and(
+        eq(products.companyId, companyId),
+        eq(products.id, bundleProductId),
+      ),
+      columns: {
+        id: true,
+        name: true,
+        slug: true,
+        productType: true,
+        storeId: true,
+      },
+    });
+
+    if (!bundle) throw new NotFoundException('Bundle not found');
+    if (bundle.productType !== 'bundle') {
+      throw new BadRequestException('This product is not a bundle');
+    }
+
+    const [componentRows, settings] = await Promise.all([
+      this.db
+        .select({
+          componentProductId: bundleComponents.componentProductId,
+          quantity: bundleComponents.quantity,
+          sortOrder: bundleComponents.sortOrder,
+        })
+        .from(bundleComponents)
+        .where(
+          and(
+            eq(bundleComponents.companyId, companyId),
+            eq(bundleComponents.bundleProductId, bundleProductId),
+          ),
+        )
+        .orderBy(bundleComponents.sortOrder)
+        .execute(),
+      this.db.query.bundleSettings.findFirst({
+        where: eq(bundleSettings.bundleProductId, bundleProductId),
+      }),
+    ]);
+
+    const discountPercent = Number(settings?.discountPercent ?? 0);
+
+    if (!componentRows.length) {
+      return {
+        id: bundle.id,
+        name: bundle.name,
+        slug: bundle.slug,
+        discountPercent,
+        priceRange: { min: 0, max: 0 },
+        valueTotal: 0,
+        components: [] as unknown[],
+      };
+    }
+
+    const componentProductIds = componentRows.map((r) => r.componentProductId);
+
+    const componentProducts = (await this.db.query.products.findMany({
+      where: (f, { and: qAnd, eq: qEq, inArray: qInArray }) =>
+        qAnd(qEq(f.companyId, companyId), qInArray(f.id, componentProductIds)),
+      with: {
+        variants: { with: { image: true } },
+        options: { with: { values: true } },
+        defaultImage: true,
+      },
+    })) as unknown as (ProductWithRelations & { variants?: any[] })[];
+
+    const onlineLocationId = await this.resolveOnlineLocationId(
+      companyId,
+      bundle.storeId as string,
+    );
+    await this.attachVariantStock(
+      companyId,
+      onlineLocationId,
+      componentProducts,
+    );
+
+    const productById = new Map(componentProducts.map((p) => [p.id, p]));
+
+    let minTotal = 0;
+    let maxTotal = 0;
+
+    const components = componentRows
+      .map((row) => {
+        const product = productById.get(row.componentProductId);
+        if (!product) return null;
+
+        const activeVariants = (product.variants ?? []).filter(
+          (v: any) => v.isActive !== false,
+        );
+
+        const attributes = mapProductAttributes(product);
+        const variations = activeVariants.map((v: any) =>
+          mapVariantToWooLike(v, product),
+        );
+
+        const prices = activeVariants.map((v: any) =>
+          getEffectivePrice({
+            regularPrice: v.regularPrice,
+            salePrice: v.salePrice,
+            saleStartAt: v.saleStartAt,
+            saleEndAt: v.saleEndAt,
+          }),
+        );
+        const minPrice = prices.length ? Math.min(...prices) : 0;
+        const maxPrice = prices.length ? Math.max(...prices) : 0;
+
+        minTotal += minPrice * row.quantity;
+        maxTotal += maxPrice * row.quantity;
+
+        const img = product.defaultImage;
+
+        return {
+          componentProductId: product.id,
+          name: product.name,
+          slug: product.slug,
+          image: img
+            ? { id: img.id, src: toCdnUrl(img.url), alt: img.altText ?? null }
+            : null,
+          quantity: row.quantity,
+          attributes,
+          variations,
+        };
+      })
+      .filter((c): c is NonNullable<typeof c> => c !== null);
+
+    const discountMultiplier = 1 - discountPercent / 100;
+
+    return {
+      id: bundle.id,
+      name: bundle.name,
+      slug: bundle.slug,
+      discountPercent,
+      priceRange: {
+        min: Math.round(minTotal * discountMultiplier * 100) / 100,
+        max: Math.round(maxTotal * discountMultiplier * 100) / 100,
+      },
+      valueTotal: Math.round(maxTotal * 100) / 100,
+      components,
+    };
+  }
+
+  /**
+   * Sum of the customer's chosen component variant prices, minus the
+   * bundle's discount % — the dynamic price for one bundle unit.
+   */
+  async computeSelectionPrice(
+    companyId: string,
+    bundleProductId: string,
+    selections: BundleComponentSelection[],
+  ): Promise<number> {
+    const [componentRows, settings, variantRows] = await Promise.all([
+      this.db
+        .select({
+          componentProductId: bundleComponents.componentProductId,
+          quantity: bundleComponents.quantity,
+        })
+        .from(bundleComponents)
+        .where(
+          and(
+            eq(bundleComponents.companyId, companyId),
+            eq(bundleComponents.bundleProductId, bundleProductId),
+          ),
+        )
+        .execute(),
+      this.db.query.bundleSettings.findFirst({
+        where: eq(bundleSettings.bundleProductId, bundleProductId),
+      }),
+      this.db.query.productVariants.findMany({
+        where: (f, { and: qAnd, eq: qEq, inArray: qInArray }) =>
+          qAnd(
+            qEq(f.companyId, companyId),
+            qInArray(
+              f.id,
+              selections.map((s) => s.variantId),
+            ),
+          ),
+      }),
+    ]);
+
+    this.assertSelectionsMatchComponents(
+      componentRows,
+      selections,
+      variantRows,
+    );
+
+    const quantityByComponent = new Map(
+      componentRows.map((r) => [r.componentProductId, r.quantity]),
+    );
+    const variantById = new Map(variantRows.map((v) => [v.id, v]));
+
+    let total = 0;
+    for (const sel of selections) {
+      const variant = variantById.get(sel.variantId)!;
+      const qty = quantityByComponent.get(sel.componentProductId) ?? 1;
+      total +=
+        getEffectivePrice({
+          regularPrice: variant.regularPrice,
+          salePrice: variant.salePrice,
+          saleStartAt: variant.saleStartAt,
+          saleEndAt: variant.saleEndAt,
+        }) * qty;
+    }
+
+    const discountPercent = Number(settings?.discountPercent ?? 0);
+    return Math.round(total * (1 - discountPercent / 100) * 100) / 100;
+  }
+
+  /**
+   * Validates that `selections` cover exactly the bundle's required
+   * components (one variant each, belonging to the stated component
+   * product), then checks real sellable stock for the requested bundle
+   * quantity using the same available - reserved - safetyStock formula
+   * used everywhere else in this codebase.
+   */
+  async assertSelectionAvailable(
+    companyId: string,
+    locationId: string,
+    bundleProductId: string,
+    selections: BundleComponentSelection[],
+    bundleQty: number,
+  ): Promise<void> {
+    const componentRows = await this.db
+      .select({
+        componentProductId: bundleComponents.componentProductId,
+        quantity: bundleComponents.quantity,
+      })
+      .from(bundleComponents)
+      .where(
+        and(
+          eq(bundleComponents.companyId, companyId),
+          eq(bundleComponents.bundleProductId, bundleProductId),
+        ),
+      )
+      .execute();
+
+    const variantRows = await this.db.query.productVariants.findMany({
+      where: (f, { and: qAnd, eq: qEq, inArray: qInArray }) =>
+        qAnd(
+          qEq(f.companyId, companyId),
+          qInArray(
+            f.id,
+            selections.map((s) => s.variantId),
+          ),
+        ),
+    });
+
+    this.assertSelectionsMatchComponents(
+      componentRows,
+      selections,
+      variantRows,
+    );
+
+    const quantityByComponent = new Map(
+      componentRows.map((r) => [r.componentProductId, r.quantity]),
+    );
+
+    const variantIds = selections.map((s) => s.variantId);
+    const stockRows = await this.db
+      .select({
+        variantId: inventoryItems.productVariantId,
+        available: inventoryItems.available,
+        reserved: inventoryItems.reserved,
+        safetyStock: inventoryItems.safetyStock,
+      })
+      .from(inventoryItems)
+      .where(
+        and(
+          eq(inventoryItems.companyId, companyId),
+          eq(inventoryItems.locationId, locationId),
+          inArray(inventoryItems.productVariantId, variantIds),
+        ),
+      )
+      .execute();
+    const stockByVariant = new Map(stockRows.map((r) => [r.variantId, r]));
+
+    for (const sel of selections) {
+      const row = stockByVariant.get(sel.variantId);
+      const sellable =
+        Number(row?.available ?? 0) -
+        Number(row?.reserved ?? 0) -
+        Number(row?.safetyStock ?? 0);
+
+      const componentQty = quantityByComponent.get(sel.componentProductId) ?? 1;
+      const required = bundleQty * componentQty;
+
+      if (sellable < required) {
+        throw new BadRequestException(
+          'Insufficient stock for one or more bundle selections',
+        );
+      }
+    }
+  }
+
+  private assertSelectionsMatchComponents(
+    componentRows: { componentProductId: string }[],
+    selections: BundleComponentSelection[],
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    variantRows: any[],
+  ) {
+    if (selections.length !== componentRows.length) {
+      throw new BadRequestException(
+        'Selections must include exactly one variant per bundle component',
+      );
+    }
+
+    const requiredComponentIds = new Set(
+      componentRows.map((r) => r.componentProductId),
+    );
+    const selectedComponentIds = new Set(
+      selections.map((s) => s.componentProductId),
+    );
+    if (
+      requiredComponentIds.size !== selectedComponentIds.size ||
+      ![...requiredComponentIds].every((id) => selectedComponentIds.has(id))
+    ) {
+      throw new BadRequestException(
+        'Selections must cover every bundle component exactly once',
+      );
+    }
+
+    const variantById = new Map(variantRows.map((v) => [v.id, v]));
+    for (const sel of selections) {
+      const variant = variantById.get(sel.variantId);
+      if (!variant || variant.productId !== sel.componentProductId) {
+        throw new BadRequestException(
+          'A selected variant does not belong to its stated component product',
+        );
+      }
+    }
   }
 }

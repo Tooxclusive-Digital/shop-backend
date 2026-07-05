@@ -314,18 +314,29 @@ export class InventoryReportService {
       { field: 'status', title: 'Product Status' },
     ];
 
-    const rows = raw.map((r) => ({
-      product: r.product,
-      variant: r.variant ?? '',
-      sku: r.sku ?? '',
-      location: r.location,
-      location_type: r.locationType ?? '',
-      on_hand: String(Number(r.available ?? 0) + Number(r.reserved ?? 0)),
-      reserved: String(Number(r.reserved ?? 0)),
-      available: String(Number(r.available ?? 0)),
-      safety_stock: String(Number(r.safetyStock ?? 0)),
-      status: r.status ?? '',
-    }));
+    const rows = raw.map((r) => {
+      // `available` is the gross/total physical count; `reserved` is a
+      // subset of it, not additional stock (see reserveInTx) — so "On Hand"
+      // is just `available`, and the truly sellable "Available" figure has
+      // to subtract both reserved and the safety buffer.
+      const available = Number(r.available ?? 0);
+      const reserved = Number(r.reserved ?? 0);
+      const safetyStock = Number(r.safetyStock ?? 0);
+      const sellable = Math.max(0, available - reserved - safetyStock);
+
+      return {
+        product: r.product,
+        variant: r.variant ?? '',
+        sku: r.sku ?? '',
+        location: r.location,
+        location_type: r.locationType ?? '',
+        on_hand: String(available),
+        reserved: String(reserved),
+        available: String(sellable),
+        safety_stock: String(safetyStock),
+        status: r.status ?? '',
+      };
+    });
 
     const filename = this.name('stock-snapshot');
 
@@ -766,7 +777,10 @@ export class InventoryReportService {
     ];
 
     const rows = raw.map((r) => {
-      const onHand = Number(r.available ?? 0) + Number(r.reserved ?? 0);
+      // `available` is already the gross/total physical count — `reserved`
+      // is a subset of it (see reserveInTx), not additional stock, so
+      // adding it here double-counted reserved units into on-hand/valuation.
+      const onHand = Number(r.available ?? 0);
       const price = Number(r.unitPrice ?? 0);
       return {
         product: r.product,
@@ -969,12 +983,7 @@ export class InventoryReportService {
           eq(products.id, productVariants.productId),
         ),
       )
-      .where(
-        and(
-          ...where,
-          sql`(${inventoryItems.available} + ${inventoryItems.reserved}) > 0`,
-        ),
-      )
+      .where(and(...where, sql`${inventoryItems.available} > 0`))
       .execute();
 
     if (!stockRows.length)
@@ -1034,7 +1043,7 @@ export class InventoryReportService {
       variant: r.variant ?? '',
       sku: r.sku ?? '',
       location: r.location,
-      on_hand: String(Number(r.available ?? 0) + Number(r.reserved ?? 0)),
+      on_hand: String(Number(r.available ?? 0)),
       last_movement: r.lastMoved ? fmtDate(r.lastMoved) : 'Never',
       days_inactive:
         r.daysInactive >= 999 ? 'Never moved' : String(r.daysInactive),

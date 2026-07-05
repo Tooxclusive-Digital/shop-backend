@@ -4,6 +4,7 @@ import { bankTransferEvidenceUploadedHtml } from '../templates/bank-transfer-evi
 
 type SendBankTransferEvidenceUploadedEmailInput = {
   toEmail: string;
+  orderId: string;
   orderNumber: string;
   amount: number | null;
   currency: string;
@@ -19,6 +20,10 @@ export class BankTransferEvidenceUploadedNotificationService {
     input: SendBankTransferEvidenceUploadedEmailInput,
   ) {
     try {
+      const orderUrl = process.env.FRONTEND_URL
+        ? `${process.env.FRONTEND_URL}/sales/orders/${input.orderId}`
+        : undefined;
+
       await this.resend.client.emails.send({
         to: input.toEmail,
         from: 'noreply@mycenta.com',
@@ -29,6 +34,7 @@ export class BankTransferEvidenceUploadedNotificationService {
           currency: input.currency,
           fileName: input.fileName,
           storeName: input.storeName,
+          orderUrl,
         }),
       });
     } catch (error: any) {

@@ -48,6 +48,7 @@ import { toCdnUrl } from 'src/infrastructure/cdn/to-cdn-url';
 import { BarcodeService } from './barcode.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { BundleAvailabilityService } from './bundle-availability.service';
+import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
 
 type CollectionCategory = {
   id: string;
@@ -80,9 +81,30 @@ export class ProductsService {
     private readonly barcodeService: BarcodeService,
     private readonly companySettings: CompanySettingsService,
     private readonly bundleAvailabilityService: BundleAvailabilityService,
+    private readonly inventoryAvailability: InventoryAvailabilityService,
   ) {}
 
   // ----------------- Helpers -----------------
+
+  // Storefront stock displays must reflect what online checkout can actually
+  // draw from (the store's single warehouse location) — not a sum across
+  // every location, which also counts retail/pickup-only stock the
+  // storefront customer can never buy against. Falls back to no location
+  // filter (old, wider behavior) if no warehouse is configured, so a
+  // misconfigured store doesn't hard-crash catalog browsing.
+  private async resolveOnlineLocationId(
+    companyId: string,
+    storeId: string,
+  ): Promise<string | null> {
+    try {
+      return await this.inventoryAvailability.getWarehouseLocationId(
+        companyId,
+        storeId,
+      );
+    } catch {
+      return null;
+    }
+  }
 
   private generateVariantSku(
     productId: string,
@@ -154,6 +176,41 @@ export class ProductsService {
     if (conflict) {
       throw new ConflictException(`Slug "${slug}" already exists for company`);
     }
+  }
+
+  /**
+   * Resolves a slug conflict by appending "-2", "-3", etc. instead of
+   * rejecting the request — a duplicate product name (e.g. two "MacBook Pro
+   * 16" drafts) shouldn't block creation/rename.
+   */
+  private async generateUniqueSlug(
+    companyId: string,
+    baseSlug: string,
+    excludeId?: string,
+  ): Promise<string> {
+    let candidate = baseSlug;
+    let suffix = 2;
+
+    // Bounded — a runaway loop here would mean something else is wrong.
+    for (let i = 0; i < 1000; i++) {
+      const existing = await this.db
+        .select({ id: products.id })
+        .from(products)
+        .where(
+          and(eq(products.companyId, companyId), eq(products.slug, candidate)),
+        )
+        .execute();
+
+      const conflict = existing.find((p) => p.id !== excludeId);
+      if (!conflict) return candidate;
+
+      candidate = `${baseSlug}-${suffix}`;
+      suffix += 1;
+    }
+
+    throw new ConflictException(
+      `Could not generate a unique slug for "${baseSlug}"`,
+    );
   }
 
   private sanitizeFileName(name?: string | null) {
@@ -257,8 +314,10 @@ export class ProductsService {
   ) {
     await this.assertCompanyExists(companyId);
 
-    const slug = slugify(dto.slug ?? dto.name);
-    await this.ensureSlugUnique(companyId, slug);
+    const slug = await this.generateUniqueSlug(
+      companyId,
+      slugify(dto.slug ?? dto.name),
+    );
 
     const uniqueCategoryIds = Array.from(new Set(dto.categoryIds ?? []));
     const linksByType = dto.links ?? {};
@@ -281,55 +340,6 @@ export class ProductsService {
       dto.sku?.trim()
     ) {
       await this.ensureSkuUnique(companyId, dto.sku.trim());
-    }
-
-    // ✅ If bundle: validate components up-front (fail fast, before the tx)
-    let bundleComponentVariants: {
-      id: string;
-      productId: string;
-      productType: string;
-    }[] = [];
-
-    if (productType === 'bundle') {
-      const items = dto.bundleItems ?? [];
-
-      const uniqueComponentIds = new Set(
-        items.map((i) => i.componentVariantId),
-      );
-      if (uniqueComponentIds.size !== items.length) {
-        throw new BadRequestException(
-          'A bundle cannot list the same component twice — increase its quantity instead.',
-        );
-      }
-
-      bundleComponentVariants = await this.db
-        .select({
-          id: productVariants.id,
-          productId: productVariants.productId,
-          productType: products.productType,
-        })
-        .from(productVariants)
-        .innerJoin(products, eq(products.id, productVariants.productId))
-        .where(
-          and(
-            eq(productVariants.companyId, companyId),
-            inArray(productVariants.id, Array.from(uniqueComponentIds)),
-          ),
-        )
-        .execute();
-
-      if (bundleComponentVariants.length !== uniqueComponentIds.size) {
-        throw new BadRequestException(
-          'One or more bundle components were not found for this company.',
-        );
-      }
-
-      // No nesting: a bundle can't contain another bundle.
-      if (bundleComponentVariants.some((v) => v.productType === 'bundle')) {
-        throw new BadRequestException(
-          'A bundle cannot contain another bundle as a component.',
-        );
-      }
     }
 
     // We’ll use this to decide if we need to sync the sales category after creation
@@ -582,59 +592,9 @@ export class ProductsService {
             .execute();
         }
 
-        // Single batched insert for every component — O(1) round trip
-        // regardless of how many items the bundle has.
-        await tx
-          .insert(bundleItems)
-          .values(
-            (dto.bundleItems ?? []).map((item, index) => ({
-              companyId,
-              bundleProductId: product.id,
-              componentVariantId: item.componentVariantId,
-              quantity: item.quantity,
-              sortOrder: index,
-            })),
-          )
-          .execute();
-
-        // ✅ Bundles don't upload their own images — borrow the first
-        // component's default image so the bundle isn't a blank thumbnail.
-        // One batched query regardless of component count.
-        const componentIds = (dto.bundleItems ?? []).map(
-          (i) => i.componentVariantId,
-        );
-
-        const componentProducts = await tx
-          .select({
-            variantId: productVariants.id,
-            defaultImageId: products.defaultImageId,
-          })
-          .from(productVariants)
-          .innerJoin(products, eq(products.id, productVariants.productId))
-          .where(inArray(productVariants.id, componentIds))
-          .execute();
-
-        const imageByVariant = new Map(
-          componentProducts.map((c) => [c.variantId, c.defaultImageId]),
-        );
-
-        const borrowedImageId = componentIds
-          .map((id) => imageByVariant.get(id))
-          .find((imageId): imageId is string => !!imageId);
-
-        if (borrowedImageId) {
-          await tx
-            .update(products)
-            .set({ defaultImageId: borrowedImageId, updatedAt: new Date() })
-            .where(eq(products.id, product.id))
-            .execute();
-
-          await tx
-            .update(productVariants)
-            .set({ imageId: borrowedImageId, updatedAt: new Date() })
-            .where(eq(productVariants.id, variant.id))
-            .execute();
-        }
+        // Components (and the borrowed thumbnail image) are set afterwards
+        // via BundleComponentsService.setBundleComponents, once this
+        // product — and its variant — exist.
       }
 
       return product;
@@ -720,147 +680,6 @@ export class ProductsService {
    * (Bundle price/SKU are just the bundle's default variant — update
    * those via the normal variant-update path.)
    */
-  async updateBundleItems(
-    companyId: string,
-    bundleProductId: string,
-    items: { componentVariantId: string; quantity: number }[],
-    user?: User,
-    ip?: string,
-  ) {
-    const product = await this.db.query.products.findFirst({
-      where: and(
-        eq(products.companyId, companyId),
-        eq(products.id, bundleProductId),
-      ),
-      columns: { id: true, productType: true, defaultImageId: true },
-    });
-
-    if (!product) throw new NotFoundException('Product not found');
-    if (product.productType !== 'bundle') {
-      throw new BadRequestException('This product is not a bundle');
-    }
-
-    if (items.length < 2) {
-      throw new BadRequestException('A bundle needs at least 2 components');
-    }
-
-    const uniqueComponentIds = new Set(items.map((i) => i.componentVariantId));
-    if (uniqueComponentIds.size !== items.length) {
-      throw new BadRequestException(
-        'A bundle cannot list the same component twice — increase its quantity instead.',
-      );
-    }
-
-    const componentVariants = await this.db
-      .select({
-        id: productVariants.id,
-        productId: productVariants.productId,
-        productType: products.productType,
-        defaultImageId: products.defaultImageId,
-      })
-      .from(productVariants)
-      .innerJoin(products, eq(products.id, productVariants.productId))
-      .where(
-        and(
-          eq(productVariants.companyId, companyId),
-          inArray(productVariants.id, Array.from(uniqueComponentIds)),
-        ),
-      )
-      .execute();
-
-    if (componentVariants.length !== uniqueComponentIds.size) {
-      throw new BadRequestException(
-        'One or more bundle components were not found for this company.',
-      );
-    }
-
-    if (componentVariants.some((v) => v.productType === 'bundle')) {
-      throw new BadRequestException(
-        'A bundle cannot contain another bundle as a component.',
-      );
-    }
-
-    if (componentVariants.some((v) => v.productId === bundleProductId)) {
-      throw new BadRequestException(
-        'A bundle cannot contain itself as a component.',
-      );
-    }
-
-    await this.db.transaction(async (tx) => {
-      await tx
-        .delete(bundleItems)
-        .where(eq(bundleItems.bundleProductId, bundleProductId))
-        .execute();
-
-      await tx
-        .insert(bundleItems)
-        .values(
-          items.map((item, index) => ({
-            companyId,
-            bundleProductId,
-            componentVariantId: item.componentVariantId,
-            quantity: item.quantity,
-            sortOrder: index,
-          })),
-        )
-        .execute();
-
-      if (!product.defaultImageId) {
-        const imageByVariant = new Map(
-          componentVariants.map((v) => [v.id, v.defaultImageId]),
-        );
-
-        const borrowedImageId = items
-          .map((i) => imageByVariant.get(i.componentVariantId))
-          .find((imageId): imageId is string => !!imageId);
-
-        if (borrowedImageId) {
-          await tx
-            .update(productVariants)
-            .set({ imageId: borrowedImageId, updatedAt: new Date() })
-            .where(
-              and(
-                eq(productVariants.productId, bundleProductId),
-                isNull(productVariants.title),
-              ),
-            )
-            .execute();
-        }
-
-        await tx
-          .update(products)
-          .set({
-            defaultImageId: borrowedImageId ?? undefined,
-            updatedAt: new Date(),
-          })
-          .where(eq(products.id, bundleProductId))
-          .execute();
-      } else {
-        await tx
-          .update(products)
-          .set({ updatedAt: new Date() })
-          .where(eq(products.id, bundleProductId))
-          .execute();
-      }
-    });
-
-    await this.cache.bumpCompanyVersion(companyId);
-
-    if (user && ip) {
-      await this.auditService.logAction({
-        action: 'update',
-        entity: 'product',
-        entityId: bundleProductId,
-        userId: user.id,
-        ipAddress: ip,
-        details: 'Updated bundle components',
-        changes: { companyId, bundleProductId, componentCount: items.length },
-      });
-    }
-
-    return { bundleProductId, items };
-  }
-
   // ----------------- Read / Query -----------------
 
   // Admin panel
@@ -1020,6 +839,7 @@ export class ProductsService {
             status: products.status,
             slug: products.slug,
             imageUrl: productImages.url,
+            productType: products.productType,
           })
           .from(products)
           .leftJoin(
@@ -1071,6 +891,14 @@ export class ProductsService {
           return `${min ?? max}`;
         };
 
+        // Scope stock to the location online checkout actually fulfils
+        // from (see resolveOnlineLocationId) — otherwise this "stock" badge
+        // includes retail/pickup-only inventory customers can't buy online.
+        const onlineLocationId = await this.resolveOnlineLocationId(
+          companyId,
+          storeId,
+        );
+
         // 2) Stock + price aggregates per product (includes sale range)
         const stockPriceRows = await this.db
           .select({
@@ -1113,6 +941,9 @@ export class ProductsService {
             and(
               eq(inventoryItems.companyId, companyId),
               eq(inventoryItems.productVariantId, productVariants.id),
+              onlineLocationId
+                ? eq(inventoryItems.locationId, onlineLocationId)
+                : undefined,
             ),
           )
           .where(
@@ -1243,6 +1074,7 @@ export class ProductsService {
             status: p.status,
             slug: p.slug,
             imageUrl: p.imageUrl ?? null,
+            productType: p.productType,
 
             stock: sp.stock,
 
@@ -1390,7 +1222,9 @@ export class ProductsService {
       }
     }
 
-    // ✅ Variant stock (SELLABLE stock only)
+    // ✅ Variant stock (SELLABLE stock only) — scoped to the location online
+    // checkout actually fulfils from, so this number never overstates what a
+    // storefront customer can really buy (see resolveOnlineLocationId).
     const variantIds = (product.variants ?? [])
       .map((v) => v.id)
       .filter(Boolean);
@@ -1398,6 +1232,11 @@ export class ProductsService {
     const stockByVariantId = new Map<string, number>();
 
     if (variantIds.length) {
+      const onlineLocationId = await this.resolveOnlineLocationId(
+        companyId,
+        (product as any).storeId,
+      );
+
       const stockRows = await this.db
         .select({
           variantId: inventoryItems.productVariantId,
@@ -1415,6 +1254,9 @@ export class ProductsService {
           and(
             eq(inventoryItems.companyId, companyId),
             inArray(inventoryItems.productVariantId, variantIds),
+            onlineLocationId
+              ? eq(inventoryItems.locationId, onlineLocationId)
+              : undefined,
           ),
         )
         .groupBy(inventoryItems.productVariantId)
@@ -1784,9 +1626,9 @@ export class ProductsService {
     // -----------------------
     let slug = existing.slug;
     if (dto.slug) {
-      slug = slugify(dto.slug);
-      if (slug !== existing.slug) {
-        await this.ensureSlugUnique(companyId, slug, productId);
+      const candidate = slugify(dto.slug);
+      if (candidate !== existing.slug) {
+        slug = await this.generateUniqueSlug(companyId, candidate, productId);
       }
     }
 
@@ -3072,6 +2914,14 @@ export class ProductsService {
 
     const baseById = new Map(base.map((p) => [p.id, p]));
 
+    // Scope stock to the location online checkout actually fulfils from
+    // (see resolveOnlineLocationId) — otherwise this badge includes
+    // retail/pickup-only inventory customers can't buy online.
+    const onlineLocationId = await this.resolveOnlineLocationId(
+      companyId,
+      storeId,
+    );
+
     // 4) aggregates (stock/price)
     const stockPriceRows = await this.db
       .select({
@@ -3112,6 +2962,9 @@ export class ProductsService {
         and(
           eq(inventoryItems.companyId, companyId),
           eq(inventoryItems.productVariantId, productVariants.id),
+          onlineLocationId
+            ? eq(inventoryItems.locationId, onlineLocationId)
+            : undefined,
         ),
       )
       .where(

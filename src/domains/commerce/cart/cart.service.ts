@@ -118,6 +118,24 @@ export class CartService {
     );
   }
 
+  addBundleItem(
+    companyId: string,
+    storeId: string,
+    cartId: string,
+    dto: any,
+    user?: any,
+    ip?: string,
+  ) {
+    return this.cartItemsMutations.addBundleItem(
+      companyId,
+      storeId,
+      cartId,
+      dto,
+      user,
+      ip,
+    );
+  }
+
   updateItemQuantity(
     companyId: string,
     storeId: string,

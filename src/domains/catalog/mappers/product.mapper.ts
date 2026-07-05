@@ -25,7 +25,7 @@ type VariantRow = typeof productVariants.$inferSelect;
 // ---- Input type with relations for single product ----
 // ✅ variants include `image` now (variant.imageId -> productImages.id)
 // ✅ product includes `defaultImage` now (products.defaultImageId -> productImages.id)
-type ProductWithRelations = ProductRow & {
+export type ProductWithRelations = ProductRow & {
   variants?: (VariantRow & { image?: ProductImageRow | null })[];
   images?: ProductImageRow[];
   defaultImage?: ProductImageRow | null;
@@ -223,7 +223,7 @@ function getVariantSalePrice(v: VariantRow): number | null {
   return v.salePrice != null ? Number(v.salePrice) : null;
 }
 
-function mapProductAttributes(product: ProductWithRelations) {
+export function mapProductAttributes(product: ProductWithRelations) {
   const opts = (product.options ?? [])
     .slice()
     .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
@@ -271,7 +271,7 @@ function buildVariantMetaData(variant: VariantRow) {
 }
 
 // 2) Mapper: include stock in variation payload (mapVariantToWooLike)
-function mapVariantToWooLike(
+export function mapVariantToWooLike(
   variant: VariantRow & { image?: ProductImageRow | null; stock?: number },
   product: ProductWithRelations,
 ) {

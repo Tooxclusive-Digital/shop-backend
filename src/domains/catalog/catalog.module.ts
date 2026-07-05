@@ -16,10 +16,13 @@ import { MediaService } from '../media/media.service';
 import { ProductsReportService } from './reports/products-report.service';
 import { BarcodeService } from './services/barcode.service';
 import { BundleAvailabilityService } from './services/bundle-availability.service';
+import { BundleComponentsService } from './services/bundle-components.service';
+import { InventoryAvailabilityService } from '../commerce/inventory/services/inventory-availability.service';
 
 @Module({
   providers: [
     ProductsService,
+    InventoryAvailabilityService,
     VariantsService,
     BarcodeService,
     OptionsService,
@@ -36,6 +39,7 @@ import { BundleAvailabilityService } from './services/bundle-availability.servic
     MediaService,
     ProductsReportService,
     BundleAvailabilityService,
+    BundleComponentsService,
   ],
   exports: [
     ProductsService,
@@ -48,6 +52,7 @@ import { BundleAvailabilityService } from './services/bundle-availability.servic
     ProductDiscoveryService,
     ProductsReportService,
     BundleAvailabilityService,
+    BundleComponentsService,
   ],
 })
 export class CatalogModule {}

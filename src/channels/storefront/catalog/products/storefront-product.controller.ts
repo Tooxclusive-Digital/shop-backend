@@ -1,6 +1,7 @@
 import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { ProductsService } from 'src/domains/catalog/services/products.service';
+import { BundleAvailabilityService } from 'src/domains/catalog/services/bundle-availability.service';
 import { ProductQueryDto } from './dto/product-query.dto';
 import { StorefrontGuard } from '../../common/guard/storefront.guard';
 import { CurrentCompanyId } from '../../common/decorators/current-company-id.decorator';
@@ -13,7 +14,10 @@ import {
 @Controller('catalog/products')
 @UseGuards(StorefrontGuard)
 export class StorefrontProductsController extends BaseController {
-  constructor(private readonly productsService: ProductsService) {
+  constructor(
+    private readonly productsService: ProductsService,
+    private readonly bundleAvailabilityService: BundleAvailabilityService,
+  ) {
     super();
   }
 
@@ -42,6 +46,18 @@ export class StorefrontProductsController extends BaseController {
       slug,
     );
     return mapProductToDetailResponse(product as any);
+  }
+
+  @Get('storefront/:slug/bundle')
+  @UseGuards(StorefrontGuard)
+  async getBundleDetailBySlug(
+    @CurrentCompanyId() companyId: string,
+    @Param('slug') slug: string,
+  ) {
+    return this.bundleAvailabilityService.getBundleDetailBySlug(
+      companyId,
+      slug,
+    );
   }
 
   @Get('storefront/collections/:slug')

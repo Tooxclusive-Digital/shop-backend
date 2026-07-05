@@ -7,6 +7,8 @@ import { productOptions, productOptionValues } from './options.schema';
 import { productImages } from './images.schema';
 import { categories, productCategories } from './categories.schema';
 import { bundleItems } from './bundle-items.schema';
+import { bundleComponents } from './bundle-components.schema';
+import { bundleSettings } from './bundle-settings.schema';
 
 // Products --------------------------------------------------------------------
 export const productsRelations = relations(products, ({ one, many }) => ({
@@ -17,6 +19,11 @@ export const productsRelations = relations(products, ({ one, many }) => ({
 
   // Only populated when product_type = 'bundle'
   bundleItems: many(bundleItems),
+  bundleComponents: many(bundleComponents),
+  bundleSettings: one(bundleSettings, {
+    fields: [products.id],
+    references: [bundleSettings.bundleProductId],
+  }),
 
   defaultImage: one(productImages, {
     fields: [products.defaultImageId],

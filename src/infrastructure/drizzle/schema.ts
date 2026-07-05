@@ -51,6 +51,8 @@ export * from './schema/catalogs/images.schema';
 export * from './schema/catalogs/categories.schema';
 export * from './schema/catalogs/product-links.schema';
 export * from './schema/catalogs/bundle-items.schema';
+export * from './schema/catalogs/bundle-components.schema';
+export * from './schema/catalogs/bundle-settings.schema';
 export * from './schema/catalogs/catalog.relations';
 export * from './schema/catalogs/product-reviews.schema';
 

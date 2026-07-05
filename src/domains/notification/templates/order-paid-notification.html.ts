@@ -6,6 +6,7 @@ export interface OrderPaidAdminTemplateData {
   channel: string | null;
   paidAt: string | null;
   storeName?: string;
+  orderUrl?: string;
 }
 
 export const orderPaidAdminHtml = (d: OrderPaidAdminTemplateData): string => `
@@ -20,7 +21,7 @@ export const orderPaidAdminHtml = (d: OrderPaidAdminTemplateData): string => `
   <body style="margin: 0; padding: 0; background-color: #f5f7f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, Helvetica, sans-serif; color: #0f172a;">
 
     <div style="display: none; max-height: 0; overflow: hidden; opacity: 0; color: transparent;">
-      A payment has been confirmed for order ${d.orderId}.
+      A payment has been confirmed for order ${d.reference}.
     </div>
 
     <table width="100%" cellpadding="0" cellspacing="0" style="padding: 28px 16px">
@@ -75,26 +76,21 @@ export const orderPaidAdminHtml = (d: OrderPaidAdminTemplateData): string => `
                   </tr>
 
                   <tr style="border-top: 1px solid #eef2f6;">
-                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Order ID</td>
-                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 600; color: #0f172a;">${d.orderId}</td>
-                  </tr>
-
-                  <tr style="border-top: 1px solid #eef2f6; background-color: #f8fafc;">
-                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Reference</td>
+                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Order Number</td>
                     <td style="padding: 12px 16px; font-size: 13px; font-weight: 600; color: #0f172a;">${d.reference}</td>
                   </tr>
 
-                  <tr style="border-top: 1px solid #eef2f6;">
+                  <tr style="border-top: 1px solid #eef2f6; background-color: #f8fafc;">
                     <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Amount</td>
                     <td style="padding: 12px 16px; font-size: 13px; font-weight: 700; color: #00626F;">${d.currency} ${Number(d.amount).toLocaleString('en-NG', { minimumFractionDigits: 2 })}</td>
                   </tr>
 
-                  <tr style="border-top: 1px solid #eef2f6; background-color: #f8fafc;">
+                  <tr style="border-top: 1px solid #eef2f6;">
                     <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Channel</td>
                     <td style="padding: 12px 16px; font-size: 13px; font-weight: 600; color: #0f172a;">${d.channel ?? '—'}</td>
                   </tr>
 
-                  <tr style="border-top: 1px solid #eef2f6;">
+                  <tr style="border-top: 1px solid #eef2f6; background-color: #f8fafc;">
                     <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Paid At</td>
                     <td style="padding: 12px 16px; font-size: 13px; font-weight: 600; color: #0f172a;">${d.paidAt ? new Date(d.paidAt).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}</td>
                   </tr>
@@ -102,6 +98,19 @@ export const orderPaidAdminHtml = (d: OrderPaidAdminTemplateData): string => `
                 </table>
               </td>
             </tr>
+
+            ${
+              d.orderUrl
+                ? `<!-- CTA -->
+            <tr>
+              <td style="padding: 22px 26px 0 26px;" align="center">
+                <a href="${d.orderUrl}" style="display: inline-block; width: 100%; box-sizing: border-box; padding: 12px 20px; background-color: #00626F; color: #ffffff; font-size: 14px; font-weight: 700; text-decoration: none; border-radius: 8px; text-align: center;">
+                  View Order
+                </a>
+              </td>
+            </tr>`
+                : ''
+            }
 
             <!-- Footer -->
             <tr>

@@ -18,13 +18,10 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { ProductQueryDto } from './dto/product-query.dto';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { mapProductToDetailResponse } from 'src/domains/catalog/mappers/product.mapper';
-import {
-  CreateProductDto,
-  UpdateProductDto,
-  UpdateBundleItemsDto,
-} from './dto';
+import { CreateProductDto, UpdateProductDto } from './dto';
 import { ProductsReportService } from 'src/domains/catalog/reports/products-report.service';
-import { BundleAvailabilityService } from 'src/domains/catalog/services/bundle-availability.service';
+import { BundleComponentsService } from 'src/domains/catalog/services/bundle-components.service';
+import { UpdateBundleComponentsDto } from './dto/update-bundle-components.dto';
 import { PlanGuard } from '../../common/guards/plan.guard';
 
 @Controller('catalog/products')
@@ -33,7 +30,7 @@ export class ProductsController extends BaseController {
   constructor(
     private readonly productsService: ProductsService,
     private readonly productsReportService: ProductsReportService,
-    private readonly bundleAvailabilityService: BundleAvailabilityService,
+    private readonly bundleComponentsService: BundleComponentsService,
     private readonly planGuard: PlanGuard,
   ) {
     super();
@@ -103,21 +100,6 @@ export class ProductsController extends BaseController {
     return this.productsService.getProductForEdit(user.companyId, productId);
   }
 
-  @Get(':productId/bundle-availability')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('permissions', ['products.read'])
-  async getBundleAvailability(
-    @CurrentUser() user: User,
-    @Param('productId') productId: string,
-  ) {
-    const available =
-      await this.bundleAvailabilityService.getAvailabilityForOne(
-        user.companyId,
-        productId,
-      );
-    return { productId, available };
-  }
-
   // ----------------- Create Product (draft) -----------------
   @Post()
   @SetMetadata('permissions', ['products.create'])
@@ -163,21 +145,35 @@ export class ProductsController extends BaseController {
   }
 
   // ----------------- Bundles -----------------
-  @Patch(':productId/bundle-items')
+  @Get(':productId/bundle-components')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permissions', ['products.update'])
-  async updateBundleItems(
+  @SetMetadata('permissions', ['products.read'])
+  async getBundleComponents(
     @CurrentUser() user: User,
     @Param('productId') productId: string,
-    @Body() dto: UpdateBundleItemsDto,
+  ) {
+    return this.bundleComponentsService.getBundleComponents(
+      user.companyId,
+      productId,
+    );
+  }
+
+  @Patch(':productId/bundle-components')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['products.update'])
+  async updateBundleComponents(
+    @CurrentUser() user: User,
+    @Param('productId') productId: string,
+    @Body() dto: UpdateBundleComponentsDto,
     @Ip() ip: string,
   ) {
     await this.planGuard.assertFeature(user.companyId, 'bundles');
 
-    return this.productsService.updateBundleItems(
+    return this.bundleComponentsService.setBundleComponents(
       user.companyId,
       productId,
       dto.items,
+      dto.discountPercent,
       user,
       ip,
     );

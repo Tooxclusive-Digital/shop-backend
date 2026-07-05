@@ -189,6 +189,68 @@ export class CustomerAuthService {
     };
   }
 
+  /**
+   * Exchanges a still-valid refresh token for a fresh access/refresh pair.
+   * Keeps the customer signed in past JWT_EXPIRATION without a full re-login.
+   */
+  async refresh(companyId: string, refreshToken: string) {
+    const refreshSecret = this.configService.get<string>('JWT_REFRESH_SECRET');
+    if (!refreshSecret)
+      throw new BadRequestException('JWT_REFRESH_SECRET missing');
+
+    let payload: {
+      sub: string;
+      email: string;
+      companyId: string;
+      type: string;
+    };
+
+    try {
+      payload = this.jwtService.verify(refreshToken, {
+        secret: refreshSecret,
+      });
+    } catch {
+      throw new UnauthorizedException('Invalid or expired refresh token');
+    }
+
+    if (payload.type !== 'customer' || payload.companyId !== companyId) {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    const [customer] = await this.db
+      .select({
+        id: customers.id,
+        companyId: customers.companyId,
+        displayName: customers.displayName,
+        isActive: customers.isActive,
+      })
+      .from(customers)
+      .where(
+        and(eq(customers.id, payload.sub), eq(customers.companyId, companyId)),
+      )
+      .execute();
+
+    if (!customer || customer.isActive === false) {
+      throw new UnauthorizedException('Account is disabled');
+    }
+
+    const tokens = await this.issueTokens({
+      customerId: customer.id,
+      companyId: customer.companyId,
+      email: payload.email,
+    });
+
+    return {
+      customer: {
+        id: customer.id,
+        companyId: customer.companyId,
+        email: payload.email,
+        name: customer.displayName,
+      },
+      tokens,
+    };
+  }
+
   async login(companyId: string, dto: LoginCustomerDto) {
     const email = this.normalizeEmail(dto.email);
 

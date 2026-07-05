@@ -19,10 +19,14 @@ export class OrderPaidAdminNotificationService {
 
   async sendOrderPaidAdminEmail(input: SendOrderPaidAdminEmailInput) {
     try {
+      const orderUrl = process.env.FRONTEND_URL
+        ? `${process.env.FRONTEND_URL}/sales/orders/${input.orderId}`
+        : undefined;
+
       await this.resend.client.emails.send({
         to: input.toEmail,
         from: 'noreply@mycenta.com',
-        subject: `Payment Confirmed — Order ${input.orderId}`,
+        subject: `Payment Confirmed — Order ${input.reference}`,
         html: orderPaidAdminHtml({
           orderId: input.orderId,
           reference: input.reference,
@@ -31,6 +35,7 @@ export class OrderPaidAdminNotificationService {
           channel: input.channel,
           paidAt: input.paidAt,
           storeName: input.storeName,
+          orderUrl,
         }),
       });
     } catch (error: any) {

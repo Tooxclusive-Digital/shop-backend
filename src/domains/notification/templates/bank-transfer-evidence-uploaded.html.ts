@@ -4,6 +4,7 @@ export interface BankTransferEvidenceUploadedTemplateData {
   currency: string;
   fileName: string;
   storeName?: string;
+  orderUrl?: string;
 }
 
 export const bankTransferEvidenceUploadedHtml = (
@@ -89,6 +90,19 @@ export const bankTransferEvidenceUploadedHtml = (
                 </table>
               </td>
             </tr>
+
+            ${
+              d.orderUrl
+                ? `<!-- CTA -->
+            <tr>
+              <td style="padding: 22px 26px 0 26px;" align="center">
+                <a href="${d.orderUrl}" style="display: inline-block; width: 100%; box-sizing: border-box; padding: 12px 20px; background-color: #f59e0b; color: #ffffff; font-size: 14px; font-weight: 700; text-decoration: none; border-radius: 8px; text-align: center;">
+                  Review Order
+                </a>
+              </td>
+            </tr>`
+                : ''
+            }
 
             <!-- Footer -->
             <tr>

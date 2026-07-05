@@ -53,6 +53,19 @@ export class CartQueryService {
   }
 
   async getCartItems(companyId: string, storeId: string, cartId: string) {
+    // Primary image per product: variant-level linkage (productVariants.imageId)
+    // is frequently unpopulated in this schema, so fall back to the product's
+    // lowest-`position` image.
+    const primaryImages = this.db
+      .selectDistinctOn([productImages.productId], {
+        productId: productImages.productId,
+        url: productImages.url,
+      })
+      .from(productImages)
+      .where(eq(productImages.companyId, companyId))
+      .orderBy(productImages.productId, productImages.position)
+      .as('primary_images');
+
     const items = await this.db
       .select({
         id: cartItems.id,
@@ -64,10 +77,13 @@ export class CartQueryService {
         quantity: cartItems.quantity,
         unitPrice: cartItems.unitPrice,
         lineTotal: cartItems.lineTotal,
+        metadata: cartItems.metadata,
 
         weightKg: productVariants.weight,
         variantTitle: productVariants.title,
-        image: productImages.url,
+        image: sql<
+          string | null
+        >`COALESCE(${productImages.url}, ${primaryImages.url})`,
         slug: products.slug,
         cartItemId: cartItems.id,
 
@@ -93,6 +109,7 @@ export class CartQueryService {
         ),
       )
       .leftJoin(productImages, eq(productImages.id, productVariants.imageId))
+      .leftJoin(primaryImages, eq(primaryImages.productId, cartItems.productId))
       .leftJoin(
         inventoryItems,
         and(
@@ -114,9 +131,11 @@ export class CartQueryService {
         cartItems.quantity,
         cartItems.unitPrice,
         cartItems.lineTotal,
+        cartItems.metadata,
         productVariants.weight,
         productVariants.title,
         productImages.url,
+        primaryImages.url,
         products.slug,
         cartItems.id,
       )

@@ -34,12 +34,10 @@ export class PaystackStorefrontController extends BaseController {
     @CurrentCompanyId() companyId: string,
     @CurrentStoreId() storeId: string,
   ) {
-    const data = await this.paystackService.getPublicCheckoutConfig(
-      companyId,
-      storeId,
-    );
-
-    return { data };
+    // ✅ Not wrapped in { data } — BaseController's ResponseInterceptor
+    // already envelopes every return value as { status, data }; wrapping
+    // again here double-nests it and breaks the frontend's unwrap.
+    return this.paystackService.getPublicCheckoutConfig(companyId, storeId);
   }
 
   // --------------------------------------------------------
@@ -74,7 +72,7 @@ export class PaystackStorefrontController extends BaseController {
       throw new BadRequestException('amount must be greater than 0');
     }
 
-    const data = await this.paystackService.initializeTransaction({
+    return this.paystackService.initializeTransaction({
       companyId,
       storeId,
       email: dto.email,
@@ -85,8 +83,6 @@ export class PaystackStorefrontController extends BaseController {
       metadata: dto.metadata,
       channels: dto.channels,
     });
-
-    return { data };
   }
 
   // --------------------------------------------------------
@@ -104,12 +100,10 @@ export class PaystackStorefrontController extends BaseController {
       throw new BadRequestException('reference is required');
     }
 
-    const data = await this.paystackService.verifyAndSyncOrder(
+    return this.paystackService.verifyAndSyncOrder(
       companyId,
       storeId,
       reference,
     );
-
-    return { data };
   }
 }

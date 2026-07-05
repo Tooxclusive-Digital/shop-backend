@@ -1,0 +1,542 @@
+/// <reference types="jest" />
+import { Test, TestingModule } from '@nestjs/testing';
+import { AssistantToolsService } from 'src/domains/assistant/services/assistant-tools.service';
+import { DashboardCommerceAnalyticsService } from 'src/domains/analytics/services/dashboard-commerce-analytics.service';
+import { DashboardExtendedAnalyticsService } from 'src/domains/analytics/services/dashboard-extended-analytics.service';
+import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
+import { InventoryTransfersService } from 'src/domains/commerce/inventory/services/inventory-transfers.service';
+import { BillingSummaryService } from 'src/domains/subscriptions/services/billing-summary.service';
+import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
+import { AbandonedCartService } from 'src/domains/commerce/cart/services/abandoned-cart.service';
+import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
+import { CampaignService } from 'src/domains/campaigns/services/campaigns.service';
+
+const COMPANY_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
+const STORE_ID = 'b2c3d4e5-0000-4000-8000-000000000002';
+
+// A different company/store to prove tool args can never override scope.
+const OTHER_COMPANY_ID = 'ffffffff-0000-4000-8000-000000000009';
+const OTHER_STORE_ID = 'eeeeeeee-0000-4000-8000-000000000008';
+
+const mockCommerceAnalytics = {
+  overview: jest.fn(),
+  grossSalesCards: jest.fn(),
+  latestPayments: jest.fn(),
+  recentOrders: jest.fn(),
+  ordersByChannelPie: jest.fn(),
+};
+
+const mockExtendedAnalytics = {
+  fulfillmentStats: jest.fn(),
+  newVsReturning: jest.fn(),
+};
+
+const mockInventoryStock = {
+  getLowStockItems: jest.fn(),
+};
+
+const mockBillingSummary = {
+  get: jest.fn(),
+};
+
+const mockInvoiceService = {
+  getInvoiceStatusSummary: jest.fn(),
+};
+
+const mockInventoryTransfers = {
+  listTransfers: jest.fn(),
+};
+
+const mockAbandonedCart = {
+  listAbandonedCarts: jest.fn(),
+};
+
+const mockLoyalty = {
+  getSettings: jest.fn(),
+  getTopCustomers: jest.fn(),
+};
+
+const mockCampaigns = {
+  list: jest.fn(),
+};
+
+describe('AssistantToolsService', () => {
+  let service: AssistantToolsService;
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        AssistantToolsService,
+        {
+          provide: DashboardCommerceAnalyticsService,
+          useValue: mockCommerceAnalytics,
+        },
+        {
+          provide: DashboardExtendedAnalyticsService,
+          useValue: mockExtendedAnalytics,
+        },
+        { provide: InventoryStockService, useValue: mockInventoryStock },
+        {
+          provide: InventoryTransfersService,
+          useValue: mockInventoryTransfers,
+        },
+        { provide: BillingSummaryService, useValue: mockBillingSummary },
+        { provide: InvoiceService, useValue: mockInvoiceService },
+        { provide: AbandonedCartService, useValue: mockAbandonedCart },
+        { provide: LoyaltyService, useValue: mockLoyalty },
+        { provide: CampaignService, useValue: mockCampaigns },
+      ],
+    }).compile();
+
+    service = module.get<AssistantToolsService>(AssistantToolsService);
+  });
+
+  describe('scope safety', () => {
+    it('always uses the authenticated companyId/storeId, ignoring anything in the tool args', async () => {
+      mockCommerceAnalytics.overview.mockResolvedValue({});
+
+      await service.runTool(
+        'get_store_overview',
+        {
+          range: '7d',
+          companyId: OTHER_COMPANY_ID,
+          storeId: OTHER_STORE_ID,
+        },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockCommerceAnalytics.overview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          companyId: COMPANY_ID,
+          storeId: STORE_ID,
+        }),
+      );
+    });
+
+    it('scopes get_low_stock_items to the authenticated company/store', async () => {
+      mockInventoryStock.getLowStockItems.mockResolvedValue([]);
+
+      await service.runTool(
+        'get_low_stock_items',
+        { companyId: OTHER_COMPANY_ID, storeId: OTHER_STORE_ID },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockInventoryStock.getLowStockItems).toHaveBeenCalledWith(
+        COMPANY_ID,
+        STORE_ID,
+      );
+    });
+
+    it('scopes get_billing_summary to the authenticated companyId only', async () => {
+      mockBillingSummary.get.mockResolvedValue({});
+
+      await service.runTool(
+        'get_billing_summary',
+        { companyId: OTHER_COMPANY_ID },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockBillingSummary.get).toHaveBeenCalledWith(COMPANY_ID);
+    });
+  });
+
+  describe('range derivation', () => {
+    it('resolves "7d" to a from/to range ending today', async () => {
+      mockCommerceAnalytics.grossSalesCards.mockResolvedValue({});
+
+      await service.runTool(
+        'get_sales_summary',
+        { range: '7d' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      const args = mockCommerceAnalytics.grossSalesCards.mock.calls[0][0];
+      expect(args.from).toBeInstanceOf(Date);
+      expect(args.to).toBeInstanceOf(Date);
+      expect(args.from.getTime()).toBeLessThan(args.to.getTime());
+    });
+
+    it('falls back to "7d" when range is missing or invalid', async () => {
+      mockCommerceAnalytics.grossSalesCards.mockResolvedValue({});
+
+      await service.runTool(
+        'get_sales_summary',
+        { range: 'not-a-real-preset' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      const fallbackArgs =
+        mockCommerceAnalytics.grossSalesCards.mock.calls[0][0];
+
+      jest.clearAllMocks();
+      mockCommerceAnalytics.grossSalesCards.mockResolvedValue({});
+
+      await service.runTool(
+        'get_sales_summary',
+        { range: '7d' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      const explicit7dArgs =
+        mockCommerceAnalytics.grossSalesCards.mock.calls[0][0];
+
+      expect(fallbackArgs.from.toDateString()).toBe(
+        explicit7dArgs.from.toDateString(),
+      );
+    });
+  });
+
+  describe('unknown tool', () => {
+    it('returns an error payload instead of throwing', async () => {
+      const result = await service.runTool(
+        'not_a_real_tool',
+        {},
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(result).toEqual({
+        error: expect.stringContaining('not_a_real_tool'),
+      });
+    });
+  });
+
+  describe('amount normalization', () => {
+    it('renames get_recent_orders totalMinor to total without dividing by 100 (orders.total is already a major-unit amount)', async () => {
+      mockCommerceAnalytics.recentOrders.mockResolvedValue([
+        { orderNumber: 'ORD-000091', totalMinor: 202000 },
+      ]);
+
+      const result = (await service.runTool(
+        'get_recent_orders',
+        { range: '90d' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      )) as Record<string, unknown>[];
+
+      expect(result[0]).toEqual({ orderNumber: 'ORD-000091', total: 202000 });
+      expect(result[0]).not.toHaveProperty('totalMinor');
+    });
+
+    it('strips imageUrl from get_recent_orders itemsPreview (never useful to a text-only assistant)', async () => {
+      mockCommerceAnalytics.recentOrders.mockResolvedValue([
+        {
+          orderNumber: 'ORD-000093',
+          totalMinor: 703200,
+          itemsPreview: [
+            {
+              productName: 'Duvet Cover',
+              price: '60000',
+              imageUrl: 'https://cdn.example.com/duvet.webp',
+            },
+          ],
+        },
+      ]);
+
+      const result = (await service.runTool(
+        'get_recent_orders',
+        { range: '90d' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      )) as Record<string, any>[];
+
+      expect(result[0].itemsPreview[0]).toEqual({
+        productName: 'Duvet Cover',
+        price: '60000',
+      });
+      expect(result[0].itemsPreview[0]).not.toHaveProperty('imageUrl');
+    });
+
+    it('divides get_sales_summary grossSalesMinor by 100 (grossSalesCards.grossSalesMinor is a genuine minor-unit value)', async () => {
+      mockCommerceAnalytics.grossSalesCards.mockResolvedValue({
+        grossSalesMinor: 500000,
+        totalOrders: 4,
+      });
+
+      const result = (await service.runTool(
+        'get_sales_summary',
+        { range: '7d' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      )) as Record<string, unknown>;
+
+      expect(result).toEqual({ grossSales: 5000, totalOrders: 4 });
+      expect(result).not.toHaveProperty('grossSalesMinor');
+    });
+
+    it('divides get_recent_payments amountMinor by 100 (payments.amountMinor is a genuine minor-unit bigint)', async () => {
+      mockCommerceAnalytics.latestPayments.mockResolvedValue([
+        { orderNumber: 'ORD-000058', amountMinor: 42400000 },
+      ]);
+
+      const result = (await service.runTool(
+        'get_recent_payments',
+        { range: '30d' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      )) as Record<string, unknown>[];
+
+      expect(result[0]).toEqual({ orderNumber: 'ORD-000058', amount: 424000 });
+      expect(result[0]).not.toHaveProperty('amountMinor');
+    });
+
+    it('normalizes nested grossCards/recentOrders/latestPayments/topProducts inside get_store_overview', async () => {
+      mockCommerceAnalytics.overview.mockResolvedValue({
+        grossCards: { grossSalesMinor: 10000 },
+        recentOrders: [{ orderNumber: 'ORD-1', totalMinor: 5000 }],
+        latestPayments: [{ orderNumber: 'ORD-1', amountMinor: 500000 }],
+        topProducts: [{ name: 'Widget', revenueMinor: 9000 }],
+      });
+
+      const result = (await service.runTool(
+        'get_store_overview',
+        { range: '7d' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      )) as Record<string, any>;
+
+      expect(result.grossCards).toEqual({ grossSales: 100 });
+      expect(result.recentOrders[0]).toEqual({
+        orderNumber: 'ORD-1',
+        total: 5000,
+      });
+      expect(result.latestPayments[0]).toEqual({
+        orderNumber: 'ORD-1',
+        amount: 5000,
+      });
+      expect(result.topProducts[0]).toEqual({ name: 'Widget', revenue: 9000 });
+    });
+  });
+
+  describe('dispatch correctness', () => {
+    it('calls recentOrders for get_recent_orders with a capped limit', async () => {
+      mockCommerceAnalytics.recentOrders.mockResolvedValue([]);
+
+      await service.runTool(
+        'get_recent_orders',
+        { range: '90d', limit: 3 },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockCommerceAnalytics.recentOrders).toHaveBeenCalledWith(
+        expect.objectContaining({
+          companyId: COMPANY_ID,
+          storeId: STORE_ID,
+          limit: 3,
+        }),
+      );
+    });
+
+    it('caps get_recent_orders limit at 50', async () => {
+      mockCommerceAnalytics.recentOrders.mockResolvedValue([]);
+
+      await service.runTool(
+        'get_recent_orders',
+        { range: '90d', limit: 500 },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockCommerceAnalytics.recentOrders).toHaveBeenCalledWith(
+        expect.objectContaining({ limit: 50 }),
+      );
+    });
+
+    it('calls latestPayments for get_recent_payments', async () => {
+      mockCommerceAnalytics.latestPayments.mockResolvedValue([]);
+
+      await service.runTool(
+        'get_recent_payments',
+        { range: '30d' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockCommerceAnalytics.latestPayments).toHaveBeenCalled();
+    });
+
+    it('calls fulfillmentStats for get_fulfillment_stats', async () => {
+      mockExtendedAnalytics.fulfillmentStats.mockResolvedValue({});
+
+      await service.runTool(
+        'get_fulfillment_stats',
+        { range: '30d' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockExtendedAnalytics.fulfillmentStats).toHaveBeenCalled();
+    });
+
+    it('scopes get_invoice_status_summary to the authenticated companyId/storeId', async () => {
+      mockInvoiceService.getInvoiceStatusSummary.mockResolvedValue({
+        byStatus: {},
+        unpaid: { count: 0, outstandingBalanceMinor: 0 },
+      });
+
+      await service.runTool(
+        'get_invoice_status_summary',
+        { companyId: OTHER_COMPANY_ID, storeId: OTHER_STORE_ID },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockInvoiceService.getInvoiceStatusSummary).toHaveBeenCalledWith(
+        COMPANY_ID,
+        { storeId: STORE_ID },
+      );
+    });
+
+    it('converts outstandingBalanceMinor from minor to major units per status and for the unpaid rollup', async () => {
+      mockInvoiceService.getInvoiceStatusSummary.mockResolvedValue({
+        byStatus: {
+          paid: { count: 5, outstandingBalanceMinor: 0 },
+          issued: { count: 2, outstandingBalanceMinor: 1_000_000 },
+          partially_paid: { count: 1, outstandingBalanceMinor: 250_000 },
+        },
+        unpaid: { count: 3, outstandingBalanceMinor: 1_250_000 },
+      });
+
+      const result = await service.runTool(
+        'get_invoice_status_summary',
+        {},
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(result).toEqual({
+        byStatus: {
+          paid: { count: 5, outstandingBalance: 0 },
+          issued: { count: 2, outstandingBalance: 10_000 },
+          partially_paid: { count: 1, outstandingBalance: 2_500 },
+        },
+        unpaid: { count: 3, outstandingBalance: 12_500 },
+      });
+    });
+
+    it('calls newVsReturning and converts revenue fields to major units for get_new_vs_returning_customers', async () => {
+      mockExtendedAnalytics.newVsReturning.mockResolvedValue([
+        {
+          period: '2026-07-01',
+          newCustomers: 4,
+          returningCustomers: 2,
+          newRevenue: 500_000,
+          returningRevenue: 250_000,
+        },
+      ]);
+
+      const result = await service.runTool(
+        'get_new_vs_returning_customers',
+        { range: '7d' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockExtendedAnalytics.newVsReturning).toHaveBeenCalledWith(
+        expect.objectContaining({ companyId: COMPANY_ID, storeId: STORE_ID }),
+      );
+      expect(result).toEqual([
+        {
+          period: '2026-07-01',
+          newCustomers: 4,
+          returningCustomers: 2,
+          newRevenue: 5_000,
+          returningRevenue: 2_500,
+        },
+      ]);
+    });
+
+    it('calls ordersByChannelPie and converts revenueMinor for get_orders_by_channel', async () => {
+      mockCommerceAnalytics.ordersByChannelPie.mockResolvedValue([
+        {
+          channel: 'online',
+          label: 'Online',
+          value: 10,
+          ordersCount: 10,
+          revenueMinor: 1_000_000,
+        },
+      ]);
+
+      const result = await service.runTool(
+        'get_orders_by_channel',
+        { range: '30d' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockCommerceAnalytics.ordersByChannelPie).toHaveBeenCalledWith(
+        expect.objectContaining({ companyId: COMPANY_ID, storeId: STORE_ID }),
+      );
+      expect(result).toEqual([
+        {
+          channel: 'online',
+          label: 'Online',
+          value: 10,
+          ordersCount: 10,
+          revenue: 10_000,
+        },
+      ]);
+    });
+
+    it('scopes get_abandoned_carts to the authenticated storeId and applies a default limit', async () => {
+      mockAbandonedCart.listAbandonedCarts.mockResolvedValue([]);
+
+      await service.runTool(
+        'get_abandoned_carts',
+        {},
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockAbandonedCart.listAbandonedCarts).toHaveBeenCalledWith(
+        COMPANY_ID,
+        { limit: 10, offset: 0, storeId: STORE_ID },
+      );
+    });
+
+    it('combines settings and top customers for get_loyalty_summary', async () => {
+      mockLoyalty.getSettings.mockResolvedValue({ enabled: true });
+      mockLoyalty.getTopCustomers.mockResolvedValue([
+        { customerId: 'c1', points: 100 },
+      ]);
+
+      const result = await service.runTool(
+        'get_loyalty_summary',
+        {},
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockLoyalty.getSettings).toHaveBeenCalledWith(COMPANY_ID);
+      expect(mockLoyalty.getTopCustomers).toHaveBeenCalledWith(COMPANY_ID, 10);
+      expect(result).toEqual({
+        settings: { enabled: true },
+        topCustomers: [{ customerId: 'c1', points: 100 }],
+      });
+    });
+
+    it('scopes get_inventory_transfers to the authenticated companyId/storeId', async () => {
+      mockInventoryTransfers.listTransfers.mockResolvedValue([]);
+
+      await service.runTool(
+        'get_inventory_transfers',
+        {},
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockInventoryTransfers.listTransfers).toHaveBeenCalledWith(
+        COMPANY_ID,
+        STORE_ID,
+      );
+    });
+
+    it('scopes get_campaign_performance to the authenticated storeId and applies a default limit', async () => {
+      mockCampaigns.list.mockResolvedValue({
+        rows: [{ id: 'camp1', sentCount: 100, openCount: 40 }],
+        count: 1,
+        limit: 10,
+        offset: 0,
+      });
+
+      const result = await service.runTool(
+        'get_campaign_performance',
+        {},
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockCampaigns.list).toHaveBeenCalledWith(COMPANY_ID, {
+        storeId: STORE_ID,
+        limit: 10,
+      });
+      expect(result).toEqual([{ id: 'camp1', sentCount: 100, openCount: 40 }]);
+    });
+  });
+});

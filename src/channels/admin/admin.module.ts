@@ -26,6 +26,7 @@ import { AdminCreditsModule } from './credits/credits.module';
 import { CampaignsAdminModule } from './campaigns/campaigns-admin.module';
 import { AdminSubscriptionsModule } from './subscriptions/subscriptions.module';
 import { LoyaltyAdminModule } from './loyalty/loyalty-admin.module';
+import { AssistantAdminModule } from './assistant/assistant-admin.module';
 
 @Module({
   imports: [
@@ -54,6 +55,7 @@ import { LoyaltyAdminModule } from './loyalty/loyalty-admin.module';
     CampaignsAdminModule,
     AdminSubscriptionsModule,
     LoyaltyAdminModule,
+    AssistantAdminModule,
   ],
   providers: [AwsService],
   exports: [AwsService],

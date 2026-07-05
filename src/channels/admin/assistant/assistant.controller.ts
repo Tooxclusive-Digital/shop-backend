@@ -1,0 +1,103 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Post,
+  Query,
+  Res,
+  SetMetadata,
+  UseGuards,
+} from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { BaseController } from 'src/infrastructure/interceptor/base.controller';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { CurrentUser } from '../common/decorator/current-user.decorator';
+import { User } from '../common/types/user.type';
+import { AssistantChatService } from 'src/domains/assistant/services/assistant-chat.service';
+import { ChatMessageDto } from 'src/domains/assistant/dto/chat-message.dto';
+import { HistoryQueryDto } from 'src/domains/assistant/dto/history-query.dto';
+import { isAllowedOrigin } from 'src/infrastructure/cors/is-allowed-origin';
+
+@Controller('admin/assistant')
+@UseGuards(JwtAuthGuard)
+export class AssistantController extends BaseController {
+  constructor(private readonly assistantChat: AssistantChatService) {
+    super();
+  }
+
+  @Get('history')
+  @SetMetadata('permissions', ['analytics.read'])
+  getHistory(@CurrentUser() user: User, @Query() query: HistoryQueryDto) {
+    return this.assistantChat.getHistory(
+      user.companyId,
+      query.storeId,
+      user.id,
+    );
+  }
+
+  @Post('chat')
+  @SetMetadata('permissions', ['analytics.read'])
+  // ThrottlerGuard must be applied explicitly here — ThrottlerModule.forRoot
+  // in app.module.ts only registers limits, it isn't bound as a global
+  // APP_GUARD anywhere in this codebase, so @Throttle alone is a no-op
+  // without this.
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  chat(@CurrentUser() user: User, @Body() dto: ChatMessageDto) {
+    return this.assistantChat.chat(
+      user.companyId,
+      dto.storeId,
+      user.id,
+      dto.message,
+    );
+  }
+
+  @Post('chat/stream')
+  @SetMetadata('permissions', ['analytics.read'])
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async chatStream(
+    @CurrentUser() user: User,
+    @Body() dto: ChatMessageDto,
+    @Res() reply: FastifyReply,
+  ): Promise<void> {
+    // Writing through reply.raw bypasses Fastify's normal send pipeline,
+    // which is where @fastify/cors (wired up via app.enableCors() in
+    // main.ts) attaches its headers via an onSend hook — so without this,
+    // the browser has no Access-Control-Allow-* headers on the actual POST
+    // response (even though the preflight OPTIONS succeeds) and silently
+    // aborts the fetch. Mirror whatever origin Fastify's CORS plugin would
+    // have allowed.
+    const origin = reply.request.headers.origin;
+    if (origin && isAllowedOrigin(origin)) {
+      reply.raw.setHeader('Access-Control-Allow-Origin', origin);
+      reply.raw.setHeader('Access-Control-Allow-Credentials', 'true');
+      reply.raw.setHeader('Vary', 'Origin');
+    }
+
+    reply.raw.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+    });
+
+    try {
+      for await (const token of this.assistantChat.chatStream(
+        user.companyId,
+        dto.storeId,
+        user.id,
+        dto.message,
+      )) {
+        reply.raw.write(`data: ${JSON.stringify({ token })}\n\n`);
+      }
+      reply.raw.write('data: [DONE]\n\n');
+    } catch (err) {
+      reply.raw.write(
+        `data: ${JSON.stringify({ error: err instanceof Error ? err.message : 'stream failed' })}\n\n`,
+      );
+    } finally {
+      reply.raw.end();
+    }
+  }
+}

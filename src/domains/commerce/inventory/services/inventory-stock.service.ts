@@ -535,6 +535,25 @@ export class InventoryStockService {
     });
   }
 
+  // Thin filter over getInventoryOverview's already-computed `lowStock` flag
+  // (available - reserved <= safetyStock) — reuses its exact query/caching
+  // instead of duplicating the join, so a chat/assistant tool (or anything
+  // else) asking "what's low on stock" gets the same numbers the admin
+  // inventory page already shows.
+  async getLowStockItems(
+    companyId: string,
+    storeId: string,
+    locationId?: string,
+  ) {
+    const rows = await this.getInventoryOverview(companyId, {
+      storeId,
+      locationId,
+      limit: 200,
+    });
+
+    return rows.filter((r) => r.lowStock);
+  }
+
   // --------------------------
   // Cart and Order Helpers
   // --------------------------

@@ -1,0 +1,665 @@
+/// <reference types="jest" />
+import { Test, TestingModule } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
+import { AssistantChatService } from 'src/domains/assistant/services/assistant-chat.service';
+import { AssistantToolsService } from 'src/domains/assistant/services/assistant-tools.service';
+import { AssistantHistoryService } from 'src/domains/assistant/services/assistant-history.service';
+import { AssistantLogService } from 'src/domains/assistant/services/assistant-log.service';
+
+const COMPANY_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
+const STORE_ID = 'b2c3d4e5-0000-4000-8000-000000000002';
+const USER_ID = 'c3d4e5f6-0000-4000-8000-000000000003';
+const OTHER_COMPANY_ID = 'ffffffff-0000-4000-8000-000000000009';
+const OTHER_STORE_ID = 'eeeeeeee-0000-4000-8000-000000000008';
+
+const mockCreate = jest.fn();
+
+jest.mock('openai', () => {
+  const MockOpenAI = jest.fn().mockImplementation(() => ({
+    chat: { completions: { create: mockCreate } },
+  }));
+  return { __esModule: true, default: MockOpenAI };
+});
+
+const mockConfig = {
+  get: jest.fn((key: string) =>
+    key === 'OPENAI_API_KEY' ? 'test-key' : undefined,
+  ),
+};
+
+const mockTools = {
+  runTool: jest.fn(),
+};
+
+const mockHistory = {
+  get: jest.fn(),
+  append: jest.fn(),
+};
+
+const mockLog = {
+  log: jest.fn(),
+  getGoodExamples: jest.fn(),
+};
+
+describe('AssistantChatService', () => {
+  let service: AssistantChatService;
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    mockCreate.mockReset();
+    mockConfig.get.mockImplementation((key: string) =>
+      key === 'OPENAI_API_KEY' ? 'test-key' : undefined,
+    );
+    mockHistory.get.mockResolvedValue([]);
+    mockHistory.append.mockResolvedValue([]);
+    mockLog.log.mockResolvedValue(undefined);
+    mockLog.getGoodExamples.mockResolvedValue([]);
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        AssistantChatService,
+        { provide: ConfigService, useValue: mockConfig },
+        { provide: AssistantToolsService, useValue: mockTools },
+        { provide: AssistantHistoryService, useValue: mockHistory },
+        { provide: AssistantLogService, useValue: mockLog },
+      ],
+    }).compile();
+
+    service = module.get<AssistantChatService>(AssistantChatService);
+  });
+
+  it('returns the assistant message directly when no tool call is made', async () => {
+    mockCreate.mockResolvedValueOnce({
+      choices: [{ message: { content: 'Hello there', tool_calls: undefined } }],
+    });
+
+    const result = await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'hi');
+
+    expect(result).toEqual({ message: 'Hello there' });
+    expect(mockTools.runTool).not.toHaveBeenCalled();
+  });
+
+  it('executes tool calls then returns the follow-up completion', async () => {
+    mockCreate
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: null,
+              tool_calls: [
+                {
+                  id: 'call_1',
+                  type: 'function',
+                  function: {
+                    name: 'get_sales_summary',
+                    arguments: JSON.stringify({ range: '7d' }),
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        choices: [{ message: { content: 'You made 12 sales this week.' } }],
+      });
+
+    mockTools.runTool.mockResolvedValue({ totalOrders: 12 });
+
+    const result = await service.chat(
+      COMPANY_ID,
+      STORE_ID,
+      USER_ID,
+      'how many orders this week',
+    );
+
+    expect(result).toEqual({ message: 'You made 12 sales this week.' });
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+  });
+
+  it('always passes the authenticated companyId/storeId to tools, never a model-supplied one', async () => {
+    mockCreate.mockResolvedValueOnce({
+      choices: [
+        {
+          message: {
+            content: null,
+            tool_calls: [
+              {
+                id: 'call_1',
+                type: 'function',
+                function: {
+                  name: 'get_low_stock_items',
+                  // A malicious/hallucinated arg trying to read another company's data.
+                  arguments: JSON.stringify({
+                    companyId: OTHER_COMPANY_ID,
+                    storeId: OTHER_STORE_ID,
+                  }),
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    mockCreate.mockResolvedValueOnce({
+      choices: [{ message: { content: 'done' } }],
+    });
+
+    mockTools.runTool.mockResolvedValue([]);
+
+    await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'low stock please');
+
+    expect(mockTools.runTool).toHaveBeenCalledWith(
+      'get_low_stock_items',
+      expect.objectContaining({
+        companyId: OTHER_COMPANY_ID,
+        storeId: OTHER_STORE_ID,
+      }),
+      { companyId: COMPANY_ID, storeId: STORE_ID },
+    );
+  });
+
+  it('handles malformed tool call arguments without throwing', async () => {
+    mockCreate
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: null,
+              tool_calls: [
+                {
+                  id: 'call_1',
+                  type: 'function',
+                  function: {
+                    name: 'get_low_stock_items',
+                    arguments: '{not valid json',
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        choices: [{ message: { content: 'ok' } }],
+      });
+
+    mockTools.runTool.mockResolvedValue([]);
+
+    await expect(
+      service.chat(COMPANY_ID, STORE_ID, USER_ID, 'low stock'),
+    ).resolves.toEqual({ message: 'ok' });
+  });
+
+  describe('good examples (few-shot)', () => {
+    it('does not add any extra messages when there are no good examples', async () => {
+      mockLog.getGoodExamples.mockResolvedValue([]);
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'an answer' } }],
+      });
+
+      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'a question');
+
+      const sentMessages = mockCreate.mock.calls[0][0].messages;
+      // Only the system prompt + the user's own question — no few-shot
+      // preamble and no stray example turns.
+      expect(sentMessages).toHaveLength(2);
+    });
+
+    it('injects good examples as user/assistant turns after the system prompt', async () => {
+      mockLog.getGoodExamples.mockResolvedValue([
+        {
+          userMessage: 'how many orders this week',
+          assistantReply: 'You had 12 orders.',
+        },
+      ]);
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'an answer' } }],
+      });
+
+      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'a new question');
+
+      const sentMessages = mockCreate.mock.calls[0][0].messages;
+      expect(sentMessages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            role: 'user',
+            content: 'how many orders this week',
+          }),
+          expect.objectContaining({
+            role: 'assistant',
+            content: 'You had 12 orders.',
+          }),
+        ]),
+      );
+      // The example turns must come before the real user question, and the
+      // real question must still be last.
+      const lastMessage = sentMessages[sentMessages.length - 1];
+      expect(lastMessage).toEqual(
+        expect.objectContaining({ role: 'user', content: 'a new question' }),
+      );
+    });
+
+    it('is scoped by companyId only, matching AssistantLogService.getGoodExamples', async () => {
+      mockLog.getGoodExamples.mockResolvedValue([]);
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'an answer' } }],
+      });
+
+      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'a question');
+
+      expect(mockLog.getGoodExamples).toHaveBeenCalledWith(COMPANY_ID);
+    });
+  });
+
+  describe('conversation history', () => {
+    it('loads prior history and includes it in the prompt sent to OpenAI', async () => {
+      mockHistory.get.mockResolvedValue([
+        { role: 'user', content: 'earlier question' },
+        { role: 'assistant', content: 'earlier answer' },
+      ]);
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'follow-up answer' } }],
+      });
+
+      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'follow-up question');
+
+      const sentMessages = mockCreate.mock.calls[0][0].messages;
+      expect(sentMessages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            role: 'user',
+            content: 'earlier question',
+          }),
+          expect.objectContaining({
+            role: 'assistant',
+            content: 'earlier answer',
+          }),
+          expect.objectContaining({
+            role: 'user',
+            content: 'follow-up question',
+          }),
+        ]),
+      );
+      expect(mockHistory.get).toHaveBeenCalledWith(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+      );
+    });
+
+    it('appends the new user message and assistant reply to history after a plain reply', async () => {
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'the answer' } }],
+      });
+
+      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'a question');
+
+      expect(mockHistory.append).toHaveBeenCalledWith(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        [
+          { role: 'user', content: 'a question' },
+          { role: 'assistant', content: 'the answer' },
+        ],
+      );
+    });
+
+    it('appends history after a tool-calling round trip too', async () => {
+      mockCreate
+        .mockResolvedValueOnce({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_1',
+                    type: 'function',
+                    function: {
+                      name: 'get_sales_summary',
+                      arguments: JSON.stringify({ range: '7d' }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          choices: [{ message: { content: 'tool-backed answer' } }],
+        });
+      mockTools.runTool.mockResolvedValue({ totalOrders: 3 });
+
+      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'orders this week');
+
+      expect(mockHistory.append).toHaveBeenCalledWith(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        [
+          { role: 'user', content: 'orders this week' },
+          { role: 'assistant', content: 'tool-backed answer' },
+        ],
+      );
+    });
+
+    it('getHistory delegates to AssistantHistoryService.get', async () => {
+      mockHistory.get.mockResolvedValue([
+        { role: 'user', content: 'hi' },
+        { role: 'assistant', content: 'hello' },
+      ]);
+
+      const result = await service.getHistory(COMPANY_ID, STORE_ID, USER_ID);
+
+      expect(result).toEqual([
+        { role: 'user', content: 'hi' },
+        { role: 'assistant', content: 'hello' },
+      ]);
+      expect(mockHistory.get).toHaveBeenCalledWith(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+      );
+    });
+  });
+
+  describe('durable logging', () => {
+    it('logs a plain reply with toolCalls null and a model name', async () => {
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'the answer' } }],
+      });
+
+      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'a question');
+
+      expect(mockLog.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          companyId: COMPANY_ID,
+          storeId: STORE_ID,
+          userId: USER_ID,
+          userMessage: 'a question',
+          assistantReply: 'the answer',
+          toolCalls: null,
+          model: expect.any(String),
+          latencyMs: expect.any(Number),
+        }),
+      );
+    });
+
+    it('logs the tool name/args/result for a tool-calling round trip', async () => {
+      mockCreate
+        .mockResolvedValueOnce({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_1',
+                    type: 'function',
+                    function: {
+                      name: 'get_sales_summary',
+                      arguments: JSON.stringify({ range: '7d' }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          choices: [{ message: { content: 'tool-backed answer' } }],
+        });
+      mockTools.runTool.mockResolvedValue({ totalOrders: 3 });
+
+      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'orders this week');
+
+      expect(mockLog.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          toolCalls: [
+            {
+              name: 'get_sales_summary',
+              args: { range: '7d' },
+              result: { totalOrders: 3 },
+            },
+          ],
+        }),
+      );
+    });
+
+    it('measures a non-negative latency', async () => {
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'ok' } }],
+      });
+
+      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'hi');
+
+      const loggedArgs = mockLog.log.mock.calls[0][0];
+      expect(loggedArgs.latencyMs).toBeGreaterThanOrEqual(0);
+    });
+  });
+
+  describe('chatStream', () => {
+    function fakeStream(chunks: Array<string | undefined>) {
+      return {
+        [Symbol.asyncIterator]: async function* () {
+          for (const content of chunks) {
+            yield { choices: [{ delta: { content } }] };
+          }
+        },
+      };
+    }
+
+    it('yields tokens that concatenate to the full reply, after a tool call', async () => {
+      mockCreate.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: null,
+              tool_calls: [
+                {
+                  id: 'call_1',
+                  type: 'function',
+                  function: {
+                    name: 'get_sales_summary',
+                    arguments: JSON.stringify({ range: '7d' }),
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      });
+      mockTools.runTool.mockResolvedValue({ totalOrders: 12 });
+      mockCreate.mockResolvedValueOnce(
+        fakeStream(['Hello', ' ', 'there', undefined]),
+      );
+
+      const tokens: string[] = [];
+      for await (const token of service.chatStream(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        'hi',
+      )) {
+        tokens.push(token);
+      }
+
+      expect(tokens.join('')).toBe('Hello there');
+    });
+
+    it('yields the early reply whole when no tool call and no final stream is needed', async () => {
+      mockCreate.mockResolvedValueOnce({
+        choices: [
+          { message: { content: 'Quick answer', tool_calls: undefined } },
+        ],
+      });
+
+      const tokens: string[] = [];
+      for await (const token of service.chatStream(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        'where can I find invoices',
+      )) {
+        tokens.push(token);
+      }
+
+      expect(tokens).toEqual(['Quick answer']);
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+    });
+
+    it('runs tool calls before streaming the final answer', async () => {
+      mockCreate
+        .mockResolvedValueOnce({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_1',
+                    type: 'function',
+                    function: {
+                      name: 'get_sales_summary',
+                      arguments: JSON.stringify({ range: '7d' }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce(fakeStream(['You made 12 sales.', undefined]));
+      mockTools.runTool.mockResolvedValue({ totalOrders: 12 });
+
+      const tokens: string[] = [];
+      for await (const token of service.chatStream(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        'orders this week',
+      )) {
+        tokens.push(token);
+      }
+
+      expect(tokens.join('')).toBe('You made 12 sales.');
+      expect(mockTools.runTool).toHaveBeenCalledWith(
+        'get_sales_summary',
+        { range: '7d' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+    });
+
+    it('appends history and writes the durable log with the accumulated reply after the stream completes', async () => {
+      mockCreate.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: null,
+              tool_calls: [
+                {
+                  id: 'call_1',
+                  type: 'function',
+                  function: {
+                    name: 'get_sales_summary',
+                    arguments: JSON.stringify({ range: '7d' }),
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      });
+      mockTools.runTool.mockResolvedValue({ totalOrders: 12 });
+      mockCreate.mockResolvedValueOnce(
+        fakeStream(['Full', ' reply', undefined]),
+      );
+
+      const tokens: string[] = [];
+      for await (const token of service.chatStream(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        'a question',
+      )) {
+        tokens.push(token);
+      }
+
+      expect(mockHistory.append).toHaveBeenCalledWith(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        [
+          { role: 'user', content: 'a question' },
+          { role: 'assistant', content: 'Full reply' },
+        ],
+      );
+      expect(mockLog.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          companyId: COMPANY_ID,
+          storeId: STORE_ID,
+          userId: USER_ID,
+          userMessage: 'a question',
+          assistantReply: 'Full reply',
+          toolCalls: [
+            {
+              name: 'get_sales_summary',
+              args: { range: '7d' },
+              result: { totalOrders: 12 },
+            },
+          ],
+          latencyMs: expect.any(Number),
+        }),
+      );
+    });
+
+    it('logs toolCalls for a streamed reply that required a tool', async () => {
+      mockCreate
+        .mockResolvedValueOnce({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_1',
+                    type: 'function',
+                    function: {
+                      name: 'get_sales_summary',
+                      arguments: JSON.stringify({ range: '7d' }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce(fakeStream(['tool-backed answer', undefined]));
+      mockTools.runTool.mockResolvedValue({ totalOrders: 3 });
+
+      const tokens: string[] = [];
+      for await (const token of service.chatStream(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        'orders this week',
+      )) {
+        tokens.push(token);
+      }
+
+      expect(mockLog.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          toolCalls: [
+            {
+              name: 'get_sales_summary',
+              args: { range: '7d' },
+              result: { totalOrders: 3 },
+            },
+          ],
+        }),
+      );
+    });
+  });
+});

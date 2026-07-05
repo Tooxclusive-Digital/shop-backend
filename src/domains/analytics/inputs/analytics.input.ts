@@ -80,6 +80,9 @@ export type LatestPaymentRow = {
   invoiceId: string | null;
   invoiceNumber: string | null;
 
+  orderId: string | null;
+  orderNumber: string | null;
+
   taxMinor: number; // from paid invoice only
   invoiceTotalMinor: number | null; // optional if you want it
 };

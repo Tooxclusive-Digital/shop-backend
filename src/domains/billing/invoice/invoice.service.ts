@@ -1122,6 +1122,60 @@ export class InvoiceService {
     return { invoice: inv, lines };
   }
 
+  // Covers any "how many invoices are paid/unpaid/draft/void" style question
+  // with one query: a count + outstanding balance per real invoice status,
+  // plus an "unpaid" rollup (issued + partially_paid — an outstanding
+  // balance still owed by the customer; draft/void are never real
+  // receivables) so the common case doesn't need the caller to add up
+  // statuses itself.
+  async getInvoiceStatusSummary(
+    companyId: string,
+    opts?: { storeId?: string },
+  ) {
+    const whereClauses: any[] = [eq(invoices.companyId, companyId)];
+
+    if (opts?.storeId) {
+      whereClauses.push(eq(invoices.storeId, opts.storeId));
+    }
+
+    const rows = await this.db
+      .select({
+        status: invoices.status,
+        count: sql<number>`cast(count(*) as int)`,
+        balanceMinor: sql<number>`cast(coalesce(sum(${invoices.balanceMinor}), 0) as bigint)`,
+      })
+      .from(invoices)
+      .where(and(...whereClauses))
+      .groupBy(invoices.status)
+      .execute();
+
+    const byStatus: Record<
+      string,
+      { count: number; outstandingBalanceMinor: number }
+    > = {};
+    for (const row of rows) {
+      byStatus[row.status] = {
+        count: Number(row.count ?? 0),
+        outstandingBalanceMinor: Number(row.balanceMinor ?? 0),
+      };
+    }
+
+    const unpaidStatuses = ['issued', 'partially_paid'];
+    const unpaid = unpaidStatuses.reduce(
+      (acc, status) => {
+        const s = byStatus[status];
+        return {
+          count: acc.count + (s?.count ?? 0),
+          outstandingBalanceMinor:
+            acc.outstandingBalanceMinor + (s?.outstandingBalanceMinor ?? 0),
+        };
+      },
+      { count: 0, outstandingBalanceMinor: 0 },
+    );
+
+    return { byStatus, unpaid };
+  }
+
   async listInvoices(companyId: string, opts: ListInvoicesQueryInput) {
     const limit = Math.min(Number(opts?.limit ?? 50), 200);
     const offset = Math.max(Number(opts?.offset ?? 0), 0);

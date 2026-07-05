@@ -899,6 +899,9 @@ export class DashboardCommerceAnalyticsService {
             invoiceId: payments.invoiceId,
             invoiceNumber: invoices.number,
 
+            orderId: payments.orderId,
+            orderNumber: orders.orderNumber,
+
             taxMinor: sql<number>`coalesce(${invoices.taxMinor}, 0)`,
             invoiceTotalMinor: sql<number | null>`
       coalesce(${invoices.totalMinor}, null)
@@ -911,6 +914,13 @@ export class DashboardCommerceAnalyticsService {
               eq(invoices.id, payments.invoiceId),
               eq(invoices.companyId, payments.companyId),
               eq(invoices.status, 'paid'),
+            ),
+          )
+          .leftJoin(
+            orders,
+            and(
+              eq(orders.id, payments.orderId),
+              eq(orders.companyId, payments.companyId),
             ),
           )
           .where(
@@ -950,6 +960,9 @@ export class DashboardCommerceAnalyticsService {
 
           invoiceId: (r.invoiceId ?? null) as string | null,
           invoiceNumber: (r.invoiceNumber ?? null) as string | null,
+
+          orderId: (r.orderId ?? null) as string | null,
+          orderNumber: (r.orderNumber ?? null) as string | null,
 
           taxMinor: Number(r.taxMinor ?? 0),
           invoiceTotalMinor:

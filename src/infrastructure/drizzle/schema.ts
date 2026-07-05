@@ -165,3 +165,6 @@ export * from './schema/subscriptions/subscription-invoices.schema';
 export * from './schema/loyalty/loyalty-settings.schema';
 export * from './schema/loyalty/loyalty-ledger.schema';
 export * from './schema/loyalty/loyalty-balances.schema';
+
+// Assistant (Andrea)
+export * from './schema/assistant/assistant-logs.schema';

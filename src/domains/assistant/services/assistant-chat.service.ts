@@ -1,0 +1,305 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import OpenAI from 'openai';
+import {
+  ASSISTANT_TOOL_SCHEMAS,
+  AssistantToolsService,
+} from './assistant-tools.service';
+import { AssistantHistoryService } from './assistant-history.service';
+import {
+  AssistantLogService,
+  GoodExample,
+  LoggedToolCall,
+} from './assistant-log.service';
+
+const ADMIN_PAGE_REFERENCE = `Admin dashboard page reference (use these when a merchant asks "where can I find X" or "where do I go to do Y" — answer with the page name and path directly, don't call a tool for this):
+- Products: /products — Collections: /collections — Bundles: /products/bundles — Reviews: /reviews — Barcodes: /barcodes
+- Orders: /sales/orders — Abandoned Carts: /sales/abandoned-carts — Payment Links: /sales/payment-links
+- Quotes: /sales/rfqs — Invoices: /sales/invoices — Payments Received: /sales/payments-received
+- Customers: /customers
+- Inventory Overview: /inventory — Stock Movements: /inventory/movements — Transfers: /inventory/transfers — Dispatches: /inventory/dispatches
+- Analytics: /analytics
+- Campaigns: /marketing/campaigns — Credits (balance & top-ups): /marketing/credits — Loyalty: /loyalty
+- Files: /content/files — Blog posts: /content/blog
+- Shipping: /shipping — Locations: /settings/inventory/locations — Payment Methods: /settings/payment-methods — Tax Settings: /settings/tax-settings — Invoice Template: /settings/invoice-template — Integrations: /settings/integrations — API & Webhooks: /settings/developers
+- Online Store: /online-store
+- Billing/subscription plan (NOT credits — see Credits above): /billing`;
+
+const SYSTEM_PROMPT = `You are Andrea, a store admin assistant. You answer merchants' questions about their own store using the tools provided — orders, sales, inventory, billing, and fulfillment — and you know your way around the admin dashboard itself.
+
+${ADMIN_PAGE_REFERENCE}
+
+Rules:
+- Only answer data questions using data returned by the tools. Never invent or estimate numbers.
+- If a question needs a data tool that isn't available, say so plainly instead of guessing, and point the merchant to the relevant admin page from the reference above if one applies. Example: "I don't have access to unpaid invoice counts. You can check that on the [Invoices](/sales/invoices) page." — NOT "the Invoices page in your admin dashboard" as plain text.
+- For "where can I find/manage X" questions, answer directly from the page reference above — don't call a tool, and don't refuse these as if they were data questions.
+- HARD RULE, applies to every reply including refusals: every single time you write the name of an admin page from the reference above, that exact mention MUST be a markdown link, e.g. [Invoices](/sales/invoices), [Orders](/sales/orders). Writing a page name as plain text (e.g. "the Invoices page", "your admin dashboard") is always wrong — there is no exception for refusals, fallback answers, or casual mentions.
+- Keep answers short and direct — a sentence or two, with the concrete numbers the merchant asked for.
+- Every amount a tool returns is already a real currency value (e.g. naira, not kobo) — present it as-is, never divide or multiply it.
+- When listing records, lead with whichever identifier a merchant would actually recognize at a glance (e.g. an order number), not an internal database id or a differently-scoped record's number — follow each tool's own description for which field that is.`;
+
+export type ChatTurn = { role: 'user' | 'assistant'; content: string };
+
+// Turns manually-rated "good" past replies into a few-shot preamble. These
+// are a STYLE reference (tone, format, brevity) only — the example
+// answers' own numbers are frozen at whatever they were when rated, so the
+// wrapper text makes explicit they must never be treated as current data.
+function buildGoodExampleMessages(
+  examples: GoodExample[],
+): OpenAI.Chat.Completions.ChatCompletionMessageParam[] {
+  if (examples.length === 0) return [];
+
+  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+    {
+      role: 'system',
+      content:
+        'The following are past merchant questions and REAL Andrea replies that were manually reviewed and marked as good examples of tone, format, and brevity. Match their STYLE. Their numbers are old snapshots, not current data — never repeat or reuse the actual figures in them, always answer fresh questions using the tools provided.',
+    },
+  ];
+
+  for (const ex of examples) {
+    messages.push({ role: 'user', content: ex.userMessage });
+    messages.push({ role: 'assistant', content: ex.assistantReply });
+  }
+
+  return messages;
+}
+
+@Injectable()
+export class AssistantChatService {
+  private readonly logger = new Logger(AssistantChatService.name);
+  private readonly client: OpenAI;
+  private readonly model: string;
+
+  constructor(
+    private readonly config: ConfigService,
+    private readonly tools: AssistantToolsService,
+    private readonly history: AssistantHistoryService,
+    private readonly log: AssistantLogService,
+  ) {
+    this.client = new OpenAI({
+      apiKey: this.config.get<string>('OPENAI_API_KEY'),
+    });
+    this.model =
+      this.config.get<string>('OPENAI_ASSISTANT_MODEL') ?? 'gpt-4o-mini';
+  }
+
+  async getHistory(
+    companyId: string,
+    storeId: string,
+    userId: string,
+  ): Promise<ChatTurn[]> {
+    return this.history.get(companyId, storeId, userId);
+  }
+
+  // Shared setup: load history, run the tool-decision call, execute any
+  // requested tools. Neither of these phases can stream anything useful —
+  // the client has nothing to show until the model has decided whether to
+  // call a tool and (if so) the tool has actually run — so both chat() and
+  // chatStream() share this exact logic and only differ in how the FINAL
+  // answer completion is produced (awaited vs. streamed).
+  private async prepareFinalCall(
+    companyId: string,
+    storeId: string,
+    userId: string,
+    userMessage: string,
+  ): Promise<{
+    messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[];
+    loggedToolCalls: LoggedToolCall[];
+    earlyReply: string | null;
+  }> {
+    const [priorTurns, goodExamples] = await Promise.all([
+      this.history.get(companyId, storeId, userId),
+      this.log.getGoodExamples(companyId),
+    ]);
+    const turns: ChatTurn[] = [
+      ...priorTurns,
+      { role: 'user', content: userMessage },
+    ];
+
+    const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+      { role: 'system', content: SYSTEM_PROMPT },
+      ...buildGoodExampleMessages(goodExamples),
+      ...turns.map((t) => ({ role: t.role, content: t.content }) as const),
+    ];
+
+    const first = await this.client.chat.completions.create({
+      model: this.model,
+      messages,
+      tools: ASSISTANT_TOOL_SCHEMAS,
+      tool_choice: 'auto',
+    });
+
+    const choice = first.choices[0];
+    const toolCalls = choice.message.tool_calls;
+
+    if (!toolCalls || toolCalls.length === 0) {
+      return {
+        messages,
+        loggedToolCalls: [],
+        earlyReply: choice.message.content ?? '',
+      };
+    }
+
+    messages.push(choice.message);
+
+    const loggedToolCalls: LoggedToolCall[] = [];
+
+    for (const call of toolCalls) {
+      if (call.type !== 'function') continue;
+
+      let args: Record<string, unknown> = {};
+      try {
+        args = JSON.parse(call.function.arguments || '{}');
+      } catch {
+        this.logger.warn(
+          `Failed to parse tool arguments for ${call.function.name}`,
+        );
+      }
+
+      // companyId/storeId always come from the authenticated request, never
+      // from the model's own arguments — prevents a prompt-injected message
+      // from asking the assistant to read another company's data.
+      const result = await this.tools.runTool(call.function.name, args, {
+        companyId,
+        storeId,
+      });
+
+      loggedToolCalls.push({ name: call.function.name, args, result });
+
+      messages.push({
+        role: 'tool',
+        tool_call_id: call.id,
+        content: JSON.stringify(result),
+      });
+    }
+
+    return { messages, loggedToolCalls, earlyReply: null };
+  }
+
+  private async finish(
+    companyId: string,
+    storeId: string,
+    userId: string,
+    userMessage: string,
+    reply: string,
+    loggedToolCalls: LoggedToolCall[],
+    startedAt: number,
+  ): Promise<void> {
+    await this.history.append(companyId, storeId, userId, [
+      { role: 'user', content: userMessage },
+      { role: 'assistant', content: reply },
+    ]);
+    await this.log.log({
+      companyId,
+      storeId,
+      userId,
+      userMessage,
+      assistantReply: reply,
+      toolCalls: loggedToolCalls.length > 0 ? loggedToolCalls : null,
+      model: this.model,
+      latencyMs: Date.now() - startedAt,
+    });
+  }
+
+  async chat(
+    companyId: string,
+    storeId: string,
+    userId: string,
+    userMessage: string,
+  ): Promise<{ message: string }> {
+    const startedAt = Date.now();
+    const { messages, loggedToolCalls, earlyReply } =
+      await this.prepareFinalCall(companyId, storeId, userId, userMessage);
+
+    if (earlyReply !== null) {
+      await this.finish(
+        companyId,
+        storeId,
+        userId,
+        userMessage,
+        earlyReply,
+        loggedToolCalls,
+        startedAt,
+      );
+      return { message: earlyReply };
+    }
+
+    const final = await this.client.chat.completions.create({
+      model: this.model,
+      messages,
+    });
+
+    const reply = final.choices[0].message.content ?? '';
+    await this.finish(
+      companyId,
+      storeId,
+      userId,
+      userMessage,
+      reply,
+      loggedToolCalls,
+      startedAt,
+    );
+
+    return { message: reply };
+  }
+
+  // Same as chat(), but the FINAL answer streams token-by-token instead of
+  // being awaited as one lump reply — makes the reply feel far faster in
+  // the UI even though total server-side time is roughly the same (the
+  // tool-decision phase before this can't stream anything useful, so this
+  // generator's first yield still only happens after that phase completes).
+  async *chatStream(
+    companyId: string,
+    storeId: string,
+    userId: string,
+    userMessage: string,
+  ): AsyncGenerator<string> {
+    const startedAt = Date.now();
+    const { messages, loggedToolCalls, earlyReply } =
+      await this.prepareFinalCall(companyId, storeId, userId, userMessage);
+
+    if (earlyReply !== null) {
+      // Nothing to stream — the model answered without needing the final
+      // call at all (e.g. a plain "where can I find X" navigation answer
+      // resolved on the first pass). Yield it whole so the client still
+      // gets a response.
+      yield earlyReply;
+      await this.finish(
+        companyId,
+        storeId,
+        userId,
+        userMessage,
+        earlyReply,
+        loggedToolCalls,
+        startedAt,
+      );
+      return;
+    }
+
+    const stream = await this.client.chat.completions.create({
+      model: this.model,
+      messages,
+      stream: true,
+    });
+
+    let fullReply = '';
+    for await (const chunk of stream) {
+      const token = chunk.choices[0]?.delta?.content;
+      if (token) {
+        fullReply += token;
+        yield token;
+      }
+    }
+
+    await this.finish(
+      companyId,
+      storeId,
+      userId,
+      userMessage,
+      fullReply,
+      loggedToolCalls,
+      startedAt,
+    );
+  }
+}

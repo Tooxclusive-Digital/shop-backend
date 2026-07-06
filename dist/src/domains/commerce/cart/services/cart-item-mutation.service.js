@@ -22,14 +22,18 @@ const schema_1 = require("../../../../infrastructure/drizzle/schema");
 const cart_query_service_1 = require("./cart-query.service");
 const cart_totals_service_1 = require("./cart-totals.service");
 const inventory_availability_service_1 = require("../../inventory/services/inventory-availability.service");
+const bundle_availability_service_1 = require("../../../catalog/services/bundle-availability.service");
+const bundle_components_service_1 = require("../../../catalog/services/bundle-components.service");
 let CartItemMutationService = class CartItemMutationService {
-    constructor(db, cache, auditService, cartQuery, cartTotals, availability) {
+    constructor(db, cache, auditService, cartQuery, cartTotals, availability, bundleAvailability, bundleComponentsService) {
         this.db = db;
         this.cache = cache;
         this.auditService = auditService;
         this.cartQuery = cartQuery;
         this.cartTotals = cartTotals;
         this.availability = availability;
+        this.bundleAvailability = bundleAvailability;
+        this.bundleComponentsService = bundleComponentsService;
     }
     async addItem(companyId, storeId, cartId, dto, user, ip) {
         await this.cartQuery.getCartByIdOrThrow(companyId, storeId, cartId);
@@ -196,6 +200,189 @@ let CartItemMutationService = class CartItemMutationService {
         }
         return updated;
     }
+    async addBundleItem(companyId, storeId, cartId, dto, user, ip) {
+        const cart = await this.cartQuery.getCartByIdOrThrow(companyId, storeId, cartId);
+        const incomingQty = Number(dto.quantity ?? 0);
+        if (!Number.isFinite(incomingQty) || incomingQty < 1) {
+            throw new common_1.BadRequestException('Quantity must be >= 1');
+        }
+        const bundle = await this.db.query.products.findFirst({
+            where: (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.products.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.products.id, dto.bundleProductId)),
+        });
+        if (!bundle)
+            throw new common_1.BadRequestException('Bundle product not found');
+        if (bundle.productType !== 'bundle') {
+            throw new common_1.BadRequestException('This product is not a bundle');
+        }
+        const bundleVariant = bundle.defaultVariantId
+            ? await this.db.query.productVariants.findFirst({
+                where: (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.productVariants.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.productVariants.id, bundle.defaultVariantId)),
+            })
+            : await this.db.query.productVariants.findFirst({
+                where: (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.productVariants.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.productVariants.productId, dto.bundleProductId)),
+            });
+        if (!bundleVariant) {
+            throw new common_1.BadRequestException('Bundle has no variant configured');
+        }
+        let originLocationId = cart.originInventoryLocationId;
+        if (cart.channel === 'online') {
+            originLocationId = await this.availability.getWarehouseLocationId(companyId, storeId);
+            if (!cart.originInventoryLocationId) {
+                await this.db
+                    .update(schema_1.carts)
+                    .set({ originInventoryLocationId: originLocationId })
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.carts.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.carts.id, cartId)))
+                    .execute();
+            }
+        }
+        if (!originLocationId) {
+            throw new common_1.BadRequestException('Cart has no origin location configured');
+        }
+        const mergeWhere = (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.cartItems.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.cartItems.cartId, cartId), (0, drizzle_orm_1.eq)(schema_1.cartItems.variantId, bundleVariant.id));
+        const existingRow = await this.db.query.cartItems.findFirst({
+            where: mergeWhere,
+        });
+        const existingQty = Number(existingRow?.quantity ?? 0);
+        const desiredQty = existingQty + incomingQty;
+        await this.bundleAvailability.assertSelectionAvailable(companyId, originLocationId, dto.bundleProductId, dto.selections, desiredQty);
+        const unitPrice = String(await this.bundleAvailability.computeSelectionPrice(companyId, dto.bundleProductId, dto.selections));
+        const { components: bundleComponentRows } = await this.bundleComponentsService.getBundleComponents(companyId, dto.bundleProductId);
+        const componentInfoById = new Map(bundleComponentRows.map((c) => [c.componentProductId, c]));
+        const selectedVariantIds = dto.selections.map((s) => s.variantId);
+        const selectedVariants = selectedVariantIds.length
+            ? await this.db.query.productVariants.findMany({
+                where: (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.productVariants.companyId, companyId), (0, drizzle_orm_1.inArray)(schema_1.productVariants.id, selectedVariantIds)),
+            })
+            : [];
+        const variantById = new Map(selectedVariants.map((v) => [v.id, v]));
+        const componentProductIds = dto.selections.map((s) => s.componentProductId);
+        const optionRows = componentProductIds.length
+            ? await this.db
+                .select({
+                productId: schema_1.productOptions.productId,
+                name: schema_1.productOptions.name,
+                position: schema_1.productOptions.position,
+            })
+                .from(schema_1.productOptions)
+                .where((0, drizzle_orm_1.inArray)(schema_1.productOptions.productId, componentProductIds))
+                .execute()
+            : [];
+        const optionsByProduct = new Map();
+        for (const o of optionRows) {
+            const list = optionsByProduct.get(o.productId);
+            if (list)
+                list.push(o);
+            else
+                optionsByProduct.set(o.productId, [o]);
+        }
+        const now = new Date();
+        const metadata = {
+            bundleSelections: dto.selections.map((sel) => {
+                const info = componentInfoById.get(sel.componentProductId);
+                const variant = variantById.get(sel.variantId);
+                const opts = (optionsByProduct.get(sel.componentProductId) ?? [])
+                    .slice()
+                    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+                const attributes = {};
+                if (variant?.option1) {
+                    attributes[opts[0]?.name ?? 'Option 1'] = variant.option1;
+                }
+                if (variant?.option2) {
+                    attributes[opts[1]?.name ?? 'Option 2'] = variant.option2;
+                }
+                if (variant?.option3) {
+                    attributes[opts[2]?.name ?? 'Option 3'] = variant.option3;
+                }
+                return {
+                    ...sel,
+                    quantity: componentInfoById.get(sel.componentProductId)?.quantity ?? 1,
+                    componentName: info?.productName ?? null,
+                    componentSlug: info?.productSlug ?? null,
+                    componentImage: info?.imageUrl ?? null,
+                    variantTitle: variant?.title ?? null,
+                    attributes,
+                };
+            }),
+            bundleName: bundle.name,
+        };
+        let cartItemId = null;
+        await this.db.transaction(async (tx) => {
+            const prevDb = this.db;
+            this.db = tx;
+            try {
+                const updatedRows = await this.db
+                    .update(schema_1.cartItems)
+                    .set({
+                    name: bundle.name,
+                    unitPrice,
+                    quantity: (0, drizzle_orm_1.sql) `${schema_1.cartItems.quantity} + ${incomingQty}`,
+                    lineSubtotal: (0, drizzle_orm_1.sql) `(${unitPrice}::numeric) * (${schema_1.cartItems.quantity} + ${incomingQty})::numeric`,
+                    lineTotal: (0, drizzle_orm_1.sql) `(${unitPrice}::numeric) * (${schema_1.cartItems.quantity} + ${incomingQty})::numeric`,
+                    metadata,
+                    updatedAt: now,
+                })
+                    .where(mergeWhere)
+                    .returning({ id: schema_1.cartItems.id })
+                    .execute();
+                cartItemId = updatedRows?.[0]?.id ?? null;
+                if (!cartItemId) {
+                    const lineSubtotal = this.mulMoney(unitPrice, incomingQty);
+                    const inserted = await this.db
+                        .insert(schema_1.cartItems)
+                        .values({
+                        companyId,
+                        cartId,
+                        productId: dto.bundleProductId,
+                        variantId: bundleVariant.id,
+                        sku: null,
+                        name: bundle.name,
+                        quantity: incomingQty,
+                        unitPrice,
+                        lineSubtotal,
+                        lineDiscountTotal: '0',
+                        lineTaxTotal: '0',
+                        lineTotal: lineSubtotal,
+                        metadata,
+                        createdAt: now,
+                        updatedAt: now,
+                    })
+                        .returning({ id: schema_1.cartItems.id })
+                        .execute();
+                    cartItemId = inserted?.[0]?.id ?? null;
+                }
+            }
+            finally {
+                this.db = prevDb;
+            }
+        });
+        await this.db
+            .update(schema_1.carts)
+            .set({ lastActivityAt: new Date() })
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.carts.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.carts.id, cartId)))
+            .execute();
+        const updated = await this.cartTotals.recalculateTotals(companyId, storeId, cartId, user, ip, { reason: 'ADD_BUNDLE_ITEM' });
+        await this.cache.bumpCompanyVersion(companyId);
+        if (user && ip && cartItemId) {
+            await this.auditService.logAction({
+                action: 'upsert',
+                entity: 'cart_item',
+                entityId: cartItemId,
+                userId: user.id,
+                ipAddress: ip,
+                details: 'Added bundle to cart',
+                changes: {
+                    companyId,
+                    cartId,
+                    cartItemId,
+                    bundleProductId: dto.bundleProductId,
+                    selections: dto.selections,
+                    quantityAdded: incomingQty,
+                    unitPrice,
+                },
+            });
+        }
+        return updated;
+    }
     async updateItemQuantity(companyId, storeId, cartId, cartItemId, dto, user, ip) {
         const cart = await this.cartQuery.getCartByIdOrThrow(companyId, storeId, cartId);
         const existing = await this.db.query.cartItems.findFirst({
@@ -228,7 +415,11 @@ let CartItemMutationService = class CartItemMutationService {
             if (!originLocationId)
                 throw new common_1.BadRequestException('POS cart requires an origin location');
         }
-        if (originLocationId) {
+        const bundleSelections = existing.metadata?.bundleSelections;
+        if (originLocationId && Array.isArray(bundleSelections)) {
+            await this.bundleAvailability.assertSelectionAvailable(companyId, originLocationId, existing.productId, bundleSelections, dto.quantity);
+        }
+        else if (originLocationId) {
             await this.availability.assertAvailable(companyId, originLocationId, existing.variantId, dto.quantity);
         }
         const newLineSubtotal = this.mulMoney(existing.unitPrice, dto.quantity);
@@ -348,6 +539,8 @@ exports.CartItemMutationService = CartItemMutationService = __decorate([
         audit_service_1.AuditService,
         cart_query_service_1.CartQueryService,
         cart_totals_service_1.CartTotalsService,
-        inventory_availability_service_1.InventoryAvailabilityService])
+        inventory_availability_service_1.InventoryAvailabilityService,
+        bundle_availability_service_1.BundleAvailabilityService,
+        bundle_components_service_1.BundleComponentsService])
 ], CartItemMutationService);
 //# sourceMappingURL=cart-item-mutation.service.js.map

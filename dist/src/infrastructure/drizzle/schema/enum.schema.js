@@ -17,7 +17,11 @@ exports.productStatusEnum = (0, pg_core_1.pgEnum)('product_status', [
     'active',
     'archived',
 ]);
-exports.productTypeEnum = (0, pg_core_1.pgEnum)('product_type', ['simple', 'variable']);
+exports.productTypeEnum = (0, pg_core_1.pgEnum)('product_type', [
+    'simple',
+    'variable',
+    'bundle',
+]);
 exports.productLinkTypeEnum = (0, pg_core_1.pgEnum)('product_link_type', [
     'related',
     'upsell',

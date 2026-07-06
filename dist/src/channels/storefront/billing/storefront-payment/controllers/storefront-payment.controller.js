@@ -35,7 +35,7 @@ let PaymentController = class PaymentController extends base_controller_1.BaseCo
     async finalizeEvidence(companyId, paymentId, dto) {
         if (!dto?.key)
             throw new common_1.BadRequestException('key is required');
-        const row = await this.paymentsService.finalizePaymentEvidenceUpload({
+        return this.paymentsService.finalizePaymentEvidenceUpload({
             companyId,
             paymentId,
             key: dto.key,
@@ -44,7 +44,6 @@ let PaymentController = class PaymentController extends base_controller_1.BaseCo
             mimeType: dto.mimeType ?? null,
             note: dto.note ?? null,
         });
-        return { data: row };
     }
 };
 exports.PaymentController = PaymentController;

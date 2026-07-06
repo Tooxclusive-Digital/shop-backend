@@ -18,10 +18,12 @@ const drizzle_orm_1 = require("drizzle-orm");
 const drizzle_module_1 = require("../../../../infrastructure/drizzle/drizzle.module");
 const cache_service_1 = require("../../../../infrastructure/cache/cache.service");
 const schema_1 = require("../../../../infrastructure/drizzle/schema");
+const company_settings_service_1 = require("../../../company-settings/company-settings.service");
 let ShippingOptionsService = class ShippingOptionsService {
-    constructor(db, cache) {
+    constructor(db, cache, companySettings) {
         this.db = db;
         this.cache = cache;
+        this.companySettings = companySettings;
     }
     async list(companyId, storeId) {
         return this.cache.getOrSetVersioned(companyId, ['shipping', 'options', 'v1', storeId], async () => {
@@ -78,6 +80,7 @@ let ShippingOptionsService = class ShippingOptionsService {
             .returning()
             .execute();
         await this.cache.bumpCompanyVersion(companyId);
+        await this.companySettings.markOnboardingStep(companyId, 'shipping_setup_complete', true);
         return option;
     }
     async update(id, companyId, dto) {
@@ -130,6 +133,7 @@ exports.ShippingOptionsService = ShippingOptionsService;
 exports.ShippingOptionsService = ShippingOptionsService = __decorate([
     (0, common_1.Injectable)(),
     __param(0, (0, common_1.Inject)(drizzle_module_1.DRIZZLE)),
-    __metadata("design:paramtypes", [Object, cache_service_1.CacheService])
+    __metadata("design:paramtypes", [Object, cache_service_1.CacheService,
+        company_settings_service_1.CompanySettingsService])
 ], ShippingOptionsService);
 //# sourceMappingURL=shipping-options.service.js.map

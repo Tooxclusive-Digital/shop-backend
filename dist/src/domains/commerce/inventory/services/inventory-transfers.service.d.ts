@@ -26,11 +26,11 @@ export declare class InventoryTransfersService {
             productVariantId: string;
             quantity: number;
         }[];
+        status: string;
         id: string;
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
-        status: string;
         notes: string | null;
         fromLocationId: string;
         toLocationId: string;

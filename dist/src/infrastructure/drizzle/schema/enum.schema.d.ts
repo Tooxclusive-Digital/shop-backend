@@ -1,7 +1,7 @@
 export declare const companyRoleEnum: import("drizzle-orm/pg-core").PgEnum<["owner", "manager", "staff", "support"]>;
 export declare const customerTypeEnum: import("drizzle-orm/pg-core").PgEnum<["individual", "business"]>;
 export declare const productStatusEnum: import("drizzle-orm/pg-core").PgEnum<["draft", "active", "archived"]>;
-export declare const productTypeEnum: import("drizzle-orm/pg-core").PgEnum<["simple", "variable"]>;
+export declare const productTypeEnum: import("drizzle-orm/pg-core").PgEnum<["simple", "variable", "bundle"]>;
 export declare const productLinkTypeEnum: import("drizzle-orm/pg-core").PgEnum<["related", "upsell", "cross_sell", "accessory"]>;
 export declare const invoiceStatusEnum: import("drizzle-orm/pg-core").PgEnum<["draft", "issued", "partially_paid", "paid", "void"]>;
 export declare const invoiceTypeEnum: import("drizzle-orm/pg-core").PgEnum<["invoice", "credit_note"]>;

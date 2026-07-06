@@ -60,6 +60,9 @@ let CartService = class CartService {
     addItem(companyId, storeId, cartId, dto, user, ip) {
         return this.cartItemsMutations.addItem(companyId, storeId, cartId, dto, user, ip);
     }
+    addBundleItem(companyId, storeId, cartId, dto, user, ip) {
+        return this.cartItemsMutations.addBundleItem(companyId, storeId, cartId, dto, user, ip);
+    }
     updateItemQuantity(companyId, storeId, cartId, cartItemId, dto, user, ip) {
         return this.cartItemsMutations.updateItemQuantity(companyId, storeId, cartId, cartItemId, dto, user, ip);
     }

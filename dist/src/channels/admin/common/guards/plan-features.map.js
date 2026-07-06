@@ -24,6 +24,7 @@ exports.FEATURE_MIN_PLAN = {
     multiLocation: 'Growth',
     pos: 'Growth',
     barcodes: 'Growth',
+    bundles: 'Growth',
     bulkActions: 'Growth',
     customerGroups: 'Growth',
     shippingIntegrations: 'Growth',

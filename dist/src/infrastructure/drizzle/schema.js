@@ -45,6 +45,9 @@ __exportStar(require("./schema/catalogs/options.schema"), exports);
 __exportStar(require("./schema/catalogs/images.schema"), exports);
 __exportStar(require("./schema/catalogs/categories.schema"), exports);
 __exportStar(require("./schema/catalogs/product-links.schema"), exports);
+__exportStar(require("./schema/catalogs/bundle-items.schema"), exports);
+__exportStar(require("./schema/catalogs/bundle-components.schema"), exports);
+__exportStar(require("./schema/catalogs/bundle-settings.schema"), exports);
 __exportStar(require("./schema/catalogs/catalog.relations"), exports);
 __exportStar(require("./schema/catalogs/product-reviews.schema"), exports);
 __exportStar(require("./schema/shipping/shipping.enums"), exports);
@@ -111,4 +114,5 @@ __exportStar(require("./schema/subscriptions/subscription-invoices.schema"), exp
 __exportStar(require("./schema/loyalty/loyalty-settings.schema"), exports);
 __exportStar(require("./schema/loyalty/loyalty-ledger.schema"), exports);
 __exportStar(require("./schema/loyalty/loyalty-balances.schema"), exports);
+__exportStar(require("./schema/assistant/assistant-logs.schema"), exports);
 //# sourceMappingURL=schema.js.map

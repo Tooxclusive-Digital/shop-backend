@@ -27,15 +27,57 @@ let InventoryAvailabilityService = class InventoryAvailabilityService {
             available: schema_1.inventoryItems.available,
             reserved: schema_1.inventoryItems.reserved,
             safetyStock: schema_1.inventoryItems.safetyStock,
+            productType: schema_1.products.productType,
+            productId: schema_1.productVariants.productId,
         })
-            .from(schema_1.inventoryItems)
-            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.inventoryItems.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.inventoryItems.locationId, locationId), (0, drizzle_orm_1.eq)(schema_1.inventoryItems.productVariantId, variantId)))
+            .from(schema_1.productVariants)
+            .innerJoin(schema_1.products, (0, drizzle_orm_1.eq)(schema_1.products.id, schema_1.productVariants.productId))
+            .leftJoin(schema_1.inventoryItems, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.inventoryItems.productVariantId, schema_1.productVariants.id), (0, drizzle_orm_1.eq)(schema_1.inventoryItems.locationId, locationId), (0, drizzle_orm_1.eq)(schema_1.inventoryItems.companyId, companyId)))
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.productVariants.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.productVariants.id, variantId)))
             .execute();
+        if (row?.productType === 'bundle') {
+            await this.assertBundleAvailable(companyId, locationId, row.productId, requiredQty);
+            return;
+        }
         const sellable = Number(row?.available ?? 0) -
             Number(row?.reserved ?? 0) -
             Number(row?.safetyStock ?? 0);
         if (sellable < requiredQty) {
             throw new common_1.BadRequestException('Insufficient stock for selected item');
+        }
+    }
+    async assertBundleAvailable(companyId, locationId, bundleProductId, requiredQty) {
+        const components = await this.db
+            .select({
+            componentVariantId: schema_1.bundleItems.componentVariantId,
+            quantity: schema_1.bundleItems.quantity,
+        })
+            .from(schema_1.bundleItems)
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.bundleItems.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.bundleItems.bundleProductId, bundleProductId)))
+            .execute();
+        if (!components.length) {
+            throw new common_1.BadRequestException('This bundle has no components configured');
+        }
+        const componentVariantIds = components.map((c) => c.componentVariantId);
+        const stockRows = await this.db
+            .select({
+            productVariantId: schema_1.inventoryItems.productVariantId,
+            available: schema_1.inventoryItems.available,
+            reserved: schema_1.inventoryItems.reserved,
+            safetyStock: schema_1.inventoryItems.safetyStock,
+        })
+            .from(schema_1.inventoryItems)
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.inventoryItems.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.inventoryItems.locationId, locationId), (0, drizzle_orm_1.inArray)(schema_1.inventoryItems.productVariantId, componentVariantIds)))
+            .execute();
+        const byVariant = new Map(stockRows.map((r) => [r.productVariantId, r]));
+        for (const c of components) {
+            const row = byVariant.get(c.componentVariantId);
+            const sellable = Number(row?.available ?? 0) -
+                Number(row?.reserved ?? 0) -
+                Number(row?.safetyStock ?? 0);
+            if (sellable < requiredQty * c.quantity) {
+                throw new common_1.BadRequestException('Insufficient stock for selected item');
+            }
         }
     }
     async getWarehouseLocationId(companyId, storeId) {
@@ -47,10 +89,67 @@ let InventoryAvailabilityService = class InventoryAvailabilityService {
         }
         return warehouse.id;
     }
+    async expandBundleItems(companyId, items) {
+        if (!items.length)
+            return items;
+        const variantIds = items.map((i) => i.variantId);
+        const typeRows = await this.db
+            .select({
+            variantId: schema_1.productVariants.id,
+            productId: schema_1.productVariants.productId,
+            productType: schema_1.products.productType,
+        })
+            .from(schema_1.productVariants)
+            .innerJoin(schema_1.products, (0, drizzle_orm_1.eq)(schema_1.products.id, schema_1.productVariants.productId))
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.productVariants.companyId, companyId), (0, drizzle_orm_1.inArray)(schema_1.productVariants.id, variantIds)))
+            .execute();
+        const bundleProductIdByVariant = new Map();
+        for (const r of typeRows) {
+            if (r.productType === 'bundle') {
+                bundleProductIdByVariant.set(r.variantId, r.productId);
+            }
+        }
+        if (bundleProductIdByVariant.size === 0)
+            return items;
+        const bundleProductIds = Array.from(new Set(bundleProductIdByVariant.values()));
+        const componentRows = await this.db
+            .select({
+            bundleProductId: schema_1.bundleItems.bundleProductId,
+            componentVariantId: schema_1.bundleItems.componentVariantId,
+            quantity: schema_1.bundleItems.quantity,
+        })
+            .from(schema_1.bundleItems)
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.bundleItems.companyId, companyId), (0, drizzle_orm_1.inArray)(schema_1.bundleItems.bundleProductId, bundleProductIds)))
+            .execute();
+        const componentsByBundle = new Map();
+        for (const c of componentRows) {
+            const list = componentsByBundle.get(c.bundleProductId);
+            if (list)
+                list.push(c);
+            else
+                componentsByBundle.set(c.bundleProductId, [c]);
+        }
+        const expanded = [];
+        for (const item of items) {
+            const bundleProductId = bundleProductIdByVariant.get(item.variantId);
+            if (!bundleProductId) {
+                expanded.push(item);
+                continue;
+            }
+            for (const c of componentsByBundle.get(bundleProductId) ?? []) {
+                expanded.push({
+                    variantId: c.componentVariantId,
+                    quantity: c.quantity * item.quantity,
+                });
+            }
+        }
+        return expanded;
+    }
     async resolveBestOrigin(companyId, items) {
         if (!items.length)
             return null;
-        const variantIds = items.map((i) => i.variantId);
+        const expandedItems = await this.expandBundleItems(companyId, items);
+        const variantIds = expandedItems.map((i) => i.variantId);
         const rows = await this.db
             .select({
             locationId: schema_1.inventoryItems.locationId,
@@ -74,7 +173,7 @@ let InventoryAvailabilityService = class InventoryAvailabilityService {
             byLocation.get(r.locationId).set(r.variantId, sellable);
         }
         for (const [locationId, stock] of byLocation.entries()) {
-            const ok = items.every((i) => (stock.get(i.variantId) ?? 0) >= i.quantity);
+            const ok = expandedItems.every((i) => (stock.get(i.variantId) ?? 0) >= i.quantity);
             if (ok)
                 return locationId;
         }

@@ -62,7 +62,7 @@ let CheckoutService = class CheckoutService {
             if (existing.status === 'locked' || existing.status === 'completed') {
                 return this.getCheckout(companyId, existing.id);
             }
-            const expiredByStatus = existing.status === 'expired';
+            const expiredByStatus = existing.status === 'expired' || existing.status === 'cancelled';
             const expiredByTime = isTimeExpired(existing);
             const cart = await this.cartService.getCartByIdOrThrow(companyId, storeId, cartId);
             const items = await this.cartService.getCartItems(companyId, storeId, cartId);
@@ -196,6 +196,8 @@ let CheckoutService = class CheckoutService {
                 variantTitle: it.variantTitle ?? null,
                 weightKg: it.weightKg ?? null,
                 image: it.image ?? null,
+                bundleSelections: it.metadata?.bundleSelections ?? null,
+                bundleName: it.metadata?.bundleName ?? null,
             },
         })))
             .execute();
@@ -269,6 +271,8 @@ let CheckoutService = class CheckoutService {
                     variantTitle: it.variantTitle ?? null,
                     weightKg: it.weightKg ?? null,
                     image: it.image ?? null,
+                    bundleSelections: it.metadata?.bundleSelections ?? null,
+                    bundleName: it.metadata?.bundleName ?? null,
                 },
             })))
                 .execute();
@@ -311,18 +315,33 @@ let CheckoutService = class CheckoutService {
         });
         if (!checkout)
             throw new common_1.NotFoundException('Checkout not found');
+        const primaryImages = this.db
+            .selectDistinctOn([schema_1.productImages.productId], {
+            productId: schema_1.productImages.productId,
+            url: schema_1.productImages.url,
+        })
+            .from(schema_1.productImages)
+            .where((0, drizzle_orm_1.eq)(schema_1.productImages.companyId, companyId))
+            .orderBy(schema_1.productImages.productId, schema_1.productImages.position)
+            .as('primary_images');
         const rows = await this.db
             .select({
             item: schema_1.checkoutItems,
-            imageUrl: schema_1.productImages.url,
+            variantImageUrl: schema_1.productImages.url,
+            productImageUrl: primaryImages.url,
         })
             .from(schema_1.checkoutItems)
-            .leftJoin(schema_1.productImages, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.productImages.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.productImages.variantId, schema_1.checkoutItems.variantId)))
+            .leftJoin(schema_1.productVariants, (0, drizzle_orm_1.eq)(schema_1.productVariants.id, schema_1.checkoutItems.variantId))
+            .leftJoin(schema_1.productImages, (0, drizzle_orm_1.eq)(schema_1.productImages.id, schema_1.productVariants.imageId))
+            .leftJoin(primaryImages, (0, drizzle_orm_1.eq)(primaryImages.productId, schema_1.checkoutItems.productId))
             .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.checkoutItems.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.checkoutItems.checkoutId, checkoutId)))
             .execute();
         const items = rows.map((r) => ({
             ...r.item,
-            image: r.item?.metadata?.image ?? null,
+            image: r.variantImageUrl ??
+                r.productImageUrl ??
+                r.item?.metadata?.image ??
+                null,
         }));
         return { ...checkout, items };
     }
@@ -674,7 +693,7 @@ let CheckoutService = class CheckoutService {
                     status: channel === 'online' ? 'pending_payment' : 'paid',
                     channel: co.channel,
                     currency: co.currency,
-                    customerId: null,
+                    customerId: cart.customerId ?? null,
                     deliveryMethodType: co.deliveryMethodType,
                     pickupLocationId: co.pickupLocationId ?? null,
                     shippingZoneId: co.shippingZoneId ?? null,
@@ -740,22 +759,98 @@ let CheckoutService = class CheckoutService {
                 });
             }
             for (const it of items) {
-                const variantId = it.variantId;
-                if (!variantId) {
+                if (!it.variantId) {
                     throw new common_1.BadRequestException('All checkout items must have variantId');
                 }
-                const qty = Number(it.quantity ?? 0);
-                if (qty <= 0)
+            }
+            const rawItems = items
+                .map((it) => ({
+                variantId: it.variantId,
+                quantity: Number(it.quantity ?? 0),
+            }))
+                .filter((it) => it.quantity > 0);
+            const variantIds = rawItems.map((it) => it.variantId);
+            const typeRows = variantIds.length
+                ? await tx
+                    .select({
+                    variantId: schema_1.productVariants.id,
+                    productId: schema_1.productVariants.productId,
+                    productType: schema_1.products.productType,
+                })
+                    .from(schema_1.productVariants)
+                    .innerJoin(schema_1.products, (0, drizzle_orm_1.eq)(schema_1.products.id, schema_1.productVariants.productId))
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.productVariants.companyId, companyId), (0, drizzle_orm_1.inArray)(schema_1.productVariants.id, variantIds)))
+                    .execute()
+                : [];
+            const bundleProductIdByVariant = new Map();
+            for (const r of typeRows) {
+                if (r.productType === 'bundle') {
+                    bundleProductIdByVariant.set(r.variantId, r.productId);
+                }
+            }
+            const componentsByBundle = new Map();
+            if (bundleProductIdByVariant.size > 0) {
+                const bundleProductIds = Array.from(new Set(bundleProductIdByVariant.values()));
+                const componentRows = await tx
+                    .select({
+                    bundleProductId: schema_1.bundleItems.bundleProductId,
+                    componentVariantId: schema_1.bundleItems.componentVariantId,
+                    quantity: schema_1.bundleItems.quantity,
+                })
+                    .from(schema_1.bundleItems)
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.bundleItems.companyId, companyId), (0, drizzle_orm_1.inArray)(schema_1.bundleItems.bundleProductId, bundleProductIds)))
+                    .execute();
+                for (const c of componentRows) {
+                    const list = componentsByBundle.get(c.bundleProductId);
+                    if (list)
+                        list.push(c);
+                    else
+                        componentsByBundle.set(c.bundleProductId, [c]);
+                }
+            }
+            const variantIdsWithLiveSelections = new Set(items
+                .filter((it) => Array.isArray(it.metadata?.bundleSelections) &&
+                it.metadata.bundleSelections.length)
+                .map((it) => it.variantId));
+            const stockEffectItems = [];
+            for (const it of rawItems) {
+                if (variantIdsWithLiveSelections.has(it.variantId))
                     continue;
+                const bundleProductId = bundleProductIdByVariant.get(it.variantId);
+                if (!bundleProductId) {
+                    stockEffectItems.push(it);
+                    continue;
+                }
+                for (const c of componentsByBundle.get(bundleProductId) ?? []) {
+                    stockEffectItems.push({
+                        variantId: c.componentVariantId,
+                        quantity: c.quantity * it.quantity,
+                    });
+                }
+            }
+            for (const it of items) {
+                const bundleSelections = it.metadata?.bundleSelections;
+                if (!Array.isArray(bundleSelections))
+                    continue;
+                for (const sel of bundleSelections) {
+                    if (!sel?.variantId)
+                        continue;
+                    stockEffectItems.push({
+                        variantId: sel.variantId,
+                        quantity: Number(sel.quantity ?? 1) * Number(it.quantity ?? 0),
+                    });
+                }
+            }
+            for (const effect of stockEffectItems) {
                 if (channel === 'online') {
-                    await this.stock.reserveInTx(tx, companyId, orderRow.id, origin, variantId, qty);
+                    await this.stock.reserveInTx(tx, companyId, orderRow.id, origin, effect.variantId, effect.quantity);
                 }
                 else {
                     if (this.stock.deductAvailableInTx) {
-                        await this.stock.deductAvailableInTx(tx, companyId, origin, variantId, qty);
+                        await this.stock.deductAvailableInTx(tx, companyId, origin, effect.variantId, effect.quantity);
                     }
                     else {
-                        await this.stock.fulfillFromReservationInTx(tx, companyId, origin, variantId, qty);
+                        await this.stock.fulfillFromReservationInTx(tx, companyId, origin, effect.variantId, effect.quantity);
                     }
                 }
             }
@@ -1003,6 +1098,8 @@ let CheckoutService = class CheckoutService {
                 variantTitle: it.variantTitle ?? null,
                 weightKg: it.weightKg ?? null,
                 image: it.image ?? null,
+                bundleSelections: it.metadata?.bundleSelections ?? null,
+                bundleName: it.metadata?.bundleName ?? null,
             },
         })))
             .execute();
@@ -1014,6 +1111,7 @@ let CheckoutService = class CheckoutService {
             taxTotal: this.toMoney(cart.taxTotal),
             shippingTotal: this.toMoney(cart.shippingTotal),
             total: this.toMoney(cart.total),
+            originInventoryLocationId: cart.originInventoryLocationId ?? null,
             updatedAt: new Date(),
         })
             .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.checkouts.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.checkouts.id, checkoutId)))

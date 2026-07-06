@@ -10,20 +10,20 @@ export declare class BlogController extends BaseController {
     private readonly blogPostsReportService;
     constructor(blogService: BlogService, blogPostsReportService: BlogPostsReportService);
     create(user: User, dto: CreateBlogPostDto, ip: string): Promise<{
+        status: string;
         id: string;
         slug: string;
         createdAt: Date;
         updatedAt: Date;
         storeId: string;
-        status: string;
-        title: string;
         seoTitle: string | null;
         seoDescription: string | null;
-        publishedAt: Date | null;
+        title: string;
         content: string;
         excerpt: string | null;
         coverImageUrl: string | null;
         focusKeyword: string | null;
+        publishedAt: Date | null;
         isFeatured: boolean;
     }>;
     listAdmin(user: User, filters?: BlogPostsAdminQueryDto): Promise<{
@@ -47,20 +47,20 @@ export declare class BlogController extends BaseController {
         count: number;
     }>;
     getByIdAdmin(user: User, params: BlogPostIdParamDto): Promise<{
+        status: string;
         id: string;
         slug: string;
         createdAt: Date;
         updatedAt: Date;
         storeId: string;
-        status: string;
-        title: string;
         seoTitle: string | null;
         seoDescription: string | null;
-        publishedAt: Date | null;
+        title: string;
         content: string;
         excerpt: string | null;
         coverImageUrl: string | null;
         focusKeyword: string | null;
+        publishedAt: Date | null;
         isFeatured: boolean;
         products: any;
     }>;

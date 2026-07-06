@@ -13,39 +13,39 @@ export declare class StorefrontOverrideService {
     constructor(db: db, cache: CacheService, storefrontConfigService: StorefrontConfigService, storefrontRevalidateService: StorefrontRevalidateService, companySettings: CompanySettingsService);
     private assertStore;
     getPublishedOverride(companyId: string, storeId: string): Promise<{
+        status: "draft" | "published";
         id: string;
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
         storeId: string;
-        status: "draft" | "published";
+        publishedAt: Date | null;
         theme: unknown;
+        header: unknown;
+        pages: unknown;
         ui: unknown;
         seo: unknown;
-        header: unknown;
         footer: unknown;
-        pages: unknown;
         baseId: string;
         themeId: string | null;
-        publishedAt: Date | null;
     } | undefined>;
     private validateOverridePayloadOrThrow;
     upsertOverride(companyId: string, storeId: string, dto: UpsertStorefrontOverrideDto): Promise<{
+        status: "draft" | "published";
         id: string;
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
         storeId: string;
-        status: "draft" | "published";
+        publishedAt: Date | null;
         theme: unknown;
+        header: unknown;
+        pages: unknown;
         ui: unknown;
         seo: unknown;
-        header: unknown;
         footer: unknown;
-        pages: unknown;
         baseId: string;
         themeId: string | null;
-        publishedAt: Date | null;
     }>;
     publishDraft(companyId: string, storeId: string): Promise<{
         ok: boolean;

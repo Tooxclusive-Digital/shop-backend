@@ -22,11 +22,16 @@ const current_user_decorator_1 = require("../../common/decorator/current-user.de
 const product_mapper_1 = require("../../../../domains/catalog/mappers/product.mapper");
 const dto_1 = require("./dto");
 const products_report_service_1 = require("../../../../domains/catalog/reports/products-report.service");
+const bundle_components_service_1 = require("../../../../domains/catalog/services/bundle-components.service");
+const update_bundle_components_dto_1 = require("./dto/update-bundle-components.dto");
+const plan_guard_1 = require("../../common/guards/plan.guard");
 let ProductsController = class ProductsController extends base_controller_1.BaseController {
-    constructor(productsService, productsReportService) {
+    constructor(productsService, productsReportService, bundleComponentsService, planGuard) {
         super();
         this.productsService = productsService;
         this.productsReportService = productsReportService;
+        this.bundleComponentsService = bundleComponentsService;
+        this.planGuard = planGuard;
     }
     listProductsAdmin(user, query) {
         return this.productsService.listProductsAdmin(user.companyId, query);
@@ -47,12 +52,22 @@ let ProductsController = class ProductsController extends base_controller_1.Base
         return this.productsService.getProductForEdit(user.companyId, productId);
     }
     async createProduct(user, dto, ip) {
+        if (dto.productType === 'bundle') {
+            await this.planGuard.assertFeature(user.companyId, 'bundles');
+        }
         const product = await this.productsService.createProduct(user.companyId, dto, user, ip);
         return (0, product_mapper_1.mapProductToDetailResponse)(product);
     }
     async updateProduct(user, productId, dto, ip) {
         const product = await this.productsService.updateProduct(user.companyId, productId, dto, user, ip);
         return (0, product_mapper_1.mapProductToDetailResponse)(product);
+    }
+    async getBundleComponents(user, productId) {
+        return this.bundleComponentsService.getBundleComponents(user.companyId, productId);
+    }
+    async updateBundleComponents(user, productId, dto, ip) {
+        await this.planGuard.assertFeature(user.companyId, 'bundles');
+        return this.bundleComponentsService.setBundleComponents(user.companyId, productId, dto.items, dto.discountPercent, user, ip);
     }
     async deleteProduct(user, productId, ip) {
         return this.productsService.deleteProduct(user.companyId, productId, user, ip);
@@ -138,6 +153,28 @@ __decorate([
     __metadata("design:returntype", Promise)
 ], ProductsController.prototype, "updateProduct", null);
 __decorate([
+    (0, common_1.Get)(':productId/bundle-components'),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.SetMetadata)('permissions', ['products.read']),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Param)('productId')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String]),
+    __metadata("design:returntype", Promise)
+], ProductsController.prototype, "getBundleComponents", null);
+__decorate([
+    (0, common_1.Patch)(':productId/bundle-components'),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.SetMetadata)('permissions', ['products.update']),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Param)('productId')),
+    __param(2, (0, common_1.Body)()),
+    __param(3, (0, common_1.Ip)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, update_bundle_components_dto_1.UpdateBundleComponentsDto, String]),
+    __metadata("design:returntype", Promise)
+], ProductsController.prototype, "updateBundleComponents", null);
+__decorate([
     (0, common_1.Delete)(':productId'),
     (0, common_1.SetMetadata)('permissions', ['products.delete']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
@@ -164,6 +201,8 @@ exports.ProductsController = ProductsController = __decorate([
     (0, common_1.Controller)('catalog/products'),
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     __metadata("design:paramtypes", [products_service_1.ProductsService,
-        products_report_service_1.ProductsReportService])
+        products_report_service_1.ProductsReportService,
+        bundle_components_service_1.BundleComponentsService,
+        plan_guard_1.PlanGuard])
 ], ProductsController);
 //# sourceMappingURL=products.controller.js.map

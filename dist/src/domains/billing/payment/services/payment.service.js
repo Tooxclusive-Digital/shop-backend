@@ -22,6 +22,8 @@ const invoice_service_1 = require("../../invoice/invoice.service");
 const id_1 = require("../../../../infrastructure/drizzle/id");
 const notifications_service_1 = require("../../../notification/services/notifications.service");
 const loyalty_service_1 = require("../../../loyalty/loyalty.service");
+const order_payment_confirmed_service_1 = require("../../../notification/services/order-payment-confirmed.service");
+const bank_transfer_evidence_uploaded_service_1 = require("../../../notification/services/bank-transfer-evidence-uploaded.service");
 function sanitizeFileName(name) {
     return (name || 'upload')
         .trim()
@@ -38,12 +40,72 @@ function assertEvidenceMime(mimeType) {
     }
 }
 let PaymentService = class PaymentService {
-    constructor(db, aws, invoiceService, notifications, loyalty) {
+    constructor(db, aws, invoiceService, notifications, loyalty, paymentConfirmedEmail, evidenceUploadedEmail) {
         this.db = db;
         this.aws = aws;
         this.invoiceService = invoiceService;
         this.notifications = notifications;
         this.loyalty = loyalty;
+        this.paymentConfirmedEmail = paymentConfirmedEmail;
+        this.evidenceUploadedEmail = evidenceUploadedEmail;
+    }
+    async resolveOrderCustomerEmail(companyId, order) {
+        const checkoutId = order.checkout_id ?? null;
+        if (checkoutId) {
+            const [checkout] = await this.db
+                .select({ email: schema_1.checkouts.email })
+                .from(schema_1.checkouts)
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.checkouts.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.checkouts.id, checkoutId)))
+                .execute();
+            if (checkout?.email)
+                return checkout.email;
+        }
+        const customerId = order.customer_id ?? null;
+        if (customerId) {
+            const [customer] = await this.db
+                .select({ email: schema_1.customers.billingEmail })
+                .from(schema_1.customers)
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.customers.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.customers.id, customerId)))
+                .execute();
+            if (customer?.email)
+                return customer.email;
+        }
+        return null;
+    }
+    async getStore(companyId, storeId) {
+        if (!storeId)
+            return null;
+        const [store] = await this.db
+            .select({ name: schema_1.stores.name, storeEmail: schema_1.stores.storeEmail })
+            .from(schema_1.stores)
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.stores.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.stores.id, storeId)))
+            .execute();
+        return store ?? null;
+    }
+    async sendPaymentConfirmedCustomerEmail(companyId, input) {
+        try {
+            if (!input.orderNumber)
+                return;
+            const email = await this.resolveOrderCustomerEmail(companyId, {
+                checkout_id: input.checkoutId ?? null,
+                customer_id: input.customerId ?? null,
+            });
+            if (!email)
+                return;
+            const store = await this.getStore(companyId, input.storeId);
+            await this.paymentConfirmedEmail.sendOrderPaymentConfirmedEmail({
+                toEmail: email,
+                orderNumber: input.orderNumber,
+                amount: input.amountMinor / 100,
+                currency: input.currency,
+                method: input.method,
+                paidAt: input.paidAt,
+                storeName: store?.name,
+            });
+        }
+        catch (error) {
+            console.error('Failed to send order payment confirmed email:', error);
+        }
     }
     async listPayments(companyId, filter) {
         const conditions = [(0, drizzle_orm_1.eq)(schema_1.payments.companyId, companyId)];
@@ -769,6 +831,12 @@ let PaymentService = class PaymentService {
                 receiptId: receipt.id,
                 receipt,
                 alreadyConfirmed: false,
+                orderId: order.id,
+                checkoutId: order.checkout_id ?? null,
+                customerId: order.customer_id ?? null,
+                storeId: order.store_id ?? null,
+                amountMinor: Number(p.amount_minor ?? 0),
+                currency: p.currency ?? order.currency ?? 'NGN',
             };
         });
         if (!result.alreadyConfirmed) {
@@ -787,12 +855,22 @@ let PaymentService = class PaymentService {
                 channel: 'in_app',
             })
                 .catch(console.error);
+            void this.sendPaymentConfirmedCustomerEmail(companyId, {
+                orderNumber: result.receipt?.orderNumber ?? null,
+                checkoutId: result.checkoutId ?? null,
+                customerId: result.customerId ?? null,
+                storeId: result.storeId ?? null,
+                amountMinor: result.amountMinor ?? 0,
+                currency: result.currency ?? 'NGN',
+                method: 'bank_transfer',
+                paidAt: new Date().toISOString(),
+            });
         }
         return result;
     }
     async finalizeGatewayPaymentForOrder(params) {
         const { companyId, storeId, orderId, provider, providerRef, providerEventId = null, amountMinor, currency, paidAt = null, meta = null, confirmedByUserId = null, } = params;
-        return this.db.transaction(async (tx) => {
+        const result = await this.db.transaction(async (tx) => {
             if (!orderId)
                 throw new common_1.BadRequestException('orderId is required');
             if (!provider)
@@ -904,8 +982,26 @@ let PaymentService = class PaymentService {
                 receipt,
                 receiptId: receipt.id,
                 alreadyProcessed: false,
+                checkoutId: order.checkout_id ?? null,
+                customerId: order.customer_id ?? null,
+                storeId: storeId ?? order.store_id ?? null,
+                amountMinor: normalizedAmountMinor,
+                currency,
             };
         });
+        if (!result.alreadyProcessed) {
+            void this.sendPaymentConfirmedCustomerEmail(companyId, {
+                orderNumber: result.receipt?.orderNumber ?? null,
+                checkoutId: result.checkoutId ?? null,
+                customerId: result.customerId ?? null,
+                storeId: result.storeId ?? null,
+                amountMinor: result.amountMinor ?? 0,
+                currency: result.currency ?? 'NGN',
+                method: 'gateway',
+                paidAt: new Date().toISOString(),
+            });
+        }
+        return result;
     }
     async listPendingOrderPaymentsForReview(companyId) {
         return this.db
@@ -1021,6 +1117,9 @@ let PaymentService = class PaymentService {
             id: schema_1.payments.id,
             method: schema_1.payments.method,
             status: schema_1.payments.status,
+            orderId: schema_1.payments.orderId,
+            amountMinor: schema_1.payments.amountMinor,
+            currency: schema_1.payments.currency,
         })
             .from(schema_1.payments)
             .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.payments.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.payments.id, paymentId)))
@@ -1062,7 +1161,44 @@ let PaymentService = class PaymentService {
         })
             .returning()
             .execute();
+        if (p.method === 'bank_transfer' && p.status === 'pending' && p.orderId) {
+            void this.sendEvidenceUploadedMerchantEmail(companyId, {
+                orderId: p.orderId,
+                amountMinor: p.amountMinor ?? 0,
+                currency: p.currency ?? 'NGN',
+                fileName: safeName,
+            });
+        }
         return row;
+    }
+    async sendEvidenceUploadedMerchantEmail(companyId, input) {
+        try {
+            const [order] = await this.db
+                .select({
+                orderNumber: schema_1.orders.orderNumber,
+                storeId: schema_1.orders.storeId,
+            })
+                .from(schema_1.orders)
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.orders.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.orders.id, input.orderId)))
+                .execute();
+            if (!order)
+                return;
+            const store = await this.getStore(companyId, order.storeId);
+            if (!store?.storeEmail)
+                return;
+            await this.evidenceUploadedEmail.sendEvidenceUploadedEmail({
+                toEmail: store.storeEmail,
+                orderId: input.orderId,
+                orderNumber: order.orderNumber ?? input.orderId,
+                amount: input.amountMinor / 100,
+                currency: input.currency,
+                fileName: input.fileName,
+                storeName: store.name,
+            });
+        }
+        catch (error) {
+            console.error('Failed to send bank transfer evidence uploaded email:', error);
+        }
     }
     async recordOrderPayment(dto, companyId, userId) {
         return this.db.transaction(async (tx) => {
@@ -1172,6 +1308,8 @@ exports.PaymentService = PaymentService = __decorate([
     __metadata("design:paramtypes", [Object, aws_service_1.AwsService,
         invoice_service_1.InvoiceService,
         notifications_service_1.NotificationsService,
-        loyalty_service_1.LoyaltyService])
+        loyalty_service_1.LoyaltyService,
+        order_payment_confirmed_service_1.OrderPaymentConfirmedNotificationService,
+        bank_transfer_evidence_uploaded_service_1.BankTransferEvidenceUploadedNotificationService])
 ], PaymentService);
 //# sourceMappingURL=payment.service.js.map

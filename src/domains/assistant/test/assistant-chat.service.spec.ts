@@ -483,7 +483,7 @@ describe('AssistantChatService', () => {
         USER_ID,
         'hi',
       )) {
-        tokens.push(token);
+        if (token.token !== undefined) tokens.push(token.token);
       }
 
       expect(tokens.join('')).toBe('Hello there');
@@ -503,7 +503,7 @@ describe('AssistantChatService', () => {
         USER_ID,
         'where can I find invoices',
       )) {
-        tokens.push(token);
+        if (token.token !== undefined) tokens.push(token.token);
       }
 
       expect(tokens).toEqual(['Quick answer']);
@@ -541,7 +541,7 @@ describe('AssistantChatService', () => {
         USER_ID,
         'orders this week',
       )) {
-        tokens.push(token);
+        if (token.token !== undefined) tokens.push(token.token);
       }
 
       expect(tokens.join('')).toBe('You made 12 sales.');
@@ -584,7 +584,7 @@ describe('AssistantChatService', () => {
         USER_ID,
         'a question',
       )) {
-        tokens.push(token);
+        if (token.token !== undefined) tokens.push(token.token);
       }
 
       expect(mockHistory.append).toHaveBeenCalledWith(
@@ -646,7 +646,7 @@ describe('AssistantChatService', () => {
         USER_ID,
         'orders this week',
       )) {
-        tokens.push(token);
+        if (token.token !== undefined) tokens.push(token.token);
       }
 
       expect(mockLog.log).toHaveBeenCalledWith(

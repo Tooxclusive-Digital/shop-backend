@@ -74,6 +74,8 @@ export type LatestPaymentRow = {
     confirmedAt: string | null;
     invoiceId: string | null;
     invoiceNumber: string | null;
+    orderId: string | null;
+    orderNumber: string | null;
     taxMinor: number;
     invoiceTotalMinor: number | null;
 };

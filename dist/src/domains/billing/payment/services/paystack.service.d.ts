@@ -55,7 +55,7 @@ export declare class PaystackService {
         raw: any;
     }>;
     verifyAndSyncOrder(companyId: string, storeId: string, reference: string): Promise<{
-        orderId: string;
+        orderId: any;
         provider: string;
         verified: boolean;
         reference: any;

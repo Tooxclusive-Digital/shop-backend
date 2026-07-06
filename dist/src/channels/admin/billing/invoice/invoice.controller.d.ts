@@ -25,7 +25,7 @@ export declare class AdminInvoiceController extends BaseController {
             orderId: string | null;
             quoteRequestId: string | null;
             type: "invoice" | "credit_note";
-            status: "draft" | "paid" | "issued" | "partially_paid" | "void";
+            status: "draft" | "issued" | "partially_paid" | "paid" | "void";
             customerId: string | null;
             billingAddressId: string | null;
             shippingAddressId: string | null;
@@ -94,7 +94,7 @@ export declare class AdminInvoiceController extends BaseController {
             id: string;
             type: "invoice" | "credit_note";
             number: string | null;
-            status: "draft" | "paid" | "issued" | "partially_paid" | "void";
+            status: "draft" | "issued" | "partially_paid" | "paid" | "void";
             currency: string;
             subtotalMinor: number;
             taxMinor: number;
@@ -125,7 +125,7 @@ export declare class AdminInvoiceController extends BaseController {
             orderId: string | null;
             quoteRequestId: string | null;
             type: "invoice" | "credit_note";
-            status: "draft" | "paid" | "issued" | "partially_paid" | "void";
+            status: "draft" | "issued" | "partially_paid" | "paid" | "void";
             customerId: string | null;
             billingAddressId: string | null;
             shippingAddressId: string | null;
@@ -200,7 +200,7 @@ export declare class AdminInvoiceController extends BaseController {
             orderId: string | null;
             quoteRequestId: string | null;
             type: "invoice" | "credit_note";
-            status: "draft" | "paid" | "issued" | "partially_paid" | "void";
+            status: "draft" | "issued" | "partially_paid" | "paid" | "void";
             customerId: string | null;
             billingAddressId: string | null;
             shippingAddressId: string | null;

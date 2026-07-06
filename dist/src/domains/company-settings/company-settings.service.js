@@ -118,6 +118,7 @@ let CompanySettingsService = class CompanySettingsService {
             online_store_customization: !!settings['onboarding.online_store_customization_complete'],
             shipping_setup: !!settings['onboarding.shipping_setup_complete'],
             products_added: !!settings['onboarding.products_added_complete'],
+            tax_review: !!settings['onboarding.tax_review_complete'],
         };
     }
     async getOnboardingOptionalChecklist(companyId) {

@@ -239,18 +239,24 @@ let InventoryReportService = class InventoryReportService {
             { field: 'safety_stock', title: 'Safety Stock' },
             { field: 'status', title: 'Product Status' },
         ];
-        const rows = raw.map((r) => ({
-            product: r.product,
-            variant: r.variant ?? '',
-            sku: r.sku ?? '',
-            location: r.location,
-            location_type: r.locationType ?? '',
-            on_hand: String(Number(r.available ?? 0) + Number(r.reserved ?? 0)),
-            reserved: String(Number(r.reserved ?? 0)),
-            available: String(Number(r.available ?? 0)),
-            safety_stock: String(Number(r.safetyStock ?? 0)),
-            status: r.status ?? '',
-        }));
+        const rows = raw.map((r) => {
+            const available = Number(r.available ?? 0);
+            const reserved = Number(r.reserved ?? 0);
+            const safetyStock = Number(r.safetyStock ?? 0);
+            const sellable = Math.max(0, available - reserved - safetyStock);
+            return {
+                product: r.product,
+                variant: r.variant ?? '',
+                sku: r.sku ?? '',
+                location: r.location,
+                location_type: r.locationType ?? '',
+                on_hand: String(available),
+                reserved: String(reserved),
+                available: String(sellable),
+                safety_stock: String(safetyStock),
+                status: r.status ?? '',
+            };
+        });
         const filename = this.name('stock-snapshot');
         if (format === 'pdf') {
             const pdfRows = rows.map((r) => cols.map((c) => r[c.field] ?? ''));
@@ -562,7 +568,7 @@ let InventoryReportService = class InventoryReportService {
             { field: 'total_value', title: 'Total Value' },
         ];
         const rows = raw.map((r) => {
-            const onHand = Number(r.available ?? 0) + Number(r.reserved ?? 0);
+            const onHand = Number(r.available ?? 0);
             const price = Number(r.unitPrice ?? 0);
             return {
                 product: r.product,
@@ -719,7 +725,7 @@ let InventoryReportService = class InventoryReportService {
             .innerJoin(schema_1.inventoryLocations, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.inventoryLocations.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.inventoryLocations.id, schema_1.inventoryItems.locationId)))
             .innerJoin(schema_1.productVariants, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.productVariants.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.productVariants.id, schema_1.inventoryItems.productVariantId)))
             .innerJoin(schema_1.products, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.products.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.products.id, schema_1.productVariants.productId)))
-            .where((0, drizzle_orm_1.and)(...where, (0, drizzle_orm_1.sql) `(${schema_1.inventoryItems.available} + ${schema_1.inventoryItems.reserved}) > 0`))
+            .where((0, drizzle_orm_1.and)(...where, (0, drizzle_orm_1.sql) `${schema_1.inventoryItems.available} > 0`))
             .execute();
         if (!stockRows.length)
             throw new common_1.BadRequestException('No inventory data available');
@@ -763,7 +769,7 @@ let InventoryReportService = class InventoryReportService {
             variant: r.variant ?? '',
             sku: r.sku ?? '',
             location: r.location,
-            on_hand: String(Number(r.available ?? 0) + Number(r.reserved ?? 0)),
+            on_hand: String(Number(r.available ?? 0)),
             last_movement: r.lastMoved ? fmtDate(r.lastMoved) : 'Never',
             days_inactive: r.daysInactive >= 999 ? 'Never moved' : String(r.daysInactive),
         }));

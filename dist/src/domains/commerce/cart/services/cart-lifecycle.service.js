@@ -112,7 +112,7 @@ let CartLifecycleService = class CartLifecycleService {
             throw new common_1.BadRequestException('Missing guestToken');
         }
         const now = new Date();
-        return this.db.transaction(async (tx) => {
+        const cartId = await this.db.transaction(async (tx) => {
             const cart = await tx.query.carts.findFirst({
                 where: (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.carts.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.carts.guestToken, guestToken), (0, drizzle_orm_1.eq)(schema_1.carts.status, 'active')),
                 orderBy: (t, { desc }) => [desc(t.lastActivityAt)],
@@ -121,8 +121,7 @@ let CartLifecycleService = class CartLifecycleService {
                 throw new common_1.NotFoundException('Guest cart not found');
             if (cart.customerId === customerId &&
                 cart.ownerType === 'customer') {
-                await this.cache.bumpCompanyVersion(companyId);
-                return this.cartQuery.getCart(companyId, storeId, cart.id);
+                return cart.id;
             }
             await tx
                 .update(schema_1.carts)
@@ -134,7 +133,6 @@ let CartLifecycleService = class CartLifecycleService {
             })
                 .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.carts.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.carts.id, cart.id)))
                 .execute();
-            await this.cache.bumpCompanyVersion(companyId);
             if (user && ip) {
                 await this.auditService.logAction({
                     action: 'update',
@@ -146,8 +144,10 @@ let CartLifecycleService = class CartLifecycleService {
                     changes: { companyId, cartId: cart.id, customerId, guestToken },
                 });
             }
-            return this.cartQuery.getCart(companyId, storeId, cart.id);
+            return cart.id;
         });
+        await this.cache.bumpCompanyVersion(companyId);
+        return this.cartQuery.getCart(companyId, storeId, cartId);
     }
 };
 exports.CartLifecycleService = CartLifecycleService;

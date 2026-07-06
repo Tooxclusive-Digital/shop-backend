@@ -643,6 +643,49 @@ export class AdminCustomersService {
       .execute();
   }
 
+  async getTopSpendingCustomers(
+    companyId: string,
+    opts: { storeId?: string; limit?: number },
+  ) {
+    const limit = Math.min(opts.limit ?? 10, 50);
+
+    const totalSpendMinor = sql<number>`(
+      SELECT COALESCE(SUM(CASE WHEN o.total_minor > 0 THEN o.total_minor ELSE ROUND(o.total::numeric * 100) END), 0)
+      FROM orders o
+      WHERE o.customer_id = ${customers.id}
+        AND o.company_id = ${companyId}
+        AND o.status IN ('paid','fulfilled','awaiting_dispatch','lay_buy')
+    )`;
+
+    return this.db
+      .select({
+        id: customers.id,
+        displayName: customers.displayName,
+        firstName: customers.firstName,
+        lastName: customers.lastName,
+        billingEmail: customers.billingEmail,
+        phone: customers.phone,
+        orderCount: sql<number>`(
+          SELECT COUNT(*) FROM orders o
+          WHERE o.customer_id = ${customers.id}
+            AND o.company_id = ${companyId}
+            AND o.status NOT IN ('draft','cancelled','refunded')
+        )`,
+        totalSpendMinor,
+      })
+      .from(customers)
+      .where(
+        and(
+          eq(customers.companyId, companyId),
+          eq(customers.isActive, true),
+          opts.storeId ? eq(customers.storeId, opts.storeId) : undefined,
+        ),
+      )
+      .orderBy(sql`${totalSpendMinor} DESC`)
+      .limit(limit)
+      .execute();
+  }
+
   async listPeople(companyId: string, opts: ListCustomersDto) {
     const s = opts.search?.trim();
     const limit = Number(opts.limit ?? 20);

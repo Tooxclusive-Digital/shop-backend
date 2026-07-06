@@ -538,6 +538,8 @@ let DashboardCommerceAnalyticsService = class DashboardCommerceAnalyticsService 
                 confirmedAt: schema_1.payments.confirmedAt,
                 invoiceId: schema_1.payments.invoiceId,
                 invoiceNumber: schema_1.invoices.number,
+                orderId: schema_1.payments.orderId,
+                orderNumber: schema_1.orders.orderNumber,
                 taxMinor: (0, drizzle_orm_1.sql) `coalesce(${schema_1.invoices.taxMinor}, 0)`,
                 invoiceTotalMinor: (0, drizzle_orm_1.sql) `
       coalesce(${schema_1.invoices.totalMinor}, null)
@@ -545,6 +547,7 @@ let DashboardCommerceAnalyticsService = class DashboardCommerceAnalyticsService 
             })
                 .from(schema_1.payments)
                 .leftJoin(schema_1.invoices, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.invoices.id, schema_1.payments.invoiceId), (0, drizzle_orm_1.eq)(schema_1.invoices.companyId, schema_1.payments.companyId), (0, drizzle_orm_1.eq)(schema_1.invoices.status, 'paid')))
+                .leftJoin(schema_1.orders, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.orders.id, schema_1.payments.orderId), (0, drizzle_orm_1.eq)(schema_1.orders.companyId, schema_1.payments.companyId)))
                 .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.payments.companyId, args.companyId), (0, drizzle_orm_1.gte)(schema_1.payments.createdAt, args.from), (0, drizzle_orm_1.lt)(schema_1.payments.createdAt, args.to), args.storeId ? (0, drizzle_orm_1.eq)(schema_1.invoices.storeId, args.storeId) : undefined))
                 .orderBy((0, drizzle_orm_1.desc)(schema_1.payments.createdAt))
                 .limit(limit)
@@ -569,6 +572,8 @@ let DashboardCommerceAnalyticsService = class DashboardCommerceAnalyticsService 
                     : null,
                 invoiceId: (r.invoiceId ?? null),
                 invoiceNumber: (r.invoiceNumber ?? null),
+                orderId: (r.orderId ?? null),
+                orderNumber: (r.orderNumber ?? null),
                 taxMinor: Number(r.taxMinor ?? 0),
                 invoiceTotalMinor: r.invoiceTotalMinor === null ? null : Number(r.invoiceTotalMinor),
             }));

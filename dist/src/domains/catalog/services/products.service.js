@@ -28,8 +28,11 @@ const config_1 = require("@nestjs/config");
 const inventory_stock_service_1 = require("../../commerce/inventory/services/inventory-stock.service");
 const to_cdn_url_1 = require("../../../infrastructure/cdn/to-cdn-url");
 const barcode_service_1 = require("./barcode.service");
+const company_settings_service_1 = require("../../company-settings/company-settings.service");
+const bundle_availability_service_1 = require("./bundle-availability.service");
+const inventory_availability_service_1 = require("../../commerce/inventory/services/inventory-availability.service");
 let ProductsService = class ProductsService {
-    constructor(db, cache, auditService, categoryService, linkedProductsService, aws, configService, inventoryService, barcodeService) {
+    constructor(db, cache, auditService, categoryService, linkedProductsService, aws, configService, inventoryService, barcodeService, companySettings, bundleAvailabilityService, inventoryAvailability) {
         this.db = db;
         this.cache = cache;
         this.auditService = auditService;
@@ -39,6 +42,17 @@ let ProductsService = class ProductsService {
         this.configService = configService;
         this.inventoryService = inventoryService;
         this.barcodeService = barcodeService;
+        this.companySettings = companySettings;
+        this.bundleAvailabilityService = bundleAvailabilityService;
+        this.inventoryAvailability = inventoryAvailability;
+    }
+    async resolveOnlineLocationId(companyId, storeId) {
+        try {
+            return await this.inventoryAvailability.getWarehouseLocationId(companyId, storeId);
+        }
+        catch {
+            return null;
+        }
     }
     generateVariantSku(productId, variantId, options) {
         const productPrefix = productId.replace(/-/g, '').slice(0, 6).toUpperCase();
@@ -88,6 +102,23 @@ let ProductsService = class ProductsService {
         if (conflict) {
             throw new common_1.ConflictException(`Slug "${slug}" already exists for company`);
         }
+    }
+    async generateUniqueSlug(companyId, baseSlug, excludeId) {
+        let candidate = baseSlug;
+        let suffix = 2;
+        for (let i = 0; i < 1000; i++) {
+            const existing = await this.db
+                .select({ id: schema_1.products.id })
+                .from(schema_1.products)
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.products.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.products.slug, candidate)))
+                .execute();
+            const conflict = existing.find((p) => p.id !== excludeId);
+            if (!conflict)
+                return candidate;
+            candidate = `${baseSlug}-${suffix}`;
+            suffix += 1;
+        }
+        throw new common_1.ConflictException(`Could not generate a unique slug for "${baseSlug}"`);
     }
     sanitizeFileName(name) {
         const raw = (name ?? '').trim();
@@ -154,8 +185,7 @@ let ProductsService = class ProductsService {
     }
     async createProduct(companyId, dto, user, ip) {
         await this.assertCompanyExists(companyId);
-        const slug = (0, slugify_1.slugify)(dto.slug ?? dto.name);
-        await this.ensureSlugUnique(companyId, slug);
+        const slug = await this.generateUniqueSlug(companyId, (0, slugify_1.slugify)(dto.slug ?? dto.name));
         const uniqueCategoryIds = Array.from(new Set(dto.categoryIds ?? []));
         const linksByType = dto.links ?? {};
         const productType = dto.productType ?? 'simple';
@@ -164,7 +194,8 @@ let ProductsService = class ProductsService {
             throw new common_1.BadRequestException(`Too many images. Max is ${maxImages}.`);
         }
         const safeDefaultIndex = productType === 'variable' ? 0 : (dto.defaultImageIndex ?? 0);
-        if (productType === 'simple' && dto.sku?.trim()) {
+        if ((productType === 'simple' || productType === 'bundle') &&
+            dto.sku?.trim()) {
             await this.ensureSkuUnique(companyId, dto.sku.trim());
         }
         const shouldSyncSalesCategory = productType === 'simple' &&
@@ -304,6 +335,37 @@ let ProductsService = class ProductsService {
                     : 0;
                 await this.inventoryService.setInventoryLevel(companyId, variant.id, stockQty, safetyStock, user, ip, { tx, skipCacheBump: true, skipAudit: true });
             }
+            if (productType === 'bundle') {
+                const [variant] = await tx
+                    .insert(schema_1.productVariants)
+                    .values({
+                    companyId,
+                    productId: product.id,
+                    storeId: dto.storeId,
+                    imageId: defaultImageId,
+                    title: null,
+                    sku: dto.sku?.trim() ? dto.sku.trim() : null,
+                    barcode: null,
+                    option1: null,
+                    option2: null,
+                    option3: null,
+                    isActive: true,
+                    regularPrice: dto.regularPrice ?? '0',
+                    salePrice: dto.salePrice?.trim() ? dto.salePrice.trim() : null,
+                    currency: 'NGN',
+                    metadata: {},
+                })
+                    .returning()
+                    .execute();
+                if (!variant.sku) {
+                    const autoSku = this.generateVariantSku(product.id, variant.id);
+                    await tx
+                        .update(schema_1.productVariants)
+                        .set({ sku: autoSku, updatedAt: new Date() })
+                        .where((0, drizzle_orm_1.eq)(schema_1.productVariants.id, variant.id))
+                        .execute();
+                }
+            }
             return product;
         });
         if (shouldSyncSalesCategory) {
@@ -355,10 +417,11 @@ let ProductsService = class ProductsService {
                 },
             });
         }
+        await this.companySettings.markOnboardingStep(companyId, 'products_added_complete', true);
         return created;
     }
     async listProductsAdmin(companyId, query) {
-        const { search, status, storeId, limit = 50, offset = 0 } = query;
+        const { search, status, storeId, productType, limit = 50, offset = 0, } = query;
         return this.cache.getOrSetVersioned(companyId, [
             'catalog',
             'products',
@@ -367,6 +430,7 @@ let ProductsService = class ProductsService {
                 storeId: storeId ?? null,
                 search: search ?? null,
                 status: status ?? null,
+                productType: productType ?? null,
                 limit,
                 offset,
             }),
@@ -378,6 +442,8 @@ let ProductsService = class ProductsService {
             ];
             if (storeId)
                 whereClauses.push((0, drizzle_orm_1.eq)(schema_1.products.storeId, storeId));
+            if (productType)
+                whereClauses.push((0, drizzle_orm_1.eq)(schema_1.products.productType, productType));
             if (status === 'archived')
                 whereClauses.push((0, drizzle_orm_1.sql) `${schema_1.products.deletedAt} IS NOT NULL`);
             else
@@ -416,7 +482,7 @@ let ProductsService = class ProductsService {
         });
     }
     async listProducts(companyId, storeId, query) {
-        const { search, status, categoryId, limit = 50, offset = 0 } = query;
+        const { search, status, categoryId, productType, limit = 50, offset = 0, } = query;
         return this.cache.getOrSetVersioned(companyId, [
             'catalog',
             'products',
@@ -425,6 +491,7 @@ let ProductsService = class ProductsService {
                 search: search ?? null,
                 status: status ?? null,
                 categoryId: categoryId ?? null,
+                productType: productType ?? null,
                 limit,
                 offset,
             }),
@@ -436,6 +503,8 @@ let ProductsService = class ProductsService {
             ];
             if (storeId)
                 whereClauses.push((0, drizzle_orm_1.eq)(schema_1.products.storeId, storeId));
+            if (productType)
+                whereClauses.push((0, drizzle_orm_1.eq)(schema_1.products.productType, productType));
             if (status === 'archived') {
                 whereClauses.push((0, drizzle_orm_1.sql) `${schema_1.products.deletedAt} IS NOT NULL`);
             }
@@ -452,6 +521,7 @@ let ProductsService = class ProductsService {
                 status: schema_1.products.status,
                 slug: schema_1.products.slug,
                 imageUrl: schema_1.productImages.url,
+                productType: schema_1.products.productType,
             })
                 .from(schema_1.products)
                 .leftJoin(schema_1.productImages, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.productImages.companyId, schema_1.products.companyId), (0, drizzle_orm_1.eq)(schema_1.productImages.id, schema_1.products.defaultImageId)));
@@ -476,6 +546,7 @@ let ProductsService = class ProductsService {
                     return min === max ? `${min}` : `${min} - ${max}`;
                 return `${min ?? max}`;
             };
+            const onlineLocationId = await this.resolveOnlineLocationId(companyId, storeId);
             const stockPriceRows = await this.db
                 .select({
                 productId: schema_1.productVariants.productId,
@@ -506,7 +577,9 @@ let ProductsService = class ProductsService {
 `,
             })
                 .from(schema_1.productVariants)
-                .leftJoin(schema_1.inventoryItems, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.inventoryItems.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.inventoryItems.productVariantId, schema_1.productVariants.id)))
+                .leftJoin(schema_1.inventoryItems, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.inventoryItems.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.inventoryItems.productVariantId, schema_1.productVariants.id), onlineLocationId
+                ? (0, drizzle_orm_1.eq)(schema_1.inventoryItems.locationId, onlineLocationId)
+                : undefined))
                 .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.productVariants.companyId, companyId), (0, drizzle_orm_1.inArray)(schema_1.productVariants.productId, productIds)))
                 .groupBy(schema_1.productVariants.productId)
                 .execute();
@@ -580,6 +653,7 @@ let ProductsService = class ProductsService {
                     status: p.status,
                     slug: p.slug,
                     imageUrl: p.imageUrl ?? null,
+                    productType: p.productType,
                     stock: sp.stock,
                     regular_price: sp.minPrice != null ? String(sp.minPrice) : null,
                     sale_price: onSale && sp.minSalePrice != null
@@ -681,6 +755,7 @@ let ProductsService = class ProductsService {
             .filter(Boolean);
         const stockByVariantId = new Map();
         if (variantIds.length) {
+            const onlineLocationId = await this.resolveOnlineLocationId(companyId, product.storeId);
             const stockRows = await this.db
                 .select({
                 variantId: schema_1.inventoryItems.productVariantId,
@@ -694,7 +769,9 @@ let ProductsService = class ProductsService {
       `,
             })
                 .from(schema_1.inventoryItems)
-                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.inventoryItems.companyId, companyId), (0, drizzle_orm_1.inArray)(schema_1.inventoryItems.productVariantId, variantIds)))
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.inventoryItems.companyId, companyId), (0, drizzle_orm_1.inArray)(schema_1.inventoryItems.productVariantId, variantIds), onlineLocationId
+                ? (0, drizzle_orm_1.eq)(schema_1.inventoryItems.locationId, onlineLocationId)
+                : undefined))
                 .groupBy(schema_1.inventoryItems.productVariantId)
                 .execute();
             for (const r of stockRows) {
@@ -705,6 +782,56 @@ let ProductsService = class ProductsService {
             ...v,
             stock: stockByVariantId.get(v.id) ?? 0,
         }));
+        let bundleComponents = [];
+        if (product.productType === 'bundle') {
+            const available = await this.bundleAvailabilityService.getAvailabilityForOne(companyId, product.id);
+            product.variants = (product.variants ?? []).map((v) => ({
+                ...v,
+                stock: available,
+            }));
+            const componentRows = await this.db
+                .select({
+                quantity: schema_1.bundleItems.quantity,
+                sortOrder: schema_1.bundleItems.sortOrder,
+                productId: schema_1.products.id,
+                productName: schema_1.products.name,
+                productSlug: schema_1.products.slug,
+                variantImageId: schema_1.productVariants.imageId,
+                productDefaultImageId: schema_1.products.defaultImageId,
+            })
+                .from(schema_1.bundleItems)
+                .innerJoin(schema_1.productVariants, (0, drizzle_orm_1.eq)(schema_1.productVariants.id, schema_1.bundleItems.componentVariantId))
+                .innerJoin(schema_1.products, (0, drizzle_orm_1.eq)(schema_1.products.id, schema_1.productVariants.productId))
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.bundleItems.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.bundleItems.bundleProductId, product.id)))
+                .orderBy(schema_1.bundleItems.sortOrder)
+                .execute();
+            const imageIds = Array.from(new Set(componentRows
+                .map((c) => c.variantImageId ?? c.productDefaultImageId)
+                .filter((id) => Boolean(id))));
+            const imageById = new Map();
+            if (imageIds.length) {
+                const imageRows = await this.db
+                    .select()
+                    .from(schema_1.productImages)
+                    .where((0, drizzle_orm_1.inArray)(schema_1.productImages.id, imageIds))
+                    .execute();
+                for (const img of imageRows)
+                    imageById.set(img.id, img);
+            }
+            bundleComponents = componentRows.map((c) => {
+                const imgId = c.variantImageId ?? c.productDefaultImageId;
+                const img = imgId ? imageById.get(imgId) : null;
+                return {
+                    productId: c.productId,
+                    name: c.productName,
+                    slug: c.productSlug,
+                    quantity: c.quantity,
+                    image: img
+                        ? { id: img.id, src: (0, to_cdn_url_1.toCdnUrl)(img.url), alt: img.altText ?? null }
+                        : null,
+                };
+            });
+        }
         const [r] = await this.db
             .select({
             ratingCount: (0, drizzle_orm_1.sql) `COUNT(*)`,
@@ -719,6 +846,7 @@ let ProductsService = class ProductsService {
             ...product,
             rating_count: Number(r?.ratingCount ?? 0),
             average_rating: Number(r?.averageRating ?? 0),
+            bundleComponents,
         };
     }
     async getProductForEdit(companyId, productId) {
@@ -812,6 +940,25 @@ let ProductsService = class ProductsService {
                 .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.productVariants.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.productVariants.productId, productId), (0, drizzle_orm_1.isNull)(schema_1.productVariants.title)))
                 .limit(1)
                 .execute();
+            let bundleComponents = [];
+            if (product.productType === 'bundle') {
+                bundleComponents = await this.db
+                    .select({
+                    componentVariantId: schema_1.bundleItems.componentVariantId,
+                    quantity: schema_1.bundleItems.quantity,
+                    sortOrder: schema_1.bundleItems.sortOrder,
+                    productName: schema_1.products.name,
+                    variantTitle: schema_1.productVariants.title,
+                    sku: schema_1.productVariants.sku,
+                    regularPrice: schema_1.productVariants.regularPrice,
+                })
+                    .from(schema_1.bundleItems)
+                    .innerJoin(schema_1.productVariants, (0, drizzle_orm_1.eq)(schema_1.productVariants.id, schema_1.bundleItems.componentVariantId))
+                    .innerJoin(schema_1.products, (0, drizzle_orm_1.eq)(schema_1.products.id, schema_1.productVariants.productId))
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.bundleItems.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.bundleItems.bundleProductId, productId)))
+                    .orderBy(schema_1.bundleItems.sortOrder)
+                    .execute();
+            }
             return {
                 id: product.id,
                 name: product.name,
@@ -819,6 +966,7 @@ let ProductsService = class ProductsService {
                 status: product.status,
                 productType: product.productType,
                 moq: product.moq,
+                bundleItems: bundleComponents,
                 images: images.map((img) => ({
                     id: img.id,
                     url: img.url,
@@ -848,9 +996,9 @@ let ProductsService = class ProductsService {
         const existing = await this.findProductByIdOrThrow(companyId, productId);
         let slug = existing.slug;
         if (dto.slug) {
-            slug = (0, slugify_1.slugify)(dto.slug);
-            if (slug !== existing.slug) {
-                await this.ensureSlugUnique(companyId, slug, productId);
+            const candidate = (0, slugify_1.slugify)(dto.slug);
+            if (candidate !== existing.slug) {
+                slug = await this.generateUniqueSlug(companyId, candidate, productId);
             }
         }
         const updated = await this.db.transaction(async (tx) => {
@@ -1663,6 +1811,7 @@ let ProductsService = class ProductsService {
             .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.products.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.products.storeId, storeId), (0, drizzle_orm_1.inArray)(schema_1.products.id, productIds)))
             .execute();
         const baseById = new Map(base.map((p) => [p.id, p]));
+        const onlineLocationId = await this.resolveOnlineLocationId(companyId, storeId);
         const stockPriceRows = await this.db
             .select({
             productId: schema_1.productVariants.productId,
@@ -1692,7 +1841,9 @@ let ProductsService = class ProductsService {
     `,
         })
             .from(schema_1.productVariants)
-            .leftJoin(schema_1.inventoryItems, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.inventoryItems.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.inventoryItems.productVariantId, schema_1.productVariants.id)))
+            .leftJoin(schema_1.inventoryItems, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.inventoryItems.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.inventoryItems.productVariantId, schema_1.productVariants.id), onlineLocationId
+            ? (0, drizzle_orm_1.eq)(schema_1.inventoryItems.locationId, onlineLocationId)
+            : undefined))
             .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.productVariants.companyId, companyId), (0, drizzle_orm_1.inArray)(schema_1.productVariants.productId, productIds)))
             .groupBy(schema_1.productVariants.productId)
             .execute();
@@ -1814,6 +1965,9 @@ exports.ProductsService = ProductsService = __decorate([
         aws_service_1.AwsService,
         config_1.ConfigService,
         inventory_stock_service_1.InventoryStockService,
-        barcode_service_1.BarcodeService])
+        barcode_service_1.BarcodeService,
+        company_settings_service_1.CompanySettingsService,
+        bundle_availability_service_1.BundleAvailabilityService,
+        inventory_availability_service_1.InventoryAvailabilityService])
 ], ProductsService);
 //# sourceMappingURL=products.service.js.map

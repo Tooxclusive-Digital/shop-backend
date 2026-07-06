@@ -130,7 +130,7 @@ __decorate([
     __metadata("design:type", Number)
 ], CreateProductDto.prototype, "moq", void 0);
 __decorate([
-    (0, class_validator_1.ValidateIf)((o) => o.productType === 'simple'),
+    (0, class_validator_1.ValidateIf)((o) => o.productType === 'simple' || o.productType === 'bundle'),
     (0, class_validator_1.IsOptional)(),
     (0, class_validator_1.IsString)(),
     __metadata("design:type", String)
@@ -142,13 +142,13 @@ __decorate([
     __metadata("design:type", String)
 ], CreateProductDto.prototype, "barcode", void 0);
 __decorate([
-    (0, class_validator_1.ValidateIf)((o) => o.productType === 'simple'),
+    (0, class_validator_1.ValidateIf)((o) => o.productType === 'simple' || o.productType === 'bundle'),
     (0, class_validator_1.IsOptional)(),
     (0, class_validator_1.IsNumberString)({}, { message: 'regularPrice must be a numeric string' }),
     __metadata("design:type", String)
 ], CreateProductDto.prototype, "regularPrice", void 0);
 __decorate([
-    (0, class_validator_1.ValidateIf)((o) => o.productType === 'simple'),
+    (0, class_validator_1.ValidateIf)((o) => o.productType === 'simple' || o.productType === 'bundle'),
     (0, class_validator_1.IsOptional)(),
     (0, class_validator_1.IsNumberString)({}, { message: 'salePrice must be a numeric string' }),
     __metadata("design:type", String)

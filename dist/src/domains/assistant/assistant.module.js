@@ -15,6 +15,7 @@ const invoice_module_1 = require("../billing/invoice/invoice.module");
 const cart_module_1 = require("../commerce/cart/cart.module");
 const loyalty_module_1 = require("../loyalty/loyalty.module");
 const campaigns_module_1 = require("../campaigns/campaigns.module");
+const customers_module_1 = require("../customers/customers.module");
 const cache_module_1 = require("../../infrastructure/cache/cache.module");
 const assistant_tools_service_1 = require("./services/assistant-tools.service");
 const assistant_chat_service_1 = require("./services/assistant-chat.service");
@@ -33,6 +34,7 @@ exports.AssistantModule = AssistantModule = __decorate([
             cart_module_1.CartModule,
             loyalty_module_1.LoyaltyModule,
             campaigns_module_1.CampaignsModule,
+            customers_module_1.CustomersModule,
             cache_module_1.CacheModule,
         ],
         providers: [

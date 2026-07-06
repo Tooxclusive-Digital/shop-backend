@@ -6,6 +6,8 @@ import { CartQueryService } from './cart-query.service';
 import { AddCartItemDto, UpdateCartItemDto } from '../dto';
 import { CartTotalsService } from './cart-totals.service';
 import { InventoryAvailabilityService } from '../../inventory/services/inventory-availability.service';
+import { BundleAvailabilityService, type BundleComponentSelection } from "../../../catalog/services/bundle-availability.service";
+import { BundleComponentsService } from "../../../catalog/services/bundle-components.service";
 export declare class CartItemMutationService {
     private readonly db;
     private readonly cache;
@@ -13,7 +15,9 @@ export declare class CartItemMutationService {
     private readonly cartQuery;
     private readonly cartTotals;
     private readonly availability;
-    constructor(db: db, cache: CacheService, auditService: AuditService, cartQuery: CartQueryService, cartTotals: CartTotalsService, availability: InventoryAvailabilityService);
+    private readonly bundleAvailability;
+    private readonly bundleComponentsService;
+    constructor(db: db, cache: CacheService, auditService: AuditService, cartQuery: CartQueryService, cartTotals: CartTotalsService, availability: InventoryAvailabilityService, bundleAvailability: BundleAvailabilityService, bundleComponentsService: BundleComponentsService);
     addItem(companyId: string, storeId: string, cartId: string, dto: AddCartItemDto, user?: User, ip?: string): Promise<{
         items: ({
             availableQty: number;
@@ -31,6 +35,7 @@ export declare class CartItemMutationService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -52,6 +57,7 @@ export declare class CartItemMutationService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -73,6 +79,7 @@ export declare class CartItemMutationService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -94,6 +101,102 @@ export declare class CartItemMutationService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
+            weightKg: any;
+            variantTitle: any;
+            image: any;
+            slug: any;
+            cartItemId: string;
+        })[];
+    }>;
+    addBundleItem(companyId: string, storeId: string, cartId: string, dto: {
+        bundleProductId: string;
+        quantity: number;
+        selections: BundleComponentSelection[];
+    }, user?: User, ip?: string): Promise<{
+        items: ({
+            availableQty: number;
+            reservedQty: number;
+            safetyStock: number;
+            sellableQty: number;
+            maxQty: number;
+            stockStatus: string;
+            id: string;
+            cartId: string;
+            productId: string;
+            variantId: string | null;
+            name: string;
+            sku: string | null;
+            quantity: number;
+            unitPrice: string;
+            lineTotal: string;
+            metadata: Record<string, any> | null;
+            weightKg: any;
+            variantTitle: any;
+            image: any;
+            slug: any;
+            cartItemId: string;
+        } | {
+            availableQty: number;
+            reservedQty: number;
+            safetyStock: number;
+            sellableQty: number;
+            maxQty: number;
+            stockStatus: string;
+            id: string;
+            cartId: string;
+            productId: string;
+            variantId: string | null;
+            name: string;
+            sku: string | null;
+            quantity: number;
+            unitPrice: string;
+            lineTotal: string;
+            metadata: Record<string, any> | null;
+            weightKg: any;
+            variantTitle: any;
+            image: any;
+            slug: any;
+            cartItemId: string;
+        } | {
+            availableQty: number;
+            reservedQty: number;
+            safetyStock: number;
+            sellableQty: number;
+            maxQty: number;
+            stockStatus: string;
+            id: string;
+            cartId: string;
+            productId: string;
+            variantId: string | null;
+            name: string;
+            sku: string | null;
+            quantity: number;
+            unitPrice: string;
+            lineTotal: string;
+            metadata: Record<string, any> | null;
+            weightKg: any;
+            variantTitle: any;
+            image: any;
+            slug: any;
+            cartItemId: string;
+        } | {
+            availableQty: number;
+            reservedQty: number;
+            safetyStock: number;
+            sellableQty: number;
+            maxQty: number;
+            stockStatus: string;
+            id: string;
+            cartId: string;
+            productId: string;
+            variantId: string | null;
+            name: string;
+            sku: string | null;
+            quantity: number;
+            unitPrice: string;
+            lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -118,6 +221,7 @@ export declare class CartItemMutationService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -139,6 +243,7 @@ export declare class CartItemMutationService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -160,6 +265,7 @@ export declare class CartItemMutationService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -181,6 +287,7 @@ export declare class CartItemMutationService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -205,6 +312,7 @@ export declare class CartItemMutationService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -226,6 +334,7 @@ export declare class CartItemMutationService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -247,6 +356,7 @@ export declare class CartItemMutationService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -268,6 +378,7 @@ export declare class CartItemMutationService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;

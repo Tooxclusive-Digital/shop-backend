@@ -35,30 +35,27 @@ let PaymentController = class PaymentController extends base_controller_1.BaseCo
         return this.paymentsService.listPayments(user.companyId, query);
     }
     async listPendingOrderPaymentsForReview(user) {
-        const result = await this.paymentsService.listPendingOrderPaymentsForReview(user.companyId);
-        return { data: result };
+        return this.paymentsService.listPendingOrderPaymentsForReview(user.companyId);
     }
     async getPendingOrderPaymentById(user, paymentId) {
-        const result = await this.paymentsService.getPendingOrderPaymentById(user.companyId, paymentId);
-        return { data: result };
+        return this.paymentsService.getPendingOrderPaymentById(user.companyId, paymentId);
     }
     async getPaymentEvidence(user, paymentId) {
-        const result = await this.paymentsService.getPaymentEvidence(user.companyId, paymentId);
-        return { data: result };
+        return this.paymentsService.getPaymentEvidence(user.companyId, paymentId);
     }
     async finalizePendingOrderBankTransferPayment(user, dto) {
         const result = await this.paymentsService.finalizePendingOrderBankTransferPayment(dto, user.companyId, user.id);
         if (result?.receipt?.paymentId) {
             await this.receipts.generateReceiptPdfUrl(user.companyId, result.receipt.paymentId);
         }
-        return { data: result };
+        return result;
     }
     async finalizeBankTransfer(user, dto) {
         const result = await this.paymentsService.finalizePendingBankTransferPayment(dto, user.companyId, user.id);
         if (result?.receipt?.paymentId) {
             await this.receipts.generateReceiptPdfUrl(user.companyId, result.receipt.paymentId);
         }
-        return { data: result };
+        return result;
     }
 };
 exports.PaymentController = PaymentController;

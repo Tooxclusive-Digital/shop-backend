@@ -140,6 +140,50 @@ let CustomerAuthService = class CustomerAuthService {
             tokens,
         };
     }
+    async refresh(companyId, refreshToken) {
+        const refreshSecret = this.configService.get('JWT_REFRESH_SECRET');
+        if (!refreshSecret)
+            throw new common_1.BadRequestException('JWT_REFRESH_SECRET missing');
+        let payload;
+        try {
+            payload = this.jwtService.verify(refreshToken, {
+                secret: refreshSecret,
+            });
+        }
+        catch {
+            throw new common_1.UnauthorizedException('Invalid or expired refresh token');
+        }
+        if (payload.type !== 'customer' || payload.companyId !== companyId) {
+            throw new common_1.UnauthorizedException('Invalid refresh token');
+        }
+        const [customer] = await this.db
+            .select({
+            id: schema_1.customers.id,
+            companyId: schema_1.customers.companyId,
+            displayName: schema_1.customers.displayName,
+            isActive: schema_1.customers.isActive,
+        })
+            .from(schema_1.customers)
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.customers.id, payload.sub), (0, drizzle_orm_1.eq)(schema_1.customers.companyId, companyId)))
+            .execute();
+        if (!customer || customer.isActive === false) {
+            throw new common_1.UnauthorizedException('Account is disabled');
+        }
+        const tokens = await this.issueTokens({
+            customerId: customer.id,
+            companyId: customer.companyId,
+            email: payload.email,
+        });
+        return {
+            customer: {
+                id: customer.id,
+                companyId: customer.companyId,
+                email: payload.email,
+                name: customer.displayName,
+            },
+            tokens,
+        };
+    }
     async login(companyId, dto) {
         const email = this.normalizeEmail(dto.email);
         const creds = await this.findCredentialsByEmail(companyId, email);

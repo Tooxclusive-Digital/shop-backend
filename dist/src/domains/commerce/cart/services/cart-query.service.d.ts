@@ -29,6 +29,7 @@ export declare class CartQueryService {
         quantity: number;
         unitPrice: string;
         lineTotal: string;
+        metadata: Record<string, any> | null;
         weightKg: any;
         variantTitle: any;
         image: any;
@@ -50,6 +51,7 @@ export declare class CartQueryService {
         quantity: number;
         unitPrice: string;
         lineTotal: string;
+        metadata: Record<string, any> | null;
         weightKg: any;
         variantTitle: any;
         image: any;
@@ -71,6 +73,7 @@ export declare class CartQueryService {
         quantity: number;
         unitPrice: string;
         lineTotal: string;
+        metadata: Record<string, any> | null;
         weightKg: any;
         variantTitle: any;
         image: any;
@@ -92,6 +95,7 @@ export declare class CartQueryService {
         quantity: number;
         unitPrice: string;
         lineTotal: string;
+        metadata: Record<string, any> | null;
         weightKg: any;
         variantTitle: any;
         image: any;
@@ -157,6 +161,7 @@ export declare class CartQueryService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -178,6 +183,7 @@ export declare class CartQueryService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -199,6 +205,7 @@ export declare class CartQueryService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -220,6 +227,7 @@ export declare class CartQueryService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;

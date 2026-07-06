@@ -32,6 +32,7 @@ export declare class OrdersService {
             unitPriceMinor: number;
             lineTotalMinor: number;
             attributes: unknown;
+            metadata: unknown;
             createdAt: Date | null;
         }[];
         events: {
@@ -64,6 +65,7 @@ export declare class OrdersService {
             unitPriceMinor: number;
             lineTotalMinor: number;
             attributes: unknown;
+            metadata: unknown;
             createdAt: Date | null;
         }[];
         events: {
@@ -83,7 +85,7 @@ export declare class OrdersService {
             evidenceCount: number;
             lastEvidenceUrl: string | null;
             id: string;
-            method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
+            method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
             status: "pending" | "succeeded" | "reversed";
             provider: string | null;
             amountMinor: number;
@@ -117,7 +119,7 @@ export declare class OrdersService {
             orderId: string | null;
             quoteRequestId: string | null;
             type: "invoice" | "credit_note";
-            status: "draft" | "paid" | "issued" | "partially_paid" | "void";
+            status: "draft" | "issued" | "partially_paid" | "paid" | "void";
             customerId: string | null;
             billingAddressId: string | null;
             shippingAddressId: string | null;

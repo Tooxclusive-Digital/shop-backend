@@ -6,5 +6,6 @@ export interface OrderPaidAdminTemplateData {
     channel: string | null;
     paidAt: string | null;
     storeName?: string;
+    orderUrl?: string;
 }
 export declare const orderPaidAdminHtml: (d: OrderPaidAdminTemplateData) => string;

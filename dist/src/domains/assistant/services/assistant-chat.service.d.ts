@@ -21,5 +21,8 @@ export declare class AssistantChatService {
     chat(companyId: string, storeId: string, userId: string, userMessage: string): Promise<{
         message: string;
     }>;
-    chatStream(companyId: string, storeId: string, userId: string, userMessage: string): AsyncGenerator<string>;
+    chatStream(companyId: string, storeId: string, userId: string, userMessage: string): AsyncGenerator<{
+        token?: string;
+        correctedMessage?: string;
+    }>;
 }

@@ -4,19 +4,26 @@ import { InvoiceService } from '../../invoice/invoice.service';
 import { FinalizeBankTransferPaymentInput, ListPaymentsQueryInput, PaystackSuccessInput } from '../inputs';
 import { NotificationsService } from "../../../notification/services/notifications.service";
 import { LoyaltyService } from "../../../loyalty/loyalty.service";
+import { OrderPaymentConfirmedNotificationService } from "../../../notification/services/order-payment-confirmed.service";
+import { BankTransferEvidenceUploadedNotificationService } from "../../../notification/services/bank-transfer-evidence-uploaded.service";
 export declare class PaymentService {
     private readonly db;
     private readonly aws;
     private readonly invoiceService;
     private readonly notifications;
     private readonly loyalty;
-    constructor(db: DbType, aws: AwsService, invoiceService: InvoiceService, notifications: NotificationsService, loyalty: LoyaltyService);
+    private readonly paymentConfirmedEmail;
+    private readonly evidenceUploadedEmail;
+    constructor(db: DbType, aws: AwsService, invoiceService: InvoiceService, notifications: NotificationsService, loyalty: LoyaltyService, paymentConfirmedEmail: OrderPaymentConfirmedNotificationService, evidenceUploadedEmail: BankTransferEvidenceUploadedNotificationService);
+    private resolveOrderCustomerEmail;
+    private getStore;
+    private sendPaymentConfirmedCustomerEmail;
     listPayments(companyId: string, filter: ListPaymentsQueryInput): Promise<{
         id: string;
         companyId: string;
         orderId: string | null;
         invoiceId: string | null;
-        method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
+        method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
         status: "pending" | "succeeded" | "reversed";
         currency: string;
         amountMinor: number;
@@ -31,7 +38,7 @@ export declare class PaymentService {
         meta: unknown;
         createdAt: Date;
         invoiceNumber: string | null;
-        invoiceStatus: "draft" | "paid" | "issued" | "partially_paid" | "void" | null;
+        invoiceStatus: "draft" | "issued" | "partially_paid" | "paid" | "void" | null;
         invoiceMeta: unknown;
         customerSnapshot: unknown;
         supplierSnapshot: unknown;
@@ -56,7 +63,7 @@ export declare class PaymentService {
             orderId: string | null;
             quoteRequestId: string | null;
             type: "invoice" | "credit_note";
-            status: "draft" | "paid" | "issued" | "partially_paid" | "void";
+            status: "draft" | "issued" | "partially_paid" | "paid" | "void";
             customerId: string | null;
             billingAddressId: string | null;
             shippingAddressId: string | null;
@@ -115,7 +122,7 @@ export declare class PaymentService {
             orderId: string | null;
             quoteRequestId: string | null;
             type: "invoice" | "credit_note";
-            status: "draft" | "paid" | "issued" | "partially_paid" | "void";
+            status: "draft" | "issued" | "partially_paid" | "paid" | "void";
             customerId: string | null;
             billingAddressId: string | null;
             shippingAddressId: string | null;
@@ -180,7 +187,7 @@ export declare class PaymentService {
             amountMinor: number;
             pdfUrl: string | null;
             pdfStorageKey: string | null;
-            method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
+            method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
             reference: string | null;
             customerSnapshot: unknown;
             storeSnapshot: unknown;
@@ -218,7 +225,7 @@ export declare class PaymentService {
             amountMinor: number;
             pdfUrl: string | null;
             pdfStorageKey: string | null;
-            method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
+            method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
             reference: string | null;
             customerSnapshot: unknown;
             storeSnapshot: unknown;
@@ -230,11 +237,23 @@ export declare class PaymentService {
         };
         alreadyConfirmed: boolean;
         receiptId?: undefined;
+        orderId?: undefined;
+        checkoutId?: undefined;
+        customerId?: undefined;
+        storeId?: undefined;
+        amountMinor?: undefined;
+        currency?: undefined;
     } | {
         paymentId: any;
         receiptId: any;
         receipt: any;
         alreadyConfirmed: boolean;
+        orderId: any;
+        checkoutId: any;
+        customerId: any;
+        storeId: any;
+        amountMinor: number;
+        currency: any;
     }>;
     finalizeGatewayPaymentForOrder(params: {
         companyId: string;
@@ -264,7 +283,7 @@ export declare class PaymentService {
             amountMinor: number;
             pdfUrl: string | null;
             pdfStorageKey: string | null;
-            method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
+            method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
             reference: string | null;
             customerSnapshot: unknown;
             storeSnapshot: unknown;
@@ -276,23 +295,38 @@ export declare class PaymentService {
         };
         alreadyProcessed: boolean;
         receiptId?: undefined;
+        checkoutId?: undefined;
+        customerId?: undefined;
+        storeId?: undefined;
+        amountMinor?: undefined;
+        currency?: undefined;
     } | {
         paymentId: string;
         receipt: null;
         alreadyProcessed: boolean;
         receiptId?: undefined;
+        checkoutId?: undefined;
+        customerId?: undefined;
+        storeId?: undefined;
+        amountMinor?: undefined;
+        currency?: undefined;
     } | {
         paymentId: any;
         receipt: any;
         receiptId: any;
         alreadyProcessed: boolean;
+        checkoutId: any;
+        customerId: any;
+        storeId: any;
+        amountMinor: number;
+        currency: string;
     }>;
     listPendingOrderPaymentsForReview(companyId: string): Promise<({
         paymentId: string;
         orderId: string | null;
         amountMinor: number;
         currency: string;
-        method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
+        method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
         status: "pending" | "succeeded" | "reversed";
         reference: string | null;
         createdAt: Date;
@@ -303,7 +337,7 @@ export declare class PaymentService {
         orderId: string | null;
         amountMinor: number;
         currency: string;
-        method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
+        method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
         status: "pending" | "succeeded" | "reversed";
         reference: string | null;
         createdAt: Date;
@@ -315,7 +349,7 @@ export declare class PaymentService {
         orderId: string | null;
         amountMinor: number;
         currency: string;
-        method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
+        method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
         status: "pending" | "succeeded" | "reversed";
         reference: string | null;
         createdAt: Date;
@@ -326,7 +360,7 @@ export declare class PaymentService {
         orderId: string | null;
         amountMinor: number;
         currency: string;
-        method: "pos" | "manual" | "bank_transfer" | "cash" | "gateway";
+        method: "bank_transfer" | "pos" | "cash" | "manual" | "gateway";
         status: "pending" | "succeeded" | "reversed";
         reference: string | null;
         createdAt: Date;
@@ -374,18 +408,19 @@ export declare class PaymentService {
         uploadedByUserId?: string | null;
         requirePendingBankTransfer?: boolean;
     }): Promise<{
+        url: string;
         id: string;
         createdAt: Date;
         companyId: string;
         fileName: string;
         mimeType: string;
-        url: string;
         note: string | null;
         kind: string;
         paymentId: string;
         sizeBytes: number | null;
         uploadedByUserId: string | null;
     }>;
+    private sendEvidenceUploadedMerchantEmail;
     recordOrderPayment(dto: {
         orderId: string;
         amount: number;

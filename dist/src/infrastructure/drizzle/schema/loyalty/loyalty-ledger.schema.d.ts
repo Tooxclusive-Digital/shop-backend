@@ -111,7 +111,7 @@ export declare const loyaltyLedger: import("drizzle-orm/pg-core").PgTableWithCol
             tableName: "loyalty_ledger";
             dataType: "string";
             columnType: "PgText";
-            data: "order" | "manual";
+            data: "manual" | "order";
             driverParam: string;
             notNull: false;
             hasDefault: false;
@@ -123,7 +123,7 @@ export declare const loyaltyLedger: import("drizzle-orm/pg-core").PgTableWithCol
             identity: undefined;
             generated: undefined;
         }, {}, {
-            $type: "order" | "manual";
+            $type: "manual" | "order";
         }>;
         note: import("drizzle-orm/pg-core").PgColumn<{
             name: "note";

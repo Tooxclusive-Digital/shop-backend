@@ -19,23 +19,29 @@ const create_address_dto_1 = require("./dto/create-address.dto");
 const update_address_dto_1 = require("./dto/update-address.dto");
 const register_customer_dto_1 = require("./dto/register-customer.dto");
 const login_customer_dto_1 = require("./dto/login-customer.dto");
+const refresh_customer_token_dto_1 = require("../../../domains/customers/dto/refresh-customer-token.dto");
 const storefront_guard_1 = require("../common/guard/storefront.guard");
 const customers_service_1 = require("../../../domains/customers/customers.service");
 const customer_auth_service_1 = require("../../../domains/customers/customer-auth.service");
+const loyalty_service_1 = require("../../../domains/loyalty/loyalty.service");
 const current_company_id_decorator_1 = require("../common/decorators/current-company-id.decorator");
 const customer_jwt_guard_1 = require("../common/guard/customer-jwt.guard");
 const current_customer_decorator_1 = require("../common/decorators/current-customer.decorator");
 const current_store_decorator_1 = require("../common/decorators/current-store.decorator");
 let CustomersController = class CustomersController {
-    constructor(customersService, customerAuthService) {
+    constructor(customersService, customerAuthService, loyaltyService) {
         this.customersService = customersService;
         this.customerAuthService = customerAuthService;
+        this.loyaltyService = loyaltyService;
     }
     register(dto, companyId) {
         return this.customerAuthService.register(companyId, dto);
     }
     login(dto, companyId) {
         return this.customerAuthService.login(companyId, dto);
+    }
+    refresh(dto, companyId) {
+        return this.customerAuthService.refresh(companyId, dto.refreshToken);
     }
     updatePassword(customer, body, companyId) {
         return this.customerAuthService.updatePassword(companyId, customer, {
@@ -88,6 +94,18 @@ let CustomersController = class CustomersController {
             offset: q.offset ? Number(q.offset) : undefined,
         });
     }
+    getMyLoyaltySettings(customer) {
+        return this.loyaltyService.getSettings(customer.companyId);
+    }
+    getMyLoyaltyBalance(customer) {
+        return this.loyaltyService.getBalance(customer.companyId, customer.id);
+    }
+    getMyLoyaltyLedger(customer, q) {
+        return this.loyaltyService.getLedger(customer.companyId, customer.id, {
+            limit: q.limit ? Number(q.limit) : undefined,
+            offset: q.offset ? Number(q.offset) : undefined,
+        });
+    }
 };
 exports.CustomersController = CustomersController;
 __decorate([
@@ -106,6 +124,14 @@ __decorate([
     __metadata("design:paramtypes", [login_customer_dto_1.LoginCustomerDto, String]),
     __metadata("design:returntype", void 0)
 ], CustomersController.prototype, "login", null);
+__decorate([
+    (0, common_1.Post)('refresh'),
+    __param(0, (0, common_1.Body)()),
+    __param(1, (0, current_company_id_decorator_1.CurrentCompanyId)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [refresh_customer_token_dto_1.RefreshCustomerTokenDto, String]),
+    __metadata("design:returntype", void 0)
+], CustomersController.prototype, "refresh", null);
 __decorate([
     (0, common_1.UseGuards)(customer_jwt_guard_1.CustomerJwtGuard),
     (0, common_1.Patch)('password'),
@@ -208,10 +234,36 @@ __decorate([
     __metadata("design:paramtypes", [Object, String, Object]),
     __metadata("design:returntype", void 0)
 ], CustomersController.prototype, "listMyReviews", null);
+__decorate([
+    (0, common_1.UseGuards)(customer_jwt_guard_1.CustomerJwtGuard),
+    (0, common_1.Get)('loyalty/settings'),
+    __param(0, (0, current_customer_decorator_1.CurrentCustomer)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], CustomersController.prototype, "getMyLoyaltySettings", null);
+__decorate([
+    (0, common_1.UseGuards)(customer_jwt_guard_1.CustomerJwtGuard),
+    (0, common_1.Get)('loyalty/balance'),
+    __param(0, (0, current_customer_decorator_1.CurrentCustomer)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], CustomersController.prototype, "getMyLoyaltyBalance", null);
+__decorate([
+    (0, common_1.UseGuards)(customer_jwt_guard_1.CustomerJwtGuard),
+    (0, common_1.Get)('loyalty/ledger'),
+    __param(0, (0, current_customer_decorator_1.CurrentCustomer)()),
+    __param(1, (0, common_1.Query)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, Object]),
+    __metadata("design:returntype", void 0)
+], CustomersController.prototype, "getMyLoyaltyLedger", null);
 exports.CustomersController = CustomersController = __decorate([
     (0, common_1.Controller)('storefront/customers'),
     (0, common_1.UseGuards)(storefront_guard_1.StorefrontGuard),
     __metadata("design:paramtypes", [customers_service_1.CustomersService,
-        customer_auth_service_1.CustomerAuthService])
+        customer_auth_service_1.CustomerAuthService,
+        loyalty_service_1.LoyaltyService])
 ], CustomersController);
 //# sourceMappingURL=customers.controller.js.map

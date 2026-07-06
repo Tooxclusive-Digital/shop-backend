@@ -19,11 +19,13 @@ const drizzle_module_1 = require("../../../../infrastructure/drizzle/drizzle.mod
 const audit_service_1 = require("../../../audit/audit.service");
 const schema_1 = require("../../../../infrastructure/drizzle/schema");
 const cart_query_service_1 = require("./cart-query.service");
+const inventory_availability_service_1 = require("../../inventory/services/inventory-availability.service");
 let CartTotalsService = class CartTotalsService {
-    constructor(db, cartQuery, auditService) {
+    constructor(db, cartQuery, auditService, inventoryAvailability) {
         this.db = db;
         this.cartQuery = cartQuery;
         this.auditService = auditService;
+        this.inventoryAvailability = inventoryAvailability;
     }
     async recalculateTotals(companyId, storeId, cartId, user, ip, meta) {
         const cart = await this.cartQuery.getCartByIdOrThrow(companyId, storeId, cartId);
@@ -33,10 +35,24 @@ let CartTotalsService = class CartTotalsService {
             resolvedOriginLocationId = cart.originInventoryLocationId;
         }
         else {
-            resolvedOriginLocationId = await this.resolveOriginInventoryLocationId(companyId, items.map((it) => ({
-                variantId: it.variantId ?? null,
-                quantity: Number(it.quantity ?? 0),
-            })));
+            const locationInputItems = items.flatMap((it) => {
+                const bundleSelections = it.metadata?.bundleSelections;
+                if (Array.isArray(bundleSelections) && bundleSelections.length) {
+                    return bundleSelections
+                        .filter((sel) => sel?.variantId)
+                        .map((sel) => ({
+                        variantId: sel.variantId,
+                        quantity: Number(sel.quantity ?? 1) * Number(it.quantity ?? 0),
+                    }));
+                }
+                return [
+                    {
+                        variantId: it.variantId ?? null,
+                        quantity: Number(it.quantity ?? 0),
+                    },
+                ];
+            });
+            resolvedOriginLocationId = await this.resolveOriginInventoryLocationId(companyId, locationInputItems);
         }
         const originChanged = (cart.originInventoryLocationId ?? null) !==
             (resolvedOriginLocationId ?? null);
@@ -168,10 +184,13 @@ let CartTotalsService = class CartTotalsService {
         const missingVariant = items.some((it) => !it.variantId);
         if (missingVariant)
             return null;
+        const expandedItems = await this.inventoryAvailability.expandBundleItems(companyId, items.map((it) => ({
+            variantId: it.variantId,
+            quantity: Number(it.quantity ?? 0),
+        })));
         const requiredQtyByVariant = new Map();
-        for (const it of items) {
-            const vid = it.variantId;
-            requiredQtyByVariant.set(vid, (requiredQtyByVariant.get(vid) ?? 0) + Number(it.quantity ?? 0));
+        for (const it of expandedItems) {
+            requiredQtyByVariant.set(it.variantId, (requiredQtyByVariant.get(it.variantId) ?? 0) + it.quantity);
         }
         const variantIds = Array.from(requiredQtyByVariant.keys());
         if (variantIds.length === 0)
@@ -288,6 +307,7 @@ exports.CartTotalsService = CartTotalsService = __decorate([
     (0, common_1.Injectable)(),
     __param(0, (0, common_1.Inject)(drizzle_module_1.DRIZZLE)),
     __metadata("design:paramtypes", [Object, cart_query_service_1.CartQueryService,
-        audit_service_1.AuditService])
+        audit_service_1.AuditService,
+        inventory_availability_service_1.InventoryAvailabilityService])
 ], CartTotalsService);
 //# sourceMappingURL=cart-totals.service.js.map

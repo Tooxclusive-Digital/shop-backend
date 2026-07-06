@@ -59,7 +59,7 @@ export declare class BillingSummaryService {
             companyId: string;
             credits: number;
             amountNGN: number;
-            status: "pending" | "paid" | "failed" | "refunded";
+            status: "paid" | "pending" | "failed" | "refunded";
             paystackReference: string;
             paystackAccessCode: string | null;
             paidAt: Date | null;

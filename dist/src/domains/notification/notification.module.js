@@ -23,6 +23,8 @@ const feedback_notification_service_1 = require("./services/feedback-notificatio
 const notifications_service_1 = require("./services/notifications.service");
 const subscription_notification_service_1 = require("./services/subscription-notification.service");
 const abandoned_cart_notification_service_1 = require("./services/abandoned-cart-notification.service");
+const order_payment_confirmed_service_1 = require("./services/order-payment-confirmed.service");
+const bank_transfer_evidence_uploaded_service_1 = require("./services/bank-transfer-evidence-uploaded.service");
 let NotificationModule = class NotificationModule {
 };
 exports.NotificationModule = NotificationModule;
@@ -49,6 +51,8 @@ exports.NotificationModule = NotificationModule = __decorate([
             feedback_notification_service_1.FeedbackNotificationService,
             subscription_notification_service_1.SubscriptionNotificationService,
             abandoned_cart_notification_service_1.AbandonedCartNotificationService,
+            order_payment_confirmed_service_1.OrderPaymentConfirmedNotificationService,
+            bank_transfer_evidence_uploaded_service_1.BankTransferEvidenceUploadedNotificationService,
         ],
         exports: [
             notifications_service_1.NotificationsService,
@@ -62,6 +66,8 @@ exports.NotificationModule = NotificationModule = __decorate([
             feedback_notification_service_1.FeedbackNotificationService,
             subscription_notification_service_1.SubscriptionNotificationService,
             abandoned_cart_notification_service_1.AbandonedCartNotificationService,
+            order_payment_confirmed_service_1.OrderPaymentConfirmedNotificationService,
+            bank_transfer_evidence_uploaded_service_1.BankTransferEvidenceUploadedNotificationService,
         ],
     })
 ], NotificationModule);

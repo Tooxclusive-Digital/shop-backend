@@ -10,6 +10,9 @@ import { mapProductToCollectionListResponse } from '../mappers/product.mapper';
 import { ConfigService } from '@nestjs/config';
 import { InventoryStockService } from "../../commerce/inventory/services/inventory-stock.service";
 import { BarcodeService } from './barcode.service';
+import { CompanySettingsService } from "../../company-settings/company-settings.service";
+import { BundleAvailabilityService } from './bundle-availability.service';
+import { InventoryAvailabilityService } from "../../commerce/inventory/services/inventory-availability.service";
 type CollectionCategory = {
     id: string;
     name: string;
@@ -35,7 +38,11 @@ export declare class ProductsService {
     private readonly configService;
     private readonly inventoryService;
     private readonly barcodeService;
-    constructor(db: db, cache: CacheService, auditService: AuditService, categoryService: CategoriesService, linkedProductsService: LinkedProductsService, aws: AwsService, configService: ConfigService, inventoryService: InventoryStockService, barcodeService: BarcodeService);
+    private readonly companySettings;
+    private readonly bundleAvailabilityService;
+    private readonly inventoryAvailability;
+    constructor(db: db, cache: CacheService, auditService: AuditService, categoryService: CategoriesService, linkedProductsService: LinkedProductsService, aws: AwsService, configService: ConfigService, inventoryService: InventoryStockService, barcodeService: BarcodeService, companySettings: CompanySettingsService, bundleAvailabilityService: BundleAvailabilityService, inventoryAvailability: InventoryAvailabilityService);
+    private resolveOnlineLocationId;
     private generateVariantSku;
     assertCompanyExists(companyId: string): Promise<{
         id: string;
@@ -63,10 +70,11 @@ export declare class ProductsService {
     findProductByIdOrThrow(companyId: string, productId: string): Promise<{
         [x: string]: any;
         productCategories: any;
-        variants: any;
         images: any;
+        variants: any;
     }>;
     ensureSlugUnique(companyId: string, slug: string, excludeId?: string): Promise<void>;
+    private generateUniqueSlug;
     private sanitizeFileName;
     private extractStorageKeyFromUrl;
     private assertS3KeyAllowed;
@@ -85,6 +93,7 @@ export declare class ProductsService {
         status: any;
         slug: any;
         imageUrl: any;
+        productType: any;
         stock: number;
         regular_price: string | null;
         sale_price: string | null;
@@ -109,33 +118,44 @@ export declare class ProductsService {
         [x: string]: any;
         options: any;
         productCategories: any;
-        variants: any;
         images: any;
+        variants: any;
         defaultVariant: any;
     }[]>;
     getProductById(companyId: string, productId: string): Promise<{
         [x: string]: any;
         productCategories: any;
-        variants: any;
         images: any;
+        variants: any;
     }>;
     getProductWithRelations(companyId: string, productId: string): Promise<{
         [x: string]: any;
         options: any;
         productCategories: any;
-        variants: any;
         images: any;
+        variants: any;
         defaultVariant: any;
     }>;
     getProductWithRelationsBySlug(companyId: string, slug: string): Promise<{
         rating_count: number;
         average_rating: number;
+        bundleComponents: {
+            productId: string;
+            name: string;
+            slug: string;
+            quantity: number;
+            image: {
+                id: string;
+                src: string;
+                alt: string | null;
+            } | null;
+        }[];
         options: any;
         productCategories: any;
-        variants: any;
         images: any;
-        defaultVariant: any;
         defaultImage: any;
+        variants: any;
+        defaultVariant: any;
     }>;
     getProductForEdit(companyId: string, productId: string): Promise<{
         id: any;
@@ -144,6 +164,15 @@ export declare class ProductsService {
         status: any;
         productType: any;
         moq: any;
+        bundleItems: {
+            componentVariantId: string;
+            quantity: number;
+            sortOrder: number;
+            productName: string;
+            variantTitle: string | null;
+            sku: string | null;
+            regularPrice: string;
+        }[];
         images: {
             id: any;
             url: any;

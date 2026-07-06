@@ -21,6 +21,8 @@ const invoice_service_1 = require("../../billing/invoice/invoice.service");
 const abandoned_cart_service_1 = require("../../commerce/cart/services/abandoned-cart.service");
 const loyalty_service_1 = require("../../loyalty/loyalty.service");
 const campaigns_service_1 = require("../../campaigns/services/campaigns.service");
+const admin_customers_service_1 = require("../../customers/admin-customers.service");
+const how_to_guides_1 = require("../data/how-to-guides");
 const RANGE_PRESETS = [
     'today',
     'yesterday',
@@ -55,7 +57,7 @@ exports.ASSISTANT_TOOL_SCHEMAS = [
         type: 'function',
         function: {
             name: 'get_recent_orders',
-            description: 'List recent individual orders with their order number, status, total, and date. Use this for any question asking to list, show, or describe specific orders — e.g. "give me a list of my last 3 orders", "what was my last order", "show me pending orders". Always use this tool (not get_store_overview) when the merchant wants to see actual order-by-order detail rather than a summary.',
+            description: 'List recent individual orders with their order number, status, total, and date. Each result also includes an internal "id" — always render the order number as a markdown link to /sales/orders/{id}, e.g. [ORD-000097](/sales/orders/<id>), never print the bare order number or the raw id. Use this for any question asking to list, show, or describe specific orders — e.g. "give me a list of my last 3 orders", "what was my last order", "show me pending orders". Always use this tool (not get_store_overview) when the merchant wants to see actual order-by-order detail rather than a summary.',
             parameters: {
                 type: 'object',
                 properties: {
@@ -117,7 +119,7 @@ exports.ASSISTANT_TOOL_SCHEMAS = [
         type: 'function',
         function: {
             name: 'get_recent_payments',
-            description: 'List the most recent CUSTOMER PAYMENTS actually received (from customers paying for orders — e.g. card, bank transfer, POS, cash). Each result is a payment record: identify each one by its "orderNumber" (the order it paid for — this is what merchants recognize), then show method, amount, status, and date. Do NOT lead with "invoiceNumber" or the payment\'s own "id"/"reference" — those are internal identifiers, not what the merchant recognizes. Use for questions like "have I been paid recently", "show me recent payments", or "what were my last payments".',
+            description: 'List the most recent CUSTOMER PAYMENTS actually received (from customers paying for orders — e.g. card, bank transfer, POS, cash). Each result is a payment record: identify each one by its "orderNumber" (the order it paid for — this is what merchants recognize), then show method, amount, status, and date. Do NOT lead with "invoiceNumber" or the payment\'s own "id"/"reference" — those are internal identifiers, not what the merchant recognizes. Each result also includes "orderId" and (if present) "invoiceId" — always render the orderNumber as a markdown link to /sales/orders/{orderId}, and if invoiceNumber is present render it as a markdown link to /sales/invoices/{invoiceId}; never print either as bare text or print a raw id. Use for questions like "have I been paid recently", "show me recent payments", or "what were my last payments".',
             parameters: {
                 type: 'object',
                 properties: {
@@ -135,10 +137,31 @@ exports.ASSISTANT_TOOL_SCHEMAS = [
         type: 'function',
         function: {
             name: 'get_invoice_status_summary',
-            description: 'Get a full breakdown of customer-facing sales invoices by status — draft, issued, partially_paid, paid, void — each with a count and outstanding balance, plus a ready-made "unpaid" rollup (issued + partially_paid combined). Use for ANY question about invoice counts or amounts by status, e.g. "how many invoices are unpaid", "how many invoices are paid", "how many draft invoices do I have", "how much do customers owe me". This is about customer-facing sales invoices, NOT the merchant\'s own platform subscription billing — use get_billing_summary for that instead.',
+            description: 'Get a full breakdown of customer-facing sales invoices by status — draft, issued, partially_paid, paid, void — each with a count and outstanding balance, plus a ready-made "unpaid" rollup (issued + partially_paid combined). Use for ANY question about invoice counts or amounts by status, e.g. "how many invoices are unpaid", "how many invoices are paid", "how many draft invoices do I have", "how much do customers owe me". This gives the AGGREGATE breakdown only — use get_invoices instead when the merchant wants to see or list the actual individual invoices (e.g. "show me my unpaid invoices", "list draft invoices"). This is about customer-facing sales invoices, NOT the merchant\'s own platform subscription billing — use get_billing_summary for that instead.',
             parameters: {
                 type: 'object',
                 properties: {},
+            },
+        },
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'get_invoices',
+            description: 'List individual customer-facing sales invoices with full detail: invoice number, status (draft/issued/partially_paid/paid/void), total, amount paid, outstanding balance, due date, and the order/customer it belongs to. Each result also includes an internal "id" and "orderId" — always render the invoice number as a markdown link to /sales/invoices/{id}, and if the merchant is discussing the related order, render its number as a markdown link to /sales/orders/{orderId}. Use this whenever a merchant wants to see, list, or filter actual invoices rather than just counts — e.g. "show me unpaid invoices", "list overdue invoices", "which invoices are still owed by customers". Optionally filter by status.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    status: {
+                        type: 'string',
+                        enum: ['draft', 'issued', 'partially_paid', 'paid', 'void'],
+                        description: 'Filter to only invoices in this status. Omit to return invoices across all statuses.',
+                    },
+                    limit: {
+                        type: 'number',
+                        description: 'How many invoices to return. Default 10, max 50.',
+                    },
+                },
             },
         },
     },
@@ -157,6 +180,22 @@ exports.ASSISTANT_TOOL_SCHEMAS = [
                     },
                 },
                 required: ['range'],
+            },
+        },
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'get_top_customers',
+            description: 'List the store\'s customers ranked by total lifetime spend, highest first — each with their name, order count, and total spend. Use this for ANY question about which customer(s) spend the most / have the highest lifetime value / are the biggest buyers, e.g. "who is my highest spending customer", "top 5 customers by spend", "who are my best customers". Do NOT use get_new_vs_returning_customers for this — that tool only gives aggregate new-vs-returning totals, not a ranked list of individual customers.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    limit: {
+                        type: 'number',
+                        description: 'How many top customers to return. Default 10, max 50. Use the number the merchant asked for (e.g. "top 5" → 5, "my highest spending customer" → 1).',
+                    },
+                },
             },
         },
     },
@@ -250,9 +289,26 @@ exports.ASSISTANT_TOOL_SCHEMAS = [
             },
         },
     },
+    {
+        type: 'function',
+        function: {
+            name: 'get_how_to_guide',
+            description: 'Get verified, step-by-step instructions for how to do something in the admin dashboard — e.g. "how do I start an email campaign", "how do I add a product", "how do I invite a team member", "how do I set up shipping", "how do I create a manual order", "how do I set up a payment method", "how do I set up loyalty", "how do I set up a pickup location", "how do I issue an invoice", "how do I connect Google Analytics". ALWAYS use this tool for "how do I / how to / how can I" questions about doing something in the dashboard — never invent steps from general knowledge, since this platform\'s actual UI may differ from what you\'d guess. If no matching guide is found, say so plainly and point to the closest relevant admin page from the page reference instead of guessing steps.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    topic: {
+                        type: 'string',
+                        description: 'A short free-text description of what the merchant wants to do, e.g. "email campaign", "add a product", "invite team member", "shipping zones", "payment method", "loyalty program", "manual order", "pickup location", "issue invoice", "google analytics", "discount code".',
+                    },
+                },
+                required: ['topic'],
+            },
+        },
+    },
 ];
 let AssistantToolsService = class AssistantToolsService {
-    constructor(commerceAnalytics, extendedAnalytics, inventoryStock, inventoryTransfers, billingSummary, invoiceService, abandonedCart, loyalty, campaigns) {
+    constructor(commerceAnalytics, extendedAnalytics, inventoryStock, inventoryTransfers, billingSummary, invoiceService, abandonedCart, loyalty, campaigns, adminCustomers) {
         this.commerceAnalytics = commerceAnalytics;
         this.extendedAnalytics = extendedAnalytics;
         this.inventoryStock = inventoryStock;
@@ -262,6 +318,7 @@ let AssistantToolsService = class AssistantToolsService {
         this.abandonedCart = abandonedCart;
         this.loyalty = loyalty;
         this.campaigns = campaigns;
+        this.adminCustomers = adminCustomers;
     }
     toRange(range) {
         const preset = RANGE_PRESETS.includes(range)
@@ -406,6 +463,40 @@ let AssistantToolsService = class AssistantToolsService {
                     unpaid: fixEntry(summary.unpaid),
                 };
             }
+            case 'get_invoices': {
+                const limit = typeof args.limit === 'number' && args.limit > 0
+                    ? Math.min(args.limit, 50)
+                    : 10;
+                const { rows } = await this.invoiceService.listInvoices(scope.companyId, {
+                    storeId: scope.storeId,
+                    status: args.status,
+                    limit,
+                    offset: 0,
+                });
+                return rows.map((row) => {
+                    const r = row;
+                    const customerSnapshot = r.customerSnapshot;
+                    const meta = r.meta;
+                    const raw = {
+                        id: r.id,
+                        invoiceNumber: r.number,
+                        status: r.status,
+                        orderId: r.orderId,
+                        orderNumber: meta?.orderNumber ?? null,
+                        customerName: customerSnapshot?.name ?? null,
+                        dueAt: r.dueAt,
+                        issuedAt: r.issuedAt,
+                        createdAt: r.createdAt,
+                        totalMinor: r.totalMinor,
+                        paidMinor: r.paidMinor,
+                        balanceMinor: r.balanceMinor,
+                    };
+                    let out = this.divideAndRenameKey(raw, 'totalMinor', 'total');
+                    out = this.divideAndRenameKey(out, 'paidMinor', 'paid');
+                    out = this.divideAndRenameKey(out, 'balanceMinor', 'outstandingBalance');
+                    return out;
+                });
+            }
             case 'get_fulfillment_stats': {
                 const { from, to } = this.toRange(args.range);
                 return this.extendedAnalytics.fulfillmentStats({
@@ -414,6 +505,13 @@ let AssistantToolsService = class AssistantToolsService {
                     from,
                     to,
                 });
+            }
+            case 'get_top_customers': {
+                const limit = typeof args.limit === 'number' && args.limit > 0
+                    ? Math.min(args.limit, 50)
+                    : 10;
+                const rows = await this.adminCustomers.getTopSpendingCustomers(scope.companyId, { storeId: scope.storeId, limit });
+                return rows.map((row) => this.divideAndRenameKey(row, 'totalSpendMinor', 'totalSpend'));
             }
             case 'get_new_vs_returning_customers': {
                 const { from, to } = this.toRange(args.range);
@@ -466,6 +564,74 @@ let AssistantToolsService = class AssistantToolsService {
                 });
                 return rows;
             }
+            case 'get_how_to_guide': {
+                const STOPWORDS = new Set([
+                    'a',
+                    'an',
+                    'the',
+                    'to',
+                    'do',
+                    'i',
+                    'how',
+                    'can',
+                    'for',
+                    'my',
+                    'of',
+                    'on',
+                    'in',
+                    'is',
+                    'up',
+                    'new',
+                    'add',
+                    'set',
+                    'and',
+                ]);
+                const tokenize = (s) => new Set(s
+                    .toLowerCase()
+                    .split(/[^a-z0-9]+/)
+                    .filter((w) => w.length > 1 && !STOPWORDS.has(w)));
+                const topic = String(args.topic ?? '').trim();
+                if (!topic)
+                    return { found: false };
+                const topicWords = tokenize(topic);
+                const topicLower = topic.toLowerCase();
+                let best = null;
+                let bestScore = 0;
+                for (const guide of how_to_guides_1.HOW_TO_GUIDES) {
+                    const haystacks = [guide.title, ...guide.keywords];
+                    let score = 0;
+                    for (const h of haystacks) {
+                        const hLower = h.toLowerCase();
+                        if (topicLower.includes(hLower) || hLower.includes(topicLower)) {
+                            score = Math.max(score, hLower.length * 10);
+                            continue;
+                        }
+                        const hWords = tokenize(h);
+                        let overlap = 0;
+                        for (const w of hWords)
+                            if (topicWords.has(w))
+                                overlap++;
+                        if (overlap > 0 && hWords.size > 0) {
+                            score = Math.max(score, (overlap / hWords.size) * 5);
+                        }
+                    }
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = guide;
+                    }
+                }
+                if (bestScore < 1)
+                    best = null;
+                if (!best)
+                    return { found: false };
+                return {
+                    found: true,
+                    title: best.title,
+                    route: best.route,
+                    steps: best.steps,
+                    gotchas: best.gotchas,
+                };
+            }
             default:
                 return { error: `Unknown tool: ${name}` };
         }
@@ -482,6 +648,7 @@ exports.AssistantToolsService = AssistantToolsService = __decorate([
         invoice_service_1.InvoiceService,
         abandoned_cart_service_1.AbandonedCartService,
         loyalty_service_1.LoyaltyService,
-        campaigns_service_1.CampaignService])
+        campaigns_service_1.CampaignService,
+        admin_customers_service_1.AdminCustomersService])
 ], AssistantToolsService);
 //# sourceMappingURL=assistant-tools.service.js.map

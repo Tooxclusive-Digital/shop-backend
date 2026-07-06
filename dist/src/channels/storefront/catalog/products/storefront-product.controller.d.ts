@@ -1,11 +1,25 @@
 import { BaseController } from "../../../../infrastructure/interceptor/base.controller";
 import { ProductsService } from "../../../../domains/catalog/services/products.service";
+import { BundleAvailabilityService } from "../../../../domains/catalog/services/bundle-availability.service";
 import { ProductQueryDto } from './dto/product-query.dto';
 export declare class StorefrontProductsController extends BaseController {
     private readonly productsService;
-    constructor(productsService: ProductsService);
+    private readonly bundleAvailabilityService;
+    constructor(productsService: ProductsService, bundleAvailabilityService: BundleAvailabilityService);
     listStorefrontProducts(companyId: string, storeId: string, query: ProductQueryDto): Promise<import("../../../../domains/catalog/dtos/products/storefront-product.dto").StorefrontProductDto[]>;
     getProductBySlug(companyId: string, slug: string): Promise<import("src/domains/catalog/mappers/product.mapper").ProductDetailResponse>;
+    getBundleDetailBySlug(companyId: string, slug: string): Promise<{
+        id: any;
+        name: any;
+        slug: any;
+        discountPercent: number;
+        priceRange: {
+            min: number;
+            max: number;
+        };
+        valueTotal: number;
+        components: unknown[];
+    }>;
     listCollectionProducts(companyId: string, storeId: string, slug: string, query: ProductQueryDto): Promise<{
         category: {
             id: string;

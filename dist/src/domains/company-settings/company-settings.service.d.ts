@@ -19,6 +19,7 @@ export declare class CompanySettingsService {
         online_store_customization: boolean;
         shipping_setup: boolean;
         products_added: boolean;
+        tax_review: boolean;
     }>;
     getOnboardingOptionalChecklist(companyId: string): Promise<{
         checkout_review: boolean;

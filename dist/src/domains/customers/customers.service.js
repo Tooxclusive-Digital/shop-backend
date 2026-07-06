@@ -221,7 +221,7 @@ let CustomersService = class CustomersService {
             }),
         ];
         return this.cache.getOrSetVersioned(authCustomer.companyId, cacheKey, async () => {
-            const orderWhere = (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.orders.companyId, authCustomer.companyId), (0, drizzle_orm_1.eq)(schema_1.orders.customerId, authCustomer.id), storeId ? (0, drizzle_orm_1.eq)(schema_1.orders.storeId, storeId) : undefined, (0, drizzle_orm_1.eq)(schema_1.orders.status, 'pending_payment'));
+            const orderWhere = (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.orders.companyId, authCustomer.companyId), (0, drizzle_orm_1.eq)(schema_1.orders.customerId, authCustomer.id), storeId ? (0, drizzle_orm_1.eq)(schema_1.orders.storeId, storeId) : undefined);
             const ordersRows = await this.db
                 .select({
                 id: schema_1.orders.id,

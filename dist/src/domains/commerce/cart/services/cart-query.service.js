@@ -48,6 +48,15 @@ let CartQueryService = class CartQueryService {
         return cart;
     }
     async getCartItems(companyId, storeId, cartId) {
+        const primaryImages = this.db
+            .selectDistinctOn([schema_1.productImages.productId], {
+            productId: schema_1.productImages.productId,
+            url: schema_1.productImages.url,
+        })
+            .from(schema_1.productImages)
+            .where((0, drizzle_orm_1.eq)(schema_1.productImages.companyId, companyId))
+            .orderBy(schema_1.productImages.productId, schema_1.productImages.position)
+            .as('primary_images');
         const items = await this.db
             .select({
             id: schema_1.cartItems.id,
@@ -59,9 +68,10 @@ let CartQueryService = class CartQueryService {
             quantity: schema_1.cartItems.quantity,
             unitPrice: schema_1.cartItems.unitPrice,
             lineTotal: schema_1.cartItems.lineTotal,
+            metadata: schema_1.cartItems.metadata,
             weightKg: schema_1.productVariants.weight,
             variantTitle: schema_1.productVariants.title,
-            image: schema_1.productImages.url,
+            image: (0, drizzle_orm_1.sql) `COALESCE(${schema_1.productImages.url}, ${primaryImages.url})`,
             slug: schema_1.products.slug,
             cartItemId: schema_1.cartItems.id,
             availableQty: (0, drizzle_orm_1.sql) `COALESCE(SUM(${schema_1.inventoryItems.available}), 0)`,
@@ -72,9 +82,10 @@ let CartQueryService = class CartQueryService {
             .innerJoin(schema_1.products, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.products.id, schema_1.cartItems.productId), (0, drizzle_orm_1.eq)(schema_1.products.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.products.storeId, storeId)))
             .leftJoin(schema_1.productVariants, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.productVariants.id, schema_1.cartItems.variantId), (0, drizzle_orm_1.eq)(schema_1.productVariants.companyId, companyId)))
             .leftJoin(schema_1.productImages, (0, drizzle_orm_1.eq)(schema_1.productImages.id, schema_1.productVariants.imageId))
+            .leftJoin(primaryImages, (0, drizzle_orm_1.eq)(primaryImages.productId, schema_1.cartItems.productId))
             .leftJoin(schema_1.inventoryItems, (0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.inventoryItems.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.inventoryItems.storeId, storeId), (0, drizzle_orm_1.eq)(schema_1.inventoryItems.productVariantId, schema_1.cartItems.variantId)))
             .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.cartItems.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.cartItems.cartId, cartId)))
-            .groupBy(schema_1.cartItems.id, schema_1.cartItems.cartId, schema_1.cartItems.productId, schema_1.cartItems.variantId, schema_1.cartItems.name, schema_1.cartItems.sku, schema_1.cartItems.quantity, schema_1.cartItems.unitPrice, schema_1.cartItems.lineTotal, schema_1.productVariants.weight, schema_1.productVariants.title, schema_1.productImages.url, schema_1.products.slug, schema_1.cartItems.id)
+            .groupBy(schema_1.cartItems.id, schema_1.cartItems.cartId, schema_1.cartItems.productId, schema_1.cartItems.variantId, schema_1.cartItems.name, schema_1.cartItems.sku, schema_1.cartItems.quantity, schema_1.cartItems.unitPrice, schema_1.cartItems.lineTotal, schema_1.cartItems.metadata, schema_1.productVariants.weight, schema_1.productVariants.title, schema_1.productImages.url, primaryImages.url, schema_1.products.slug, schema_1.cartItems.id)
             .execute();
         return items.map((it) => {
             const qtyInCart = Number(it.quantity ?? 0);

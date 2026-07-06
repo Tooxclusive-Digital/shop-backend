@@ -58,6 +58,11 @@ let StorefrontCartController = class StorefrontCartController extends base_contr
         const updated = await this.cartService.addItem(companyId, storeId, cartId, dto, undefined, ip);
         return reply.send(updated);
     }
+    async addBundleItem(req, reply, companyId, storeId, cartId, dto, ip) {
+        this.attachRotatedCartToken(req, reply);
+        const updated = await this.cartService.addBundleItem(companyId, storeId, cartId, dto, undefined, ip);
+        return reply.send(updated);
+    }
     async updateItemQty(req, reply, companyId, storeId, cartId, cartItemId, dto, ip) {
         this.attachRotatedCartToken(req, reply);
         const updated = await this.cartService.updateItemQuantity(companyId, storeId, cartId, cartItemId, dto, undefined, ip);
@@ -134,6 +139,20 @@ __decorate([
     __metadata("design:paramtypes", [Object, Object, String, String, String, dto_1.AddCartItemDto, String]),
     __metadata("design:returntype", Promise)
 ], StorefrontCartController.prototype, "addItem", null);
+__decorate([
+    (0, common_1.UseGuards)(cart_token_guard_1.CartTokenGuard),
+    (0, common_1.Post)(':cartId/bundle-items'),
+    __param(0, (0, common_1.Req)()),
+    __param(1, (0, common_1.Res)()),
+    __param(2, (0, current_company_id_decorator_1.CurrentCompanyId)()),
+    __param(3, (0, current_store_decorator_1.CurrentStoreId)()),
+    __param(4, (0, common_1.Param)('cartId')),
+    __param(5, (0, common_1.Body)()),
+    __param(6, (0, common_1.Ip)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, Object, String, String, String, Object, String]),
+    __metadata("design:returntype", Promise)
+], StorefrontCartController.prototype, "addBundleItem", null);
 __decorate([
     (0, common_1.UseGuards)(cart_token_guard_1.CartTokenGuard),
     (0, common_1.Patch)(':cartId/items/:cartItemId'),

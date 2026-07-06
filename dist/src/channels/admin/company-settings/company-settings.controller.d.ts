@@ -11,6 +11,7 @@ export declare class CompanySettingsController extends BaseController {
         online_store_customization: boolean;
         shipping_setup: boolean;
         products_added: boolean;
+        tax_review: boolean;
     }>;
     markOnboardingStep(user: User, body: MarkOnboardingStepDto): Promise<{
         success: boolean;

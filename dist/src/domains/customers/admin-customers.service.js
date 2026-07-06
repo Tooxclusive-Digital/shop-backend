@@ -445,6 +445,37 @@ let AdminCustomersService = class AdminCustomersService {
             .offset(opts.offset)
             .execute();
     }
+    async getTopSpendingCustomers(companyId, opts) {
+        const limit = Math.min(opts.limit ?? 10, 50);
+        const totalSpendMinor = (0, drizzle_orm_1.sql) `(
+      SELECT COALESCE(SUM(CASE WHEN o.total_minor > 0 THEN o.total_minor ELSE ROUND(o.total::numeric * 100) END), 0)
+      FROM orders o
+      WHERE o.customer_id = ${schema_1.customers.id}
+        AND o.company_id = ${companyId}
+        AND o.status IN ('paid','fulfilled','awaiting_dispatch','lay_buy')
+    )`;
+        return this.db
+            .select({
+            id: schema_1.customers.id,
+            displayName: schema_1.customers.displayName,
+            firstName: schema_1.customers.firstName,
+            lastName: schema_1.customers.lastName,
+            billingEmail: schema_1.customers.billingEmail,
+            phone: schema_1.customers.phone,
+            orderCount: (0, drizzle_orm_1.sql) `(
+          SELECT COUNT(*) FROM orders o
+          WHERE o.customer_id = ${schema_1.customers.id}
+            AND o.company_id = ${companyId}
+            AND o.status NOT IN ('draft','cancelled','refunded')
+        )`,
+            totalSpendMinor,
+        })
+            .from(schema_1.customers)
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.customers.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.customers.isActive, true), opts.storeId ? (0, drizzle_orm_1.eq)(schema_1.customers.storeId, opts.storeId) : undefined))
+            .orderBy((0, drizzle_orm_1.sql) `${totalSpendMinor} DESC`)
+            .limit(limit)
+            .execute();
+    }
     async listPeople(companyId, opts) {
         const s = opts.search?.trim();
         const limit = Number(opts.limit ?? 20);

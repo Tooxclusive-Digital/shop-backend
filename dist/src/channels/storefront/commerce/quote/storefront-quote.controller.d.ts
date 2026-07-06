@@ -5,25 +5,25 @@ export declare class QuoteController extends BaseController {
     private readonly quoteService;
     constructor(quoteService: QuoteService);
     submitQuoteFromStorefront(storeId: string, dto: CreateQuoteDto, ip: string): Promise<{
+        status: string;
         id: string;
         createdAt: Date;
         updatedAt: Date;
         deletedAt: Date | null;
         companyId: string;
-        storeId: string;
-        status: string;
-        currency: string | null;
-        sentAt: Date | null;
         expiresAt: Date | null;
-        convertedOrderId: string | null;
+        storeId: string;
+        currency: string | null;
+        meta: Record<string, unknown> | null;
         quoteNumber: string | null;
         customerEmail: string;
         customerNote: string | null;
         customerName: string | null;
-        meta: Record<string, unknown> | null;
         archivedAt: Date | null;
         convertedInvoiceId: string | null;
+        convertedOrderId: string | null;
         createdZohoAt: Date | null;
+        sentAt: Date | null;
         acceptedAt: Date | null;
         convertedAt: Date | null;
         totalsSnapshot: {

@@ -4,10 +4,15 @@ import { ProductsService } from "../../../../domains/catalog/services/products.s
 import { ProductQueryDto } from './dto/product-query.dto';
 import { CreateProductDto, UpdateProductDto } from './dto';
 import { ProductsReportService } from "../../../../domains/catalog/reports/products-report.service";
+import { BundleComponentsService } from "../../../../domains/catalog/services/bundle-components.service";
+import { UpdateBundleComponentsDto } from './dto/update-bundle-components.dto';
+import { PlanGuard } from '../../common/guards/plan.guard';
 export declare class ProductsController extends BaseController {
     private readonly productsService;
     private readonly productsReportService;
-    constructor(productsService: ProductsService, productsReportService: ProductsReportService);
+    private readonly bundleComponentsService;
+    private readonly planGuard;
+    constructor(productsService: ProductsService, productsReportService: ProductsReportService, bundleComponentsService: BundleComponentsService, planGuard: PlanGuard);
     listProductsAdmin(user: User, query: ProductQueryDto): Promise<{
         items: any[];
         total: number;
@@ -21,6 +26,7 @@ export declare class ProductsController extends BaseController {
         status: any;
         slug: any;
         imageUrl: any;
+        productType: any;
         stock: number;
         regular_price: string | null;
         sale_price: string | null;
@@ -47,6 +53,15 @@ export declare class ProductsController extends BaseController {
         status: any;
         productType: any;
         moq: any;
+        bundleItems: {
+            componentVariantId: string;
+            quantity: number;
+            sortOrder: number;
+            productName: string;
+            variantTitle: string | null;
+            sku: string | null;
+            regularPrice: string;
+        }[];
         images: {
             id: any;
             url: any;
@@ -72,6 +87,78 @@ export declare class ProductsController extends BaseController {
     }>;
     createProduct(user: User, dto: CreateProductDto, ip: string): Promise<import("src/domains/catalog/mappers/product.mapper").ProductDetailResponse>;
     updateProduct(user: User, productId: string, dto: UpdateProductDto, ip: string): Promise<import("src/domains/catalog/mappers/product.mapper").ProductDetailResponse>;
+    getBundleComponents(user: User, productId: string): Promise<{
+        components: ({
+            id: string;
+            componentProductId: string;
+            quantity: number;
+            sortOrder: number;
+            productName: any;
+            productSlug: any;
+            imageUrl: any;
+        } | {
+            id: string;
+            componentProductId: string;
+            quantity: number;
+            sortOrder: number;
+            productName: any;
+            productSlug: any;
+            imageUrl: any;
+        } | {
+            id: string;
+            componentProductId: string;
+            quantity: number;
+            sortOrder: number;
+            productName: any;
+            productSlug: any;
+            imageUrl: any;
+        } | {
+            id: string;
+            componentProductId: string;
+            quantity: number;
+            sortOrder: number;
+            productName: any;
+            productSlug: any;
+            imageUrl: any;
+        })[];
+        discountPercent: number;
+    }>;
+    updateBundleComponents(user: User, productId: string, dto: UpdateBundleComponentsDto, ip: string): Promise<{
+        components: ({
+            id: string;
+            componentProductId: string;
+            quantity: number;
+            sortOrder: number;
+            productName: any;
+            productSlug: any;
+            imageUrl: any;
+        } | {
+            id: string;
+            componentProductId: string;
+            quantity: number;
+            sortOrder: number;
+            productName: any;
+            productSlug: any;
+            imageUrl: any;
+        } | {
+            id: string;
+            componentProductId: string;
+            quantity: number;
+            sortOrder: number;
+            productName: any;
+            productSlug: any;
+            imageUrl: any;
+        } | {
+            id: string;
+            componentProductId: string;
+            quantity: number;
+            sortOrder: number;
+            productName: any;
+            productSlug: any;
+            imageUrl: any;
+        })[];
+        discountPercent: number;
+    }>;
     deleteProduct(user: User, productId: string, ip: string): Promise<{
         success: boolean;
     }>;

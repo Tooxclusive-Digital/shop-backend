@@ -39,7 +39,7 @@ export declare class OrdersController extends BaseController {
         companyId: string;
         storeId: string;
         orderId: string;
-        status: "cancelled" | "pending" | "dispatched";
+        status: "pending" | "cancelled" | "dispatched";
         requestedByUserId: string | null;
         confirmedByUserId: string | null;
         note: string | null;
@@ -100,6 +100,7 @@ export declare class OrdersController extends BaseController {
             unitPriceMinor: number;
             lineTotalMinor: number;
             attributes: unknown;
+            metadata: unknown;
             createdAt: Date | null;
         }[];
         events: {
@@ -133,7 +134,7 @@ export declare class OrdersController extends BaseController {
         companyId: string;
         storeId: string;
         orderId: string;
-        status: "cancelled" | "pending" | "dispatched";
+        status: "pending" | "cancelled" | "dispatched";
         requestedByUserId: string | null;
         confirmedByUserId: string | null;
         note: string | null;
@@ -157,7 +158,7 @@ export declare class OrdersController extends BaseController {
             orderId: string | null;
             quoteRequestId: string | null;
             type: "invoice" | "credit_note";
-            status: "draft" | "paid" | "issued" | "partially_paid" | "void";
+            status: "draft" | "issued" | "partially_paid" | "paid" | "void";
             customerId: string | null;
             billingAddressId: string | null;
             shippingAddressId: string | null;
@@ -240,14 +241,14 @@ export declare class OrdersController extends BaseController {
         [x: string]: any;
     }>;
     requestDispatch(user: User, id: string, ip: string, dto: RequestDispatchDto): Promise<{
+        status: "pending" | "cancelled" | "dispatched";
         id: string;
         createdAt: Date | null;
         updatedAt: Date | null;
         companyId: string;
         storeId: string;
-        status: "cancelled" | "pending" | "dispatched";
-        orderId: string;
         note: string | null;
+        orderId: string;
         requestedByUserId: string | null;
         confirmedByUserId: string | null;
         dispatchedAt: Date | null;
@@ -261,7 +262,7 @@ export declare class OrdersController extends BaseController {
             companyId: string;
             storeId: string;
             orderId: string;
-            status: "cancelled" | "pending" | "dispatched";
+            status: "pending" | "cancelled" | "dispatched";
             requestedByUserId: string | null;
             confirmedByUserId: string | null;
             note: string | null;
@@ -275,7 +276,7 @@ export declare class OrdersController extends BaseController {
         companyId: string;
         storeId: string;
         orderId: string;
-        status: "cancelled" | "pending" | "dispatched";
+        status: "pending" | "cancelled" | "dispatched";
         requestedByUserId: string | null;
         confirmedByUserId: string | null;
         note: string | null;

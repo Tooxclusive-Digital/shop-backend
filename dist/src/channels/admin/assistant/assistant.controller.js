@@ -46,8 +46,8 @@ let AssistantController = class AssistantController extends base_controller_1.Ba
             Connection: 'keep-alive',
         });
         try {
-            for await (const token of this.assistantChat.chatStream(user.companyId, dto.storeId, user.id, dto.message)) {
-                reply.raw.write(`data: ${JSON.stringify({ token })}\n\n`);
+            for await (const event of this.assistantChat.chatStream(user.companyId, dto.storeId, user.id, dto.message)) {
+                reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
             }
             reply.raw.write('data: [DONE]\n\n');
         }

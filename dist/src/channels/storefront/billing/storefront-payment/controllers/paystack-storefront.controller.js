@@ -25,8 +25,7 @@ let PaystackStorefrontController = class PaystackStorefrontController extends ba
         this.paystackService = paystackService;
     }
     async getConfig(companyId, storeId) {
-        const data = await this.paystackService.getPublicCheckoutConfig(companyId, storeId);
-        return { data };
+        return this.paystackService.getPublicCheckoutConfig(companyId, storeId);
     }
     async initialize(companyId, storeId, dto) {
         if (!dto?.email) {
@@ -38,7 +37,7 @@ let PaystackStorefrontController = class PaystackStorefrontController extends ba
         if (!dto?.amount || Number(dto.amount) <= 0) {
             throw new common_1.BadRequestException('amount must be greater than 0');
         }
-        const data = await this.paystackService.initializeTransaction({
+        return this.paystackService.initializeTransaction({
             companyId,
             storeId,
             email: dto.email,
@@ -49,14 +48,12 @@ let PaystackStorefrontController = class PaystackStorefrontController extends ba
             metadata: dto.metadata,
             channels: dto.channels,
         });
-        return { data };
     }
     async verify(companyId, storeId, reference) {
         if (!reference) {
             throw new common_1.BadRequestException('reference is required');
         }
-        const data = await this.paystackService.verifyAndSyncOrder(companyId, storeId, reference);
-        return { data };
+        return this.paystackService.verifyAndSyncOrder(companyId, storeId, reference);
     }
 };
 exports.PaystackStorefrontController = PaystackStorefrontController;

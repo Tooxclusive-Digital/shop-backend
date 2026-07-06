@@ -233,7 +233,7 @@ let DashboardExtendedAnalyticsService = class DashboardExtendedAnalyticsService 
                 .execute();
             return invRows.map((r) => {
                 const unitsSold = soldByVariant.get(r.variantId) ?? 0;
-                const unitsAvailable = Number(r.available ?? 0) + Number(r.reserved ?? 0);
+                const unitsAvailable = Number(r.available ?? 0);
                 const totalUnits = unitsSold + unitsAvailable;
                 const sellThroughRate = totalUnits > 0 ? unitsSold / totalUnits : 0;
                 return {

@@ -19,11 +19,13 @@ const drizzle_module_1 = require("../../../infrastructure/drizzle/drizzle.module
 const schema_1 = require("../../../infrastructure/drizzle/schema");
 const cache_service_1 = require("../../../infrastructure/cache/cache.service");
 const audit_service_1 = require("../../audit/audit.service");
+const company_settings_service_1 = require("../../company-settings/company-settings.service");
 let TaxService = class TaxService {
-    constructor(db, cache, auditService) {
+    constructor(db, cache, auditService, companySettings) {
         this.db = db;
         this.cache = cache;
         this.auditService = auditService;
+        this.companySettings = companySettings;
     }
     tags(companyId) {
         return [
@@ -46,7 +48,7 @@ let TaxService = class TaxService {
             throw new common_1.BadRequestException('rateBps must be >= 0');
         if (!dto.name?.trim())
             throw new common_1.BadRequestException('name is required');
-        return this.db.transaction(async (tx) => {
+        const created = await this.db.transaction(async (tx) => {
             if (dto.isDefault) {
                 await tx
                     .update(schema_1.taxes)
@@ -96,6 +98,8 @@ let TaxService = class TaxService {
             await this.cache.bumpCompanyVersion(companyId);
             return created;
         });
+        await this.companySettings.markOnboardingStep(companyId, 'tax_review_complete', true);
+        return created;
     }
     async list(companyId, opts) {
         const active = opts?.active;
@@ -257,6 +261,7 @@ exports.TaxService = TaxService = __decorate([
     (0, common_1.Injectable)(),
     __param(0, (0, common_1.Inject)(drizzle_module_1.DRIZZLE)),
     __metadata("design:paramtypes", [Object, cache_service_1.CacheService,
-        audit_service_1.AuditService])
+        audit_service_1.AuditService,
+        company_settings_service_1.CompanySettingsService])
 ], TaxService);
 //# sourceMappingURL=tax.service.js.map

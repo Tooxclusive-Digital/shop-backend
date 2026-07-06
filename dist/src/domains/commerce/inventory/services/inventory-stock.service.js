@@ -307,15 +307,24 @@ let InventoryStockService = class InventoryStockService {
                 const available = Number(r.available ?? 0);
                 const reserved = Number(r.reserved ?? 0);
                 const safetyStock = Number(r.safetyStock ?? 0);
+                const sellable = Math.max(0, available - reserved - safetyStock);
                 return {
                     ...r,
-                    inStock: available,
+                    inStock: sellable,
                     committed: reserved,
-                    onHand: available + reserved,
-                    lowStock: available <= safetyStock,
+                    onHand: available,
+                    lowStock: available - reserved <= safetyStock,
                 };
             });
         });
+    }
+    async getLowStockItems(companyId, storeId, locationId) {
+        const rows = await this.getInventoryOverview(companyId, {
+            storeId,
+            locationId,
+            limit: 200,
+        });
+        return rows.filter((r) => r.lowStock);
     }
     async reserveInTx(tx, companyId, orderId, locationId, productVariantId, qty) {
         if (!Number.isFinite(qty) || qty <= 0)

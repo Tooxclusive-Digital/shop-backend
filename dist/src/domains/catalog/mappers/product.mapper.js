@@ -2,6 +2,8 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.buildPriceHtmlRange = buildPriceHtmlRange;
 exports.buildDiscountAwarePriceHtml = buildDiscountAwarePriceHtml;
+exports.mapProductAttributes = mapProductAttributes;
+exports.mapVariantToWooLike = mapVariantToWooLike;
 exports.mapProductToDetailResponse = mapProductToDetailResponse;
 exports.mapProductsListToStorefront = mapProductsListToStorefront;
 exports.mapProductToCollectionListResponse = mapProductToCollectionListResponse;
@@ -159,6 +161,16 @@ function mapProductToDetailResponse(product) {
         src: (0, to_cdn_url_1.toCdnUrl)(img.url),
         alt: img.altText ?? null,
     }));
+    const bundleComponents = product.bundleComponents ?? [];
+    if (bundleComponents.length) {
+        const seen = new Set(images.map((i) => i.id));
+        for (const c of bundleComponents) {
+            if (c.image && !seen.has(c.image.id)) {
+                seen.add(c.image.id);
+                images.push(c.image);
+            }
+        }
+    }
     const rawCats = (product.productCategories ?? [])
         .map((pc) => pc.category)
         .filter(Boolean);
@@ -246,7 +258,11 @@ function mapProductToDetailResponse(product) {
         slug: product.slug,
         permalink: buildPermalink(product.slug),
         moq: product.moq ?? 1,
-        type: isVariable ? 'variable' : 'simple',
+        type: product.productType === 'bundle'
+            ? 'bundle'
+            : isVariable
+                ? 'variable'
+                : 'simple',
         price: String(isVariable ? minEffective : simpleOnSale ? simpleSale : simpleRegular),
         regular_price: String(isVariable ? minRegular : simpleRegular),
         sale_price: isVariable
@@ -270,6 +286,17 @@ function mapProductToDetailResponse(product) {
         stock_quantity: productStockQty,
         stock_status: productStockQty > 0 ? 'instock' : 'outofstock',
         weight: '',
+        ...(bundleComponents.length
+            ? {
+                bundle_components: bundleComponents.map((c) => ({
+                    product_id: c.productId,
+                    name: c.name,
+                    slug: c.slug,
+                    quantity: c.quantity,
+                    image: c.image,
+                })),
+            }
+            : {}),
         price_html: buildPriceHtmlRange(minEffective, maxEffective),
         meta_data: buildProductMetaData(product),
     };

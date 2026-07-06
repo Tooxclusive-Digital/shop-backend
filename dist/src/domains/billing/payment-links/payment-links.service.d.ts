@@ -19,21 +19,21 @@ export declare class PaymentLinksService {
     private readonly db;
     constructor(db: DbType);
     create(companyId: string, userId: string, dto: CreatePaymentLinkDto): Promise<{
+        status: "active" | "inactive";
         id: string;
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
-        storeId: string;
-        token: string;
-        title: string;
         description: string | null;
+        token: string;
+        expiresAt: Date | null;
+        storeId: string;
+        title: string;
         currency: string;
         amountMinor: number;
-        status: "active" | "inactive";
+        createdByUserId: string | null;
         maxUses: number | null;
         usedCount: number;
-        expiresAt: Date | null;
-        createdByUserId: string | null;
     }>;
     list(companyId: string, storeId?: string): Promise<{
         id: string;

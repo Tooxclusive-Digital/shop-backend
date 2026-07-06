@@ -117,6 +117,9 @@ let PaymentMethodsService = class PaymentMethodsService {
                 .where((0, drizzle_orm_1.eq)(schema_1.paymentMethods.id, existing[0].id))
                 .returning()
                 .execute();
+            if (dto.enabled) {
+                await this.companySettings.markOnboardingStep(companyId, 'payment_setup_complete', true);
+            }
             return updated;
         }
         const [created] = await this.db
@@ -134,6 +137,9 @@ let PaymentMethodsService = class PaymentMethodsService {
         })
             .returning()
             .execute();
+        if (dto.enabled) {
+            await this.companySettings.markOnboardingStep(companyId, 'payment_setup_complete', true);
+        }
         return created;
     }
     async upsertGateway(companyId, dto) {
@@ -146,6 +152,7 @@ let PaymentMethodsService = class PaymentMethodsService {
             .execute();
         const existing = rows?.[0] ?? null;
         const nextConfig = dto.config ?? existing?.config ?? null;
+        let result;
         if (existing) {
             const [updated] = await this.db
                 .update(schema_1.paymentMethods)
@@ -158,24 +165,27 @@ let PaymentMethodsService = class PaymentMethodsService {
                 .where((0, drizzle_orm_1.eq)(schema_1.paymentMethods.id, existing.id))
                 .returning()
                 .execute();
-            return updated;
+            result = updated;
         }
-        const [created] = await this.db
-            .insert(schema_1.paymentMethods)
-            .values({
-            companyId,
-            storeId: dto.storeId,
-            method: method,
-            provider: dto.provider,
-            isEnabled: dto.enabled,
-            config: nextConfig,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-        })
-            .returning()
-            .execute();
+        else {
+            const [created] = await this.db
+                .insert(schema_1.paymentMethods)
+                .values({
+                companyId,
+                storeId: dto.storeId,
+                method: method,
+                provider: dto.provider,
+                isEnabled: dto.enabled,
+                config: nextConfig,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            })
+                .returning()
+                .execute();
+            result = created;
+        }
         await this.companySettings.markOnboardingStep(companyId, 'payment_setup_complete', true);
-        return created;
+        return result;
     }
     async upsertBankTransfer(companyId, dto) {
         const method = inputs_1.PaymentMethodType.bank_transfer;
@@ -189,6 +199,7 @@ let PaymentMethodsService = class PaymentMethodsService {
         const nextConfig = {
             bankDetails: dto.config,
         };
+        let result;
         if (existing) {
             const [updated] = await this.db
                 .update(schema_1.paymentMethods)
@@ -200,24 +211,27 @@ let PaymentMethodsService = class PaymentMethodsService {
                 .where((0, drizzle_orm_1.eq)(schema_1.paymentMethods.id, existing.id))
                 .returning()
                 .execute();
-            return updated;
+            result = updated;
         }
-        const [created] = await this.db
-            .insert(schema_1.paymentMethods)
-            .values({
-            companyId,
-            storeId: dto.storeId,
-            method: method,
-            provider: null,
-            enabled: dto.enabled,
-            config: nextConfig,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-        })
-            .returning()
-            .execute();
+        else {
+            const [created] = await this.db
+                .insert(schema_1.paymentMethods)
+                .values({
+                companyId,
+                storeId: dto.storeId,
+                method: method,
+                provider: null,
+                isEnabled: dto.enabled,
+                config: nextConfig,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            })
+                .returning()
+                .execute();
+            result = created;
+        }
         await this.companySettings.markOnboardingStep(companyId, 'payment_setup_complete', true);
-        return created;
+        return result;
     }
 };
 exports.PaymentMethodsService = PaymentMethodsService;

@@ -153,6 +153,7 @@ let VariantsService = class VariantsService {
                 },
             });
         }
+        await this.companySettings.markOnboardingStep(companyId, 'products_added_complete', true);
         return created;
     }
     async listVariants(companyId, query) {

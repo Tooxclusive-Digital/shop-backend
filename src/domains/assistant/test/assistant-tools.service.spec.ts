@@ -10,6 +10,7 @@ import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { AbandonedCartService } from 'src/domains/commerce/cart/services/abandoned-cart.service';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { CampaignService } from 'src/domains/campaigns/services/campaigns.service';
+import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
 
 const COMPANY_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
 const STORE_ID = 'b2c3d4e5-0000-4000-8000-000000000002';
@@ -41,6 +42,7 @@ const mockBillingSummary = {
 
 const mockInvoiceService = {
   getInvoiceStatusSummary: jest.fn(),
+  listInvoices: jest.fn(),
 };
 
 const mockInventoryTransfers = {
@@ -58,6 +60,10 @@ const mockLoyalty = {
 
 const mockCampaigns = {
   list: jest.fn(),
+};
+
+const mockAdminCustomers = {
+  getTopSpendingCustomers: jest.fn(),
 };
 
 describe('AssistantToolsService', () => {
@@ -87,6 +93,7 @@ describe('AssistantToolsService', () => {
         { provide: AbandonedCartService, useValue: mockAbandonedCart },
         { provide: LoyaltyService, useValue: mockLoyalty },
         { provide: CampaignService, useValue: mockCampaigns },
+        { provide: AdminCustomersService, useValue: mockAdminCustomers },
       ],
     }).compile();
 
@@ -537,6 +544,144 @@ describe('AssistantToolsService', () => {
         limit: 10,
       });
       expect(result).toEqual([{ id: 'camp1', sentCount: 100, openCount: 40 }]);
+    });
+
+    it('scopes get_top_customers to the authenticated companyId/storeId, applies a default limit, and converts totalSpendMinor to major units', async () => {
+      mockAdminCustomers.getTopSpendingCustomers.mockResolvedValue([
+        {
+          id: 'cust1',
+          displayName: 'Jane Doe',
+          orderCount: 12,
+          totalSpendMinor: 5_000_000,
+        },
+      ]);
+
+      const result = await service.runTool(
+        'get_top_customers',
+        { companyId: OTHER_COMPANY_ID, storeId: OTHER_STORE_ID },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockAdminCustomers.getTopSpendingCustomers).toHaveBeenCalledWith(
+        COMPANY_ID,
+        { storeId: STORE_ID, limit: 10 },
+      );
+      expect(result).toEqual([
+        {
+          id: 'cust1',
+          displayName: 'Jane Doe',
+          orderCount: 12,
+          totalSpend: 50_000,
+        },
+      ]);
+    });
+
+    it('caps get_top_customers limit at 50', async () => {
+      mockAdminCustomers.getTopSpendingCustomers.mockResolvedValue([]);
+
+      await service.runTool(
+        'get_top_customers',
+        { limit: 500 },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockAdminCustomers.getTopSpendingCustomers).toHaveBeenCalledWith(
+        COMPANY_ID,
+        { storeId: STORE_ID, limit: 50 },
+      );
+    });
+
+    it('scopes get_invoices to the authenticated companyId/storeId, passes status filter, and normalizes amount fields', async () => {
+      mockInvoiceService.listInvoices.mockResolvedValue({
+        rows: [
+          {
+            id: 'inv1',
+            number: 'INV-000100',
+            status: 'issued',
+            orderId: 'ord1',
+            meta: { orderNumber: 'ORD-000092' },
+            customerSnapshot: { name: 'Jane Doe' },
+            dueAt: '2026-08-01',
+            issuedAt: '2026-07-01',
+            createdAt: '2026-07-01',
+            totalMinor: 21_800_000,
+            paidMinor: 0,
+            balanceMinor: 21_800_000,
+          },
+        ],
+        count: 1,
+        limit: 10,
+        offset: 0,
+      });
+
+      const result = await service.runTool(
+        'get_invoices',
+        { status: 'issued', companyId: OTHER_COMPANY_ID, storeId: OTHER_STORE_ID },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockInvoiceService.listInvoices).toHaveBeenCalledWith(
+        COMPANY_ID,
+        { storeId: STORE_ID, status: 'issued', limit: 10, offset: 0 },
+      );
+      expect(result).toEqual([
+        {
+          id: 'inv1',
+          invoiceNumber: 'INV-000100',
+          status: 'issued',
+          orderId: 'ord1',
+          orderNumber: 'ORD-000092',
+          customerName: 'Jane Doe',
+          dueAt: '2026-08-01',
+          issuedAt: '2026-07-01',
+          createdAt: '2026-07-01',
+          total: 218_000,
+          paid: 0,
+          outstandingBalance: 218_000,
+        },
+      ]);
+    });
+
+    it('caps get_invoices limit at 50', async () => {
+      mockInvoiceService.listInvoices.mockResolvedValue({
+        rows: [],
+        count: 0,
+        limit: 50,
+        offset: 0,
+      });
+
+      await service.runTool(
+        'get_invoices',
+        { limit: 500 },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockInvoiceService.listInvoices).toHaveBeenCalledWith(
+        COMPANY_ID,
+        expect.objectContaining({ limit: 50 }),
+      );
+    });
+
+    it('finds a matching guide for get_how_to_guide by topic keyword', async () => {
+      const result = (await service.runTool(
+        'get_how_to_guide',
+        { topic: 'email campaign' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      )) as Record<string, unknown>;
+
+      expect(result.found).toBe(true);
+      expect(result.route).toBe('/marketing/campaigns/new');
+      expect(Array.isArray(result.steps)).toBe(true);
+    });
+
+    it('returns found: false for get_how_to_guide when no guide matches', async () => {
+      const result = await service.runTool(
+        'get_how_to_guide',
+        { topic: 'how do I fly to the moon' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(result).toEqual({ found: false });
     });
   });
 });

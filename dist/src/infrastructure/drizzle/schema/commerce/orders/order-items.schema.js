@@ -27,6 +27,7 @@ exports.orderItems = (0, pg_core_1.pgTable)('order_items', {
         .notNull()
         .default(0),
     attributes: (0, pg_core_1.jsonb)('attributes'),
+    metadata: (0, pg_core_1.jsonb)('metadata'),
     createdAt: (0, pg_core_1.timestamp)('created_at', { withTimezone: true }).defaultNow(),
 }, (t) => [
     (0, pg_core_1.index)('order_items_company_order_idx').on(t.companyId, t.orderId),

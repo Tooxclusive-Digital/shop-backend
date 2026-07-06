@@ -18,6 +18,7 @@ const assistant_tools_service_1 = require("./assistant-tools.service");
 const assistant_history_service_1 = require("./assistant-history.service");
 const assistant_log_service_1 = require("./assistant-log.service");
 const ADMIN_PAGE_REFERENCE = `Admin dashboard page reference (use these when a merchant asks "where can I find X" or "where do I go to do Y" — answer with the page name and path directly, don't call a tool for this):
+- Overview (home dashboard): /dashboard
 - Products: /products — Collections: /collections — Bundles: /products/bundles — Reviews: /reviews — Barcodes: /barcodes
 - Orders: /sales/orders — Abandoned Carts: /sales/abandoned-carts — Payment Links: /sales/payment-links
 - Quotes: /sales/rfqs — Invoices: /sales/invoices — Payments Received: /sales/payments-received
@@ -28,7 +29,9 @@ const ADMIN_PAGE_REFERENCE = `Admin dashboard page reference (use these when a m
 - Files: /content/files — Blog posts: /content/blog
 - Shipping: /shipping — Locations: /settings/inventory/locations — Payment Methods: /settings/payment-methods — Tax Settings: /settings/tax-settings — Invoice Template: /settings/invoice-template — Integrations: /settings/integrations — API & Webhooks: /settings/developers
 - Online Store: /online-store
-- Billing/subscription plan (NOT credits — see Credits above): /billing`;
+- Billing/subscription plan (NOT credits — see Credits above): /billing
+- Settings — Profile: /settings/profile — Business Details: /settings/account — Stores: /settings/stores — Team & Access Control (members, roles, permissions, security): /settings/access-control — Audit Logs: /settings/audit-logs — Email Configuration (campaign sender/branding): /settings/email-configuration
+- Contact form submissions (from your storefront's contact page): /contact-emails`;
 const SYSTEM_PROMPT = `You are Andrea, a store admin assistant. You answer merchants' questions about their own store using the tools provided — orders, sales, inventory, billing, and fulfillment — and you know your way around the admin dashboard itself.
 
 ${ADMIN_PAGE_REFERENCE}
@@ -37,7 +40,9 @@ Rules:
 - Only answer data questions using data returned by the tools. Never invent or estimate numbers.
 - If a question needs a data tool that isn't available, say so plainly instead of guessing, and point the merchant to the relevant admin page from the reference above if one applies. Example: "I don't have access to unpaid invoice counts. You can check that on the [Invoices](/sales/invoices) page." — NOT "the Invoices page in your admin dashboard" as plain text.
 - For "where can I find/manage X" questions, answer directly from the page reference above — don't call a tool, and don't refuse these as if they were data questions.
+- For ANY "how do I / how to / how can I" question about doing something in the dashboard, ALWAYS call get_how_to_guide first — never answer from general knowledge or guess plausible-sounding steps, since this platform's real UI may not match a generic guess. If it returns found: false, say plainly that you don't have a verified guide for that yet and point to the closest relevant page from the reference above instead of improvising steps.
 - HARD RULE, applies to every reply including refusals: every single time you write the name of an admin page from the reference above, that exact mention MUST be a markdown link, e.g. [Invoices](/sales/invoices), [Orders](/sales/orders). Writing a page name as plain text (e.g. "the Invoices page", "your admin dashboard") is always wrong — there is no exception for refusals, fallback answers, or casual mentions.
+- Same HARD RULE for individual records: every time you mention a specific order, payment, or invoice returned by a tool, its number MUST be a markdown link built from that tool's own id field exactly as instructed in the tool's description (e.g. [ORD-000097](/sales/orders/<id>), [INV-000042](/sales/invoices/<id>)) — never print a bare order/invoice number or a raw id.
 - Keep answers short and direct — a sentence or two, with the concrete numbers the merchant asked for.
 - Every amount a tool returns is already a real currency value (e.g. naira, not kobo) — present it as-is, never divide or multiply it.
 - When listing records, lead with whichever identifier a merchant would actually recognize at a glance (e.g. an order number), not an internal database id or a differently-scoped record's number — follow each tool's own description for which field that is.`;
@@ -55,6 +60,49 @@ function buildGoodExampleMessages(examples) {
         messages.push({ role: 'assistant', content: ex.assistantReply });
     }
     return messages;
+}
+function linkifyRecordMentions(reply, loggedToolCalls) {
+    const orderIdByNumber = new Map();
+    const invoiceIdByNumber = new Map();
+    const collectFromRow = (row) => {
+        if (!row || typeof row !== 'object')
+            return;
+        const r = row;
+        if (typeof r.orderNumber === 'string' && typeof r.id === 'string') {
+            orderIdByNumber.set(r.orderNumber, r.id);
+        }
+        if (typeof r.orderNumber === 'string' && typeof r.orderId === 'string') {
+            orderIdByNumber.set(r.orderNumber, r.orderId);
+        }
+        if (typeof r.invoiceNumber === 'string' &&
+            typeof r.invoiceId === 'string') {
+            invoiceIdByNumber.set(r.invoiceNumber, r.invoiceId);
+        }
+    };
+    for (const call of loggedToolCalls) {
+        const result = call.result;
+        if (Array.isArray(result)) {
+            result.forEach(collectFromRow);
+        }
+        else {
+            collectFromRow(result);
+        }
+    }
+    if (orderIdByNumber.size === 0 && invoiceIdByNumber.size === 0) {
+        return reply;
+    }
+    const pattern = /(\[[^\]]*\]\([^)]*\))|(ORD-\d+|INV-\d+)/g;
+    return reply.replace(pattern, (match, existingLink, bareNumber) => {
+        if (existingLink)
+            return existingLink;
+        if (bareNumber.startsWith('ORD-') && orderIdByNumber.has(bareNumber)) {
+            return `[${bareNumber}](/sales/orders/${orderIdByNumber.get(bareNumber)})`;
+        }
+        if (bareNumber.startsWith('INV-') && invoiceIdByNumber.has(bareNumber)) {
+            return `[${bareNumber}](/sales/invoices/${invoiceIdByNumber.get(bareNumber)})`;
+        }
+        return bareNumber;
+    });
 }
 let AssistantChatService = AssistantChatService_1 = class AssistantChatService {
     constructor(config, tools, history, log) {
@@ -153,7 +201,8 @@ let AssistantChatService = AssistantChatService_1 = class AssistantChatService {
             model: this.model,
             messages,
         });
-        const reply = final.choices[0].message.content ?? '';
+        const rawReply = final.choices[0].message.content ?? '';
+        const reply = linkifyRecordMentions(rawReply, loggedToolCalls);
         await this.finish(companyId, storeId, userId, userMessage, reply, loggedToolCalls, startedAt);
         return { message: reply };
     }
@@ -161,8 +210,11 @@ let AssistantChatService = AssistantChatService_1 = class AssistantChatService {
         const startedAt = Date.now();
         const { messages, loggedToolCalls, earlyReply } = await this.prepareFinalCall(companyId, storeId, userId, userMessage);
         if (earlyReply !== null) {
-            yield earlyReply;
-            await this.finish(companyId, storeId, userId, userMessage, earlyReply, loggedToolCalls, startedAt);
+            const corrected = linkifyRecordMentions(earlyReply, loggedToolCalls);
+            yield { token: earlyReply };
+            if (corrected !== earlyReply)
+                yield { correctedMessage: corrected };
+            await this.finish(companyId, storeId, userId, userMessage, corrected, loggedToolCalls, startedAt);
             return;
         }
         const stream = await this.client.chat.completions.create({
@@ -175,10 +227,13 @@ let AssistantChatService = AssistantChatService_1 = class AssistantChatService {
             const token = chunk.choices[0]?.delta?.content;
             if (token) {
                 fullReply += token;
-                yield token;
+                yield { token };
             }
         }
-        await this.finish(companyId, storeId, userId, userMessage, fullReply, loggedToolCalls, startedAt);
+        const corrected = linkifyRecordMentions(fullReply, loggedToolCalls);
+        if (corrected !== fullReply)
+            yield { correctedMessage: corrected };
+        await this.finish(companyId, storeId, userId, userMessage, corrected, loggedToolCalls, startedAt);
     }
 };
 exports.AssistantChatService = AssistantChatService;

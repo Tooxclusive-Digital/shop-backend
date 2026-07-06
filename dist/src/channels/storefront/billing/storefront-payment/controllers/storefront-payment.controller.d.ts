@@ -20,18 +20,16 @@ export declare class PaymentController extends BaseController {
         mimeType?: string;
         note?: string;
     }): Promise<{
-        data: {
-            id: string;
-            createdAt: Date;
-            companyId: string;
-            fileName: string;
-            mimeType: string;
-            url: string;
-            note: string | null;
-            kind: string;
-            paymentId: string;
-            sizeBytes: number | null;
-            uploadedByUserId: string | null;
-        };
+        url: string;
+        id: string;
+        createdAt: Date;
+        companyId: string;
+        fileName: string;
+        mimeType: string;
+        note: string | null;
+        kind: string;
+        paymentId: string;
+        sizeBytes: number | null;
+        uploadedByUserId: string | null;
     }>;
 }

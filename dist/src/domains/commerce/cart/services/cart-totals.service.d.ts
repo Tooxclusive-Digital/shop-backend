@@ -2,11 +2,13 @@ import { db } from "../../../../infrastructure/drizzle/types/drizzle";
 import { AuditService } from "../../../audit/audit.service";
 import { User } from "../../../../channels/admin/common/types/user.type";
 import { CartQueryService } from './cart-query.service';
+import { InventoryAvailabilityService } from '../../inventory/services/inventory-availability.service';
 export declare class CartTotalsService {
     private readonly db;
     private readonly cartQuery;
     private readonly auditService;
-    constructor(db: db, cartQuery: CartQueryService, auditService: AuditService);
+    private readonly inventoryAvailability;
+    constructor(db: db, cartQuery: CartQueryService, auditService: AuditService, inventoryAvailability: InventoryAvailabilityService);
     recalculateTotals(companyId: string, storeId: string, cartId: string, user?: User, ip?: string, meta?: Record<string, any>): Promise<{
         items: ({
             availableQty: number;
@@ -24,6 +26,7 @@ export declare class CartTotalsService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -45,6 +48,7 @@ export declare class CartTotalsService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -66,6 +70,7 @@ export declare class CartTotalsService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -87,6 +92,7 @@ export declare class CartTotalsService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;

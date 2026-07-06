@@ -7,7 +7,7 @@ type ProductOptionValueRow = typeof productOptionValues.$inferSelect;
 type ProductCategoryRow = typeof productCategories.$inferSelect;
 type CategoryRow = typeof categories.$inferSelect;
 type VariantRow = typeof productVariants.$inferSelect;
-type ProductWithRelations = ProductRow & {
+export type ProductWithRelations = ProductRow & {
     variants?: (VariantRow & {
         image?: ProductImageRow | null;
     })[];
@@ -20,6 +20,17 @@ type ProductWithRelations = ProductRow & {
         category?: CategoryRow | null;
     })[];
     defaultVariant?: VariantRow | null;
+    bundleComponents?: {
+        productId: string;
+        name: string;
+        slug: string;
+        quantity: number;
+        image: {
+            id: string;
+            src: string;
+            alt: string | null;
+        } | null;
+    }[];
 };
 export type ProductDetailResponse = {
     id: string;
@@ -91,6 +102,17 @@ export type ProductDetailResponse = {
     stock_quantity: number | null;
     weight: string;
     stock_status: 'instock' | 'outofstock' | 'onbackorder';
+    bundle_components?: {
+        product_id: string;
+        name: string;
+        slug: string;
+        quantity: number;
+        image: {
+            id: string;
+            src: string;
+            alt: string | null;
+        } | null;
+    }[];
     price_html: string;
     meta_data: {
         key: string;
@@ -119,6 +141,35 @@ type ProductListRowStoreFront = {
 };
 export declare function buildPriceHtmlRange(min: number, max: number): string;
 export declare function buildDiscountAwarePriceHtml(minRegular: number, maxRegular: number, minSale: number | null, onSale: boolean): string;
+export declare function mapProductAttributes(product: ProductWithRelations): any;
+export declare function mapVariantToWooLike(variant: VariantRow & {
+    image?: ProductImageRow | null;
+    stock?: number;
+}, product: ProductWithRelations): {
+    id: any;
+    price: string;
+    regular_price: string;
+    sale_price: string;
+    on_sale: boolean;
+    manage_stock: boolean;
+    stock_quantity: number;
+    stock_status: "instock" | "outofstock";
+    weight: string;
+    image: {
+        id: any;
+        src: string;
+        alt: any;
+    } | null;
+    attributes: {
+        id: number;
+        name: string;
+        option: string;
+    }[];
+    meta_data: {
+        key: string;
+        value: any;
+    }[];
+};
 export declare function mapProductToDetailResponse(product: ProductWithRelations): ProductDetailResponse;
 export declare function mapProductsListToStorefront(rows: ProductListRowStoreFront[]): StorefrontProductDto[];
 export declare function mapProductToCollectionListResponse(product: ProductWithRelations & {

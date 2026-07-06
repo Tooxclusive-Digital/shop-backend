@@ -5,3 +5,4 @@ export declare const productOptionValuesRelations: any;
 export declare const productImagesRelations: any;
 export declare const categoriesRelations: any;
 export declare const productCategoriesRelations: any;
+export declare const bundleItemsRelations: any;

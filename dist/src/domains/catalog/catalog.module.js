@@ -24,6 +24,9 @@ const product_discovery_service_1 = require("./services/product-discovery.servic
 const media_service_1 = require("../media/media.service");
 const products_report_service_1 = require("./reports/products-report.service");
 const barcode_service_1 = require("./services/barcode.service");
+const bundle_availability_service_1 = require("./services/bundle-availability.service");
+const bundle_components_service_1 = require("./services/bundle-components.service");
+const inventory_availability_service_1 = require("../commerce/inventory/services/inventory-availability.service");
 let CatalogModule = class CatalogModule {
 };
 exports.CatalogModule = CatalogModule;
@@ -31,6 +34,7 @@ exports.CatalogModule = CatalogModule = __decorate([
     (0, common_1.Module)({
         providers: [
             products_service_1.ProductsService,
+            inventory_availability_service_1.InventoryAvailabilityService,
             variants_service_1.VariantsService,
             barcode_service_1.BarcodeService,
             options_service_1.OptionsService,
@@ -46,6 +50,8 @@ exports.CatalogModule = CatalogModule = __decorate([
             product_discovery_service_1.ProductDiscoveryService,
             media_service_1.MediaService,
             products_report_service_1.ProductsReportService,
+            bundle_availability_service_1.BundleAvailabilityService,
+            bundle_components_service_1.BundleComponentsService,
         ],
         exports: [
             products_service_1.ProductsService,
@@ -57,6 +63,8 @@ exports.CatalogModule = CatalogModule = __decorate([
             linked_products_service_1.LinkedProductsService,
             product_discovery_service_1.ProductDiscoveryService,
             products_report_service_1.ProductsReportService,
+            bundle_availability_service_1.BundleAvailabilityService,
+            bundle_components_service_1.BundleComponentsService,
         ],
     })
 ], CatalogModule);

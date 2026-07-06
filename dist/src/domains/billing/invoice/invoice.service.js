@@ -780,6 +780,38 @@ let InvoiceService = class InvoiceService {
             .execute();
         return { invoice: inv, lines };
     }
+    async getInvoiceStatusSummary(companyId, opts) {
+        const whereClauses = [(0, drizzle_orm_1.eq)(schema_1.invoices.companyId, companyId)];
+        if (opts?.storeId) {
+            whereClauses.push((0, drizzle_orm_1.eq)(schema_1.invoices.storeId, opts.storeId));
+        }
+        const rows = await this.db
+            .select({
+            status: schema_1.invoices.status,
+            count: (0, drizzle_orm_1.sql) `cast(count(*) as int)`,
+            balanceMinor: (0, drizzle_orm_1.sql) `cast(coalesce(sum(${schema_1.invoices.balanceMinor}), 0) as bigint)`,
+        })
+            .from(schema_1.invoices)
+            .where((0, drizzle_orm_1.and)(...whereClauses))
+            .groupBy(schema_1.invoices.status)
+            .execute();
+        const byStatus = {};
+        for (const row of rows) {
+            byStatus[row.status] = {
+                count: Number(row.count ?? 0),
+                outstandingBalanceMinor: Number(row.balanceMinor ?? 0),
+            };
+        }
+        const unpaidStatuses = ['issued', 'partially_paid'];
+        const unpaid = unpaidStatuses.reduce((acc, status) => {
+            const s = byStatus[status];
+            return {
+                count: acc.count + (s?.count ?? 0),
+                outstandingBalanceMinor: acc.outstandingBalanceMinor + (s?.outstandingBalanceMinor ?? 0),
+            };
+        }, { count: 0, outstandingBalanceMinor: 0 });
+        return { byStatus, unpaid };
+    }
     async listInvoices(companyId, opts) {
         const limit = Math.min(Number(opts?.limit ?? 50), 200);
         const offset = Math.max(Number(opts?.offset ?? 0), 0);

@@ -11,17 +11,22 @@ export declare class SearchController {
         };
     } | {
         data: {
-            orders: {
-                id: string;
-                number: string;
+            orders: ({
+                id: any;
+                number: any;
                 customer: any;
-                status: string;
-            }[];
+                status: any;
+            } | {
+                id: any;
+                number: any;
+                customer: any;
+                status: any;
+            })[];
             invoices: {
                 id: string;
                 number: string | null;
                 customer: any;
-                status: "draft" | "paid" | "issued" | "partially_paid" | "void";
+                status: "draft" | "issued" | "partially_paid" | "paid" | "void";
             }[];
             quotes: {
                 id: string;

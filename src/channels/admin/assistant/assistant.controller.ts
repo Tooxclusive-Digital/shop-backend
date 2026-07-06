@@ -83,13 +83,13 @@ export class AssistantController extends BaseController {
     });
 
     try {
-      for await (const token of this.assistantChat.chatStream(
+      for await (const event of this.assistantChat.chatStream(
         user.companyId,
         dto.storeId,
         user.id,
         dto.message,
       )) {
-        reply.raw.write(`data: ${JSON.stringify({ token })}\n\n`);
+        reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
       }
       reply.raw.write('data: [DONE]\n\n');
     } catch (err) {

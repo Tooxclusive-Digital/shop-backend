@@ -32,6 +32,19 @@ export declare class CustomerAuthService {
             expiresIn: number;
         };
     }>;
+    refresh(companyId: string, refreshToken: string): Promise<{
+        customer: {
+            id: string;
+            companyId: string;
+            email: string;
+            name: string;
+        };
+        tokens: {
+            accessToken: string;
+            refreshToken: string;
+            expiresIn: number;
+        };
+    }>;
     login(companyId: string, dto: LoginCustomerDto): Promise<{
         customer: {
             id: string;

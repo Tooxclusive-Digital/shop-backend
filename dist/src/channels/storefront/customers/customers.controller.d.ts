@@ -3,13 +3,16 @@ import { CreateCustomerAddressDto } from './dto/create-address.dto';
 import { UpdateCustomerAddressDto } from './dto/update-address.dto';
 import { RegisterCustomerDto } from './dto/register-customer.dto';
 import { LoginCustomerDto } from './dto/login-customer.dto';
+import { RefreshCustomerTokenDto } from "../../../domains/customers/dto/refresh-customer-token.dto";
 import { CustomersService } from "../../../domains/customers/customers.service";
 import { CustomerAuthService } from "../../../domains/customers/customer-auth.service";
+import { LoyaltyService } from "../../../domains/loyalty/loyalty.service";
 import { AuthCustomer } from '../common/types/customers';
 export declare class CustomersController {
     private readonly customersService;
     private readonly customerAuthService;
-    constructor(customersService: CustomersService, customerAuthService: CustomerAuthService);
+    private readonly loyaltyService;
+    constructor(customersService: CustomersService, customerAuthService: CustomerAuthService, loyaltyService: LoyaltyService);
     register(dto: RegisterCustomerDto, companyId: string): Promise<{
         customer: {
             id: string;
@@ -24,6 +27,19 @@ export declare class CustomersController {
         };
     }>;
     login(dto: LoginCustomerDto, companyId: string): Promise<{
+        customer: {
+            id: string;
+            companyId: string;
+            email: string;
+            name: string;
+        };
+        tokens: {
+            accessToken: string;
+            refreshToken: string;
+            expiresIn: number;
+        };
+    }>;
+    refresh(dto: RefreshCustomerTokenDto, companyId: string): Promise<{
         customer: {
             id: string;
             companyId: string;
@@ -100,18 +116,18 @@ export declare class CustomersController {
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
-        label: string | null;
         firstName: string | null;
         lastName: string | null;
         companyName: string | null;
         phone: string | null;
         customerId: string;
-        city: string;
-        postalCode: string | null;
-        state: string | null;
+        label: string | null;
         addressee: string | null;
         line1: string;
         line2: string | null;
+        city: string;
+        state: string | null;
+        postalCode: string | null;
         isDefaultBilling: boolean;
         isDefaultShipping: boolean;
     }>;
@@ -267,4 +283,35 @@ export declare class CustomersController {
         limit: number;
         offset: number;
     }>;
+    getMyLoyaltySettings(customer: AuthCustomer): Promise<{
+        id: string;
+        companyId: string;
+        enabled: boolean;
+        earnRate: number;
+        earnAmount: number;
+        pointValueMinor: number;
+        minRedemptionPoints: number;
+        createdAt: Date | null;
+        updatedAt: Date | null;
+    }>;
+    getMyLoyaltyBalance(customer: AuthCustomer): Promise<{
+        points: number;
+        lifetimeEarned: number;
+        valueMinor: number;
+        valueMajor: number;
+    }>;
+    getMyLoyaltyLedger(customer: AuthCustomer, q: {
+        limit?: string;
+        offset?: string;
+    }): Promise<{
+        id: string;
+        companyId: string;
+        customerId: string;
+        points: number;
+        type: "earn" | "redeem" | "adjust";
+        referenceId: string | null;
+        referenceType: "manual" | "order" | null;
+        note: string | null;
+        createdAt: Date | null;
+    }[]>;
 }

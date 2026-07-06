@@ -37,6 +37,7 @@ export declare class CartService {
         quantity: number;
         unitPrice: string;
         lineTotal: string;
+        metadata: Record<string, any> | null;
         weightKg: any;
         variantTitle: any;
         image: any;
@@ -58,6 +59,7 @@ export declare class CartService {
         quantity: number;
         unitPrice: string;
         lineTotal: string;
+        metadata: Record<string, any> | null;
         weightKg: any;
         variantTitle: any;
         image: any;
@@ -79,6 +81,7 @@ export declare class CartService {
         quantity: number;
         unitPrice: string;
         lineTotal: string;
+        metadata: Record<string, any> | null;
         weightKg: any;
         variantTitle: any;
         image: any;
@@ -100,6 +103,7 @@ export declare class CartService {
         quantity: number;
         unitPrice: string;
         lineTotal: string;
+        metadata: Record<string, any> | null;
         weightKg: any;
         variantTitle: any;
         image: any;
@@ -159,6 +163,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -180,6 +185,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -201,6 +207,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -222,6 +229,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -247,6 +255,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -268,6 +277,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -289,6 +299,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -310,6 +321,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -353,6 +365,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -374,6 +387,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -395,6 +409,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -416,6 +431,98 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
+            weightKg: any;
+            variantTitle: any;
+            image: any;
+            slug: any;
+            cartItemId: string;
+        })[];
+    }>;
+    addBundleItem(companyId: string, storeId: string, cartId: string, dto: any, user?: any, ip?: string): Promise<{
+        items: ({
+            availableQty: number;
+            reservedQty: number;
+            safetyStock: number;
+            sellableQty: number;
+            maxQty: number;
+            stockStatus: string;
+            id: string;
+            cartId: string;
+            productId: string;
+            variantId: string | null;
+            name: string;
+            sku: string | null;
+            quantity: number;
+            unitPrice: string;
+            lineTotal: string;
+            metadata: Record<string, any> | null;
+            weightKg: any;
+            variantTitle: any;
+            image: any;
+            slug: any;
+            cartItemId: string;
+        } | {
+            availableQty: number;
+            reservedQty: number;
+            safetyStock: number;
+            sellableQty: number;
+            maxQty: number;
+            stockStatus: string;
+            id: string;
+            cartId: string;
+            productId: string;
+            variantId: string | null;
+            name: string;
+            sku: string | null;
+            quantity: number;
+            unitPrice: string;
+            lineTotal: string;
+            metadata: Record<string, any> | null;
+            weightKg: any;
+            variantTitle: any;
+            image: any;
+            slug: any;
+            cartItemId: string;
+        } | {
+            availableQty: number;
+            reservedQty: number;
+            safetyStock: number;
+            sellableQty: number;
+            maxQty: number;
+            stockStatus: string;
+            id: string;
+            cartId: string;
+            productId: string;
+            variantId: string | null;
+            name: string;
+            sku: string | null;
+            quantity: number;
+            unitPrice: string;
+            lineTotal: string;
+            metadata: Record<string, any> | null;
+            weightKg: any;
+            variantTitle: any;
+            image: any;
+            slug: any;
+            cartItemId: string;
+        } | {
+            availableQty: number;
+            reservedQty: number;
+            safetyStock: number;
+            sellableQty: number;
+            maxQty: number;
+            stockStatus: string;
+            id: string;
+            cartId: string;
+            productId: string;
+            variantId: string | null;
+            name: string;
+            sku: string | null;
+            quantity: number;
+            unitPrice: string;
+            lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -440,6 +547,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -461,6 +569,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -482,6 +591,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -503,6 +613,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -527,6 +638,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -548,6 +660,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -569,6 +682,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;
@@ -590,6 +704,7 @@ export declare class CartService {
             quantity: number;
             unitPrice: string;
             lineTotal: string;
+            metadata: Record<string, any> | null;
             weightKg: any;
             variantTitle: any;
             image: any;

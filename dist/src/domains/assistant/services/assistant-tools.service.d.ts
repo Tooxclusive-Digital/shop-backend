@@ -8,6 +8,7 @@ import { InvoiceService } from "../../billing/invoice/invoice.service";
 import { AbandonedCartService } from "../../commerce/cart/services/abandoned-cart.service";
 import { LoyaltyService } from "../../loyalty/loyalty.service";
 import { CampaignService } from "../../campaigns/services/campaigns.service";
+import { AdminCustomersService } from "../../customers/admin-customers.service";
 export type ToolScope = {
     companyId: string;
     storeId: string;
@@ -23,7 +24,8 @@ export declare class AssistantToolsService {
     private readonly abandonedCart;
     private readonly loyalty;
     private readonly campaigns;
-    constructor(commerceAnalytics: DashboardCommerceAnalyticsService, extendedAnalytics: DashboardExtendedAnalyticsService, inventoryStock: InventoryStockService, inventoryTransfers: InventoryTransfersService, billingSummary: BillingSummaryService, invoiceService: InvoiceService, abandonedCart: AbandonedCartService, loyalty: LoyaltyService, campaigns: CampaignService);
+    private readonly adminCustomers;
+    constructor(commerceAnalytics: DashboardCommerceAnalyticsService, extendedAnalytics: DashboardExtendedAnalyticsService, inventoryStock: InventoryStockService, inventoryTransfers: InventoryTransfersService, billingSummary: BillingSummaryService, invoiceService: InvoiceService, abandonedCart: AbandonedCartService, loyalty: LoyaltyService, campaigns: CampaignService, adminCustomers: AdminCustomersService);
     private toRange;
     private renameKey;
     private divideAndRenameKey;

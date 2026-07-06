@@ -1,5 +1,6 @@
 import { db } from "../../../../infrastructure/drizzle/types/drizzle";
 import { CacheService } from "../../../../infrastructure/cache/cache.service";
+import { CompanySettingsService } from "../../../company-settings/company-settings.service";
 export interface CreateShippingOptionDto {
     storeId: string;
     name: string;
@@ -12,7 +13,8 @@ export type UpdateShippingOptionDto = Partial<Omit<CreateShippingOptionDto, 'sto
 export declare class ShippingOptionsService {
     private readonly db;
     private readonly cache;
-    constructor(db: db, cache: CacheService);
+    private readonly companySettings;
+    constructor(db: db, cache: CacheService, companySettings: CompanySettingsService);
     list(companyId: string, storeId: string): Promise<{
         id: string;
         companyId: string;

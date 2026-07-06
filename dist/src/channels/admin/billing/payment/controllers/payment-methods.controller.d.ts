@@ -23,50 +23,24 @@ export declare class PaymentMethodsController extends BaseController {
     }>;
     toggleMethod(user: User, dto: ToggleStorePaymentMethodDto): Promise<{
         data: {
+            status: string;
             id: string;
             createdAt: Date;
             updatedAt: Date;
             deletedAt: Date | null;
             companyId: string;
             storeId: string;
-            status: string;
-            provider: string | null;
             method: string;
+            provider: string | null;
             isEnabled: boolean;
             config: unknown;
             lastError: string | null;
         };
     }>;
     upsertGateway(user: User, dto: UpsertGatewayConfigDto): Promise<{
-        data: {
-            id: string;
-            createdAt: Date;
-            updatedAt: Date;
-            deletedAt: Date | null;
-            companyId: string;
-            storeId: string;
-            status: string;
-            provider: string | null;
-            method: string;
-            isEnabled: boolean;
-            config: unknown;
-            lastError: string | null;
-        };
+        data: any;
     }>;
     upsertBankTransfer(user: User, dto: UpsertBankTransferConfigDto): Promise<{
-        data: {
-            id: string;
-            createdAt: Date;
-            updatedAt: Date;
-            deletedAt: Date | null;
-            companyId: string;
-            storeId: string;
-            status: string;
-            provider: string | null;
-            method: string;
-            isEnabled: boolean;
-            config: unknown;
-            lastError: string | null;
-        };
+        data: any;
     }>;
 }

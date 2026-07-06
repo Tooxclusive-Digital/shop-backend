@@ -27,55 +27,55 @@ export declare class StorefrontConfigController extends BaseController {
         pages: {};
     }>;
     getStorePublishedOverride(user: User, storeId: string): Promise<{
+        status: "draft" | "published";
         id: string;
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
         storeId: string;
-        status: "draft" | "published";
+        publishedAt: Date | null;
         theme: unknown;
+        header: unknown;
+        pages: unknown;
         ui: unknown;
         seo: unknown;
-        header: unknown;
         footer: unknown;
-        pages: unknown;
         baseId: string;
         themeId: string | null;
-        publishedAt: Date | null;
     } | undefined>;
     upsertStoreOverride(user: User, storeId: string, dto: UpsertStorefrontOverrideDto): Promise<{
+        status: "draft" | "published";
         id: string;
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
         storeId: string;
-        status: "draft" | "published";
+        publishedAt: Date | null;
         theme: unknown;
+        header: unknown;
+        pages: unknown;
         ui: unknown;
         seo: unknown;
-        header: unknown;
         footer: unknown;
-        pages: unknown;
         baseId: string;
         themeId: string | null;
-        publishedAt: Date | null;
     }>;
     publishStoreOverride(user: User, storeId: string): Promise<{
         ok: boolean;
     }>;
     createBase(dto: CreateBaseDto): Promise<{
+        version: number;
         id: string;
         isActive: boolean;
         createdAt: Date;
         updatedAt: Date;
         key: string;
-        version: number;
         theme: unknown;
+        header: unknown;
+        pages: unknown;
         ui: unknown;
         seo: unknown;
-        header: unknown;
         footer: unknown;
-        pages: unknown;
     }>;
     listBases(activeOnly?: string): Promise<{
         id: string;
@@ -92,18 +92,18 @@ export declare class StorefrontConfigController extends BaseController {
         updatedAt: Date;
     }[]>;
     getBase(baseId: string): Promise<{
+        version: number;
         id: string;
         isActive: boolean;
         createdAt: Date;
         updatedAt: Date;
         key: string;
-        version: number;
         theme: unknown;
+        header: unknown;
+        pages: unknown;
         ui: unknown;
         seo: unknown;
-        header: unknown;
         footer: unknown;
-        pages: unknown;
     }>;
     updateBase(user: User, baseId: string, dto: UpdateBaseDto): Promise<{
         id: string;
@@ -123,19 +123,19 @@ export declare class StorefrontConfigController extends BaseController {
         ok: boolean;
     }>;
     createTheme(user: User, dto: CreateThemeDto): Promise<{
+        version: number;
         id: string;
         isActive: boolean;
         createdAt: Date;
         updatedAt: Date;
         companyId: string | null;
         key: string;
-        version: number;
         theme: unknown;
+        header: unknown;
+        pages: unknown;
         ui: unknown;
         seo: unknown;
-        header: unknown;
         footer: unknown;
-        pages: unknown;
     }>;
     listThemes(user: User, key?: string, storeId?: string, activeOnly?: string, scope?: 'global' | 'company'): Promise<{
         id: string;
@@ -153,19 +153,19 @@ export declare class StorefrontConfigController extends BaseController {
         updatedAt: Date;
     }[]>;
     getTheme(user: User, themeId: string): Promise<{
+        version: number;
         id: string;
         isActive: boolean;
         createdAt: Date;
         updatedAt: Date;
         companyId: string | null;
         key: string;
-        version: number;
         theme: unknown;
+        header: unknown;
+        pages: unknown;
         ui: unknown;
         seo: unknown;
-        header: unknown;
         footer: unknown;
-        pages: unknown;
     }>;
     updateTheme(user: User, themeId: string, dto: UpdateThemeDto): Promise<{
         id: string;

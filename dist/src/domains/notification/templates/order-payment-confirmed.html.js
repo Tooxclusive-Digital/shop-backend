@@ -1,0 +1,124 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.orderPaymentConfirmedHtml = void 0;
+const METHOD_LABEL = {
+    bank_transfer: 'Bank Transfer',
+    gateway: 'Card',
+    cash: 'Cash',
+    card_manual: 'Card',
+    other: 'Payment',
+};
+const orderPaymentConfirmedHtml = (d) => `
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Payment Confirmed</title>
+  </head>
+
+  <body style="margin: 0; padding: 0; background-color: #f5f7f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, Helvetica, sans-serif; color: #0f172a;">
+
+    <div style="display: none; max-height: 0; overflow: hidden; opacity: 0; color: transparent;">
+      Your payment for order ${d.orderNumber} has been confirmed.
+    </div>
+
+    <table width="100%" cellpadding="0" cellspacing="0" style="padding: 28px 16px">
+      <tr>
+        <td align="center">
+          <table width="640" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 640px; background-color: #ffffff; border-radius: 14px; overflow: hidden; border: 1px solid #eef2f6; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);">
+
+            <!-- Brand bar -->
+            <tr>
+              <td style="height: 6px; background-color: #00626F"></td>
+            </tr>
+
+            <!-- Header -->
+            <tr>
+              <td style="padding: 22px 26px 10px 26px">
+                <table width="100%">
+                  <tr>
+                    <td align="left" valign="middle" style="font-size: 15px; font-weight: 700; color: #0f172a;">
+                      ${d.storeName ?? 'Store'}
+                    </td>
+                    <td align="right" valign="middle" style="font-size: 12px; color: #64748b">
+                      Order ${d.orderNumber}
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+
+            <!-- Title -->
+            <tr>
+              <td style="padding: 6px 26px 0 26px">
+                <div style="font-size: 20px; font-weight: 700; letter-spacing: -0.2px;">Payment Confirmed</div>
+                <div style="margin-top: 6px; font-size: 13px; color: #64748b; line-height: 1.6;">
+                  We've received your payment for order ${d.orderNumber}. Thank you for your order — we're getting it ready.
+                </div>
+              </td>
+            </tr>
+
+            <!-- Divider -->
+            <tr>
+              <td style="padding: 18px 26px 0 26px">
+                <div style="height: 1px; background-color: #eef2f6"></div>
+              </td>
+            </tr>
+
+            <!-- Payment Details -->
+            <tr>
+              <td style="padding: 18px 26px 0 26px;">
+                <table width="100%" cellpadding="0" cellspacing="0" style="border: 1px solid #eef2f6; border-radius: 10px; overflow: hidden;">
+
+                  <tr>
+                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Order</td>
+                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 600; color: #0f172a;">${d.orderNumber}</td>
+                  </tr>
+
+                  <tr style="border-top: 1px solid #eef2f6; background-color: #f8fafc;">
+                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Amount Paid</td>
+                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 700; color: #00626F;">${d.currency} ${Number(d.amount).toLocaleString('en-NG', { minimumFractionDigits: 2 })}</td>
+                  </tr>
+
+                  <tr style="border-top: 1px solid #eef2f6;">
+                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Method</td>
+                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 600; color: #0f172a;">${METHOD_LABEL[d.method] ?? d.method}</td>
+                  </tr>
+
+                  <tr style="border-top: 1px solid #eef2f6; background-color: #f8fafc;">
+                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Confirmed At</td>
+                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 600; color: #0f172a;">${d.paidAt ? new Date(d.paidAt).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}</td>
+                  </tr>
+
+                </table>
+              </td>
+            </tr>
+
+            <!-- Footer -->
+            <tr>
+              <td style="padding: 22px 26px 26px 26px; font-size: 13px; line-height: 1.7; color: #334155;">
+                <div style="height: 1px; background-color: #eef2f6; margin-bottom: 18px;"></div>
+                <p style="margin: 0; font-size: 12px; color: #64748b;">
+                  If you have any questions about your order, just reply to this email.
+                </p>
+              </td>
+            </tr>
+
+          </table>
+
+          <table width="640" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 640px">
+            <tr>
+              <td style="padding: 14px 6px 0 6px; text-align: center; font-size: 12px; color: #94a3b8;">
+                This email was sent automatically. Please do not reply unless you have a question.
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>
+`;
+exports.orderPaymentConfirmedHtml = orderPaymentConfirmedHtml;
+//# sourceMappingURL=order-payment-confirmed.html.js.map

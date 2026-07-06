@@ -28,6 +28,10 @@ let PlanGuard = class PlanGuard {
         const companyId = request.user?.companyId;
         if (!companyId)
             throw new common_1.ForbiddenException('No company on request.');
+        await this.assertFeature(companyId, feature);
+        return true;
+    }
+    async assertFeature(companyId, feature) {
         const sub = await this.subscriptions.getWithPlan(companyId);
         const isActiveOrTrialing = sub && ['active', 'trialing'].includes(sub.status);
         const isInGracePeriod = sub &&
@@ -41,7 +45,7 @@ let PlanGuard = class PlanGuard {
             });
         }
         if (sub.status === 'trialing')
-            return true;
+            return;
         const planName = sub.plan?.name;
         if (!(0, plan_features_map_1.planHasFeature)(planName, feature)) {
             throw new common_1.ForbiddenException({
@@ -52,7 +56,6 @@ let PlanGuard = class PlanGuard {
                 message: `Your ${planName} plan does not include ${feature}. Upgrade to ${plan_features_map_1.FEATURE_MIN_PLAN[feature]} or higher.`,
             });
         }
-        return true;
     }
 };
 exports.PlanGuard = PlanGuard;

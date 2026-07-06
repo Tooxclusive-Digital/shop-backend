@@ -40,8 +40,8 @@ export declare class CompanyBankAccountsService {
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
-        sortOrder: number;
         label: string;
+        sortOrder: number;
         bankName: string;
         accountName: string;
         accountNumber: string;

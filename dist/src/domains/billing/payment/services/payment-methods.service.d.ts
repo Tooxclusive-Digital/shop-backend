@@ -46,45 +46,19 @@ export declare class PaymentMethodsService {
     }>;
     private pickPublicGatewayConfig;
     toggle(companyId: string, dto: ToggleStorePaymentMethodInput): Promise<{
+        status: string;
         id: string;
         createdAt: Date;
         updatedAt: Date;
         deletedAt: Date | null;
         companyId: string;
         storeId: string;
-        status: string;
-        provider: string | null;
         method: string;
+        provider: string | null;
         isEnabled: boolean;
         config: unknown;
         lastError: string | null;
     }>;
-    upsertGateway(companyId: string, dto: UpsertGatewayConfigInput): Promise<{
-        id: string;
-        createdAt: Date;
-        updatedAt: Date;
-        deletedAt: Date | null;
-        companyId: string;
-        storeId: string;
-        status: string;
-        provider: string | null;
-        method: string;
-        isEnabled: boolean;
-        config: unknown;
-        lastError: string | null;
-    }>;
-    upsertBankTransfer(companyId: string, dto: UpsertBankTransferConfigInput): Promise<{
-        id: string;
-        createdAt: Date;
-        updatedAt: Date;
-        deletedAt: Date | null;
-        companyId: string;
-        storeId: string;
-        status: string;
-        provider: string | null;
-        method: string;
-        isEnabled: boolean;
-        config: unknown;
-        lastError: string | null;
-    }>;
+    upsertGateway(companyId: string, dto: UpsertGatewayConfigInput): Promise<any>;
+    upsertBankTransfer(companyId: string, dto: UpsertBankTransferConfigInput): Promise<any>;
 }

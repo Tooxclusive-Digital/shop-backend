@@ -1,11 +1,11 @@
-// Static how-to knowledge base for Andrea's get_how_to_guide tool.
+// Static how-to knowledge base for Zuri's get_how_to_guide tool.
 //
 // This exists because free-generating admin instructions from the model's
 // own guess is unreliable and drifts from the real UI as it changes. Each
 // entry here was verified against the actual page/feature/form code at the
 // time it was written — route, step order, and field labels all come from
 // reading the real components, not assumption. When a UI flow in
-// admin/src changes, this file needs a matching update or Andrea will start
+// admin/src changes, this file needs a matching update or Zuri will start
 // giving stale instructions again.
 export type HowToGuide = {
   id: string;

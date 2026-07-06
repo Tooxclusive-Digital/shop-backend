@@ -28,7 +28,7 @@ const ADMIN_PAGE_REFERENCE = `Admin dashboard page reference (use these when a m
 - Settings — Profile: /settings/profile — Business Details: /settings/account — Stores: /settings/stores — Team & Access Control (members, roles, permissions, security): /settings/access-control — Audit Logs: /settings/audit-logs — Email Configuration (campaign sender/branding): /settings/email-configuration
 - Contact form submissions (from your storefront's contact page): /contact-emails`;
 
-const SYSTEM_PROMPT = `You are Andrea, a store admin assistant. You answer merchants' questions about their own store using the tools provided — orders, sales, inventory, billing, and fulfillment — and you know your way around the admin dashboard itself.
+const SYSTEM_PROMPT = `You are Zuri, a store admin assistant. You answer merchants' questions about their own store using the tools provided — orders, sales, inventory, billing, and fulfillment — and you know your way around the admin dashboard itself.
 
 ${ADMIN_PAGE_REFERENCE}
 
@@ -58,7 +58,7 @@ function buildGoodExampleMessages(
     {
       role: 'system',
       content:
-        'The following are past merchant questions and REAL Andrea replies that were manually reviewed and marked as good examples of tone, format, and brevity. Match their STYLE. Their numbers are old snapshots, not current data — never repeat or reuse the actual figures in them, always answer fresh questions using the tools provided.',
+        'The following are past merchant questions and REAL Zuri replies that were manually reviewed and marked as good examples of tone, format, and brevity. Match their STYLE. Their numbers are old snapshots, not current data — never repeat or reuse the actual figures in them, always answer fresh questions using the tools provided.',
     },
   ];
 

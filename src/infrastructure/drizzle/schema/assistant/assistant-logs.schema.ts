@@ -11,7 +11,7 @@ import { companies } from '../companies/companies.schema';
 import { stores } from '../commerce/stores/stores.schema';
 import { users } from '../iam/users.schema';
 
-// One row per Andrea (AI assistant) question/answer turn. Captures full
+// One row per Zuri (AI assistant) question/answer turn. Captures full
 // tool-call detail (name/args/result), not just the final prose reply, so a
 // future OpenAI fine-tuning export can reconstruct the real conversation
 // including tool turns. rating/reviewedBy/reviewedAt are unused until a

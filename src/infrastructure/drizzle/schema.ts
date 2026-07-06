@@ -166,5 +166,5 @@ export * from './schema/loyalty/loyalty-settings.schema';
 export * from './schema/loyalty/loyalty-ledger.schema';
 export * from './schema/loyalty/loyalty-balances.schema';
 
-// Assistant (Andrea)
+// Assistant (Zuri)
 export * from './schema/assistant/assistant-logs.schema';

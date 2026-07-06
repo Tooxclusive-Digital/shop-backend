@@ -386,7 +386,7 @@ export class AssistantToolsService {
 
   // For rows coming from recentOrders/cards/topSellingProducts — these
   // "Minor" fields are mislabeled and already major-unit, so only rename.
-  // Also strips imageUrl from any itemsPreview — Andrea only ever produces
+  // Also strips imageUrl from any itemsPreview — Zuri only ever produces
   // text, so image URLs are pure wasted tokens/latency with zero payoff.
   private fixOrderAmountFields<T extends Record<string, unknown>>(
     row: T | null | undefined,

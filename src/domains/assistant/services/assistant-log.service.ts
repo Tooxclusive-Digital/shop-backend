@@ -38,7 +38,7 @@ export class AssistantLogService {
 
   // Durable log for future fine-tuning/review — deliberately never allowed
   // to break the chat response itself, so a logging failure (e.g. a
-  // transient DB blip) can't take down Andrea's actual reply to the user.
+  // transient DB blip) can't take down Zuri's actual reply to the user.
   async log(entry: AssistantLogEntry): Promise<void> {
     try {
       await this.db.insert(assistantLogs).values({

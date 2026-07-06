@@ -12,7 +12,7 @@ import { Type } from 'class-transformer';
 
 export class GetQuotesQueryDto {
   @IsUUID()
-  storeId: string;
+  storeId!: string;
 
   @IsOptional()
   @IsString()

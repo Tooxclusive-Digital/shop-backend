@@ -246,13 +246,7 @@ exports.HOW_TO_GUIDES = [
     {
         id: 'add_tax_rate',
         title: 'Add or set up a tax rate',
-        keywords: [
-            'add tax',
-            'set up tax',
-            'tax rate',
-            'vat',
-            'tax settings',
-        ],
+        keywords: ['add tax', 'set up tax', 'tax rate', 'vat', 'tax settings'],
         route: '/settings/tax-settings',
         steps: [
             'Go to Tax Settings (/settings/tax-settings) and click "Add tax".',
@@ -355,7 +349,7 @@ exports.HOW_TO_GUIDES = [
             'Click "Add Item" to price the quote by attaching the products/variants and quantities the customer asked about.',
             'Optionally update its status (New / In progress / Converted / Archived).',
             'Click "Create Order" to open the conversion modal: choose the channel, currency, fulfillment model, and origin inventory location, and optionally check "Ready to invoice".',
-            'Submit — this creates a draft order with the quote\'s items and redirects to the new order.',
+            "Submit — this creates a draft order with the quote's items and redirects to the new order.",
         ],
         gotchas: 'Requires a plan with the quotes feature. There is no built-in email/reply feature for quotes — pricing communication happens purely through the line items you add, not a message back to the customer. "Create Order" is disabled once a quote is archived.',
     },
@@ -429,17 +423,12 @@ exports.HOW_TO_GUIDES = [
             'Find the pending dispatch for the order and click "Confirm Dispatch".',
             'Confirm — this deducts stock from the origin location and marks the order as dispatched.',
         ],
-        gotchas: 'Requires a plan with the dispatch feature. Confirming is irreversible. If there is not enough stock at the origin location, confirmation is blocked until that\'s resolved.',
+        gotchas: "Requires a plan with the dispatch feature. Confirming is irreversible. If there is not enough stock at the origin location, confirmation is blocked until that's resolved.",
     },
     {
         id: 'write_blog_post',
         title: 'Write and publish a blog post',
-        keywords: [
-            'blog post',
-            'write blog',
-            'publish blog',
-            'new blog post',
-        ],
+        keywords: ['blog post', 'write blog', 'publish blog', 'new blog post'],
         route: '/content/blog/new',
         steps: [
             'Go to Blog Posts (/content/blog) and create a new post.',
@@ -454,12 +443,7 @@ exports.HOW_TO_GUIDES = [
     {
         id: 'upload_media_file',
         title: 'Upload a file to the media library',
-        keywords: [
-            'upload file',
-            'media library',
-            'upload image',
-            'files page',
-        ],
+        keywords: ['upload file', 'media library', 'upload image', 'files page'],
         route: '/content/files',
         steps: [
             'Go to Files (/content/files) and click "Upload".',
@@ -485,17 +469,12 @@ exports.HOW_TO_GUIDES = [
             'On the "Branding" tab, fill in supplier name, billing email, address, phone, tax ID, and bank details, then click "Save changes".',
             'Upload a logo separately using the logo uploader below the branding form, then click "Save logo".',
         ],
-        gotchas: 'There is no color-picker or custom brand color field currently exposed in the UI, even though the schema has room for one. Picking a template and saving branding are two separate actions — selecting a template doesn\'t save by itself.',
+        gotchas: "There is no color-picker or custom brand color field currently exposed in the UI, even though the schema has room for one. Picking a template and saving branding are two separate actions — selecting a template doesn't save by itself.",
     },
     {
         id: 'create_api_key',
         title: 'Create an API key for developers/integrations',
-        keywords: [
-            'api key',
-            'create api key',
-            'developer key',
-            'webhook key',
-        ],
+        keywords: ['api key', 'create api key', 'developer key', 'webhook key'],
         route: '/settings/developers',
         steps: [
             'Go to API & Webhooks (/settings/developers) and click "Create key".',

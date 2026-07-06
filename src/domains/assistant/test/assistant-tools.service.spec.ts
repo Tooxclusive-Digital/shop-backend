@@ -616,14 +616,20 @@ describe('AssistantToolsService', () => {
 
       const result = await service.runTool(
         'get_invoices',
-        { status: 'issued', companyId: OTHER_COMPANY_ID, storeId: OTHER_STORE_ID },
+        {
+          status: 'issued',
+          companyId: OTHER_COMPANY_ID,
+          storeId: OTHER_STORE_ID,
+        },
         { companyId: COMPANY_ID, storeId: STORE_ID },
       );
 
-      expect(mockInvoiceService.listInvoices).toHaveBeenCalledWith(
-        COMPANY_ID,
-        { storeId: STORE_ID, status: 'issued', limit: 10, offset: 0 },
-      );
+      expect(mockInvoiceService.listInvoices).toHaveBeenCalledWith(COMPANY_ID, {
+        storeId: STORE_ID,
+        status: 'issued',
+        limit: 10,
+        offset: 0,
+      });
       expect(result).toEqual([
         {
           id: 'inv1',

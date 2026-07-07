@@ -71,7 +71,11 @@ export class CampaignWebhookService {
             eventType: 'opened',
           })
           .onConflictDoNothing({
-            target: [campaignEvents.campaignId, campaignEvents.recipientEmail],
+            target: [
+              campaignEvents.campaignId,
+              campaignEvents.recipientEmail,
+              campaignEvents.eventType,
+            ],
           })
           .returning();
 
@@ -97,6 +101,7 @@ export class CampaignWebhookService {
             target: [
               campaignEvents.campaignId,
               campaignEvents.recipientEmail,
+              campaignEvents.eventType,
               campaignEvents.clickedUrl,
             ],
           })

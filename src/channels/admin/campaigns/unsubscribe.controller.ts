@@ -1,11 +1,4 @@
-import {
-  Controller,
-  Get,
-  HttpCode,
-  Post,
-  Query,
-  Res,
-} from '@nestjs/common';
+import { Controller, Get, HttpCode, Post, Query, Res } from '@nestjs/common';
 import { FastifyReply } from 'fastify';
 import { CampaignUnsubscribeService } from 'src/domains/campaigns/services/campaign-unsubscribe.service';
 
@@ -48,7 +41,9 @@ export class UnsubscribeController {
         'You have successfully unsubscribed and will no longer receive marketing emails from us.',
       );
     } catch {
-      return unsubscribePage('This unsubscribe link is invalid or has expired.');
+      return unsubscribePage(
+        'This unsubscribe link is invalid or has expired.',
+      );
     }
   }
 

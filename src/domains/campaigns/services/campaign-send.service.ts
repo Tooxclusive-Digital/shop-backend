@@ -33,17 +33,8 @@ export class CampaignSendService {
   // No credit debit — single email to actor
   // -----------------------
   async sendTest(companyId: string, campaignId: string, toEmail: string) {
-    this.logger.log(
-      `[sendTest] Starting — campaignId: ${campaignId}, to: ${toEmail}`,
-    );
-
     const campaign = await this.campaignService.getById(companyId, campaignId);
-    this.logger.log(
-      `[sendTest] Campaign found — status: ${campaign.status}, hasContent: ${!!campaign.contentJson}`,
-    );
-
     const config = await this.emailConfig.getConfigOrThrow(companyId);
-    console.log(config);
 
     if (!campaign.contentJson) {
       throw new BadRequestException(
@@ -54,9 +45,6 @@ export class CampaignSendService {
     let parsedContent: any;
     try {
       parsedContent = JSON.parse(campaign.contentJson);
-      this.logger.log(
-        `[sendTest] Content parsed — blocks: ${parsedContent?.blocks?.length ?? 0}`,
-      );
     } catch (err) {
       this.logger.error(`[sendTest] Failed to parse contentJson`, err);
       throw new BadRequestException('Invalid campaign content JSON');
@@ -65,25 +53,17 @@ export class CampaignSendService {
     let html: string;
     try {
       html = renderEmailCampaign(parsedContent, config);
-      this.logger.log(`[sendTest] HTML rendered — length: ${html.length}`);
     } catch (err) {
-      this.logger.error(`[sendTest] Failed to render HTML`, err);
       throw new BadRequestException('Failed to render email template');
     }
 
     try {
-      this.logger.log(
-        `[sendTest] Sending via Resend — from: ${config.fromEmail} to: ${toEmail}`,
-      );
-
       const result = await this.resend.client.emails.send({
         from: `${config.fromName} <${config.fromEmail}>`,
         to: [toEmail],
         subject: `[TEST] ${campaign.subject}`,
         html,
       });
-
-      this.logger.log(`[sendTest] Resend response — ${JSON.stringify(result)}`);
 
       const resendMessageId = (result as any)?.data?.id ?? null;
 
@@ -98,10 +78,6 @@ export class CampaignSendService {
             eventType: 'sent',
           })
           .execute();
-
-        this.logger.log(
-          `[sendTest] campaignEvents row created — resendMessageId: ${resendMessageId}`,
-        );
       } else {
         this.logger.warn(
           `[sendTest] No message id returned from Resend — webhook events won't be tracked for this test send`,
@@ -212,10 +188,6 @@ export class CampaignSendService {
         campaignId,
         count,
         allMessageIds[0] ?? undefined,
-      );
-
-      this.logger.log(
-        `Campaign ${campaignId} sent to ${count} recipients for company ${companyId}`,
       );
 
       return { success: true, sentCount: count };

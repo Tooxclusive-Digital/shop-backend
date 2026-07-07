@@ -61,7 +61,7 @@ export class CampaignWebhookService {
 
     switch (type) {
       case 'email.opened': {
-        await this.db
+        const inserted = await this.db
           .insert(campaignEvents)
           .values({
             companyId,
@@ -70,14 +70,20 @@ export class CampaignWebhookService {
             resendMessageId,
             eventType: 'opened',
           })
-          .execute();
+          .onConflictDoNothing({
+            target: [campaignEvents.campaignId, campaignEvents.recipientEmail],
+          })
+          .returning();
 
-        await this.campaignService.incrementStat(campaignId, 'openCount');
+        // Only increment when a row was actually inserted (i.e. first open)
+        if (inserted.length > 0) {
+          await this.campaignService.incrementStat(campaignId, 'openCount');
+        }
         break;
       }
 
       case 'email.clicked': {
-        await this.db
+        const inserted = await this.db
           .insert(campaignEvents)
           .values({
             companyId,
@@ -87,9 +93,18 @@ export class CampaignWebhookService {
             eventType: 'clicked',
             clickedUrl: data.click?.link ?? null,
           })
-          .execute();
+          .onConflictDoNothing({
+            target: [
+              campaignEvents.campaignId,
+              campaignEvents.recipientEmail,
+              campaignEvents.clickedUrl,
+            ],
+          })
+          .returning();
 
-        await this.campaignService.incrementStat(campaignId, 'clickCount');
+        if (inserted.length > 0) {
+          await this.campaignService.incrementStat(campaignId, 'clickCount');
+        }
         break;
       }
 

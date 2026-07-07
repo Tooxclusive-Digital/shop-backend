@@ -1,0 +1,2 @@
+CREATE UNIQUE INDEX "campaign_events_unique_open_idx" ON "campaign_events" USING btree ("campaign_id","recipient_email","event_type");--> statement-breakpoint
+CREATE UNIQUE INDEX "campaign_events_unique_click_idx" ON "campaign_events" USING btree ("campaign_id","recipient_email","event_type","clicked_url");

@@ -30,7 +30,6 @@ let CampaignWebhookService = CampaignWebhookService_1 = class CampaignWebhookSer
         const resendMessageId = data.email_id;
         const recipientEmail = data.to?.[0];
         if (!resendMessageId || !recipientEmail) {
-            this.logger.warn('Webhook received with missing email_id or recipient');
             return { received: true };
         }
         const [sentEvent] = await this.db
@@ -40,7 +39,6 @@ let CampaignWebhookService = CampaignWebhookService_1 = class CampaignWebhookSer
             .limit(1)
             .execute();
         if (!sentEvent) {
-            this.logger.debug(`No campaign event found for resendMessageId: ${resendMessageId}`);
             return { received: true };
         }
         const { campaignId, companyId } = sentEvent;
@@ -89,7 +87,12 @@ let CampaignWebhookService = CampaignWebhookService_1 = class CampaignWebhookSer
                 await this.db
                     .update(schema_1.subscribers)
                     .set({ status: 'unsubscribed', updatedAt: new Date() })
-                    .where((0, drizzle_orm_1.eq)(schema_1.subscribers.email, recipientEmail))
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.subscribers.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.subscribers.email, recipientEmail)))
+                    .execute();
+                await this.db
+                    .update(schema_1.customers)
+                    .set({ marketingOptIn: false, updatedAt: new Date() })
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.customers.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.customers.billingEmail, recipientEmail)))
                     .execute();
                 break;
             }
@@ -120,7 +123,12 @@ let CampaignWebhookService = CampaignWebhookService_1 = class CampaignWebhookSer
                 await this.db
                     .update(schema_1.subscribers)
                     .set({ status: 'unsubscribed', updatedAt: new Date() })
-                    .where((0, drizzle_orm_1.eq)(schema_1.subscribers.email, recipientEmail))
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.subscribers.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.subscribers.email, recipientEmail)))
+                    .execute();
+                await this.db
+                    .update(schema_1.customers)
+                    .set({ marketingOptIn: false, updatedAt: new Date() })
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.customers.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.customers.billingEmail, recipientEmail)))
                     .execute();
                 break;
             }

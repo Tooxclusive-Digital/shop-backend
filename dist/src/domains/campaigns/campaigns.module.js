@@ -8,17 +8,28 @@ var __decorate = (this && this.__decorate) || function (decorators, target, key,
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CampaignsModule = void 0;
 const common_1 = require("@nestjs/common");
+const config_1 = require("@nestjs/config");
+const jwt_1 = require("@nestjs/jwt");
 const email_sender_config_service_1 = require("./services/email-sender-config.service");
 const campaigns_service_1 = require("./services/campaigns.service");
 const campaign_audience_service_1 = require("./services/campaign-audience.service");
 const campaign_send_service_1 = require("./services/campaign-send.service");
 const campaign_webhook_service_1 = require("./services/campaign-webhook.service");
+const campaign_unsubscribe_service_1 = require("./services/campaign-unsubscribe.service");
 const resend_provider_1 = require("../notification/resend.provider");
 let CampaignsModule = class CampaignsModule {
 };
 exports.CampaignsModule = CampaignsModule;
 exports.CampaignsModule = CampaignsModule = __decorate([
     (0, common_1.Module)({
+        imports: [
+            jwt_1.JwtModule.registerAsync({
+                useFactory: async (configService) => ({
+                    secret: configService.get('JWT_SECRET'),
+                }),
+                inject: [config_1.ConfigService],
+            }),
+        ],
         providers: [
             resend_provider_1.ResendProvider,
             email_sender_config_service_1.EmailSenderConfigService,
@@ -26,6 +37,7 @@ exports.CampaignsModule = CampaignsModule = __decorate([
             campaign_audience_service_1.CampaignAudienceService,
             campaign_send_service_1.CampaignSendService,
             campaign_webhook_service_1.CampaignWebhookService,
+            campaign_unsubscribe_service_1.CampaignUnsubscribeService,
         ],
         exports: [
             email_sender_config_service_1.EmailSenderConfigService,
@@ -33,6 +45,7 @@ exports.CampaignsModule = CampaignsModule = __decorate([
             campaign_audience_service_1.CampaignAudienceService,
             campaign_send_service_1.CampaignSendService,
             campaign_webhook_service_1.CampaignWebhookService,
+            campaign_unsubscribe_service_1.CampaignUnsubscribeService,
         ],
     })
 ], CampaignsModule);

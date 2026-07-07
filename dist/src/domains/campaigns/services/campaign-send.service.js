@@ -23,29 +23,27 @@ const campaign_audience_service_1 = require("./campaign-audience.service");
 const email_sender_config_service_1 = require("./email-sender-config.service");
 const credits_service_1 = require("../../credits/credits.service");
 const resend_provider_1 = require("../../notification/resend.provider");
+const campaign_unsubscribe_service_1 = require("./campaign-unsubscribe.service");
 let CampaignSendService = CampaignSendService_1 = class CampaignSendService {
-    constructor(db, resend, campaignService, audience, emailConfig, credits) {
+    constructor(db, resend, campaignService, audience, emailConfig, credits, unsubscribe) {
         this.db = db;
         this.resend = resend;
         this.campaignService = campaignService;
         this.audience = audience;
         this.emailConfig = emailConfig;
         this.credits = credits;
+        this.unsubscribe = unsubscribe;
         this.logger = new common_1.Logger(CampaignSendService_1.name);
     }
     async sendTest(companyId, campaignId, toEmail) {
-        this.logger.log(`[sendTest] Starting — campaignId: ${campaignId}, to: ${toEmail}`);
         const campaign = await this.campaignService.getById(companyId, campaignId);
-        this.logger.log(`[sendTest] Campaign found — status: ${campaign.status}, hasContent: ${!!campaign.contentJson}`);
         const config = await this.emailConfig.getConfigOrThrow(companyId);
-        console.log(config);
         if (!campaign.contentJson) {
             throw new common_1.BadRequestException('Campaign has no content. Please add image blocks before sending.');
         }
         let parsedContent;
         try {
             parsedContent = JSON.parse(campaign.contentJson);
-            this.logger.log(`[sendTest] Content parsed — blocks: ${parsedContent?.blocks?.length ?? 0}`);
         }
         catch (err) {
             this.logger.error(`[sendTest] Failed to parse contentJson`, err);
@@ -53,22 +51,34 @@ let CampaignSendService = CampaignSendService_1 = class CampaignSendService {
         }
         let html;
         try {
-            html = renderEmailCampaign(parsedContent, config);
-            this.logger.log(`[sendTest] HTML rendered — length: ${html.length}`);
+            html = renderEmailCampaign(parsedContent, config).replace('{{unsubscribeUrl}}', '#');
         }
         catch (err) {
-            this.logger.error(`[sendTest] Failed to render HTML`, err);
             throw new common_1.BadRequestException('Failed to render email template');
         }
         try {
-            this.logger.log(`[sendTest] Sending via Resend — from: ${config.fromEmail} to: ${toEmail}`);
             const result = await this.resend.client.emails.send({
                 from: `${config.fromName} <${config.fromEmail}>`,
                 to: [toEmail],
                 subject: `[TEST] ${campaign.subject}`,
                 html,
             });
-            this.logger.log(`[sendTest] Resend response — ${JSON.stringify(result)}`);
+            const resendMessageId = result?.data?.id ?? null;
+            if (resendMessageId) {
+                await this.db
+                    .insert(schema_1.campaignEvents)
+                    .values({
+                    companyId,
+                    campaignId,
+                    recipientEmail: toEmail,
+                    resendMessageId,
+                    eventType: 'sent',
+                })
+                    .execute();
+            }
+            else {
+                this.logger.warn(`[sendTest] No message id returned from Resend — webhook events won't be tracked for this test send`);
+            }
             return { success: true, sentTo: toEmail };
         }
         catch (err) {
@@ -97,15 +107,22 @@ let CampaignSendService = CampaignSendService_1 = class CampaignSendService {
             const chunks = chunkArray(emails, BATCH_SIZE);
             const allMessageIds = [];
             for (const chunk of chunks) {
-                const batch = chunk.map((email) => ({
-                    from: `${config.fromName} <${config.fromEmail}>`,
-                    to: [email],
-                    subject: campaign.subject,
-                    ...(campaign.previewText && {
-                        headers: { 'X-Preview-Text': campaign.previewText },
-                    }),
-                    html,
-                }));
+                const batch = chunk.map((email) => {
+                    const unsubscribeUrl = this.unsubscribe.buildUnsubscribeUrl(companyId, email);
+                    return {
+                        from: `${config.fromName} <${config.fromEmail}>`,
+                        to: [email],
+                        subject: campaign.subject,
+                        headers: {
+                            ...(campaign.previewText && {
+                                'X-Preview-Text': campaign.previewText,
+                            }),
+                            'List-Unsubscribe': `<${unsubscribeUrl}>`,
+                            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+                        },
+                        html: html.replace('{{unsubscribeUrl}}', unsubscribeUrl),
+                    };
+                });
                 const result = await this.resend.client.batch.send(batch);
                 const ids = Array.isArray(result?.data?.data)
                     ? result.data.data
@@ -128,7 +145,6 @@ let CampaignSendService = CampaignSendService_1 = class CampaignSendService {
                 }
             }
             await this.campaignService.markSent(companyId, campaignId, count, allMessageIds[0] ?? undefined);
-            this.logger.log(`Campaign ${campaignId} sent to ${count} recipients for company ${companyId}`);
             return { success: true, sentCount: count };
         }
         catch (err) {
@@ -165,7 +181,8 @@ exports.CampaignSendService = CampaignSendService = CampaignSendService_1 = __de
         campaigns_service_1.CampaignService,
         campaign_audience_service_1.CampaignAudienceService,
         email_sender_config_service_1.EmailSenderConfigService,
-        credits_service_1.CreditService])
+        credits_service_1.CreditService,
+        campaign_unsubscribe_service_1.CampaignUnsubscribeService])
 ], CampaignSendService);
 function chunkArray(arr, size) {
     const chunks = [];

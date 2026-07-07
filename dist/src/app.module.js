@@ -40,6 +40,7 @@ exports.AppModule = AppModule = __decorate([
                     DATABASE_URL: Joi.string().required(),
                     CLIENT_URL: Joi.string().required(),
                     CLIENT_DASHBOARD_URL: Joi.string().required(),
+                    API_URL: Joi.string().required(),
                     AWS_ACCESS_KEY_ID: Joi.string().required(),
                     AWS_SECRET_ACCESS_KEY: Joi.string().required(),
                     AWS_REGION: Joi.string().required(),

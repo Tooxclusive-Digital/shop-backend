@@ -1,9 +1,13 @@
 // src/domains/campaigns/services/campaign-webhook.service.ts
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { campaignEvents, subscribers } from 'src/infrastructure/drizzle/schema';
+import {
+  campaignEvents,
+  customers,
+  subscribers,
+} from 'src/infrastructure/drizzle/schema';
 import { CampaignService } from './campaigns.service';
 
 export type ResendWebhookPayload = {
@@ -109,7 +113,24 @@ export class CampaignWebhookService {
         await this.db
           .update(subscribers)
           .set({ status: 'unsubscribed', updatedAt: new Date() })
-          .where(eq(subscribers.email, recipientEmail))
+          .where(
+            and(
+              eq(subscribers.companyId, companyId),
+              eq(subscribers.email, recipientEmail),
+            ),
+          )
+          .execute();
+
+        // ── Opt customer out of future marketing sends ─────
+        await this.db
+          .update(customers)
+          .set({ marketingOptIn: false, updatedAt: new Date() })
+          .where(
+            and(
+              eq(customers.companyId, companyId),
+              eq(customers.billingEmail, recipientEmail),
+            ),
+          )
           .execute();
 
         break;
@@ -146,7 +167,23 @@ export class CampaignWebhookService {
         await this.db
           .update(subscribers)
           .set({ status: 'unsubscribed', updatedAt: new Date() })
-          .where(eq(subscribers.email, recipientEmail))
+          .where(
+            and(
+              eq(subscribers.companyId, companyId),
+              eq(subscribers.email, recipientEmail),
+            ),
+          )
+          .execute();
+
+        await this.db
+          .update(customers)
+          .set({ marketingOptIn: false, updatedAt: new Date() })
+          .where(
+            and(
+              eq(customers.companyId, companyId),
+              eq(customers.billingEmail, recipientEmail),
+            ),
+          )
           .execute();
 
         break;

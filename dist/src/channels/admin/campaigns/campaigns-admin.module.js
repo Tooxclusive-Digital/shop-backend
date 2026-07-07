@@ -12,6 +12,7 @@ const email_sender_config_controller_1 = require("./email-sender-config.controll
 const campaigns_module_1 = require("../../../domains/campaigns/campaigns.module");
 const campaigns_controller_1 = require("./campaigns.controller");
 const campaign_webhook_controller_1 = require("./campaign-webhook.controller");
+const unsubscribe_controller_1 = require("./unsubscribe.controller");
 let CampaignsAdminModule = class CampaignsAdminModule {
 };
 exports.CampaignsAdminModule = CampaignsAdminModule;
@@ -22,6 +23,7 @@ exports.CampaignsAdminModule = CampaignsAdminModule = __decorate([
             campaigns_controller_1.CampaignsController,
             email_sender_config_controller_1.EmailSenderConfigController,
             campaign_webhook_controller_1.CampaignWebhookController,
+            unsubscribe_controller_1.UnsubscribeController,
         ],
     })
 ], CampaignsAdminModule);

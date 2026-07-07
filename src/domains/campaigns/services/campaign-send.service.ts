@@ -14,6 +14,7 @@ import { CampaignAudienceService } from './campaign-audience.service';
 import { EmailSenderConfigService } from './email-sender-config.service';
 import { CreditService } from 'src/domains/credits/credits.service';
 import { ResendProvider } from 'src/domains/notification/resend.provider';
+import { CampaignUnsubscribeService } from './campaign-unsubscribe.service';
 
 @Injectable()
 export class CampaignSendService {
@@ -26,6 +27,7 @@ export class CampaignSendService {
     private readonly audience: CampaignAudienceService,
     private readonly emailConfig: EmailSenderConfigService,
     private readonly credits: CreditService,
+    private readonly unsubscribe: CampaignUnsubscribeService,
   ) {}
 
   // -----------------------
@@ -52,7 +54,10 @@ export class CampaignSendService {
 
     let html: string;
     try {
-      html = renderEmailCampaign(parsedContent, config);
+      html = renderEmailCampaign(parsedContent, config).replace(
+        '{{unsubscribeUrl}}',
+        '#',
+      );
     } catch (err) {
       throw new BadRequestException('Failed to render email template');
     }
@@ -143,15 +148,26 @@ export class CampaignSendService {
       const allMessageIds: string[] = [];
 
       for (const chunk of chunks) {
-        const batch = chunk.map((email) => ({
-          from: `${config.fromName} <${config.fromEmail}>`,
-          to: [email],
-          subject: campaign.subject,
-          ...(campaign.previewText && {
-            headers: { 'X-Preview-Text': campaign.previewText },
-          }),
-          html,
-        }));
+        const batch = chunk.map((email) => {
+          const unsubscribeUrl = this.unsubscribe.buildUnsubscribeUrl(
+            companyId,
+            email,
+          );
+
+          return {
+            from: `${config.fromName} <${config.fromEmail}>`,
+            to: [email],
+            subject: campaign.subject,
+            headers: {
+              ...(campaign.previewText && {
+                'X-Preview-Text': campaign.previewText,
+              }),
+              'List-Unsubscribe': `<${unsubscribeUrl}>`,
+              'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+            },
+            html: html.replace('{{unsubscribeUrl}}', unsubscribeUrl),
+          };
+        });
 
         const result = await (this.resend.client.batch as any).send(batch);
 

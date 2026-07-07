@@ -38,7 +38,7 @@ __decorate([
     (0, class_transformer_1.Type)(() => Number),
     (0, class_validator_1.IsOptional)(),
     (0, class_validator_1.IsInt)(),
-    (0, class_validator_1.Min)(1),
+    (0, class_validator_1.Min)(500),
     __metadata("design:type", Number)
 ], ListOrdersDto.prototype, "limit", void 0);
 __decorate([

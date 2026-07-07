@@ -25,6 +25,13 @@ let AssistantHistoryService = class AssistantHistoryService {
         const history = await this.cache.get(this.key(companyId, storeId, userId));
         return history ?? [];
     }
+    async updateFeedback(companyId, storeId, userId, logId, rating) {
+        const existing = await this.get(companyId, storeId, userId);
+        const next = existing.map((turn) => turn.logId === logId ? { ...turn, feedback: rating } : turn);
+        await this.cache.set(this.key(companyId, storeId, userId), next, {
+            ttlSeconds: HISTORY_TTL_SECONDS,
+        });
+    }
     async append(companyId, storeId, userId, turns) {
         const existing = await this.get(companyId, storeId, userId);
         const next = [...existing, ...turns].slice(-MAX_STORED_TURNS);

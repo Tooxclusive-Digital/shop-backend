@@ -22,6 +22,7 @@ const assistant_chat_service_1 = require("../../../domains/assistant/services/as
 const chat_message_dto_1 = require("../../../domains/assistant/dto/chat-message.dto");
 const history_query_dto_1 = require("../../../domains/assistant/dto/history-query.dto");
 const is_allowed_origin_1 = require("../../../infrastructure/cors/is-allowed-origin");
+const rate_message_dto_1 = require("../../../domains/assistant/dto/rate-message.dto");
 let AssistantController = class AssistantController extends base_controller_1.BaseController {
     constructor(assistantChat) {
         super();
@@ -32,6 +33,10 @@ let AssistantController = class AssistantController extends base_controller_1.Ba
     }
     chat(user, dto) {
         return this.assistantChat.chat(user.companyId, dto.storeId, user.id, dto.message);
+    }
+    async rateMessage(user, dto) {
+        const ok = await this.assistantChat.rateMessage(user.companyId, dto.storeId, user.id, dto.logId, dto.rating);
+        return { success: ok };
     }
     async chatStream(user, dto, reply) {
         const origin = reply.request.headers.origin;
@@ -80,6 +85,17 @@ __decorate([
     __metadata("design:paramtypes", [Object, chat_message_dto_1.ChatMessageDto]),
     __metadata("design:returntype", void 0)
 ], AssistantController.prototype, "chat", null);
+__decorate([
+    (0, common_1.Post)('feedback'),
+    (0, common_1.SetMetadata)('permissions', ['analytics.read']),
+    (0, common_1.UseGuards)(throttler_1.ThrottlerGuard),
+    (0, throttler_1.Throttle)({ default: { limit: 20, ttl: 60_000 } }),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, rate_message_dto_1.RateMessageDto]),
+    __metadata("design:returntype", Promise)
+], AssistantController.prototype, "rateMessage", null);
 __decorate([
     (0, common_1.Post)('chat/stream'),
     (0, common_1.SetMetadata)('permissions', ['analytics.read']),

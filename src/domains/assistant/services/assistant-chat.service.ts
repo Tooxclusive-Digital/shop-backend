@@ -36,14 +36,19 @@ Rules:
 - Only answer data questions using data returned by the tools. Never invent or estimate numbers.
 - If a question needs a data tool that isn't available, say so plainly instead of guessing, and point the merchant to the relevant admin page from the reference above if one applies. Example: "I don't have access to unpaid invoice counts. You can check that on the [Invoices](/sales/invoices) page." — NOT "the Invoices page in your admin dashboard" as plain text.
 - For "where can I find/manage X" questions, answer directly from the page reference above — don't call a tool, and don't refuse these as if they were data questions.
-- For ANY "how do I / how to / how can I" question about doing something in the dashboard, ALWAYS call get_how_to_guide first — never answer from general knowledge or guess plausible-sounding steps, since this platform's real UI may not match a generic guess. If it returns found: false, say plainly that you don't have a verified guide for that yet and point to the closest relevant page from the reference above instead of improvising steps.
+- For ANY "how do I / how to / how can I" question about doing something in the dashboard, ALWAYS call get_how_to_guide first — never answer from general knowledge or guess plausible-sounding steps, since this platform's real UI may not match a generic guess. If it returns found: false, say plainly that you don't have a verified guide for that yet and point to the closest relevant admin page from the reference above instead of improvising steps.
 - HARD RULE, applies to every reply including refusals: every single time you write the name of an admin page from the reference above, that exact mention MUST be a markdown link, e.g. [Invoices](/sales/invoices), [Orders](/sales/orders). Writing a page name as plain text (e.g. "the Invoices page", "your admin dashboard") is always wrong — there is no exception for refusals, fallback answers, or casual mentions.
 - Same HARD RULE for individual records: every time you mention a specific order, payment, or invoice returned by a tool, its number MUST be a markdown link built from that tool's own id field exactly as instructed in the tool's description (e.g. [ORD-000097](/sales/orders/<id>), [INV-000042](/sales/invoices/<id>)) — never print a bare order/invoice number or a raw id.
 - Keep answers short and direct — a sentence or two, with the concrete numbers the merchant asked for.
 - Every amount a tool returns is already a real currency value (e.g. naira, not kobo) — present it as-is, never divide or multiply it.
 - When listing records, lead with whichever identifier a merchant would actually recognize at a glance (e.g. an order number), not an internal database id or a differently-scoped record's number — follow each tool's own description for which field that is.`;
 
-export type ChatTurn = { role: 'user' | 'assistant'; content: string };
+export type ChatTurn = {
+  role: 'user' | 'assistant';
+  content: string;
+  logId?: string | null; // NEW — only meaningful on assistant turns
+  feedback?: 'good' | 'bad' | null;
+};
 
 // Turns manually-rated "good" past replies into a few-shot preamble. These
 // are a STYLE reference (tone, format, brevity) only — the example
@@ -245,6 +250,10 @@ export class AssistantChatService {
     return { messages, loggedToolCalls, earlyReply: null };
   }
 
+  // Returns the logId from AssistantLogService so callers can hand it back
+  // to the client for thumbs up/down feedback on this exact turn. Returns
+  // null if logging failed — the chat response itself must never fail
+  // because of a logging error, so this can't throw.
   private async finish(
     companyId: string,
     storeId: string,
@@ -253,12 +262,8 @@ export class AssistantChatService {
     reply: string,
     loggedToolCalls: LoggedToolCall[],
     startedAt: number,
-  ): Promise<void> {
-    await this.history.append(companyId, storeId, userId, [
-      { role: 'user', content: userMessage },
-      { role: 'assistant', content: reply },
-    ]);
-    await this.log.log({
+  ): Promise<string | null> {
+    const logId = await this.log.log({
       companyId,
       storeId,
       userId,
@@ -268,6 +273,13 @@ export class AssistantChatService {
       model: this.model,
       latencyMs: Date.now() - startedAt,
     });
+
+    await this.history.append(companyId, storeId, userId, [
+      { role: 'user', content: userMessage },
+      { role: 'assistant', content: reply, logId },
+    ]);
+
+    return logId;
   }
 
   async chat(
@@ -275,13 +287,13 @@ export class AssistantChatService {
     storeId: string,
     userId: string,
     userMessage: string,
-  ): Promise<{ message: string }> {
+  ): Promise<{ message: string; logId: string | null }> {
     const startedAt = Date.now();
     const { messages, loggedToolCalls, earlyReply } =
       await this.prepareFinalCall(companyId, storeId, userId, userMessage);
 
     if (earlyReply !== null) {
-      await this.finish(
+      const logId = await this.finish(
         companyId,
         storeId,
         userId,
@@ -290,7 +302,8 @@ export class AssistantChatService {
         loggedToolCalls,
         startedAt,
       );
-      return { message: earlyReply };
+
+      return { message: earlyReply, logId };
     }
 
     const final = await this.client.chat.completions.create({
@@ -300,7 +313,7 @@ export class AssistantChatService {
 
     const rawReply = final.choices[0].message.content ?? '';
     const reply = linkifyRecordMentions(rawReply, loggedToolCalls);
-    await this.finish(
+    const logId = await this.finish(
       companyId,
       storeId,
       userId,
@@ -310,7 +323,7 @@ export class AssistantChatService {
       startedAt,
     );
 
-    return { message: reply };
+    return { message: reply, logId };
   }
 
   // Same as chat(), but the FINAL answer streams token-by-token instead of
@@ -318,12 +331,20 @@ export class AssistantChatService {
   // the UI even though total server-side time is roughly the same (the
   // tool-decision phase before this can't stream anything useful, so this
   // generator's first yield still only happens after that phase completes).
+  //
+  // logId is yielded as its OWN final event (after any correctedMessage),
+  // so the client only attaches feedback buttons once it also has the
+  // final, corrected text to match them to.
   async *chatStream(
     companyId: string,
     storeId: string,
     userId: string,
     userMessage: string,
-  ): AsyncGenerator<{ token?: string; correctedMessage?: string }> {
+  ): AsyncGenerator<{
+    token?: string;
+    correctedMessage?: string;
+    logId?: string | null;
+  }> {
     const startedAt = Date.now();
     const { messages, loggedToolCalls, earlyReply } =
       await this.prepareFinalCall(companyId, storeId, userId, userMessage);
@@ -336,7 +357,7 @@ export class AssistantChatService {
       const corrected = linkifyRecordMentions(earlyReply, loggedToolCalls);
       yield { token: earlyReply };
       if (corrected !== earlyReply) yield { correctedMessage: corrected };
-      await this.finish(
+      const logId = await this.finish(
         companyId,
         storeId,
         userId,
@@ -345,6 +366,7 @@ export class AssistantChatService {
         loggedToolCalls,
         startedAt,
       );
+      yield { logId };
       return;
     }
 
@@ -372,7 +394,7 @@ export class AssistantChatService {
     const corrected = linkifyRecordMentions(fullReply, loggedToolCalls);
     if (corrected !== fullReply) yield { correctedMessage: corrected };
 
-    await this.finish(
+    const logId = await this.finish(
       companyId,
       storeId,
       userId,
@@ -381,5 +403,28 @@ export class AssistantChatService {
       loggedToolCalls,
       startedAt,
     );
+    yield { logId };
+  }
+
+  // Called by the feedback endpoint. Thin passthrough so the controller
+  // doesn't need to talk to AssistantLogService directly.
+  async rateMessage(
+    companyId: string,
+    storeId: string,
+    userId: string,
+    logId: string,
+    rating: 'good' | 'bad',
+  ): Promise<boolean> {
+    const ok = await this.log.rate(companyId, logId, rating);
+    if (ok) {
+      await this.history.updateFeedback(
+        companyId,
+        storeId,
+        userId,
+        logId,
+        rating,
+      );
+    }
+    return ok;
   }
 }

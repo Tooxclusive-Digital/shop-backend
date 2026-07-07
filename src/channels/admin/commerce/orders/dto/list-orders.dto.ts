@@ -3,7 +3,7 @@ import { Type } from 'class-transformer';
 
 export class ListOrdersDto {
   @IsUUID()
-  storeId: string;
+  storeId!: string;
 
   @IsOptional()
   @IsString()

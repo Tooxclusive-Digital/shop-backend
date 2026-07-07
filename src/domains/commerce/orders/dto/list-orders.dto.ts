@@ -3,7 +3,7 @@ import { Type } from 'class-transformer';
 
 export class ListOrdersDto {
   @IsUUID()
-  storeId: string;
+  storeId!: string;
 
   @IsOptional()
   @IsString()
@@ -20,7 +20,7 @@ export class ListOrdersDto {
   @Type(() => Number)
   @IsOptional()
   @IsInt()
-  @Min(1)
+  @Min(500)
   limit?: number;
 
   @Type(() => Number)

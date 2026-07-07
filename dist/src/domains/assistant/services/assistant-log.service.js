@@ -29,7 +29,9 @@ let AssistantLogService = AssistantLogService_1 = class AssistantLogService {
     }
     async log(entry) {
         try {
-            await this.db.insert(schema_1.assistantLogs).values({
+            const [row] = await this.db
+                .insert(schema_1.assistantLogs)
+                .values({
                 companyId: entry.companyId,
                 storeId: entry.storeId,
                 userId: entry.userId,
@@ -38,11 +40,22 @@ let AssistantLogService = AssistantLogService_1 = class AssistantLogService {
                 toolCalls: entry.toolCalls,
                 model: entry.model,
                 latencyMs: entry.latencyMs,
-            });
+            })
+                .returning({ id: schema_1.assistantLogs.id });
+            return row?.id ?? null;
         }
         catch (err) {
             this.logger.warn(`Failed to write assistant log: ${err instanceof Error ? err.message : err}`);
+            return null;
         }
+    }
+    async rate(companyId, logId, rating) {
+        const result = await this.db
+            .update(schema_1.assistantLogs)
+            .set({ rating, reviewedAt: new Date() })
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.assistantLogs.id, logId), (0, drizzle_orm_1.eq)(schema_1.assistantLogs.companyId, companyId)))
+            .returning({ id: schema_1.assistantLogs.id });
+        return result.length > 0;
     }
     async getGoodExamples(companyId) {
         const cacheKey = `assistant:good-examples:${companyId}`;

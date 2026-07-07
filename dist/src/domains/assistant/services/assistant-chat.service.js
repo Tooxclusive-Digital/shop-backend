@@ -40,7 +40,7 @@ Rules:
 - Only answer data questions using data returned by the tools. Never invent or estimate numbers.
 - If a question needs a data tool that isn't available, say so plainly instead of guessing, and point the merchant to the relevant admin page from the reference above if one applies. Example: "I don't have access to unpaid invoice counts. You can check that on the [Invoices](/sales/invoices) page." — NOT "the Invoices page in your admin dashboard" as plain text.
 - For "where can I find/manage X" questions, answer directly from the page reference above — don't call a tool, and don't refuse these as if they were data questions.
-- For ANY "how do I / how to / how can I" question about doing something in the dashboard, ALWAYS call get_how_to_guide first — never answer from general knowledge or guess plausible-sounding steps, since this platform's real UI may not match a generic guess. If it returns found: false, say plainly that you don't have a verified guide for that yet and point to the closest relevant page from the reference above instead of improvising steps.
+- For ANY "how do I / how to / how can I" question about doing something in the dashboard, ALWAYS call get_how_to_guide first — never answer from general knowledge or guess plausible-sounding steps, since this platform's real UI may not match a generic guess. If it returns found: false, say plainly that you don't have a verified guide for that yet and point to the closest relevant admin page from the reference above instead of improvising steps.
 - HARD RULE, applies to every reply including refusals: every single time you write the name of an admin page from the reference above, that exact mention MUST be a markdown link, e.g. [Invoices](/sales/invoices), [Orders](/sales/orders). Writing a page name as plain text (e.g. "the Invoices page", "your admin dashboard") is always wrong — there is no exception for refusals, fallback answers, or casual mentions.
 - Same HARD RULE for individual records: every time you mention a specific order, payment, or invoice returned by a tool, its number MUST be a markdown link built from that tool's own id field exactly as instructed in the tool's description (e.g. [ORD-000097](/sales/orders/<id>), [INV-000042](/sales/invoices/<id>)) — never print a bare order/invoice number or a raw id.
 - Keep answers short and direct — a sentence or two, with the concrete numbers the merchant asked for.
@@ -175,11 +175,7 @@ let AssistantChatService = AssistantChatService_1 = class AssistantChatService {
         return { messages, loggedToolCalls, earlyReply: null };
     }
     async finish(companyId, storeId, userId, userMessage, reply, loggedToolCalls, startedAt) {
-        await this.history.append(companyId, storeId, userId, [
-            { role: 'user', content: userMessage },
-            { role: 'assistant', content: reply },
-        ]);
-        await this.log.log({
+        const logId = await this.log.log({
             companyId,
             storeId,
             userId,
@@ -189,13 +185,18 @@ let AssistantChatService = AssistantChatService_1 = class AssistantChatService {
             model: this.model,
             latencyMs: Date.now() - startedAt,
         });
+        await this.history.append(companyId, storeId, userId, [
+            { role: 'user', content: userMessage },
+            { role: 'assistant', content: reply, logId },
+        ]);
+        return logId;
     }
     async chat(companyId, storeId, userId, userMessage) {
         const startedAt = Date.now();
         const { messages, loggedToolCalls, earlyReply } = await this.prepareFinalCall(companyId, storeId, userId, userMessage);
         if (earlyReply !== null) {
-            await this.finish(companyId, storeId, userId, userMessage, earlyReply, loggedToolCalls, startedAt);
-            return { message: earlyReply };
+            const logId = await this.finish(companyId, storeId, userId, userMessage, earlyReply, loggedToolCalls, startedAt);
+            return { message: earlyReply, logId };
         }
         const final = await this.client.chat.completions.create({
             model: this.model,
@@ -203,8 +204,8 @@ let AssistantChatService = AssistantChatService_1 = class AssistantChatService {
         });
         const rawReply = final.choices[0].message.content ?? '';
         const reply = linkifyRecordMentions(rawReply, loggedToolCalls);
-        await this.finish(companyId, storeId, userId, userMessage, reply, loggedToolCalls, startedAt);
-        return { message: reply };
+        const logId = await this.finish(companyId, storeId, userId, userMessage, reply, loggedToolCalls, startedAt);
+        return { message: reply, logId };
     }
     async *chatStream(companyId, storeId, userId, userMessage) {
         const startedAt = Date.now();
@@ -214,7 +215,8 @@ let AssistantChatService = AssistantChatService_1 = class AssistantChatService {
             yield { token: earlyReply };
             if (corrected !== earlyReply)
                 yield { correctedMessage: corrected };
-            await this.finish(companyId, storeId, userId, userMessage, corrected, loggedToolCalls, startedAt);
+            const logId = await this.finish(companyId, storeId, userId, userMessage, corrected, loggedToolCalls, startedAt);
+            yield { logId };
             return;
         }
         const stream = await this.client.chat.completions.create({
@@ -233,7 +235,15 @@ let AssistantChatService = AssistantChatService_1 = class AssistantChatService {
         const corrected = linkifyRecordMentions(fullReply, loggedToolCalls);
         if (corrected !== fullReply)
             yield { correctedMessage: corrected };
-        await this.finish(companyId, storeId, userId, userMessage, corrected, loggedToolCalls, startedAt);
+        const logId = await this.finish(companyId, storeId, userId, userMessage, corrected, loggedToolCalls, startedAt);
+        yield { logId };
+    }
+    async rateMessage(companyId, storeId, userId, logId, rating) {
+        const ok = await this.log.rate(companyId, logId, rating);
+        if (ok) {
+            await this.history.updateFeedback(companyId, storeId, userId, logId, rating);
+        }
+        return ok;
     }
 };
 exports.AssistantChatService = AssistantChatService;

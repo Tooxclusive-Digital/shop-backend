@@ -24,6 +24,7 @@ export declare class AssistantLogService {
     private readonly cache;
     private readonly logger;
     constructor(db: db, cache: CacheService);
-    log(entry: AssistantLogEntry): Promise<void>;
+    log(entry: AssistantLogEntry): Promise<string | null>;
+    rate(companyId: string, logId: string, rating: 'good' | 'bad'): Promise<boolean>;
     getGoodExamples(companyId: string): Promise<GoodExample[]>;
 }

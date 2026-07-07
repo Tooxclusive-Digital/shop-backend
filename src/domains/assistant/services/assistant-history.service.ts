@@ -24,6 +24,23 @@ export class AssistantHistoryService {
     return history ?? [];
   }
 
+  async updateFeedback(
+    companyId: string,
+    storeId: string,
+    userId: string,
+    logId: string,
+    rating: 'good' | 'bad' | null,
+  ): Promise<void> {
+    const existing = await this.get(companyId, storeId, userId);
+    const next = existing.map((turn) =>
+      turn.logId === logId ? { ...turn, feedback: rating } : turn,
+    );
+
+    await this.cache.set(this.key(companyId, storeId, userId), next, {
+      ttlSeconds: HISTORY_TTL_SECONDS,
+    });
+  }
+
   async append(
     companyId: string,
     storeId: string,

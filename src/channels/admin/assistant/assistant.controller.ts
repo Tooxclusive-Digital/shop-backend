@@ -18,6 +18,7 @@ import { AssistantChatService } from 'src/domains/assistant/services/assistant-c
 import { ChatMessageDto } from 'src/domains/assistant/dto/chat-message.dto';
 import { HistoryQueryDto } from 'src/domains/assistant/dto/history-query.dto';
 import { isAllowedOrigin } from 'src/infrastructure/cors/is-allowed-origin';
+import { RateMessageDto } from 'src/domains/assistant/dto/rate-message.dto';
 
 @Controller('admin/assistant')
 @UseGuards(JwtAuthGuard)
@@ -51,6 +52,21 @@ export class AssistantController extends BaseController {
       user.id,
       dto.message,
     );
+  }
+
+  @Post('feedback')
+  @SetMetadata('permissions', ['analytics.read'])
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async rateMessage(@CurrentUser() user: User, @Body() dto: RateMessageDto) {
+    const ok = await this.assistantChat.rateMessage(
+      user.companyId,
+      dto.storeId,
+      user.id,
+      dto.logId,
+      dto.rating,
+    );
+    return { success: ok };
   }
 
   @Post('chat/stream')

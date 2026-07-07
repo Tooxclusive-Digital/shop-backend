@@ -85,6 +85,29 @@ export class CampaignSendService {
 
       this.logger.log(`[sendTest] Resend response — ${JSON.stringify(result)}`);
 
+      const resendMessageId = (result as any)?.data?.id ?? null;
+
+      if (resendMessageId) {
+        await this.db
+          .insert(campaignEvents)
+          .values({
+            companyId,
+            campaignId,
+            recipientEmail: toEmail,
+            resendMessageId,
+            eventType: 'sent',
+          })
+          .execute();
+
+        this.logger.log(
+          `[sendTest] campaignEvents row created — resendMessageId: ${resendMessageId}`,
+        );
+      } else {
+        this.logger.warn(
+          `[sendTest] No message id returned from Resend — webhook events won't be tracked for this test send`,
+        );
+      }
+
       return { success: true, sentTo: toEmail };
     } catch (err) {
       this.logger.error(`[sendTest] Resend send failed`, err);

@@ -37,7 +37,6 @@ export class CampaignWebhookService {
     const recipientEmail = data.to?.[0];
 
     if (!resendMessageId || !recipientEmail) {
-      this.logger.warn('Webhook received with missing email_id or recipient');
       return { received: true };
     }
 
@@ -50,10 +49,6 @@ export class CampaignWebhookService {
       .execute();
 
     if (!sentEvent) {
-      // Could be a transactional email — not a campaign. Ignore silently.
-      this.logger.debug(
-        `No campaign event found for resendMessageId: ${resendMessageId}`,
-      );
       return { received: true };
     }
 
@@ -61,7 +56,7 @@ export class CampaignWebhookService {
 
     switch (type) {
       case 'email.opened': {
-        const inserted = await this.db
+        await this.db
           .insert(campaignEvents)
           .values({
             companyId,
@@ -70,24 +65,14 @@ export class CampaignWebhookService {
             resendMessageId,
             eventType: 'opened',
           })
-          .onConflictDoNothing({
-            target: [
-              campaignEvents.campaignId,
-              campaignEvents.recipientEmail,
-              campaignEvents.eventType,
-            ],
-          })
-          .returning();
+          .execute();
 
-        // Only increment when a row was actually inserted (i.e. first open)
-        if (inserted.length > 0) {
-          await this.campaignService.incrementStat(campaignId, 'openCount');
-        }
+        await this.campaignService.incrementStat(campaignId, 'openCount');
         break;
       }
 
       case 'email.clicked': {
-        const inserted = await this.db
+        await this.db
           .insert(campaignEvents)
           .values({
             companyId,
@@ -97,19 +82,9 @@ export class CampaignWebhookService {
             eventType: 'clicked',
             clickedUrl: data.click?.link ?? null,
           })
-          .onConflictDoNothing({
-            target: [
-              campaignEvents.campaignId,
-              campaignEvents.recipientEmail,
-              campaignEvents.eventType,
-              campaignEvents.clickedUrl,
-            ],
-          })
-          .returning();
+          .execute();
 
-        if (inserted.length > 0) {
-          await this.campaignService.incrementStat(campaignId, 'clickCount');
-        }
+        await this.campaignService.incrementStat(campaignId, 'clickCount');
         break;
       }
 

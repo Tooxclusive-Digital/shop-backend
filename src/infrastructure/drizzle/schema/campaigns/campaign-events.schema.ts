@@ -6,7 +6,6 @@ import {
   index,
   varchar,
   text,
-  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { campaigns } from './campaigns.schema';
@@ -30,12 +29,15 @@ export const campaignEvents = pgTable(
       .notNull()
       .references(() => campaigns.id, { onDelete: 'cascade' }),
 
+    // Who received it — nullable because subscriber may not be a customer
     recipientEmail: varchar('recipient_email', { length: 255 }).notNull(),
 
+    // Resend message id — lets you correlate webhook events
     resendMessageId: varchar('resend_message_id', { length: 255 }),
 
     eventType: campaignEventTypeEnum('event_type').notNull(),
 
+    // For click events
     clickedUrl: text('clicked_url'),
   },
   (t) => [
@@ -44,20 +46,6 @@ export const campaignEvents = pgTable(
     index('campaign_events_email_idx').on(t.recipientEmail),
     index('campaign_events_resend_msg_idx').on(t.resendMessageId),
     index('campaign_events_type_idx').on(t.eventType),
-
-    // Dedup opens — one 'opened' row per recipient per campaign
-    uniqueIndex('campaign_events_unique_open_idx').on(
-      t.campaignId,
-      t.recipientEmail,
-      t.eventType,
-    ),
-
-    uniqueIndex('campaign_events_unique_click_idx').on(
-      t.campaignId,
-      t.recipientEmail,
-      t.eventType,
-      t.clickedUrl,
-    ),
   ],
 );
 

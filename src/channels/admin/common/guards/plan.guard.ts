@@ -12,6 +12,7 @@ import {
 } from '../decorator/require-plan-feature.decorator';
 import { FEATURE_MIN_PLAN, planHasFeature } from './plan-features.map';
 import { AuthenticatedRequest } from '../types/custom-request.interface';
+import { isSubscriptionUsable } from './subscription-status.util';
 
 @Injectable()
 export class PlanGuard implements CanActivate {
@@ -50,16 +51,7 @@ export class PlanGuard implements CanActivate {
   ): Promise<void> {
     const sub = await this.subscriptions.getWithPlan(companyId);
 
-    const isActiveOrTrialing =
-      sub && ['active', 'trialing'].includes(sub.status);
-
-    const isInGracePeriod =
-      sub &&
-      sub.currentPeriodEnd &&
-      Date.now() - new Date(sub.currentPeriodEnd).getTime() <=
-        10 * 24 * 60 * 60 * 1000;
-
-    if (!isActiveOrTrialing && !isInGracePeriod) {
+    if (!sub || !isSubscriptionUsable(sub)) {
       throw new ForbiddenException({
         code: 'SUBSCRIPTION_INACTIVE',
         message: 'No active subscription.',

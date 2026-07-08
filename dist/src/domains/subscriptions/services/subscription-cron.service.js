@@ -23,6 +23,7 @@ const drizzle_orm_1 = require("drizzle-orm");
 const company_subscriptions_service_1 = require("./company-subscriptions.service");
 const subscription_notification_service_1 = require("../../notification/services/subscription-notification.service");
 const date_fns_1 = require("date-fns");
+const CRON_ENABLED = process.env.NODE_ENV === 'production';
 let SubscriptionCronService = SubscriptionCronService_1 = class SubscriptionCronService {
     constructor(db, subscriptions, notifications) {
         this.db = db;
@@ -92,12 +93,12 @@ let SubscriptionCronService = SubscriptionCronService_1 = class SubscriptionCron
             await this.subscriptions.markExpired(companyId);
             this.logger.log(`[SubscriptionCron] Trial expired: ${companyId}`);
         }
-        const tenDaysAgo = new Date(now.getTime() - 10 * 24 * 60 * 60 * 1000);
+        const nineDaysAgo = new Date(now.getTime() - 9 * 24 * 60 * 60 * 1000);
         const expiredPastDue = await this.db
             .select({ companyId: schema_1.companySubscriptions.companyId })
             .from(schema_1.companySubscriptions)
             .innerJoin(schema_1.subscriptionPlans, (0, drizzle_orm_1.eq)(schema_1.companySubscriptions.planId, schema_1.subscriptionPlans.id))
-            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.companySubscriptions.status, 'past_due'), (0, drizzle_orm_1.lte)(schema_1.companySubscriptions.currentPeriodEnd, tenDaysAgo), (0, drizzle_orm_1.ne)(schema_1.subscriptionPlans.name, 'Custom')))
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.companySubscriptions.status, 'past_due'), (0, drizzle_orm_1.lte)(schema_1.companySubscriptions.currentPeriodEnd, nineDaysAgo)))
             .execute();
         for (const { companyId } of expiredPastDue) {
             await this.subscriptions.markExpired(companyId);
@@ -196,13 +197,13 @@ let SubscriptionCronService = SubscriptionCronService_1 = class SubscriptionCron
 };
 exports.SubscriptionCronService = SubscriptionCronService;
 __decorate([
-    (0, schedule_1.Cron)('0 9 * * *'),
+    (0, schedule_1.Cron)('0 9 * * *', { disabled: !CRON_ENABLED }),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", []),
     __metadata("design:returntype", Promise)
 ], SubscriptionCronService.prototype, "processExpiredSubscriptions", null);
 __decorate([
-    (0, schedule_1.Cron)('0 9 * * *'),
+    (0, schedule_1.Cron)('0 9 * * *', { disabled: !CRON_ENABLED }),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", []),
     __metadata("design:returntype", Promise)

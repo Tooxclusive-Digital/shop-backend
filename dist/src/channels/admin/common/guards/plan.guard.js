@@ -15,6 +15,7 @@ const core_1 = require("@nestjs/core");
 const company_subscriptions_service_1 = require("../../../../domains/subscriptions/services/company-subscriptions.service");
 const require_plan_feature_decorator_1 = require("../decorator/require-plan-feature.decorator");
 const plan_features_map_1 = require("./plan-features.map");
+const subscription_status_util_1 = require("./subscription-status.util");
 let PlanGuard = class PlanGuard {
     constructor(reflector, subscriptions) {
         this.reflector = reflector;
@@ -33,12 +34,7 @@ let PlanGuard = class PlanGuard {
     }
     async assertFeature(companyId, feature) {
         const sub = await this.subscriptions.getWithPlan(companyId);
-        const isActiveOrTrialing = sub && ['active', 'trialing'].includes(sub.status);
-        const isInGracePeriod = sub &&
-            sub.currentPeriodEnd &&
-            Date.now() - new Date(sub.currentPeriodEnd).getTime() <=
-                10 * 24 * 60 * 60 * 1000;
-        if (!isActiveOrTrialing && !isInGracePeriod) {
+        if (!sub || !(0, subscription_status_util_1.isSubscriptionUsable)(sub)) {
             throw new common_1.ForbiddenException({
                 code: 'SUBSCRIPTION_INACTIVE',
                 message: 'No active subscription.',

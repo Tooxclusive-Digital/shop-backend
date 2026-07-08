@@ -16,6 +16,8 @@ import { CompanySubscriptionsService } from './company-subscriptions.service';
 import { SubscriptionNotificationService } from 'src/domains/notification/services/subscription-notification.service';
 import { format } from 'date-fns';
 
+const CRON_ENABLED = process.env.NODE_ENV === 'production';
+
 @Injectable()
 export class SubscriptionCronService {
   private readonly logger = new Logger(SubscriptionCronService.name);
@@ -27,7 +29,7 @@ export class SubscriptionCronService {
   ) {}
 
   // ── Run daily at midnight ─────────────────────────────────
-  @Cron('0 9 * * *')
+  @Cron('0 9 * * *', { disabled: !CRON_ENABLED })
   async processExpiredSubscriptions() {
     const now = new Date();
     this.logger.log('[SubscriptionCron] Checking expired subscriptions...');
@@ -135,8 +137,8 @@ export class SubscriptionCronService {
       this.logger.log(`[SubscriptionCron] Trial expired: ${companyId}`);
     }
 
-    // ── Expire past_due after 10 days ─────────────────────────
-    const tenDaysAgo = new Date(now.getTime() - 10 * 24 * 60 * 60 * 1000);
+    // ── Expire past_due after 9 days (incl. Custom/Enterprise) ─
+    const nineDaysAgo = new Date(now.getTime() - 9 * 24 * 60 * 60 * 1000);
 
     const expiredPastDue = await this.db
       .select({ companyId: companySubscriptions.companyId })
@@ -148,8 +150,7 @@ export class SubscriptionCronService {
       .where(
         and(
           eq(companySubscriptions.status, 'past_due'),
-          lte(companySubscriptions.currentPeriodEnd, tenDaysAgo),
-          ne(subscriptionPlans.name, 'Custom'),
+          lte(companySubscriptions.currentPeriodEnd, nineDaysAgo),
         ),
       )
       .execute();
@@ -165,7 +166,7 @@ export class SubscriptionCronService {
   }
 
   // ── Run daily at 9am WAT (8am UTC) ───────────────────────
-  @Cron('0 9 * * *')
+  @Cron('0 9 * * *', { disabled: !CRON_ENABLED })
   async sendSubscriptionReminders() {
     const now = new Date();
     this.logger.log('[SubscriptionCron] Sending subscription reminders...');

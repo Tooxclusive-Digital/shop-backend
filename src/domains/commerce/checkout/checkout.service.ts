@@ -326,6 +326,7 @@ export class CheckoutService {
         taxTotal: this.toMoney((cart as any).taxTotal),
         shippingTotal: this.toMoney(cart.shippingTotal),
         total: this.toMoney(cart.total),
+        appliedDiscountCodeId: (cart as any).appliedDiscountCodeId ?? null,
 
         expiresAt,
       })
@@ -493,6 +494,7 @@ export class CheckoutService {
           taxTotal: this.toMoney((cart as any).taxTotal),
           shippingTotal: this.toMoney(cart.shippingTotal),
           total: this.toMoney(cart.total),
+          appliedDiscountCodeId: (cart as any).appliedDiscountCodeId ?? null,
           updatedAt: new Date(),
         })
         .where(

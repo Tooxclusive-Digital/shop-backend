@@ -173,4 +173,40 @@ export class CartService {
       ip,
     );
   }
+
+  applyDiscountCode(
+    companyId: string,
+    storeId: string,
+    cartId: string,
+    code: string,
+    ctx: { customerId?: string | null; guestToken?: string | null },
+    user?: any,
+    ip?: string,
+  ) {
+    return this.cartItemsMutations.applyDiscountCode(
+      companyId,
+      storeId,
+      cartId,
+      code,
+      ctx,
+      user,
+      ip,
+    );
+  }
+
+  removeDiscountCode(
+    companyId: string,
+    storeId: string,
+    cartId: string,
+    user?: any,
+    ip?: string,
+  ) {
+    return this.cartItemsMutations.removeDiscountCode(
+      companyId,
+      storeId,
+      cartId,
+      user,
+      ip,
+    );
+  }
 }

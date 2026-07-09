@@ -20,4 +20,5 @@ __exportStar(require("./update-cart-item.dto"), exports);
 __exportStar(require("./remove-cart-item.dto"), exports);
 __exportStar(require("./set-shipping.dto"), exports);
 __exportStar(require("./set-cart-expiry.dto"), exports);
+__exportStar(require("./apply-discount-code.dto"), exports);
 //# sourceMappingURL=index.js.map

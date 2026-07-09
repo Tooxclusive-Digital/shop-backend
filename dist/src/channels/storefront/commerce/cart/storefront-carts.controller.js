@@ -73,6 +73,19 @@ let StorefrontCartController = class StorefrontCartController extends base_contr
         const updated = await this.cartService.removeItem(companyId, storeId, cartId, cartItemId, undefined, ip);
         return reply.send(updated);
     }
+    async applyDiscountCode(req, reply, companyId, storeId, cartId, dto, ip) {
+        this.attachRotatedCartToken(req, reply);
+        const guestToken = req.cartToken ??
+            req.headers?.['x-cart-token'] ??
+            req.headers?.['X-Cart-Token'];
+        const updated = await this.cartService.applyDiscountCode(companyId, storeId, cartId, dto.code, { guestToken: guestToken ? String(guestToken) : null }, undefined, ip);
+        return reply.send(updated);
+    }
+    async removeDiscountCode(req, reply, companyId, storeId, cartId, ip) {
+        this.attachRotatedCartToken(req, reply);
+        const updated = await this.cartService.removeDiscountCode(companyId, storeId, cartId, undefined, ip);
+        return reply.send(updated);
+    }
     async claimCart(req, reply, companyId, storeId, customer, ip) {
         this.attachRotatedCartToken(req, reply);
         const cartToken = req.cartToken ??
@@ -182,6 +195,33 @@ __decorate([
     __metadata("design:paramtypes", [Object, Object, String, String, String, String, String]),
     __metadata("design:returntype", Promise)
 ], StorefrontCartController.prototype, "removeItem", null);
+__decorate([
+    (0, common_1.UseGuards)(cart_token_guard_1.CartTokenGuard),
+    (0, common_1.Post)(':cartId/discount-code'),
+    __param(0, (0, common_1.Req)()),
+    __param(1, (0, common_1.Res)()),
+    __param(2, (0, current_company_id_decorator_1.CurrentCompanyId)()),
+    __param(3, (0, current_store_decorator_1.CurrentStoreId)()),
+    __param(4, (0, common_1.Param)('cartId')),
+    __param(5, (0, common_1.Body)()),
+    __param(6, (0, common_1.Ip)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, Object, String, String, String, dto_1.ApplyDiscountCodeDto, String]),
+    __metadata("design:returntype", Promise)
+], StorefrontCartController.prototype, "applyDiscountCode", null);
+__decorate([
+    (0, common_1.UseGuards)(cart_token_guard_1.CartTokenGuard),
+    (0, common_1.Delete)(':cartId/discount-code'),
+    __param(0, (0, common_1.Req)()),
+    __param(1, (0, common_1.Res)()),
+    __param(2, (0, current_company_id_decorator_1.CurrentCompanyId)()),
+    __param(3, (0, current_store_decorator_1.CurrentStoreId)()),
+    __param(4, (0, common_1.Param)('cartId')),
+    __param(5, (0, common_1.Ip)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, Object, String, String, String, String]),
+    __metadata("design:returntype", Promise)
+], StorefrontCartController.prototype, "removeDiscountCode", null);
 __decorate([
     (0, common_1.UseGuards)(customer_jwt_guard_1.CustomerJwtGuard, cart_token_guard_1.CartTokenGuard),
     (0, common_1.Post)('claim'),

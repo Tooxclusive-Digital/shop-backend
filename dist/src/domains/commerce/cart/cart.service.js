@@ -69,6 +69,12 @@ let CartService = class CartService {
     removeItem(companyId, storeId, cartId, cartItemId, user, ip) {
         return this.cartItemsMutations.removeItem(companyId, storeId, cartId, cartItemId, user, ip);
     }
+    applyDiscountCode(companyId, storeId, cartId, code, ctx, user, ip) {
+        return this.cartItemsMutations.applyDiscountCode(companyId, storeId, cartId, code, ctx, user, ip);
+    }
+    removeDiscountCode(companyId, storeId, cartId, user, ip) {
+        return this.cartItemsMutations.removeDiscountCode(companyId, storeId, cartId, user, ip);
+    }
 };
 exports.CartService = CartService;
 exports.CartService = CartService = __decorate([

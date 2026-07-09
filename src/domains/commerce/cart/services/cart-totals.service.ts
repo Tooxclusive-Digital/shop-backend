@@ -18,6 +18,7 @@ import {
 
 import { CartQueryService } from './cart-query.service';
 import { InventoryAvailabilityService } from '../../inventory/services/inventory-availability.service';
+import { DiscountValidationService } from '../../discounts/discount-validation.service';
 
 type Money = string;
 type WeightValue = string | number | null;
@@ -29,6 +30,7 @@ export class CartTotalsService {
     private readonly cartQuery: CartQueryService,
     private readonly auditService: AuditService,
     private readonly inventoryAvailability: InventoryAvailabilityService,
+    private readonly discountValidation: DiscountValidationService,
   ) {}
 
   // -----------------------------
@@ -103,13 +105,41 @@ export class CartTotalsService {
       '0',
     );
 
-    const shippingTotal = await this.computeShippingTotal(
-      companyId,
-      cart,
-      items,
-    );
+    let shippingTotal = await this.computeShippingTotal(companyId, cart, items);
 
-    const discountTotal: Money = '0';
+    let discountTotal: Money = '0';
+
+    if (cart.appliedDiscountCodeId) {
+      const revalidation = await this.discountValidation.revalidateById(
+        companyId,
+        storeId,
+        cart.appliedDiscountCodeId,
+        {
+          cartId,
+          subtotal: Number(subtotal),
+          customerId: cart.customerId ?? null,
+          guestToken: cart.guestToken ?? null,
+        },
+      );
+
+      if (revalidation.valid) {
+        if (revalidation.type === 'free_shipping') {
+          shippingTotal = '0';
+        } else {
+          discountTotal = revalidation.discountAmount.toFixed(2);
+        }
+      } else {
+        // Code no longer valid (expired, limit hit, etc.) — clear it so the
+        // cart doesn't silently keep charging without the discount applied.
+        await this.discountValidation.releaseRedemption(cartId);
+        await this.db
+          .update(carts)
+          .set({ appliedDiscountCodeId: null })
+          .where(and(eq(carts.companyId, companyId), eq(carts.id, cartId)))
+          .execute();
+      }
+    }
+
     const taxTotal: Money = '0';
 
     const total = this.addMoney(

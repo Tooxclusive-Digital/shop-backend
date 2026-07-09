@@ -14,7 +14,12 @@ import {
 } from '@nestjs/common';
 import { FastifyReply } from 'fastify';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
-import { CreateCartDto, AddCartItemDto, UpdateCartItemDto } from './dto';
+import {
+  CreateCartDto,
+  AddCartItemDto,
+  UpdateCartItemDto,
+  ApplyDiscountCodeDto,
+} from './dto';
 import { CartService } from 'src/domains/commerce/cart/cart.service';
 import { AbandonedCartService } from 'src/domains/commerce/cart/services/abandoned-cart.service';
 import { StorefrontGuard } from '../../common/guard/storefront.guard';
@@ -195,6 +200,56 @@ export class StorefrontCartController extends BaseController {
       storeId,
       cartId,
       cartItemId,
+      undefined,
+      ip,
+    );
+    return reply.send(updated);
+  }
+
+  // ----------------- Discount codes -----------------
+  @UseGuards(CartTokenGuard)
+  @Post(':cartId/discount-code')
+  async applyDiscountCode(
+    @Req() req: any,
+    @Res() reply: FastifyReply,
+    @CurrentCompanyId() companyId: string,
+    @CurrentStoreId() storeId: string,
+    @Param('cartId') cartId: string,
+    @Body() dto: ApplyDiscountCodeDto,
+    @Ip() ip: string,
+  ) {
+    this.attachRotatedCartToken(req, reply);
+    const guestToken =
+      req.cartToken ??
+      req.headers?.['x-cart-token'] ??
+      req.headers?.['X-Cart-Token'];
+    const updated = await this.cartService.applyDiscountCode(
+      companyId,
+      storeId,
+      cartId,
+      dto.code,
+      { guestToken: guestToken ? String(guestToken) : null },
+      undefined,
+      ip,
+    );
+    return reply.send(updated);
+  }
+
+  @UseGuards(CartTokenGuard)
+  @Delete(':cartId/discount-code')
+  async removeDiscountCode(
+    @Req() req: any,
+    @Res() reply: FastifyReply,
+    @CurrentCompanyId() companyId: string,
+    @CurrentStoreId() storeId: string,
+    @Param('cartId') cartId: string,
+    @Ip() ip: string,
+  ) {
+    this.attachRotatedCartToken(req, reply);
+    const updated = await this.cartService.removeDiscountCode(
+      companyId,
+      storeId,
+      cartId,
       undefined,
       ip,
     );

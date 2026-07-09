@@ -79,6 +79,10 @@ export const carts = pgTable(
     ),
     selectedShippingMethodLabel: text('selected_shipping_method_label'),
 
+    // applied discount code (soft reference — no FK to avoid a schema
+    // import cycle with discount_code_redemptions, which references carts)
+    appliedDiscountCodeId: uuid('applied_discount_code_id'),
+
     // expiration support (background job can expire carts where expiresAt < now)
     lastActivityAt: timestamp('last_activity_at', { withTimezone: true })
       .notNull()
@@ -145,5 +149,9 @@ export const carts = pgTable(
     index('carts_converted_order_idx').on(t.companyId, t.convertedOrderId),
     index('carts_abandoned_at_idx').on(t.companyId, t.abandonedAt),
     uniqueIndex('carts_recovery_token_uniq').on(t.recoveryToken),
+    index('carts_applied_discount_code_idx').on(
+      t.companyId,
+      t.appliedDiscountCodeId,
+    ),
   ],
 );

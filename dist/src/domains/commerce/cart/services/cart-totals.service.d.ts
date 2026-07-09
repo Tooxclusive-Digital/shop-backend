@@ -3,12 +3,14 @@ import { AuditService } from "../../../audit/audit.service";
 import { User } from "../../../../channels/admin/common/types/user.type";
 import { CartQueryService } from './cart-query.service';
 import { InventoryAvailabilityService } from '../../inventory/services/inventory-availability.service';
+import { DiscountValidationService } from '../../discounts/discount-validation.service';
 export declare class CartTotalsService {
     private readonly db;
     private readonly cartQuery;
     private readonly auditService;
     private readonly inventoryAvailability;
-    constructor(db: db, cartQuery: CartQueryService, auditService: AuditService, inventoryAvailability: InventoryAvailabilityService);
+    private readonly discountValidation;
+    constructor(db: db, cartQuery: CartQueryService, auditService: AuditService, inventoryAvailability: InventoryAvailabilityService, discountValidation: DiscountValidationService);
     recalculateTotals(companyId: string, storeId: string, cartId: string, user?: User, ip?: string, meta?: Record<string, any>): Promise<{
         items: ({
             availableQty: number;

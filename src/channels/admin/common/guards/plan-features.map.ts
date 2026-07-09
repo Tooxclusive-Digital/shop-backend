@@ -49,6 +49,7 @@ export const FEATURE_MIN_PLAN: Record<PlanFeatureKey, PlanName> = {
   // ── Growth ────────────────────────────────────────────────
   loyaltyProgram: 'Growth',
   paymentLinks: 'Growth',
+  discountCodes: 'Growth',
   // ── Pro ───────────────────────────────────────────────────
   abandonedCarts: 'Pro',
   customDomain: 'Pro',

@@ -13,6 +13,7 @@ export type PlanFeatureKey =
   | 'customOrders'
   | 'customerGroups'
   | 'dispatch'
+  | 'discountCodes'
   | 'emailCampaigns'
   | 'facebookPixel'
   | 'googleAnalytics'

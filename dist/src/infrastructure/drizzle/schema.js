@@ -63,6 +63,8 @@ __exportStar(require("./schema/commerce/cart/cart-items.schema"), exports);
 __exportStar(require("./schema/commerce/checkout/checkouts.schema"), exports);
 __exportStar(require("./schema/commerce/checkout/checkout-items.schema"), exports);
 __exportStar(require("./schema/commerce/checkout/pickup-locations.schema"), exports);
+__exportStar(require("./schema/commerce/discounts/discount-codes.schema"), exports);
+__exportStar(require("./schema/commerce/discounts/discount-code-redemptions.schema"), exports);
 __exportStar(require("./schema/commerce/orders/orders.schema"), exports);
 __exportStar(require("./schema/commerce/orders/order-items.schema"), exports);
 __exportStar(require("./schema/commerce/orders/order-custom-items.schema"), exports);

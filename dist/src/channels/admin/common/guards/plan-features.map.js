@@ -37,6 +37,7 @@ exports.FEATURE_MIN_PLAN = {
     sms: 'Growth',
     loyaltyProgram: 'Growth',
     paymentLinks: 'Growth',
+    discountCodes: 'Growth',
     abandonedCarts: 'Pro',
     customDomain: 'Pro',
     apiAccess: 'Pro',

@@ -39,6 +39,7 @@ exports.checkouts = (0, pg_core_1.pgTable)('checkouts', {
     }),
     selectedShippingRateId: (0, pg_core_1.uuid)('selected_shipping_rate_id').references(() => shipping_rates_schema_1.shippingRates.id, { onDelete: 'set null' }),
     shippingMethodLabel: (0, pg_core_1.text)('shipping_method_label'),
+    appliedDiscountCodeId: (0, pg_core_1.uuid)('applied_discount_code_id'),
     shippingQuote: (0, pg_core_1.jsonb)('shipping_quote').$type(),
     subtotal: (0, pg_core_1.numeric)('subtotal', { precision: 12, scale: 2 })
         .notNull()
@@ -69,5 +70,6 @@ exports.checkouts = (0, pg_core_1.pgTable)('checkouts', {
     (0, pg_core_1.index)('checkouts_company_channel_idx').on(t.companyId, t.channel),
     (0, pg_core_1.index)('checkouts_company_pickup_idx').on(t.companyId, t.pickupLocationId),
     (0, pg_core_1.index)('checkouts_company_selected_rate_idx').on(t.companyId, t.selectedShippingRateId),
+    (0, pg_core_1.index)('checkouts_company_discount_code_idx').on(t.companyId, t.appliedDiscountCodeId),
 ]);
 //# sourceMappingURL=checkouts.schema.js.map

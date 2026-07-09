@@ -48,6 +48,7 @@ exports.carts = (0, pg_core_1.pgTable)('carts', {
     totalsBreakdown: (0, pg_core_1.jsonb)('totals_breakdown').$type(),
     selectedShippingRateId: (0, pg_core_1.uuid)('selected_shipping_rate_id').references(() => shipping_rates_schema_1.shippingRates.id, { onDelete: 'set null' }),
     selectedShippingMethodLabel: (0, pg_core_1.text)('selected_shipping_method_label'),
+    appliedDiscountCodeId: (0, pg_core_1.uuid)('applied_discount_code_id'),
     lastActivityAt: (0, pg_core_1.timestamp)('last_activity_at', { withTimezone: true })
         .notNull()
         .defaultNow(),
@@ -88,5 +89,6 @@ exports.carts = (0, pg_core_1.pgTable)('carts', {
     (0, pg_core_1.index)('carts_converted_order_idx').on(t.companyId, t.convertedOrderId),
     (0, pg_core_1.index)('carts_abandoned_at_idx').on(t.companyId, t.abandonedAt),
     (0, pg_core_1.uniqueIndex)('carts_recovery_token_uniq').on(t.recoveryToken),
+    (0, pg_core_1.index)('carts_applied_discount_code_idx').on(t.companyId, t.appliedDiscountCodeId),
 ]);
 //# sourceMappingURL=carts.schema.js.map

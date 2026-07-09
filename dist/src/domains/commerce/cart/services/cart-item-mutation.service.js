@@ -24,8 +24,9 @@ const cart_totals_service_1 = require("./cart-totals.service");
 const inventory_availability_service_1 = require("../../inventory/services/inventory-availability.service");
 const bundle_availability_service_1 = require("../../../catalog/services/bundle-availability.service");
 const bundle_components_service_1 = require("../../../catalog/services/bundle-components.service");
+const discount_validation_service_1 = require("../../discounts/discount-validation.service");
 let CartItemMutationService = class CartItemMutationService {
-    constructor(db, cache, auditService, cartQuery, cartTotals, availability, bundleAvailability, bundleComponentsService) {
+    constructor(db, cache, auditService, cartQuery, cartTotals, availability, bundleAvailability, bundleComponentsService, discountValidation) {
         this.db = db;
         this.cache = cache;
         this.auditService = auditService;
@@ -34,6 +35,45 @@ let CartItemMutationService = class CartItemMutationService {
         this.availability = availability;
         this.bundleAvailability = bundleAvailability;
         this.bundleComponentsService = bundleComponentsService;
+        this.discountValidation = discountValidation;
+    }
+    async applyDiscountCode(companyId, storeId, cartId, code, ctx, user, ip) {
+        const cart = await this.cartQuery.getCartByIdOrThrow(companyId, storeId, cartId);
+        const items = await this.cartQuery.getCartItems(companyId, storeId, cartId);
+        const subtotal = items.reduce((sum, it) => sum + Number(it.lineTotal ?? 0), 0);
+        const result = await this.discountValidation.validate(companyId, storeId, code, {
+            cartId,
+            subtotal,
+            customerId: ctx.customerId ?? cart.customerId ?? null,
+            guestToken: ctx.guestToken ?? cart.guestToken ?? null,
+        });
+        if (!result.valid) {
+            throw new common_1.BadRequestException(result.reason);
+        }
+        await this.discountValidation.reserveRedemption(companyId, storeId, result.discountCodeId, {
+            cartId,
+            customerId: ctx.customerId ?? cart.customerId ?? null,
+            guestToken: ctx.guestToken ?? cart.guestToken ?? null,
+            discountAmount: result.discountAmount,
+        });
+        await this.db
+            .update(schema_1.carts)
+            .set({
+            appliedDiscountCodeId: result.discountCodeId,
+            updatedAt: new Date(),
+        })
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.carts.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.carts.id, cartId)))
+            .execute();
+        return this.cartTotals.recalculateTotals(companyId, storeId, cartId, user, ip, { reason: 'APPLY_DISCOUNT_CODE' });
+    }
+    async removeDiscountCode(companyId, storeId, cartId, user, ip) {
+        await this.discountValidation.releaseRedemption(cartId);
+        await this.db
+            .update(schema_1.carts)
+            .set({ appliedDiscountCodeId: null, updatedAt: new Date() })
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.carts.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.carts.id, cartId)))
+            .execute();
+        return this.cartTotals.recalculateTotals(companyId, storeId, cartId, user, ip, { reason: 'REMOVE_DISCOUNT_CODE' });
     }
     async addItem(companyId, storeId, cartId, dto, user, ip) {
         await this.cartQuery.getCartByIdOrThrow(companyId, storeId, cartId);
@@ -541,6 +581,7 @@ exports.CartItemMutationService = CartItemMutationService = __decorate([
         cart_totals_service_1.CartTotalsService,
         inventory_availability_service_1.InventoryAvailabilityService,
         bundle_availability_service_1.BundleAvailabilityService,
-        bundle_components_service_1.BundleComponentsService])
+        bundle_components_service_1.BundleComponentsService,
+        discount_validation_service_1.DiscountValidationService])
 ], CartItemMutationService);
 //# sourceMappingURL=cart-item-mutation.service.js.map

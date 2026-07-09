@@ -28,12 +28,13 @@ const abandoned_cart_cron_service_1 = require("./services/abandoned-cart-cron.se
 const inventory_module_1 = require("../inventory/inventory.module");
 const notification_module_1 = require("../../notification/notification.module");
 const credits_module_1 = require("../../credits/credits.module");
+const discounts_module_1 = require("../discounts/discounts.module");
 let CartModule = class CartModule {
 };
 exports.CartModule = CartModule;
 exports.CartModule = CartModule = __decorate([
     (0, common_1.Module)({
-        imports: [inventory_module_1.InventoryModule, notification_module_1.NotificationModule, credits_module_1.CreditModule],
+        imports: [inventory_module_1.InventoryModule, notification_module_1.NotificationModule, credits_module_1.CreditModule, discounts_module_1.DiscountsModule],
         providers: [
             cart_service_1.CartService,
             cart_query_service_1.CartQueryService,

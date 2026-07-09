@@ -1,6 +1,6 @@
 import { FastifyReply } from 'fastify';
 import { BaseController } from "../../../../infrastructure/interceptor/base.controller";
-import { CreateCartDto, AddCartItemDto, UpdateCartItemDto } from './dto';
+import { CreateCartDto, AddCartItemDto, UpdateCartItemDto, ApplyDiscountCodeDto } from './dto';
 import { CartService } from "../../../../domains/commerce/cart/cart.service";
 import { AbandonedCartService } from "../../../../domains/commerce/cart/services/abandoned-cart.service";
 import { AuthCustomer } from '../../common/types/customers';
@@ -48,5 +48,7 @@ export declare class StorefrontCartController extends BaseController {
     }, ip: string): Promise<never>;
     updateItemQty(req: any, reply: FastifyReply, companyId: string, storeId: string, cartId: string, cartItemId: string, dto: UpdateCartItemDto, ip: string): Promise<never>;
     removeItem(req: any, reply: FastifyReply, companyId: string, storeId: string, cartId: string, cartItemId: string, ip: string): Promise<never>;
+    applyDiscountCode(req: any, reply: FastifyReply, companyId: string, storeId: string, cartId: string, dto: ApplyDiscountCodeDto, ip: string): Promise<never>;
+    removeDiscountCode(req: any, reply: FastifyReply, companyId: string, storeId: string, cartId: string, ip: string): Promise<never>;
     claimCart(req: any, reply: FastifyReply, companyId: string, storeId: string, customer: AuthCustomer, ip: string): Promise<never>;
 }

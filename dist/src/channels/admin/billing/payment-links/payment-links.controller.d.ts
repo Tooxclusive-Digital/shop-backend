@@ -6,21 +6,21 @@ export declare class PaymentLinksController extends BaseController {
     private readonly paymentLinks;
     constructor(paymentLinks: PaymentLinksService);
     create(user: User, dto: CreatePaymentLinkDto): Promise<{
+        status: "active" | "inactive";
         id: string;
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
         description: string | null;
+        token: string;
+        expiresAt: Date | null;
         storeId: string;
-        status: "active" | "inactive";
         title: string;
         currency: string;
-        expiresAt: Date | null;
-        token: string;
         amountMinor: number;
+        createdByUserId: string | null;
         maxUses: number | null;
         usedCount: number;
-        createdByUserId: string | null;
     }>;
     list(user: User, storeId?: string): Promise<{
         id: string;

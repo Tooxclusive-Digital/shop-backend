@@ -30,6 +30,7 @@ import {
   type BundleComponentSelection,
 } from 'src/domains/catalog/services/bundle-availability.service';
 import { BundleComponentsService } from 'src/domains/catalog/services/bundle-components.service';
+import { DiscountValidationService } from '../../discounts/discount-validation.service';
 
 type Money = string;
 
@@ -44,7 +45,100 @@ export class CartItemMutationService {
     private readonly availability: InventoryAvailabilityService,
     private readonly bundleAvailability: BundleAvailabilityService,
     private readonly bundleComponentsService: BundleComponentsService,
+    private readonly discountValidation: DiscountValidationService,
   ) {}
+
+  async applyDiscountCode(
+    companyId: string,
+    storeId: string,
+    cartId: string,
+    code: string,
+    ctx: { customerId?: string | null; guestToken?: string | null },
+    user?: User,
+    ip?: string,
+  ) {
+    const cart = await this.cartQuery.getCartByIdOrThrow(
+      companyId,
+      storeId,
+      cartId,
+    );
+    const items = await this.cartQuery.getCartItems(companyId, storeId, cartId);
+    const subtotal = items.reduce(
+      (sum, it) => sum + Number(it.lineTotal ?? 0),
+      0,
+    );
+
+    const result = await this.discountValidation.validate(
+      companyId,
+      storeId,
+      code,
+      {
+        cartId,
+        subtotal,
+        customerId: ctx.customerId ?? cart.customerId ?? null,
+        guestToken: ctx.guestToken ?? cart.guestToken ?? null,
+      },
+    );
+
+    if (!result.valid) {
+      throw new BadRequestException(result.reason);
+    }
+
+    await this.discountValidation.reserveRedemption(
+      companyId,
+      storeId,
+      result.discountCodeId,
+      {
+        cartId,
+        customerId: ctx.customerId ?? cart.customerId ?? null,
+        guestToken: ctx.guestToken ?? cart.guestToken ?? null,
+        discountAmount: result.discountAmount,
+      },
+    );
+
+    await this.db
+      .update(carts)
+      .set({
+        appliedDiscountCodeId: result.discountCodeId,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(carts.companyId, companyId), eq(carts.id, cartId)))
+      .execute();
+
+    return this.cartTotals.recalculateTotals(
+      companyId,
+      storeId,
+      cartId,
+      user,
+      ip,
+      { reason: 'APPLY_DISCOUNT_CODE' },
+    );
+  }
+
+  async removeDiscountCode(
+    companyId: string,
+    storeId: string,
+    cartId: string,
+    user?: User,
+    ip?: string,
+  ) {
+    await this.discountValidation.releaseRedemption(cartId);
+
+    await this.db
+      .update(carts)
+      .set({ appliedDiscountCodeId: null, updatedAt: new Date() })
+      .where(and(eq(carts.companyId, companyId), eq(carts.id, cartId)))
+      .execute();
+
+    return this.cartTotals.recalculateTotals(
+      companyId,
+      storeId,
+      cartId,
+      user,
+      ip,
+      { reason: 'REMOVE_DISCOUNT_CODE' },
+    );
+  }
 
   async addItem(
     companyId: string,

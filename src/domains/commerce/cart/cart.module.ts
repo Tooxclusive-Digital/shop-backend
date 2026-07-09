@@ -19,9 +19,10 @@ import { AbandonedCartCronService } from './services/abandoned-cart-cron.service
 import { InventoryModule } from '../inventory/inventory.module';
 import { NotificationModule } from 'src/domains/notification/notification.module';
 import { CreditModule } from 'src/domains/credits/credits.module';
+import { DiscountsModule } from '../discounts/discounts.module';
 
 @Module({
-  imports: [InventoryModule, NotificationModule, CreditModule],
+  imports: [InventoryModule, NotificationModule, CreditModule, DiscountsModule],
   providers: [
     CartService,
     CartQueryService,

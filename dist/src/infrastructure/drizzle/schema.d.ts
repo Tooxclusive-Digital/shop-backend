@@ -47,6 +47,8 @@ export * from './schema/commerce/cart/cart-items.schema';
 export * from './schema/commerce/checkout/checkouts.schema';
 export * from './schema/commerce/checkout/checkout-items.schema';
 export * from './schema/commerce/checkout/pickup-locations.schema';
+export * from './schema/commerce/discounts/discount-codes.schema';
+export * from './schema/commerce/discounts/discount-code-redemptions.schema';
 export * from './schema/commerce/orders/orders.schema';
 export * from './schema/commerce/orders/order-items.schema';
 export * from './schema/commerce/orders/order-custom-items.schema';

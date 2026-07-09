@@ -4,6 +4,7 @@ import { AdminOrdersModule } from './orders/orders.module';
 import { AdminQuoteModule } from './quote/quote.module';
 import { AdminStoresModule } from './stores/stores.module';
 import { AdminAbandonedCartsModule } from './abandoned-carts/abandoned-carts.module';
+import { AdminDiscountsModule } from './discounts/discounts.module';
 
 @Module({
   imports: [
@@ -12,6 +13,7 @@ import { AdminAbandonedCartsModule } from './abandoned-carts/abandoned-carts.mod
     AdminQuoteModule,
     AdminStoresModule,
     AdminAbandonedCartsModule,
+    AdminDiscountsModule,
   ],
 })
 export class AdminCommerceModule {}

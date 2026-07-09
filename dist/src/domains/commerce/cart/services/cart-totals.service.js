@@ -20,12 +20,14 @@ const audit_service_1 = require("../../../audit/audit.service");
 const schema_1 = require("../../../../infrastructure/drizzle/schema");
 const cart_query_service_1 = require("./cart-query.service");
 const inventory_availability_service_1 = require("../../inventory/services/inventory-availability.service");
+const discount_validation_service_1 = require("../../discounts/discount-validation.service");
 let CartTotalsService = class CartTotalsService {
-    constructor(db, cartQuery, auditService, inventoryAvailability) {
+    constructor(db, cartQuery, auditService, inventoryAvailability, discountValidation) {
         this.db = db;
         this.cartQuery = cartQuery;
         this.auditService = auditService;
         this.inventoryAvailability = inventoryAvailability;
+        this.discountValidation = discountValidation;
     }
     async recalculateTotals(companyId, storeId, cartId, user, ip, meta) {
         const cart = await this.cartQuery.getCartByIdOrThrow(companyId, storeId, cartId);
@@ -67,8 +69,32 @@ let CartTotalsService = class CartTotalsService {
                 .execute();
         }
         const subtotal = items.reduce((sum, it) => this.addMoney(sum, it.lineTotal), '0');
-        const shippingTotal = await this.computeShippingTotal(companyId, cart, items);
-        const discountTotal = '0';
+        let shippingTotal = await this.computeShippingTotal(companyId, cart, items);
+        let discountTotal = '0';
+        if (cart.appliedDiscountCodeId) {
+            const revalidation = await this.discountValidation.revalidateById(companyId, storeId, cart.appliedDiscountCodeId, {
+                cartId,
+                subtotal: Number(subtotal),
+                customerId: cart.customerId ?? null,
+                guestToken: cart.guestToken ?? null,
+            });
+            if (revalidation.valid) {
+                if (revalidation.type === 'free_shipping') {
+                    shippingTotal = '0';
+                }
+                else {
+                    discountTotal = revalidation.discountAmount.toFixed(2);
+                }
+            }
+            else {
+                await this.discountValidation.releaseRedemption(cartId);
+                await this.db
+                    .update(schema_1.carts)
+                    .set({ appliedDiscountCodeId: null })
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.carts.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.carts.id, cartId)))
+                    .execute();
+            }
+        }
         const taxTotal = '0';
         const total = this.addMoney(this.addMoney(this.addMoney(subtotal, shippingTotal), taxTotal), this.negMoney(discountTotal));
         const before = {
@@ -308,6 +334,7 @@ exports.CartTotalsService = CartTotalsService = __decorate([
     __param(0, (0, common_1.Inject)(drizzle_module_1.DRIZZLE)),
     __metadata("design:paramtypes", [Object, cart_query_service_1.CartQueryService,
         audit_service_1.AuditService,
-        inventory_availability_service_1.InventoryAvailabilityService])
+        inventory_availability_service_1.InventoryAvailabilityService,
+        discount_validation_service_1.DiscountValidationService])
 ], CartTotalsService);
 //# sourceMappingURL=cart-totals.service.js.map

@@ -77,6 +77,9 @@ export const checkouts = pgTable(
 
     shippingMethodLabel: text('shipping_method_label'),
 
+    // applied discount code (soft reference, see carts.schema.ts note)
+    appliedDiscountCodeId: uuid('applied_discount_code_id'),
+
     shippingQuote: jsonb('shipping_quote').$type<{
       countryCode?: string;
       state?: string | null;
@@ -132,6 +135,10 @@ export const checkouts = pgTable(
     index('checkouts_company_selected_rate_idx').on(
       t.companyId,
       t.selectedShippingRateId,
+    ),
+    index('checkouts_company_discount_code_idx').on(
+      t.companyId,
+      t.appliedDiscountCodeId,
     ),
   ],
 );

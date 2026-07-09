@@ -176,6 +176,7 @@ let CheckoutService = class CheckoutService {
             taxTotal: this.toMoney(cart.taxTotal),
             shippingTotal: this.toMoney(cart.shippingTotal),
             total: this.toMoney(cart.total),
+            appliedDiscountCodeId: cart.appliedDiscountCodeId ?? null,
             expiresAt,
         })
             .returning()
@@ -285,6 +286,7 @@ let CheckoutService = class CheckoutService {
                 taxTotal: this.toMoney(cart.taxTotal),
                 shippingTotal: this.toMoney(cart.shippingTotal),
                 total: this.toMoney(cart.total),
+                appliedDiscountCodeId: cart.appliedDiscountCodeId ?? null,
                 updatedAt: new Date(),
             })
                 .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.checkouts.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.checkouts.id, checkoutId)))

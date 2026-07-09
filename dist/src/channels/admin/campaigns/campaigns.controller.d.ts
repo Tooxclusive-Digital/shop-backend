@@ -14,20 +14,20 @@ export declare class CampaignsController extends BaseController {
     private readonly reportCsvService;
     constructor(campaignService: CampaignService, campaignSendService: CampaignSendService, audienceService: CampaignAudienceService, reportPdfService: CampaignReportPdfService, reportCsvService: CampaignReportCsvService);
     create(user: User, body: CreateCampaignDto): Promise<{
+        status: "draft" | "scheduled" | "sending" | "sent" | "failed";
         id: string;
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
         storeId: string;
         channel: "email" | "sms";
-        templateType: "new_arrival" | "promotion" | "newsletter";
-        status: "draft" | "scheduled" | "sending" | "sent" | "failed";
-        audienceType: "all" | "customers" | "subscribers";
+        sentAt: Date | null;
         subject: string;
+        templateType: "new_arrival" | "promotion" | "newsletter";
+        audienceType: "all" | "customers" | "subscribers";
         previewText: string | null;
         contentJson: string | null;
         scheduledAt: Date | null;
-        sentAt: Date | null;
         sentCount: number;
         openCount: number;
         clickCount: number;

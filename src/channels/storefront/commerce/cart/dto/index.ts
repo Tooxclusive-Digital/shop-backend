@@ -4,3 +4,4 @@ export * from './update-cart-item.dto';
 export * from './remove-cart-item.dto';
 export * from './set-shipping.dto';
 export * from './set-cart-expiry.dto';
+export * from './apply-discount-code.dto';

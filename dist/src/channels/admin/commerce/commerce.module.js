@@ -13,6 +13,7 @@ const orders_module_1 = require("./orders/orders.module");
 const quote_module_1 = require("./quote/quote.module");
 const stores_module_1 = require("./stores/stores.module");
 const abandoned_carts_module_1 = require("./abandoned-carts/abandoned-carts.module");
+const discounts_module_1 = require("./discounts/discounts.module");
 let AdminCommerceModule = class AdminCommerceModule {
 };
 exports.AdminCommerceModule = AdminCommerceModule;
@@ -24,6 +25,7 @@ exports.AdminCommerceModule = AdminCommerceModule = __decorate([
             quote_module_1.AdminQuoteModule,
             stores_module_1.AdminStoresModule,
             abandoned_carts_module_1.AdminAbandonedCartsModule,
+            discounts_module_1.AdminDiscountsModule,
         ],
     })
 ], AdminCommerceModule);

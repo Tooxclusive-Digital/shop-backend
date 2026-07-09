@@ -19,6 +19,8 @@ import { User } from 'src/channels/admin/common/types/user.type';
 import { CampaignService } from 'src/domains/campaigns/services/campaigns.service';
 import { CampaignSendService } from 'src/domains/campaigns/services/campaign-send.service';
 import { CampaignAudienceService } from 'src/domains/campaigns/services/campaign-audience.service';
+import { CampaignReportPdfService } from 'src/domains/campaigns/services/campaign-report-pdf.service';
+import { CampaignReportCsvService } from 'src/domains/campaigns/services/campaign-report-csv.service';
 import {
   CreateCampaignDto,
   UpdateCampaignDto,
@@ -36,6 +38,8 @@ export class CampaignsController extends BaseController {
     private readonly campaignService: CampaignService,
     private readonly campaignSendService: CampaignSendService,
     private readonly audienceService: CampaignAudienceService,
+    private readonly reportPdfService: CampaignReportPdfService,
+    private readonly reportCsvService: CampaignReportCsvService,
   ) {
     super();
   }
@@ -105,6 +109,24 @@ export class CampaignsController extends BaseController {
     @Body() body: SendTestDto,
   ) {
     return this.campaignSendService.sendTest(user.companyId, id, body.toEmail);
+  }
+
+  // ── Reports ─────────────────────────────────────────────────
+
+  @Get(':id/report/pdf')
+  getReportPdf(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.reportPdfService.generateAndUploadReport({
+      companyId: user.companyId,
+      campaignId: id,
+    });
+  }
+
+  @Get(':id/report/csv')
+  getReportCsv(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.reportCsvService.generateCsv({
+      companyId: user.companyId,
+      campaignId: id,
+    });
   }
 
   // ── Audience preview ────────────────────────────────────────

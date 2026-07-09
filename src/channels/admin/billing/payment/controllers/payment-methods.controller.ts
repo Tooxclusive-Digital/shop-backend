@@ -38,11 +38,7 @@ export class PaymentMethodsController extends BaseController {
     @CurrentUser() user: User,
     @Query('storeId') storeId: string,
   ) {
-    const data = await this.storeMethods.listStoreMethods(
-      user.companyId,
-      storeId,
-    );
-    return { data };
+    return this.storeMethods.listStoreMethods(user.companyId, storeId);
   }
 
   /**
@@ -55,8 +51,7 @@ export class PaymentMethodsController extends BaseController {
     @CurrentUser() user: User,
     @Body() dto: ToggleStorePaymentMethodDto,
   ) {
-    const data = await this.storeMethods.toggle(user.companyId, dto);
-    return { data };
+    return this.storeMethods.toggle(user.companyId, dto);
   }
 
   /**
@@ -69,8 +64,7 @@ export class PaymentMethodsController extends BaseController {
     @CurrentUser() user: User,
     @Body() dto: UpsertGatewayConfigDto,
   ) {
-    const data = await this.storeMethods.upsertGateway(user.companyId, dto);
-    return { data };
+    return this.storeMethods.upsertGateway(user.companyId, dto);
   }
 
   /**
@@ -83,10 +77,6 @@ export class PaymentMethodsController extends BaseController {
     @CurrentUser() user: User,
     @Body() dto: UpsertBankTransferConfigDto,
   ) {
-    const data = await this.storeMethods.upsertBankTransfer(
-      user.companyId,
-      dto,
-    );
-    return { data };
+    return this.storeMethods.upsertBankTransfer(user.companyId, dto);
   }
 }

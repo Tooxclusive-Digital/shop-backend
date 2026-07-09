@@ -25,20 +25,16 @@ let PaymentMethodsController = class PaymentMethodsController extends base_contr
         this.storeMethods = storeMethods;
     }
     async listStoreMethods(user, storeId) {
-        const data = await this.storeMethods.listStoreMethods(user.companyId, storeId);
-        return { data };
+        return this.storeMethods.listStoreMethods(user.companyId, storeId);
     }
     async toggleMethod(user, dto) {
-        const data = await this.storeMethods.toggle(user.companyId, dto);
-        return { data };
+        return this.storeMethods.toggle(user.companyId, dto);
     }
     async upsertGateway(user, dto) {
-        const data = await this.storeMethods.upsertGateway(user.companyId, dto);
-        return { data };
+        return this.storeMethods.upsertGateway(user.companyId, dto);
     }
     async upsertBankTransfer(user, dto) {
-        const data = await this.storeMethods.upsertBankTransfer(user.companyId, dto);
-        return { data };
+        return this.storeMethods.upsertBankTransfer(user.companyId, dto);
     }
 };
 exports.PaymentMethodsController = PaymentMethodsController;

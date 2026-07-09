@@ -22,13 +22,17 @@ const current_user_decorator_1 = require("../common/decorator/current-user.decor
 const campaigns_service_1 = require("../../../domains/campaigns/services/campaigns.service");
 const campaign_send_service_1 = require("../../../domains/campaigns/services/campaign-send.service");
 const campaign_audience_service_1 = require("../../../domains/campaigns/services/campaign-audience.service");
+const campaign_report_pdf_service_1 = require("../../../domains/campaigns/services/campaign-report-pdf.service");
+const campaign_report_csv_service_1 = require("../../../domains/campaigns/services/campaign-report-csv.service");
 const campaign_dto_1 = require("./dto/campaign.dto");
 let CampaignsController = class CampaignsController extends base_controller_1.BaseController {
-    constructor(campaignService, campaignSendService, audienceService) {
+    constructor(campaignService, campaignSendService, audienceService, reportPdfService, reportCsvService) {
         super();
         this.campaignService = campaignService;
         this.campaignSendService = campaignSendService;
         this.audienceService = audienceService;
+        this.reportPdfService = reportPdfService;
+        this.reportCsvService = reportCsvService;
     }
     create(user, body) {
         return this.campaignService.create(user.companyId, body);
@@ -56,6 +60,18 @@ let CampaignsController = class CampaignsController extends base_controller_1.Ba
     }
     sendTest(user, id, body) {
         return this.campaignSendService.sendTest(user.companyId, id, body.toEmail);
+    }
+    getReportPdf(user, id) {
+        return this.reportPdfService.generateAndUploadReport({
+            companyId: user.companyId,
+            campaignId: id,
+        });
+    }
+    getReportCsv(user, id) {
+        return this.reportCsvService.generateCsv({
+            companyId: user.companyId,
+            campaignId: id,
+        });
     }
     audienceCount(user, q) {
         return this.audienceService.count(user.companyId, q.storeId, q.audienceType);
@@ -138,6 +154,22 @@ __decorate([
     __metadata("design:returntype", void 0)
 ], CampaignsController.prototype, "sendTest", null);
 __decorate([
+    (0, common_1.Get)(':id/report/pdf'),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Param)('id')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String]),
+    __metadata("design:returntype", void 0)
+], CampaignsController.prototype, "getReportPdf", null);
+__decorate([
+    (0, common_1.Get)(':id/report/csv'),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Param)('id')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String]),
+    __metadata("design:returntype", void 0)
+], CampaignsController.prototype, "getReportCsv", null);
+__decorate([
     (0, common_1.Get)('audience/count'),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)()),
@@ -151,6 +183,8 @@ exports.CampaignsController = CampaignsController = __decorate([
     (0, require_plan_feature_decorator_1.RequirePlanFeature)('emailCampaigns'),
     __metadata("design:paramtypes", [campaigns_service_1.CampaignService,
         campaign_send_service_1.CampaignSendService,
-        campaign_audience_service_1.CampaignAudienceService])
+        campaign_audience_service_1.CampaignAudienceService,
+        campaign_report_pdf_service_1.CampaignReportPdfService,
+        campaign_report_csv_service_1.CampaignReportCsvService])
 ], CampaignsController);
 //# sourceMappingURL=campaigns.controller.js.map

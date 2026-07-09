@@ -7,7 +7,10 @@ import { CampaignAudienceService } from './services/campaign-audience.service';
 import { CampaignSendService } from './services/campaign-send.service';
 import { CampaignWebhookService } from './services/campaign-webhook.service';
 import { CampaignUnsubscribeService } from './services/campaign-unsubscribe.service';
+import { CampaignReportPdfService } from './services/campaign-report-pdf.service';
+import { CampaignReportCsvService } from './services/campaign-report-csv.service';
 import { ResendProvider } from '../notification/resend.provider';
+import { AwsService } from 'src/infrastructure/aws/aws.service';
 
 @Module({
   imports: [
@@ -26,6 +29,9 @@ import { ResendProvider } from '../notification/resend.provider';
     CampaignSendService,
     CampaignWebhookService,
     CampaignUnsubscribeService,
+    CampaignReportPdfService,
+    CampaignReportCsvService,
+    AwsService,
   ],
   exports: [
     EmailSenderConfigService,
@@ -34,6 +40,8 @@ import { ResendProvider } from '../notification/resend.provider';
     CampaignSendService,
     CampaignWebhookService,
     CampaignUnsubscribeService,
+    CampaignReportPdfService,
+    CampaignReportCsvService,
   ],
 })
 export class CampaignsModule {}

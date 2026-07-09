@@ -3,22 +3,26 @@ import { User } from "../common/types/user.type";
 import { CampaignService } from "../../../domains/campaigns/services/campaigns.service";
 import { CampaignSendService } from "../../../domains/campaigns/services/campaign-send.service";
 import { CampaignAudienceService } from "../../../domains/campaigns/services/campaign-audience.service";
+import { CampaignReportPdfService } from "../../../domains/campaigns/services/campaign-report-pdf.service";
+import { CampaignReportCsvService } from "../../../domains/campaigns/services/campaign-report-csv.service";
 import { CreateCampaignDto, UpdateCampaignDto, ScheduleCampaignDto, SendTestDto, ListCampaignsDto, AudienceCountDto } from './dto/campaign.dto';
 export declare class CampaignsController extends BaseController {
     private readonly campaignService;
     private readonly campaignSendService;
     private readonly audienceService;
-    constructor(campaignService: CampaignService, campaignSendService: CampaignSendService, audienceService: CampaignAudienceService);
+    private readonly reportPdfService;
+    private readonly reportCsvService;
+    constructor(campaignService: CampaignService, campaignSendService: CampaignSendService, audienceService: CampaignAudienceService, reportPdfService: CampaignReportPdfService, reportCsvService: CampaignReportCsvService);
     create(user: User, body: CreateCampaignDto): Promise<{
         id: string;
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
         storeId: string;
-        channel: "sms" | "email";
+        channel: "email" | "sms";
         templateType: "new_arrival" | "promotion" | "newsletter";
         status: "draft" | "scheduled" | "sending" | "sent" | "failed";
-        audienceType: "customers" | "all" | "subscribers";
+        audienceType: "all" | "customers" | "subscribers";
         subject: string;
         previewText: string | null;
         contentJson: string | null;
@@ -37,10 +41,10 @@ export declare class CampaignsController extends BaseController {
             updatedAt: Date;
             companyId: string;
             storeId: string;
-            channel: "sms" | "email";
+            channel: "email" | "sms";
             templateType: "new_arrival" | "promotion" | "newsletter";
             status: "draft" | "scheduled" | "sending" | "sent" | "failed";
-            audienceType: "customers" | "all" | "subscribers";
+            audienceType: "all" | "customers" | "subscribers";
             subject: string;
             previewText: string | null;
             contentJson: string | null;
@@ -62,10 +66,10 @@ export declare class CampaignsController extends BaseController {
         updatedAt: Date;
         companyId: string;
         storeId: string;
-        channel: "sms" | "email";
+        channel: "email" | "sms";
         templateType: "new_arrival" | "promotion" | "newsletter";
         status: "draft" | "scheduled" | "sending" | "sent" | "failed";
-        audienceType: "customers" | "all" | "subscribers";
+        audienceType: "all" | "customers" | "subscribers";
         subject: string;
         previewText: string | null;
         contentJson: string | null;
@@ -83,10 +87,10 @@ export declare class CampaignsController extends BaseController {
         updatedAt: Date;
         companyId: string;
         storeId: string;
-        channel: "sms" | "email";
+        channel: "email" | "sms";
         templateType: "new_arrival" | "promotion" | "newsletter";
         status: "draft" | "scheduled" | "sending" | "sent" | "failed";
-        audienceType: "customers" | "all" | "subscribers";
+        audienceType: "all" | "customers" | "subscribers";
         subject: string;
         previewText: string | null;
         contentJson: string | null;
@@ -107,10 +111,10 @@ export declare class CampaignsController extends BaseController {
         updatedAt: Date;
         companyId: string;
         storeId: string;
-        channel: "sms" | "email";
+        channel: "email" | "sms";
         templateType: "new_arrival" | "promotion" | "newsletter";
         status: "draft" | "scheduled" | "sending" | "sent" | "failed";
-        audienceType: "customers" | "all" | "subscribers";
+        audienceType: "all" | "customers" | "subscribers";
         subject: string;
         previewText: string | null;
         contentJson: string | null;
@@ -128,10 +132,10 @@ export declare class CampaignsController extends BaseController {
         updatedAt: Date;
         companyId: string;
         storeId: string;
-        channel: "sms" | "email";
+        channel: "email" | "sms";
         templateType: "new_arrival" | "promotion" | "newsletter";
         status: "draft" | "scheduled" | "sending" | "sent" | "failed";
-        audienceType: "customers" | "all" | "subscribers";
+        audienceType: "all" | "customers" | "subscribers";
         subject: string;
         previewText: string | null;
         contentJson: string | null;
@@ -150,6 +154,14 @@ export declare class CampaignsController extends BaseController {
     sendTest(user: User, id: string, body: SendTestDto): Promise<{
         success: boolean;
         sentTo: string;
+    }>;
+    getReportPdf(user: User, id: string): Promise<{
+        pdfUrl: string;
+        fileName: string;
+    }>;
+    getReportCsv(user: User, id: string): Promise<{
+        csv: string;
+        fileName: string;
     }>;
     audienceCount(user: User, q: AudienceCountDto): Promise<number>;
 }

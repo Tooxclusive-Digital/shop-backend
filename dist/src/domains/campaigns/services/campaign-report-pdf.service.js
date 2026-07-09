@@ -46,7 +46,7 @@ let CampaignReportPdfService = class CampaignReportPdfService {
         const branding = await this.getBranding(campaign.companyId, campaign.storeId);
         const normalizedBranding = this.normalizeBranding(branding);
         const sent = campaign.sentCount ?? 0;
-        const pct = (n) => (sent > 0 ? Math.round((n / sent) * 1000) / 10 : 0);
+        const pct = (n) => sent > 0 ? Math.round((n / sent) * 1000) / 10 : 0;
         const data = {
             campaign: {
                 subject: campaign.subject,
@@ -90,7 +90,9 @@ let CampaignReportPdfService = class CampaignReportPdfService {
     }
     async countEvents(campaignId, eventType) {
         const [row] = await this.db
-            .select({ count: (0, drizzle_orm_1.sql) `count(distinct ${schema_1.campaignEvents.recipientEmail})` })
+            .select({
+            count: (0, drizzle_orm_1.sql) `count(distinct ${schema_1.campaignEvents.recipientEmail})`,
+        })
             .from(schema_1.campaignEvents)
             .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.campaignEvents.campaignId, campaignId), (0, drizzle_orm_1.eq)(schema_1.campaignEvents.eventType, eventType)))
             .execute();

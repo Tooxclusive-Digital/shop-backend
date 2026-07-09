@@ -49,11 +49,15 @@ export class CampaignReportPdfService {
       this.topClickedLinks(campaignId),
     ]);
 
-    const branding = await this.getBranding(campaign.companyId, campaign.storeId);
+    const branding = await this.getBranding(
+      campaign.companyId,
+      campaign.storeId,
+    );
     const normalizedBranding = this.normalizeBranding(branding);
 
     const sent = campaign.sentCount ?? 0;
-    const pct = (n: number) => (sent > 0 ? Math.round((n / sent) * 1000) / 10 : 0);
+    const pct = (n: number) =>
+      sent > 0 ? Math.round((n / sent) * 1000) / 10 : 0;
 
     const data = {
       campaign: {
@@ -103,7 +107,9 @@ export class CampaignReportPdfService {
 
   private async countEvents(campaignId: string, eventType: string) {
     const [row] = await this.db
-      .select({ count: sql<number>`count(distinct ${campaignEvents.recipientEmail})` })
+      .select({
+        count: sql<number>`count(distinct ${campaignEvents.recipientEmail})`,
+      })
       .from(campaignEvents)
       .where(
         and(

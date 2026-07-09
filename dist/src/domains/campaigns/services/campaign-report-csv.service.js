@@ -44,7 +44,12 @@ let CampaignReportCsvService = class CampaignReportCsvService {
             .where((0, drizzle_orm_1.eq)(schema_1.campaignEvents.campaignId, campaignId))
             .orderBy((0, drizzle_orm_1.asc)(schema_1.campaignEvents.createdAt))
             .execute();
-        const header = ['Recipient Email', 'Event Type', 'Clicked URL', 'Timestamp (UTC)'];
+        const header = [
+            'Recipient Email',
+            'Event Type',
+            'Clicked URL',
+            'Timestamp (UTC)',
+        ];
         const rows = events.map((e) => [
             e.recipientEmail,
             e.eventType,

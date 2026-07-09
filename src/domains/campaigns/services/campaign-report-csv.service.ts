@@ -39,7 +39,12 @@ export class CampaignReportCsvService {
       .orderBy(asc(campaignEvents.createdAt))
       .execute();
 
-    const header = ['Recipient Email', 'Event Type', 'Clicked URL', 'Timestamp (UTC)'];
+    const header = [
+      'Recipient Email',
+      'Event Type',
+      'Clicked URL',
+      'Timestamp (UTC)',
+    ];
     const rows = events.map((e) => [
       e.recipientEmail,
       e.eventType,

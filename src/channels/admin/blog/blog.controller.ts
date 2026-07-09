@@ -21,12 +21,15 @@ import {
 } from './dto/update-blog-post.dto';
 import { BlogPostsAdminQueryDto } from './dto/blog-posts-admin-query.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { PlanGuard } from '../common/guards/plan.guard';
+import { RequirePlanFeature } from '../common/decorator/require-plan-feature.decorator';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { BlogService } from 'src/domains/blog/blog.service';
 import { BlogPostsReportService } from 'src/domains/blog/blog-posts-report.service';
 
 @Controller('blog-posts')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PlanGuard)
+@RequirePlanFeature('blogPosts')
 export class BlogController extends BaseController {
   constructor(
     private readonly blogService: BlogService,
@@ -108,7 +111,6 @@ export class BlogController extends BaseController {
   // Reports
 
   @Get('export-posts')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permission', ['blog.posts.read'])
   async exportPosts(
     @CurrentUser() user: User,

@@ -24,6 +24,8 @@ const list_invoices_query_dto_1 = require("./dto/list-invoices.query.dto");
 const update_invoice_draft_dto_1 = require("./dto/update-invoice-draft.dto");
 const record_invoice_payment_dto_1 = require("../payment/dto/record-invoice-payment.dto");
 const jwt_auth_guard_1 = require("../../common/guards/jwt-auth.guard");
+const plan_guard_1 = require("../../common/guards/plan.guard");
+const require_plan_feature_decorator_1 = require("../../common/decorator/require-plan-feature.decorator");
 const invoice_service_1 = require("../../../../domains/billing/invoice/invoice.service");
 const payment_service_1 = require("../../../../domains/billing/payment/services/payment.service");
 const current_user_decorator_1 = require("../../common/decorator/current-user.decorator");
@@ -162,7 +164,8 @@ __decorate([
 ], AdminInvoiceController.prototype, "recordInvoicePayment", null);
 exports.AdminInvoiceController = AdminInvoiceController = __decorate([
     (0, common_1.Controller)('invoices'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, plan_guard_1.PlanGuard),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('invoicing'),
     __metadata("design:paramtypes", [invoice_service_1.InvoiceService,
         payment_service_1.PaymentService])
 ], AdminInvoiceController);

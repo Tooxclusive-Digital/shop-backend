@@ -16,10 +16,12 @@ import {
   BarcodeFormat,
 } from 'src/domains/catalog/services/barcode.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PlanGuard } from '../../common/guards/plan.guard';
+import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 
 @Controller('catalog/barcodes')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PlanGuard)
 @SetMetadata('permissions', ['products.update'])
 export class BarcodeController extends BaseController {
   constructor(private readonly barcodes: BarcodeService) {
@@ -74,6 +76,7 @@ export class BarcodeController extends BaseController {
   // Generate PDF label sheet for multiple variants
   // POST /api/catalog/barcodes/labels/pdf
   @Post('labels/pdf')
+  @RequirePlanFeature('barcodes')
   async generateLabelsPdf(
     @CurrentUser() user: User,
     @Body('variantIds') variantIds: string[],
@@ -89,6 +92,7 @@ export class BarcodeController extends BaseController {
   // Bulk generate for all variants of a product
   // POST /api/catalog/barcodes/products/:productId/generate-all
   @Post('products/:productId/generate-all')
+  @RequirePlanFeature('barcodes')
   async bulkGenerateForProduct(
     @CurrentUser() user: User,
     @Param('productId') productId: string,
@@ -104,6 +108,7 @@ export class BarcodeController extends BaseController {
   // Bulk generate for all active variants in a store
   // POST /api/catalog/barcodes/stores/:storeId/generate-all
   @Post('stores/:storeId/generate-all')
+  @RequirePlanFeature('barcodes')
   async bulkGenerateForStore(
     @CurrentUser() user: User,
     @Param('storeId') storeId: string,

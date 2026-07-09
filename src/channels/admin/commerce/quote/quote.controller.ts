@@ -21,10 +21,13 @@ import { ConvertQuoteToManualOrderDto } from './dto/convert-quote-to-manual-orde
 import { QuoteService } from 'src/domains/commerce/quote/quote.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PlanGuard } from '../../common/guards/plan.guard';
+import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { QuotePdfService } from 'src/domains/commerce/quote/quote-pdf.service';
 
 @Controller('quotes')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PlanGuard)
+@RequirePlanFeature('quotes')
 export class QuoteController extends BaseController {
   constructor(
     private readonly quoteService: QuoteService,

@@ -19,6 +19,8 @@ const create_blog_post_dto_1 = require("./dto/create-blog-post.dto");
 const update_blog_post_dto_1 = require("./dto/update-blog-post.dto");
 const blog_posts_admin_query_dto_1 = require("./dto/blog-posts-admin-query.dto");
 const jwt_auth_guard_1 = require("../common/guards/jwt-auth.guard");
+const plan_guard_1 = require("../common/guards/plan.guard");
+const require_plan_feature_decorator_1 = require("../common/decorator/require-plan-feature.decorator");
 const current_user_decorator_1 = require("../common/decorator/current-user.decorator");
 const blog_service_1 = require("../../../domains/blog/blog.service");
 const blog_posts_report_service_1 = require("../../../domains/blog/blog-posts-report.service");
@@ -135,7 +137,6 @@ __decorate([
 ], BlogController.prototype, "remove", null);
 __decorate([
     (0, common_1.Get)('export-posts'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permission', ['blog.posts.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)('format')),
@@ -151,7 +152,8 @@ __decorate([
 ], BlogController.prototype, "exportPosts", null);
 exports.BlogController = BlogController = __decorate([
     (0, common_1.Controller)('blog-posts'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, plan_guard_1.PlanGuard),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('blogPosts'),
     __metadata("design:paramtypes", [blog_service_1.BlogService,
         blog_posts_report_service_1.BlogPostsReportService])
 ], BlogController);

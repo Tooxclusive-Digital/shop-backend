@@ -18,6 +18,8 @@ import { UpdateManualOrderItemDto } from './dto/update-manual-order-item.dto';
 import { AddManualOrderItemDto } from './dto/add-manual-order-item.dto';
 import { CreateManualOrderDto } from './dto/create-manual-order.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PlanGuard } from '../../common/guards/plan.guard';
+import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { OrdersService } from 'src/domains/commerce/orders/orders.service';
 import { ManualOrdersService } from 'src/domains/commerce/orders/manual-orders.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
@@ -31,7 +33,8 @@ import { POSService } from 'src/domains/commerce/orders/pos.service';
 import { POSCheckoutDto } from './dto/pos-checkout.dto';
 
 @Controller('orders')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PlanGuard)
+@RequirePlanFeature('orders')
 export class OrdersController extends BaseController {
   constructor(
     private readonly orders: OrdersService,

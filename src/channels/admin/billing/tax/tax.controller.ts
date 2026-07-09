@@ -18,11 +18,14 @@ import { TaxIdParamDto } from './dto/tax-id.param.dto';
 import { UpdateTaxDto } from './dto/update-tax.dto';
 import { ListTaxesQueryDto } from './dto/list-taxes.query.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PlanGuard } from '../../common/guards/plan.guard';
+import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { TaxService } from 'src/domains/billing/tax/tax.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 
 @Controller('taxes')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PlanGuard)
+@RequirePlanFeature('taxSettings')
 export class TaxController extends BaseController {
   constructor(private readonly taxService: TaxService) {
     super();

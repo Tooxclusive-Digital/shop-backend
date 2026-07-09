@@ -18,6 +18,8 @@ const base_controller_1 = require("../../../infrastructure/interceptor/base.cont
 const dto_1 = require("./dto");
 const reviews_service_1 = require("../../../domains/reviews/reviews.service");
 const jwt_auth_guard_1 = require("../common/guards/jwt-auth.guard");
+const plan_guard_1 = require("../common/guards/plan.guard");
+const require_plan_feature_decorator_1 = require("../common/decorator/require-plan-feature.decorator");
 const current_user_decorator_1 = require("../common/decorator/current-user.decorator");
 let ReviewsController = class ReviewsController extends base_controller_1.BaseController {
     constructor(reviewsService) {
@@ -71,7 +73,8 @@ __decorate([
 ], ReviewsController.prototype, "updateReview", null);
 exports.ReviewsController = ReviewsController = __decorate([
     (0, common_1.Controller)('catalog/reviews'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, plan_guard_1.PlanGuard),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('productReviews'),
     __metadata("design:paramtypes", [reviews_service_1.ReviewsService])
 ], ReviewsController);
 //# sourceMappingURL=reviews.controller.js.map

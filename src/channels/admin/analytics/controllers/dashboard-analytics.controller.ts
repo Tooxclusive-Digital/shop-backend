@@ -1,12 +1,15 @@
 import { Controller, Get, Query, SetMetadata, UseGuards } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PlanGuard } from '../../common/guards/plan.guard';
+import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { DashboardAnalyticsService } from 'src/domains/analytics/services/dashboard-analytics.service';
 import { User } from '../../common/types/user.type';
 
 @Controller('analytics/dashboard')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PlanGuard)
+@RequirePlanFeature('analyticsDeep')
 @SetMetadata('permissions', ['analytics.read'])
 export class DashboardAnalyticsController extends BaseController {
   constructor(private readonly dash: DashboardAnalyticsService) {

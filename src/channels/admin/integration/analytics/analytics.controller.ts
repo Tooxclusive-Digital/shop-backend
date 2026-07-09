@@ -18,10 +18,13 @@ import { UpdateAnalyticsDto } from './dto/update-analytics.dto';
 import { SetAnalyticsEnabledDto } from './dto/set-enabled.dto';
 import { AnalyticsService } from 'src/domains/integration/analytics/analytics.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PlanGuard } from '../../common/guards/plan.guard';
+import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 
 @Controller('integrations/analytics')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PlanGuard)
+@RequirePlanFeature('googleAnalytics')
 export class AnalyticsController extends BaseController {
   constructor(private readonly analyticsService: AnalyticsService) {
     super();

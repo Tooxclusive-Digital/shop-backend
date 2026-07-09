@@ -22,6 +22,8 @@ const inventory_transfers_service_1 = require("../../../../domains/commerce/inve
 const inventory_ledger_service_1 = require("../../../../domains/commerce/inventory/services/inventory-ledger.service");
 const current_user_decorator_1 = require("../../common/decorator/current-user.decorator");
 const jwt_auth_guard_1 = require("../../common/guards/jwt-auth.guard");
+const plan_guard_1 = require("../../common/guards/plan.guard");
+const require_plan_feature_decorator_1 = require("../../common/decorator/require-plan-feature.decorator");
 const list_invertory_movements_dto_1 = require("./dto/list-invertory-movements.dto");
 const inventory_report_service_1 = require("../../../../domains/commerce/inventory/reports/inventory-report.service");
 const update_transfer_items_dto_1 = require("./dto/update-transfer-items.dto");
@@ -166,7 +168,6 @@ __decorate([
 ], InventoryController.prototype, "getLocations", null);
 __decorate([
     (0, common_1.Post)('locations'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['locations.create']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Body)()),
@@ -177,7 +178,6 @@ __decorate([
 ], InventoryController.prototype, "createLocation", null);
 __decorate([
     (0, common_1.Patch)('locations/:locationId'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['locations.update']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Param)('locationId')),
@@ -189,7 +189,6 @@ __decorate([
 ], InventoryController.prototype, "updateLocation", null);
 __decorate([
     (0, common_1.Delete)('locations/:locationId'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['locations.delete']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Param)('locationId')),
@@ -200,7 +199,6 @@ __decorate([
 ], InventoryController.prototype, "deleteLocation", null);
 __decorate([
     (0, common_1.Get)('stores/:storeId/locations/options'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['locations.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Param)('storeId')),
@@ -210,7 +208,6 @@ __decorate([
 ], InventoryController.prototype, "getStoreLocationOptions", null);
 __decorate([
     (0, common_1.Get)('stores/:storeId/locations'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['locations.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Param)('storeId')),
@@ -220,7 +217,6 @@ __decorate([
 ], InventoryController.prototype, "getStoreLocations", null);
 __decorate([
     (0, common_1.Patch)('stores/:storeId/locations'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['inventory.locations.assign']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Param)('storeId')),
@@ -232,7 +228,6 @@ __decorate([
 ], InventoryController.prototype, "updateStoreLocations", null);
 __decorate([
     (0, common_1.Patch)('items/level'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['inventory.items.update', 'inventory.adjust']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Body)()),
@@ -243,7 +238,6 @@ __decorate([
 ], InventoryController.prototype, "setInventoryLevel", null);
 __decorate([
     (0, common_1.Patch)('items/adjust'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['inventory.items.update', 'inventory.adjust']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Body)()),
@@ -254,7 +248,6 @@ __decorate([
 ], InventoryController.prototype, "adjustInventoryLevel", null);
 __decorate([
     (0, common_1.Get)('overview'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['inventory.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)('locationId')),
@@ -269,7 +262,7 @@ __decorate([
 ], InventoryController.prototype, "getInventoryOverview", null);
 __decorate([
     (0, common_1.Get)('transfers/store/:storeId'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('multiLocation'),
     (0, common_1.SetMetadata)('permissions', ['inventory.transfers.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Param)('storeId')),
@@ -279,7 +272,7 @@ __decorate([
 ], InventoryController.prototype, "listTransfers", null);
 __decorate([
     (0, common_1.Get)('transfers/:transferId'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('multiLocation'),
     (0, common_1.SetMetadata)('permissions', ['inventory.transfers.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Param)('transferId')),
@@ -289,7 +282,7 @@ __decorate([
 ], InventoryController.prototype, "getTransfer", null);
 __decorate([
     (0, common_1.Post)('transfers'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('multiLocation'),
     (0, common_1.SetMetadata)('permissions', ['inventory.transfers.create']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Body)()),
@@ -300,7 +293,7 @@ __decorate([
 ], InventoryController.prototype, "createTransfer", null);
 __decorate([
     (0, common_1.Patch)('transfers/:transferId/status'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('multiLocation'),
     (0, common_1.SetMetadata)('permissions', ['inventory.transfers.update']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Param)('transferId')),
@@ -312,7 +305,7 @@ __decorate([
 ], InventoryController.prototype, "updateTransferStatus", null);
 __decorate([
     (0, common_1.Patch)('transfers/:transferId/items'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('multiLocation'),
     (0, common_1.SetMetadata)('permissions', ['inventory.transfers.update']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Param)('transferId')),
@@ -324,7 +317,7 @@ __decorate([
 ], InventoryController.prototype, "updateTransferItems", null);
 __decorate([
     (0, common_1.Get)('stores/:storeId/transfers/history'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('multiLocation'),
     (0, common_1.SetMetadata)('permissions', ['inventory.transfers.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Param)('storeId')),
@@ -334,7 +327,6 @@ __decorate([
 ], InventoryController.prototype, "getStoreTransferHistory", null);
 __decorate([
     (0, common_1.Get)('movements'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['inventory.transfers.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)()),
@@ -345,7 +337,6 @@ __decorate([
 ], InventoryController.prototype, "list", null);
 __decorate([
     (0, common_1.Get)('reports/stock-snapshot'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['inventory.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)('locationId')),
@@ -356,7 +347,6 @@ __decorate([
 ], InventoryController.prototype, "exportStockSnapshot", null);
 __decorate([
     (0, common_1.Get)('reports/low-stock'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['inventory.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)('format')),
@@ -366,7 +356,6 @@ __decorate([
 ], InventoryController.prototype, "exportLowStock", null);
 __decorate([
     (0, common_1.Get)('reports/movements'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['inventory.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)('from')),
@@ -380,7 +369,6 @@ __decorate([
 ], InventoryController.prototype, "exportMovements", null);
 __decorate([
     (0, common_1.Get)('reports/transfer-summary'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['inventory.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)('from')),
@@ -392,7 +380,6 @@ __decorate([
 ], InventoryController.prototype, "exportTransferSummary", null);
 __decorate([
     (0, common_1.Get)('reports/valuation'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['inventory.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)('locationId')),
@@ -403,7 +390,8 @@ __decorate([
 ], InventoryController.prototype, "exportValuation", null);
 __decorate([
     (0, common_1.Get)('reports/dispatch-summary'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, plan_guard_1.PlanGuard),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('dispatch'),
     (0, common_1.SetMetadata)('permissions', ['inventory.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)('from')),
@@ -415,7 +403,6 @@ __decorate([
 ], InventoryController.prototype, "exportDispatchSummary", null);
 __decorate([
     (0, common_1.Get)('reports/dead-stock'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['inventory.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)('days')),
@@ -426,7 +413,6 @@ __decorate([
 ], InventoryController.prototype, "exportDeadStock", null);
 __decorate([
     (0, common_1.Get)('reports/stock-period'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     (0, common_1.SetMetadata)('permissions', ['inventory.read']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)('from')),
@@ -438,7 +424,7 @@ __decorate([
 ], InventoryController.prototype, "exportStockPeriod", null);
 exports.InventoryController = InventoryController = __decorate([
     (0, common_1.Controller)('inventory'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, plan_guard_1.PlanGuard),
     __metadata("design:paramtypes", [inventory_locations_service_1.InventoryLocationsService,
         inventory_stock_service_1.InventoryStockService,
         inventory_transfers_service_1.InventoryTransfersService,

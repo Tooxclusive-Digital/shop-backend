@@ -2,6 +2,8 @@ import { Controller, Get, Query, SetMetadata, UseGuards } from '@nestjs/common';
 import { User } from 'src/channels/admin/common/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PlanGuard } from '../../common/guards/plan.guard';
+import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import {
   DashboardExtendedAnalyticsService,
@@ -9,7 +11,7 @@ import {
 } from 'src/domains/analytics/services/dashboard-extended-analytics.service';
 
 @Controller('analytics/extended')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PlanGuard)
 @SetMetadata('permissions', ['analytics.read'])
 export class DashboardExtendedAnalyticsController extends BaseController {
   constructor(private readonly extended: DashboardExtendedAnalyticsService) {
@@ -77,6 +79,7 @@ export class DashboardExtendedAnalyticsController extends BaseController {
    * GET /api/analytics/extended/admin/abc?from=...&to=...&limit=100
    */
   @Get('admin/abc')
+  @RequirePlanFeature('analyticsDeep')
   async abcClassification(
     @CurrentUser() user: User,
     @Query('from') from: string,
@@ -108,6 +111,7 @@ export class DashboardExtendedAnalyticsController extends BaseController {
    * GET /api/analytics/extended/admin/sell-through?from=...&to=...&locationId=...
    */
   @Get('admin/sell-through')
+  @RequirePlanFeature('analyticsDeep')
   async sellThrough(
     @CurrentUser() user: User,
     @Query('from') from: string,
@@ -139,6 +143,7 @@ export class DashboardExtendedAnalyticsController extends BaseController {
    * GET /api/analytics/extended/admin/new-vs-returning?from=...&to=...&bucket=week
    */
   @Get('admin/new-vs-returning')
+  @RequirePlanFeature('analyticsDeep')
   async newVsReturning(
     @CurrentUser() user: User,
     @Query('from') from: string,
@@ -171,6 +176,7 @@ export class DashboardExtendedAnalyticsController extends BaseController {
    * GET /api/analytics/extended/admin/fulfillment?from=...&to=...&onTimeThresholdHours=48
    */
   @Get('admin/fulfillment')
+  @RequirePlanFeature('analyticsDeep')
   async fulfillmentStats(
     @CurrentUser() user: User,
     @Query('from') from: string,
@@ -202,6 +208,7 @@ export class DashboardExtendedAnalyticsController extends BaseController {
    * GET /api/analytics/extended/admin/overview?from=...&to=...&compareMode=yoy
    */
   @Get('admin/overview')
+  @RequirePlanFeature('analyticsDeep')
   async overview(
     @CurrentUser() user: User,
     @Query('from') from: string,

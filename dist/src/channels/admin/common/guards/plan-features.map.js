@@ -12,14 +12,15 @@ const PLAN_RANK = {
 };
 exports.FEATURE_MIN_PLAN = {
     analyticsBasic: 'Free',
+    orders: 'Free',
     taxSettings: 'Starter',
     shippingZones: 'Starter',
     customOrders: 'Starter',
-    quotes: 'Starter',
     subscriberManagement: 'Starter',
     emailCampaigns: 'Starter',
     dispatch: 'Starter',
     invoicing: 'Pro',
+    quotes: 'Pro',
     analyticsDeep: 'Growth',
     multiLocation: 'Growth',
     pos: 'Growth',
@@ -41,6 +42,7 @@ exports.FEATURE_MIN_PLAN = {
     apiAccess: 'Pro',
     webhooks: 'Pro',
     zohoIntegration: 'Pro',
+    blogPosts: 'Pro',
 };
 function planHasFeature(planName, feature) {
     const userRank = PLAN_RANK[planName] ?? 0;

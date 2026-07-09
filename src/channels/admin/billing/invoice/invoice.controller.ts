@@ -22,12 +22,15 @@ import { ListInvoicesQueryDto } from './dto/list-invoices.query.dto';
 import { UpdateInvoiceDraftDto } from './dto/update-invoice-draft.dto';
 import { RecordInvoicePaymentDto } from '../payment/dto/record-invoice-payment.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PlanGuard } from '../../common/guards/plan.guard';
+import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 
 @Controller('invoices')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PlanGuard)
+@RequirePlanFeature('invoicing')
 export class AdminInvoiceController extends BaseController {
   constructor(
     private readonly invoiceService: InvoiceService,

@@ -20,6 +20,8 @@ const update_analytics_dto_1 = require("./dto/update-analytics.dto");
 const set_enabled_dto_1 = require("./dto/set-enabled.dto");
 const analytics_service_1 = require("../../../../domains/integration/analytics/analytics.service");
 const jwt_auth_guard_1 = require("../../common/guards/jwt-auth.guard");
+const plan_guard_1 = require("../../common/guards/plan.guard");
+const require_plan_feature_decorator_1 = require("../../common/decorator/require-plan-feature.decorator");
 const current_user_decorator_1 = require("../../common/decorator/current-user.decorator");
 let AnalyticsController = class AnalyticsController extends base_controller_1.BaseController {
     constructor(analyticsService) {
@@ -113,7 +115,8 @@ __decorate([
 ], AnalyticsController.prototype, "removeAdmin", null);
 exports.AnalyticsController = AnalyticsController = __decorate([
     (0, common_1.Controller)('integrations/analytics'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, plan_guard_1.PlanGuard),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('googleAnalytics'),
     __metadata("design:paramtypes", [analytics_service_1.AnalyticsService])
 ], AnalyticsController);
 //# sourceMappingURL=analytics.controller.js.map

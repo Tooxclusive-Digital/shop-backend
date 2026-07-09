@@ -20,6 +20,8 @@ const tax_id_param_dto_1 = require("./dto/tax-id.param.dto");
 const update_tax_dto_1 = require("./dto/update-tax.dto");
 const list_taxes_query_dto_1 = require("./dto/list-taxes.query.dto");
 const jwt_auth_guard_1 = require("../../common/guards/jwt-auth.guard");
+const plan_guard_1 = require("../../common/guards/plan.guard");
+const require_plan_feature_decorator_1 = require("../../common/decorator/require-plan-feature.decorator");
 const tax_service_1 = require("../../../../domains/billing/tax/tax.service");
 const current_user_decorator_1 = require("../../common/decorator/current-user.decorator");
 let TaxController = class TaxController extends base_controller_1.BaseController {
@@ -106,7 +108,8 @@ __decorate([
 ], TaxController.prototype, "setDefault", null);
 exports.TaxController = TaxController = __decorate([
     (0, common_1.Controller)('taxes'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, plan_guard_1.PlanGuard),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('taxSettings'),
     __metadata("design:paramtypes", [tax_service_1.TaxService])
 ], TaxController);
 //# sourceMappingURL=tax.controller.js.map

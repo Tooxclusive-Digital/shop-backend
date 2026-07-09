@@ -21,15 +21,16 @@ const PLAN_RANK: Record<PlanName, number> = {
 export const FEATURE_MIN_PLAN: Record<PlanFeatureKey, PlanName> = {
   // ── Free ──────────────────────────────────────────────────
   analyticsBasic: 'Free',
+  orders: 'Free',
   // ── Starter ───────────────────────────────────────────────
   taxSettings: 'Starter',
   shippingZones: 'Starter',
   customOrders: 'Starter',
-  quotes: 'Starter',
   subscriberManagement: 'Starter',
   emailCampaigns: 'Starter',
   dispatch: 'Starter',
   invoicing: 'Pro',
+  quotes: 'Pro',
   // ── Growth ────────────────────────────────────────────────
   analyticsDeep: 'Growth',
   multiLocation: 'Growth',
@@ -54,6 +55,7 @@ export const FEATURE_MIN_PLAN: Record<PlanFeatureKey, PlanName> = {
   apiAccess: 'Pro',
   webhooks: 'Pro',
   zohoIntegration: 'Pro',
+  blogPosts: 'Pro',
 };
 
 export function planHasFeature(

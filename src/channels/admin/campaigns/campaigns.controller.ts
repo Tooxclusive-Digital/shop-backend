@@ -12,6 +12,8 @@ import {
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { PlanGuard } from '../common/guards/plan.guard';
+import { RequirePlanFeature } from '../common/decorator/require-plan-feature.decorator';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { User } from 'src/channels/admin/common/types/user.type';
 import { CampaignService } from 'src/domains/campaigns/services/campaigns.service';
@@ -27,7 +29,8 @@ import {
 } from './dto/campaign.dto';
 
 @Controller('campaigns')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PlanGuard)
+@RequirePlanFeature('emailCampaigns')
 export class CampaignsController extends BaseController {
   constructor(
     private readonly campaignService: CampaignService,

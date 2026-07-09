@@ -38,7 +38,7 @@ export declare class LoyaltyController extends BaseController {
         points: number;
         type: "earn" | "redeem" | "adjust";
         referenceId: string | null;
-        referenceType: "manual" | "order" | null;
+        referenceType: "order" | "manual" | null;
         note: string | null;
         createdAt: Date | null;
     }[]>;

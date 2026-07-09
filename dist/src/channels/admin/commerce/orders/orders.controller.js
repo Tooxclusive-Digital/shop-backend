@@ -20,6 +20,8 @@ const update_manual_order_item_dto_1 = require("./dto/update-manual-order-item.d
 const add_manual_order_item_dto_1 = require("./dto/add-manual-order-item.dto");
 const create_manual_order_dto_1 = require("./dto/create-manual-order.dto");
 const jwt_auth_guard_1 = require("../../common/guards/jwt-auth.guard");
+const plan_guard_1 = require("../../common/guards/plan.guard");
+const require_plan_feature_decorator_1 = require("../../common/decorator/require-plan-feature.decorator");
 const orders_service_1 = require("../../../../domains/commerce/orders/orders.service");
 const manual_orders_service_1 = require("../../../../domains/commerce/orders/manual-orders.service");
 const current_user_decorator_1 = require("../../common/decorator/current-user.decorator");
@@ -382,7 +384,8 @@ __decorate([
 ], OrdersController.prototype, "submitForPayment", null);
 exports.OrdersController = OrdersController = __decorate([
     (0, common_1.Controller)('orders'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, plan_guard_1.PlanGuard),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('orders'),
     __metadata("design:paramtypes", [orders_service_1.OrdersService,
         manual_orders_service_1.ManualOrdersService,
         order_dispatch_service_1.OrderDispatchService,

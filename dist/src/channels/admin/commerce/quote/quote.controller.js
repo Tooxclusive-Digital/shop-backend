@@ -22,6 +22,8 @@ const convert_quote_to_manual_order_dto_1 = require("./dto/convert-quote-to-manu
 const quote_service_1 = require("../../../../domains/commerce/quote/quote.service");
 const current_user_decorator_1 = require("../../common/decorator/current-user.decorator");
 const jwt_auth_guard_1 = require("../../common/guards/jwt-auth.guard");
+const plan_guard_1 = require("../../common/guards/plan.guard");
+const require_plan_feature_decorator_1 = require("../../common/decorator/require-plan-feature.decorator");
 const quote_pdf_service_1 = require("../../../../domains/commerce/quote/quote-pdf.service");
 let QuoteController = class QuoteController extends base_controller_1.BaseController {
     constructor(quoteService, quotePdfService) {
@@ -182,7 +184,8 @@ __decorate([
 ], QuoteController.prototype, "deleteQuote", null);
 exports.QuoteController = QuoteController = __decorate([
     (0, common_1.Controller)('quotes'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, plan_guard_1.PlanGuard),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('quotes'),
     __metadata("design:paramtypes", [quote_service_1.QuoteService,
         quote_pdf_service_1.QuotePdfService])
 ], QuoteController);

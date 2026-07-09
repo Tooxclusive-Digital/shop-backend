@@ -36,8 +36,8 @@ export declare class AnalyticsController extends BaseController {
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
-        storeId: string;
         enabled: boolean;
+        storeId: string;
         provider: string;
         publicConfig: unknown;
         privateConfig: unknown;
@@ -72,8 +72,8 @@ export declare class AnalyticsController extends BaseController {
         createdAt: Date;
         updatedAt: Date;
         companyId: string;
-        storeId: string;
         enabled: boolean;
+        storeId: string;
         provider: string;
         publicConfig: unknown;
         privateConfig: unknown;

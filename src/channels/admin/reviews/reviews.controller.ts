@@ -15,10 +15,13 @@ import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { UpdateReviewDto } from './dto';
 import { ReviewsService } from 'src/domains/reviews/reviews.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { PlanGuard } from '../common/guards/plan.guard';
+import { RequirePlanFeature } from '../common/decorator/require-plan-feature.decorator';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 
 @Controller('catalog/reviews')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PlanGuard)
+@RequirePlanFeature('productReviews')
 export class ReviewsController extends BaseController {
   constructor(private readonly reviewsService: ReviewsService) {
     super();

@@ -29,12 +29,14 @@ import { InventoryTransfersService } from 'src/domains/commerce/inventory/servic
 import { InventoryLedgerService } from 'src/domains/commerce/inventory/services/inventory-ledger.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PlanGuard } from '../../common/guards/plan.guard';
+import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { ListInventoryMovementsDto } from './dto/list-invertory-movements.dto';
 import { InventoryReportService } from 'src/domains/commerce/inventory/reports/inventory-report.service';
 import { UpdateTransferItemsDto } from './dto/update-transfer-items.dto';
 
 @Controller('inventory')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PlanGuard)
 export class InventoryController extends BaseController {
   constructor(
     private readonly locationsService: InventoryLocationsService,
@@ -54,7 +56,6 @@ export class InventoryController extends BaseController {
   }
 
   @Post('locations')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['locations.create'])
   createLocation(
     @CurrentUser() user: User,
@@ -65,7 +66,6 @@ export class InventoryController extends BaseController {
   }
 
   @Patch('locations/:locationId')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['locations.update'])
   updateLocation(
     @CurrentUser() user: User,
@@ -83,7 +83,6 @@ export class InventoryController extends BaseController {
   }
 
   @Delete('locations/:locationId')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['locations.delete'])
   deleteLocation(
     @CurrentUser() user: User,
@@ -103,7 +102,6 @@ export class InventoryController extends BaseController {
 
   // ----------------- Store ↔ Locations -----------------
   @Get('stores/:storeId/locations/options')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['locations.read'])
   getStoreLocationOptions(
     @CurrentUser() user: User,
@@ -116,7 +114,6 @@ export class InventoryController extends BaseController {
   }
 
   @Get('stores/:storeId/locations')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['locations.read'])
   async getStoreLocations(
     @CurrentUser() user: User,
@@ -131,7 +128,6 @@ export class InventoryController extends BaseController {
   }
 
   @Patch('stores/:storeId/locations')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['inventory.locations.assign'])
   updateStoreLocations(
     @CurrentUser() user: User,
@@ -150,7 +146,6 @@ export class InventoryController extends BaseController {
 
   // ----------------- Inventory Items (stock) -----------------
   @Patch('items/level')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['inventory.items.update', 'inventory.adjust'])
   setInventoryLevel(
     @CurrentUser() user: User,
@@ -168,7 +163,6 @@ export class InventoryController extends BaseController {
   }
 
   @Patch('items/adjust')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['inventory.items.update', 'inventory.adjust'])
   adjustInventoryLevel(
     @CurrentUser() user: User,
@@ -186,7 +180,6 @@ export class InventoryController extends BaseController {
   }
 
   @Get('overview')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['inventory.read'])
   async getInventoryOverview(
     @CurrentUser() user: User,
@@ -210,14 +203,14 @@ export class InventoryController extends BaseController {
 
   // ----------------- Transfers -----------------
   @Get('transfers/store/:storeId')
-  @UseGuards(JwtAuthGuard)
+  @RequirePlanFeature('multiLocation')
   @SetMetadata('permissions', ['inventory.transfers.read'])
   listTransfers(@CurrentUser() user: User, @Param('storeId') storeId: string) {
     return this.transfersService.listTransfers(user.companyId, storeId);
   }
 
   @Get('transfers/:transferId')
-  @UseGuards(JwtAuthGuard)
+  @RequirePlanFeature('multiLocation')
   @SetMetadata('permissions', ['inventory.transfers.read'])
   getTransfer(
     @CurrentUser() user: User,
@@ -227,7 +220,7 @@ export class InventoryController extends BaseController {
   }
 
   @Post('transfers')
-  @UseGuards(JwtAuthGuard)
+  @RequirePlanFeature('multiLocation')
   @SetMetadata('permissions', ['inventory.transfers.create'])
   createTransfer(
     @CurrentUser() user: User,
@@ -238,7 +231,7 @@ export class InventoryController extends BaseController {
   }
 
   @Patch('transfers/:transferId/status')
-  @UseGuards(JwtAuthGuard)
+  @RequirePlanFeature('multiLocation')
   @SetMetadata('permissions', ['inventory.transfers.update'])
   updateTransferStatus(
     @CurrentUser() user: User,
@@ -256,7 +249,7 @@ export class InventoryController extends BaseController {
   }
 
   @Patch('transfers/:transferId/items')
-  @UseGuards(JwtAuthGuard)
+  @RequirePlanFeature('multiLocation')
   @SetMetadata('permissions', ['inventory.transfers.update'])
   updateTransferItems(
     @CurrentUser() user: User,
@@ -274,7 +267,7 @@ export class InventoryController extends BaseController {
   }
 
   @Get('stores/:storeId/transfers/history')
-  @UseGuards(JwtAuthGuard)
+  @RequirePlanFeature('multiLocation')
   @SetMetadata('permissions', ['inventory.transfers.read'])
   getStoreTransferHistory(
     @CurrentUser() user: User,
@@ -288,7 +281,6 @@ export class InventoryController extends BaseController {
 
   /// -----------------Stock Movements -----------------
   @Get('movements')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['inventory.transfers.read'])
   list(
     @CurrentUser() user: User,
@@ -306,7 +298,6 @@ export class InventoryController extends BaseController {
 
   // ----------------- Reports -----------------
   @Get('reports/stock-snapshot')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['inventory.read'])
   exportStockSnapshot(
     @CurrentUser() user: User,
@@ -320,7 +311,6 @@ export class InventoryController extends BaseController {
   }
 
   @Get('reports/low-stock')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['inventory.read'])
   exportLowStock(
     @CurrentUser() user: User,
@@ -332,7 +322,6 @@ export class InventoryController extends BaseController {
   }
 
   @Get('reports/movements')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['inventory.read'])
   exportMovements(
     @CurrentUser() user: User,
@@ -352,7 +341,6 @@ export class InventoryController extends BaseController {
   }
 
   @Get('reports/transfer-summary')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['inventory.read'])
   exportTransferSummary(
     @CurrentUser() user: User,
@@ -368,7 +356,6 @@ export class InventoryController extends BaseController {
   }
 
   @Get('reports/valuation')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['inventory.read'])
   exportValuation(
     @CurrentUser() user: User,
@@ -382,7 +369,8 @@ export class InventoryController extends BaseController {
   }
 
   @Get('reports/dispatch-summary')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PlanGuard)
+  @RequirePlanFeature('dispatch')
   @SetMetadata('permissions', ['inventory.read'])
   exportDispatchSummary(
     @CurrentUser() user: User,
@@ -398,7 +386,6 @@ export class InventoryController extends BaseController {
   }
 
   @Get('reports/dead-stock')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['inventory.read'])
   exportDeadStock(
     @CurrentUser() user: User,
@@ -412,7 +399,6 @@ export class InventoryController extends BaseController {
   }
 
   @Get('reports/stock-period')
-  @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['inventory.read'])
   exportStockPeriod(
     @CurrentUser() user: User,

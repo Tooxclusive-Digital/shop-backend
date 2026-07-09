@@ -16,6 +16,8 @@ exports.DashboardExtendedAnalyticsController = void 0;
 const common_1 = require("@nestjs/common");
 const base_controller_1 = require("../../../../infrastructure/interceptor/base.controller");
 const jwt_auth_guard_1 = require("../../common/guards/jwt-auth.guard");
+const plan_guard_1 = require("../../common/guards/plan.guard");
+const require_plan_feature_decorator_1 = require("../../common/decorator/require-plan-feature.decorator");
 const current_user_decorator_1 = require("../../common/decorator/current-user.decorator");
 const dashboard_extended_analytics_service_1 = require("../../../../domains/analytics/services/dashboard-extended-analytics.service");
 let DashboardExtendedAnalyticsController = class DashboardExtendedAnalyticsController extends base_controller_1.BaseController {
@@ -108,6 +110,7 @@ __decorate([
 ], DashboardExtendedAnalyticsController.prototype, "salesCards", null);
 __decorate([
     (0, common_1.Get)('admin/abc'),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('analyticsDeep'),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)('from')),
     __param(2, (0, common_1.Query)('to')),
@@ -122,6 +125,7 @@ __decorate([
 ], DashboardExtendedAnalyticsController.prototype, "abcClassification", null);
 __decorate([
     (0, common_1.Get)('admin/sell-through'),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('analyticsDeep'),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)('from')),
     __param(2, (0, common_1.Query)('to')),
@@ -136,6 +140,7 @@ __decorate([
 ], DashboardExtendedAnalyticsController.prototype, "sellThrough", null);
 __decorate([
     (0, common_1.Get)('admin/new-vs-returning'),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('analyticsDeep'),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)('from')),
     __param(2, (0, common_1.Query)('to')),
@@ -150,6 +155,7 @@ __decorate([
 ], DashboardExtendedAnalyticsController.prototype, "newVsReturning", null);
 __decorate([
     (0, common_1.Get)('admin/fulfillment'),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('analyticsDeep'),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)('from')),
     __param(2, (0, common_1.Query)('to')),
@@ -164,6 +170,7 @@ __decorate([
 ], DashboardExtendedAnalyticsController.prototype, "fulfillmentStats", null);
 __decorate([
     (0, common_1.Get)('admin/overview'),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('analyticsDeep'),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Query)('from')),
     __param(2, (0, common_1.Query)('to')),
@@ -181,7 +188,7 @@ __decorate([
 ], DashboardExtendedAnalyticsController.prototype, "overview", null);
 exports.DashboardExtendedAnalyticsController = DashboardExtendedAnalyticsController = __decorate([
     (0, common_1.Controller)('analytics/extended'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, plan_guard_1.PlanGuard),
     (0, common_1.SetMetadata)('permissions', ['analytics.read']),
     __metadata("design:paramtypes", [dashboard_extended_analytics_service_1.DashboardExtendedAnalyticsService])
 ], DashboardExtendedAnalyticsController);

@@ -17,6 +17,8 @@ const common_1 = require("@nestjs/common");
 const base_controller_1 = require("../../../../infrastructure/interceptor/base.controller");
 const barcode_service_1 = require("../../../../domains/catalog/services/barcode.service");
 const jwt_auth_guard_1 = require("../../common/guards/jwt-auth.guard");
+const plan_guard_1 = require("../../common/guards/plan.guard");
+const require_plan_feature_decorator_1 = require("../../common/decorator/require-plan-feature.decorator");
 const current_user_decorator_1 = require("../../common/decorator/current-user.decorator");
 let BarcodeController = class BarcodeController extends base_controller_1.BaseController {
     constructor(barcodes) {
@@ -80,6 +82,7 @@ __decorate([
 ], BarcodeController.prototype, "lookupByBarcodeForPOS", null);
 __decorate([
     (0, common_1.Post)('labels/pdf'),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('barcodes'),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Body)('variantIds')),
     __param(2, (0, common_1.Body)('format')),
@@ -89,6 +92,7 @@ __decorate([
 ], BarcodeController.prototype, "generateLabelsPdf", null);
 __decorate([
     (0, common_1.Post)('products/:productId/generate-all'),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('barcodes'),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Param)('productId')),
     __param(2, (0, common_1.Body)('format')),
@@ -98,6 +102,7 @@ __decorate([
 ], BarcodeController.prototype, "bulkGenerateForProduct", null);
 __decorate([
     (0, common_1.Post)('stores/:storeId/generate-all'),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('barcodes'),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Param)('storeId')),
     __param(2, (0, common_1.Body)('format')),
@@ -108,7 +113,7 @@ __decorate([
 ], BarcodeController.prototype, "bulkGenerateForStore", null);
 exports.BarcodeController = BarcodeController = __decorate([
     (0, common_1.Controller)('catalog/barcodes'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, plan_guard_1.PlanGuard),
     (0, common_1.SetMetadata)('permissions', ['products.update']),
     __metadata("design:paramtypes", [barcode_service_1.BarcodeService])
 ], BarcodeController);

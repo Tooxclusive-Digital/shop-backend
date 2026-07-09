@@ -16,6 +16,8 @@ exports.DashboardAnalyticsController = void 0;
 const common_1 = require("@nestjs/common");
 const base_controller_1 = require("../../../../infrastructure/interceptor/base.controller");
 const jwt_auth_guard_1 = require("../../common/guards/jwt-auth.guard");
+const plan_guard_1 = require("../../common/guards/plan.guard");
+const require_plan_feature_decorator_1 = require("../../common/decorator/require-plan-feature.decorator");
 const current_user_decorator_1 = require("../../common/decorator/current-user.decorator");
 const dashboard_analytics_service_1 = require("../../../../domains/analytics/services/dashboard-analytics.service");
 let DashboardAnalyticsController = class DashboardAnalyticsController extends base_controller_1.BaseController {
@@ -109,7 +111,8 @@ __decorate([
 ], DashboardAnalyticsController.prototype, "timeseries", null);
 exports.DashboardAnalyticsController = DashboardAnalyticsController = __decorate([
     (0, common_1.Controller)('analytics/dashboard'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, plan_guard_1.PlanGuard),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('analyticsDeep'),
     (0, common_1.SetMetadata)('permissions', ['analytics.read']),
     __metadata("design:paramtypes", [dashboard_analytics_service_1.DashboardAnalyticsService])
 ], DashboardAnalyticsController);

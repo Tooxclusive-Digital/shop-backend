@@ -16,6 +16,8 @@ exports.CampaignsController = void 0;
 const common_1 = require("@nestjs/common");
 const base_controller_1 = require("../../../infrastructure/interceptor/base.controller");
 const jwt_auth_guard_1 = require("../common/guards/jwt-auth.guard");
+const plan_guard_1 = require("../common/guards/plan.guard");
+const require_plan_feature_decorator_1 = require("../common/decorator/require-plan-feature.decorator");
 const current_user_decorator_1 = require("../common/decorator/current-user.decorator");
 const campaigns_service_1 = require("../../../domains/campaigns/services/campaigns.service");
 const campaign_send_service_1 = require("../../../domains/campaigns/services/campaign-send.service");
@@ -145,7 +147,8 @@ __decorate([
 ], CampaignsController.prototype, "audienceCount", null);
 exports.CampaignsController = CampaignsController = __decorate([
     (0, common_1.Controller)('campaigns'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, plan_guard_1.PlanGuard),
+    (0, require_plan_feature_decorator_1.RequirePlanFeature)('emailCampaigns'),
     __metadata("design:paramtypes", [campaigns_service_1.CampaignService,
         campaign_send_service_1.CampaignSendService,
         campaign_audience_service_1.CampaignAudienceService])

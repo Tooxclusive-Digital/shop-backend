@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 
 import { InviteUserDto } from '../dto/invite-user.dto';
+import { EditUserRoleDto } from '../dto/edit-user-role.dto';
 
 import { User } from 'src/channels/admin/common/types/user.type';
 import { UserService } from 'src/domains/auth/services';
@@ -38,7 +39,7 @@ export class AuthUsersController {
   @UseInterceptors(ResponseInterceptor)
   @Post('invite')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin'])
+  @SetMetadata('roles', ['owner'])
   @Audit({ action: 'New User Invite', entity: 'User' })
   async invite(@Body() dto: InviteUserDto, @CurrentUser() user: User) {
     return this.invitations.inviteUser(dto, user);
@@ -54,9 +55,10 @@ export class AuthUsersController {
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(ResponseInterceptor)
   @UseGuards(JwtAuthGuard)
+  @SetMetadata('roles', ['owner'])
   @Audit({ action: 'Updated User Role', entity: 'User' })
   @Patch('edit-user-role/:id')
-  async editUserRole(@Body() dto: InviteUserDto, @Param('id') id: string) {
+  async editUserRole(@Body() dto: EditUserRoleDto, @Param('id') id: string) {
     return this.user.editUserRole(id, dto);
   }
 
@@ -70,7 +72,7 @@ export class AuthUsersController {
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(ResponseInterceptor)
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('roles', ['super_admin'])
+  @SetMetadata('roles', ['owner'])
   @Audit({ action: 'Updated User Store Access', entity: 'User' })
   @Patch(':userId/stores')
   async syncUserStores(

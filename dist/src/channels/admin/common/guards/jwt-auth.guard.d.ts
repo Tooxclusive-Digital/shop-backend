@@ -8,6 +8,7 @@ export declare class JwtAuthGuard implements CanActivate {
     constructor(reflector: Reflector, jwtGuard: PrimaryGuard);
     canActivate(context: ExecutionContext): Promise<boolean>;
     private handleUnauthorized;
+    private handleForbidden;
     private logError;
     private writeErrorLogToFile;
 }

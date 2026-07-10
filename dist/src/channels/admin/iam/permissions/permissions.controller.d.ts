@@ -7,11 +7,6 @@ import { PermissionsService } from "../../../../domains/iam/permissions/permissi
 export declare class PermissionsController extends BaseController {
     private readonly permissionsService;
     constructor(permissionsService: PermissionsService);
-    seedPermissions(): Promise<string>;
-    seedNewSystemRolesForAllCompanies(): Promise<{
-        success: boolean;
-    }>;
-    syncAllCompanyPermissions(): Promise<void>;
     findAllPermissions(): Promise<{
         id: string;
         key: string;
@@ -47,7 +42,6 @@ export declare class PermissionsController extends BaseController {
         createdAt: Date;
         updatedAt: Date;
     }>;
-    syncCompanyPermissions(): Promise<void>;
     assignPermissionToRole(user: User, dto: CreatePermissionDto): Promise<{
         id: string;
         createdAt: Date;

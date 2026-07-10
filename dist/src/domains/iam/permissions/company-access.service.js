@@ -24,6 +24,7 @@ const warehouse_staff_permissions_1 = require("./roles/warehouse-staff.permissio
 const inventory_manager_permission_1 = require("./roles/inventory-manager.permission");
 const sales_permissions_1 = require("./roles/sales.permissions");
 const marketing_permissions_1 = require("./roles/marketing.permissions");
+const accountant_permissions_1 = require("./roles/accountant.permissions");
 let CompanyAccessService = class CompanyAccessService {
     constructor(db, cache, auditService) {
         this.db = db;
@@ -370,6 +371,11 @@ let CompanyAccessService = class CompanyAccessService {
                 name: 'marketing',
                 displayName: 'Marketing',
                 permissions: marketing_permissions_1.MarketingPermissions,
+            },
+            {
+                name: 'accountant',
+                displayName: 'Accountant',
+                permissions: accountant_permissions_1.AccountantPermissions,
             },
         ];
         for (const roleDef of systemRolesToEnsure) {

@@ -1,7 +1,7 @@
 import { db } from "../../../infrastructure/drizzle/types/drizzle";
 import { AwsService } from "../../../infrastructure/aws/aws.service";
 import { CacheService } from "../../../infrastructure/cache/cache.service";
-import { InviteUserInput, UpdateProfileInput } from '../inputs';
+import { UpdateProfileInput } from '../inputs';
 export declare class UserService {
     private readonly db;
     private readonly awsService;
@@ -51,5 +51,7 @@ export declare class UserService {
         avatar: string | null;
         lastLogin: Date | null;
     }[]>;
-    editUserRole(userId: string, dto: InviteUserInput): Promise<void>;
+    editUserRole(userId: string, dto: {
+        companyRoleId: string;
+    }): Promise<void>;
 }

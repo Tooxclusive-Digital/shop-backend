@@ -15,6 +15,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.AuthUsersController = void 0;
 const common_1 = require("@nestjs/common");
 const invite_user_dto_1 = require("../dto/invite-user.dto");
+const edit_user_role_dto_1 = require("../dto/edit-user-role.dto");
 const services_1 = require("../../../../domains/auth/services");
 const invitations_service_1 = require("../../../../domains/auth/services/invitations.service");
 const user_store_access_service_1 = require("../../../../domains/auth/services/user-store-access.service");
@@ -52,7 +53,7 @@ __decorate([
     (0, common_1.UseInterceptors)(error_interceptor_1.ResponseInterceptor),
     (0, common_1.Post)('invite'),
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
-    (0, common_1.SetMetadata)('roles', ['super_admin']),
+    (0, common_1.SetMetadata)('roles', ['owner']),
     (0, audit_decorator_1.Audit)({ action: 'New User Invite', entity: 'User' }),
     __param(0, (0, common_1.Body)()),
     __param(1, (0, current_user_decorator_1.CurrentUser)()),
@@ -73,12 +74,13 @@ __decorate([
     (0, common_1.HttpCode)(common_1.HttpStatus.OK),
     (0, common_1.UseInterceptors)(error_interceptor_1.ResponseInterceptor),
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.SetMetadata)('roles', ['owner']),
     (0, audit_decorator_1.Audit)({ action: 'Updated User Role', entity: 'User' }),
     (0, common_1.Patch)('edit-user-role/:id'),
     __param(0, (0, common_1.Body)()),
     __param(1, (0, common_1.Param)('id')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [invite_user_dto_1.InviteUserDto, String]),
+    __metadata("design:paramtypes", [edit_user_role_dto_1.EditUserRoleDto, String]),
     __metadata("design:returntype", Promise)
 ], AuthUsersController.prototype, "editUserRole", null);
 __decorate([
@@ -94,7 +96,7 @@ __decorate([
     (0, common_1.HttpCode)(common_1.HttpStatus.OK),
     (0, common_1.UseInterceptors)(error_interceptor_1.ResponseInterceptor),
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
-    (0, common_1.SetMetadata)('roles', ['super_admin']),
+    (0, common_1.SetMetadata)('roles', ['owner']),
     (0, audit_decorator_1.Audit)({ action: 'Updated User Store Access', entity: 'User' }),
     (0, common_1.Patch)(':userId/stores'),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),

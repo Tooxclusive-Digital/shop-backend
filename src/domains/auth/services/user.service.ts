@@ -6,7 +6,7 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { users, companyRoles } from 'src/infrastructure/drizzle/schema';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { InviteUserInput, UpdateProfileInput } from '../inputs';
+import { UpdateProfileInput } from '../inputs';
 
 @Injectable()
 export class UserService {
@@ -111,14 +111,28 @@ export class UserService {
     return allUsers;
   }
 
-  async editUserRole(userId: string, dto: InviteUserInput) {
-    await this.db
-      .update(users)
-      .set({
-        companyRoleId: dto.companyRoleId,
-        ...(dto.name ? { firstName: dto.name } : {}),
-      })
+  async editUserRole(userId: string, dto: { companyRoleId: string }) {
+    const [existing] = await this.db
+      .select({ companyId: users.companyId })
+      .from(users)
       .where(eq(users.id, userId))
       .execute();
+
+    if (!existing) throw new BadRequestException('User not found');
+
+    await this.db
+      .update(users)
+      .set({ companyRoleId: dto.companyRoleId })
+      .where(eq(users.id, userId))
+      .execute();
+
+    // Permissions attached to this user are cached separately from the
+    // versioned company-wide caches (see getPermissionsForUser) — without
+    // this, the user would keep acting under their old role's permissions
+    // until that cache entry happens to expire on its own.
+    await this.cacheService.del(
+      `user_permissions:${existing.companyId}:${userId}`,
+    );
+    await this.cacheService.bumpCompanyVersion(existing.companyId);
   }
 }

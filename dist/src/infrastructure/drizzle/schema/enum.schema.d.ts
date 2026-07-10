@@ -1,4 +1,4 @@
-export declare const companyRoleEnum: import("drizzle-orm/pg-core").PgEnum<["owner", "manager", "staff", "support"]>;
+export declare const companyRoleEnum: import("drizzle-orm/pg-core").PgEnum<["owner", "manager", "staff", "support", "sales", "marketing", "warehouse_staff", "inventory_manager", "accountant"]>;
 export declare const customerTypeEnum: import("drizzle-orm/pg-core").PgEnum<["individual", "business"]>;
 export declare const productStatusEnum: import("drizzle-orm/pg-core").PgEnum<["draft", "active", "archived"]>;
 export declare const productTypeEnum: import("drizzle-orm/pg-core").PgEnum<["simple", "variable", "bundle"]>;

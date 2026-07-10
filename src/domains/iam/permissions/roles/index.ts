@@ -1,3 +1,4 @@
+import { AccountantPermissions } from './accountant.permissions';
 import { InventoryManagerPermissions } from './inventory-manager.permission';
 import { ManagerPermissions } from './manager.permissions';
 import { MarketingPermissions } from './marketing.permissions';
@@ -16,4 +17,5 @@ export const DefaultRolePermissions: Record<string, string[]> = {
   support: SupportPermissions,
   warehouse_staff: WarehouseStaffPermissions,
   inventory_manager: InventoryManagerPermissions,
+  accountant: AccountantPermissions,
 };

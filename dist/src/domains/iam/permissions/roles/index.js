@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DefaultRolePermissions = void 0;
+const accountant_permissions_1 = require("./accountant.permissions");
 const inventory_manager_permission_1 = require("./inventory-manager.permission");
 const manager_permissions_1 = require("./manager.permissions");
 const marketing_permissions_1 = require("./marketing.permissions");
@@ -18,5 +19,6 @@ exports.DefaultRolePermissions = {
     support: support_permissions_1.SupportPermissions,
     warehouse_staff: warehouse_staff_permissions_1.WarehouseStaffPermissions,
     inventory_manager: inventory_manager_permission_1.InventoryManagerPermissions,
+    accountant: accountant_permissions_1.AccountantPermissions,
 };
 //# sourceMappingURL=index.js.map

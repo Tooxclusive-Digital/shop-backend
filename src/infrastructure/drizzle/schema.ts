@@ -13,7 +13,6 @@ export * from './schema/iam/company-roles.schema';
 export * from './schema/iam/company-role-permissions.schema';
 export * from './schema/iam/permissions.schema';
 export * from './schema/iam/api-keys.schema';
-export * from './schema/iam/api-usage.schema';
 export * from './schema/iam/user-store-access.schema';
 
 // --- Audit Logs ---

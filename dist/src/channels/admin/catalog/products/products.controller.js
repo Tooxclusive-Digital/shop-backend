@@ -14,6 +14,7 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ProductsController = void 0;
 const common_1 = require("@nestjs/common");
+const throttler_1 = require("@nestjs/throttler");
 const base_controller_1 = require("../../../../infrastructure/interceptor/base.controller");
 const products_service_1 = require("../../../../domains/catalog/services/products.service");
 const jwt_auth_guard_1 = require("../../common/guards/jwt-auth.guard");
@@ -25,13 +26,16 @@ const products_report_service_1 = require("../../../../domains/catalog/reports/p
 const bundle_components_service_1 = require("../../../../domains/catalog/services/bundle-components.service");
 const update_bundle_components_dto_1 = require("./dto/update-bundle-components.dto");
 const plan_guard_1 = require("../../common/guards/plan.guard");
+const product_content_generation_service_1 = require("../../../../domains/catalog/services/product-content-generation.service");
+const generate_product_content_dto_1 = require("../../../../domains/catalog/dtos/products/generate-product-content.dto");
 let ProductsController = class ProductsController extends base_controller_1.BaseController {
-    constructor(productsService, productsReportService, bundleComponentsService, planGuard) {
+    constructor(productsService, productsReportService, bundleComponentsService, planGuard, productContentGeneration) {
         super();
         this.productsService = productsService;
         this.productsReportService = productsReportService;
         this.bundleComponentsService = bundleComponentsService;
         this.planGuard = planGuard;
+        this.productContentGeneration = productContentGeneration;
     }
     listProductsAdmin(user, query) {
         return this.productsService.listProductsAdmin(user.companyId, query);
@@ -50,6 +54,10 @@ let ProductsController = class ProductsController extends base_controller_1.Base
     }
     async getProductForEdit(user, productId) {
         return this.productsService.getProductForEdit(user.companyId, productId);
+    }
+    async generateContent(user, dto) {
+        await this.planGuard.assertFeature(user.companyId, 'seoGeneration');
+        return this.productContentGeneration.generate(dto);
     }
     async createProduct(user, dto, ip) {
         if (dto.productType === 'bundle') {
@@ -131,6 +139,17 @@ __decorate([
     __metadata("design:returntype", Promise)
 ], ProductsController.prototype, "getProductForEdit", null);
 __decorate([
+    (0, common_1.Post)('generate-content'),
+    (0, common_1.SetMetadata)('permissions', ['products.update']),
+    (0, common_1.UseGuards)(throttler_1.ThrottlerGuard),
+    (0, throttler_1.Throttle)({ default: { limit: 20, ttl: 60_000 } }),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, generate_product_content_dto_1.GenerateProductContentDto]),
+    __metadata("design:returntype", Promise)
+], ProductsController.prototype, "generateContent", null);
+__decorate([
     (0, common_1.Post)(),
     (0, common_1.SetMetadata)('permissions', ['products.create']),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
@@ -203,6 +222,7 @@ exports.ProductsController = ProductsController = __decorate([
     __metadata("design:paramtypes", [products_service_1.ProductsService,
         products_report_service_1.ProductsReportService,
         bundle_components_service_1.BundleComponentsService,
-        plan_guard_1.PlanGuard])
+        plan_guard_1.PlanGuard,
+        product_content_generation_service_1.ProductContentGenerationService])
 ], ProductsController);
 //# sourceMappingURL=products.controller.js.map

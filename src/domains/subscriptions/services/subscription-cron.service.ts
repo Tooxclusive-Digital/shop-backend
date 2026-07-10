@@ -11,12 +11,10 @@ import {
   companies,
   companyRoles,
 } from 'src/infrastructure/drizzle/schema';
-import { and, eq, lte, gte, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, lte, gte, ne, sql } from 'drizzle-orm';
 import { CompanySubscriptionsService } from './company-subscriptions.service';
 import { SubscriptionNotificationService } from 'src/domains/notification/services/subscription-notification.service';
 import { format } from 'date-fns';
-
-const CRON_ENABLED = process.env.NODE_ENV === 'production';
 
 @Injectable()
 export class SubscriptionCronService {
@@ -29,7 +27,7 @@ export class SubscriptionCronService {
   ) {}
 
   // ── Run daily at midnight ─────────────────────────────────
-  @Cron('0 9 * * *', { disabled: !CRON_ENABLED })
+  @Cron('0 9 * * *')
   async processExpiredSubscriptions() {
     const now = new Date();
     this.logger.log('[SubscriptionCron] Checking expired subscriptions...');
@@ -166,7 +164,7 @@ export class SubscriptionCronService {
   }
 
   // ── Run daily at 9am WAT (8am UTC) ───────────────────────
-  @Cron('0 9 * * *', { disabled: !CRON_ENABLED })
+  @Cron('0 9 * * *')
   async sendSubscriptionReminders() {
     const now = new Date();
     this.logger.log('[SubscriptionCron] Sending subscription reminders...');
@@ -302,7 +300,13 @@ export class SubscriptionCronService {
       .innerJoin(companies, eq(users.companyId, companies.id))
       .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
       .where(
-        and(eq(users.companyId, companyId), eq(companyRoles.name, 'owner')),
+        and(
+          eq(users.companyId, companyId),
+          // Owner is too busy in a lot of these companies to see billing
+          // reminders in time — accountant (if the company has one) gets
+          // them too so payment lapses actually get caught.
+          inArray(companyRoles.name, ['owner', 'accountant']),
+        ),
       )
       .execute();
   }

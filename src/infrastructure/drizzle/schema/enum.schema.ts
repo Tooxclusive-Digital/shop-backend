@@ -5,6 +5,11 @@ export const companyRoleEnum = pgEnum('company_role_enum', [
   'manager',
   'staff',
   'support',
+  'sales',
+  'marketing',
+  'warehouse_staff',
+  'inventory_manager',
+  'accountant',
 ]);
 
 export const customerTypeEnum = pgEnum('customer_type', [

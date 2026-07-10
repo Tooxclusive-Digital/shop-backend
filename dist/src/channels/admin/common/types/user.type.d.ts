@@ -3,7 +3,7 @@ export type User = {
     username: string;
     email: string;
     password: string;
-    role: 'admin' | 'manager' | 'support' | 'staff';
+    role: string;
     companyId: string;
     permissions: string[];
     firstName: string;

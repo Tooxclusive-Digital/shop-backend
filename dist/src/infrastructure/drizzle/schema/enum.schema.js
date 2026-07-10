@@ -7,6 +7,11 @@ exports.companyRoleEnum = (0, pg_core_1.pgEnum)('company_role_enum', [
     'manager',
     'staff',
     'support',
+    'sales',
+    'marketing',
+    'warehouse_staff',
+    'inventory_manager',
+    'accountant',
 ]);
 exports.customerTypeEnum = (0, pg_core_1.pgEnum)('customer_type', [
     'individual',

@@ -24,21 +24,26 @@ export class PermissionsController extends BaseController {
     super();
   }
 
-  @Post('seed')
-  seedPermissions() {
-    // usually internal / dev-only; if you guard this, use 'permissions.manage'
-    return this.permissionsService.create();
-  }
+  // ⚠️ Disabled — these were completely unauthenticated (no JwtAuthGuard),
+  // so anyone on the internet could trigger a full permissions
+  // reset/resync for every company. Uncomment + redeploy only when you
+  // actually need to run a seed/backfill, then re-comment and redeploy
+  // again afterward. Don't leave these live.
+  //
+  // @Post('seed')
+  // seedPermissions() {
+  //   return this.permissionsService.create();
+  // }
 
-  @Post('seed-new-roles')
-  seedNewSystemRolesForAllCompanies() {
-    return this.permissionsService.seedNewSystemRolesForAllCompanies();
-  }
+  // @Post('seed-new-roles')
+  // seedNewSystemRolesForAllCompanies() {
+  //   return this.permissionsService.seedNewSystemRolesForAllCompanies();
+  // }
 
-  @Post('sync')
-  syncAllCompanyPermissions() {
-    return this.permissionsService.syncAllCompanyPermissions();
-  }
+  // @Post('sync')
+  // syncAllCompanyPermissions() {
+  //   return this.permissionsService.syncAllCompanyPermissions();
+  // }
 
   @Get()
   @UseGuards(JwtAuthGuard)
@@ -80,15 +85,6 @@ export class PermissionsController extends BaseController {
     @Body('name') name: CompanyRoleName,
   ) {
     return this.permissionsService.updateRole(user.companyId, roleId, name);
-  }
-
-  // Company Permissions
-  @Post('company/sync')
-  // // if exposed, protect with permissions.manage
-  // @UseGuards(JwtAuthGuard)
-  // @SetMetadata('permissions', ['permissions.manage'])
-  async syncCompanyPermissions() {
-    return this.permissionsService.syncAllCompanyPermissions();
   }
 
   @Post('assign')

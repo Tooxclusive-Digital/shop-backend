@@ -102,14 +102,20 @@ let UserService = class UserService {
         return allUsers;
     }
     async editUserRole(userId, dto) {
-        await this.db
-            .update(schema_1.users)
-            .set({
-            companyRoleId: dto.companyRoleId,
-            ...(dto.name ? { firstName: dto.name } : {}),
-        })
+        const [existing] = await this.db
+            .select({ companyId: schema_1.users.companyId })
+            .from(schema_1.users)
             .where((0, drizzle_orm_1.eq)(schema_1.users.id, userId))
             .execute();
+        if (!existing)
+            throw new common_1.BadRequestException('User not found');
+        await this.db
+            .update(schema_1.users)
+            .set({ companyRoleId: dto.companyRoleId })
+            .where((0, drizzle_orm_1.eq)(schema_1.users.id, userId))
+            .execute();
+        await this.cacheService.del(`user_permissions:${existing.companyId}:${userId}`);
+        await this.cacheService.bumpCompanyVersion(existing.companyId);
     }
 };
 exports.UserService = UserService;

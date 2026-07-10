@@ -42,7 +42,14 @@ let JwtAuthGuard = JwtAuthGuard_1 = class JwtAuthGuard {
         if (requiredPermissions.length > 0) {
             const hasPermission = requiredPermissions.every((perm) => user?.permissions.includes(perm));
             if (!hasPermission) {
-                this.handleUnauthorized(request, `You don't have permission to perform this action.`);
+                this.handleForbidden(request, `You don't have permission to perform this action.`);
+            }
+        }
+        const requiredRoles = this.reflector.get('roles', context.getHandler()) || [];
+        if (requiredRoles.length > 0) {
+            const hasRole = !!user?.role && requiredRoles.includes(user.role);
+            if (!hasRole) {
+                this.handleForbidden(request, `You don't have permission to perform this action.`);
             }
         }
         return true;
@@ -55,6 +62,15 @@ let JwtAuthGuard = JwtAuthGuard_1 = class JwtAuthGuard {
         const errorLog = this.logError(errorResponse, request);
         this.writeErrorLogToFile(errorLog);
         throw new common_1.HttpException(errorResponse, 401);
+    }
+    handleForbidden(request, error) {
+        const errorResponse = {
+            status: 'error',
+            error: { message: error },
+        };
+        const errorLog = this.logError(errorResponse, request);
+        this.writeErrorLogToFile(errorLog);
+        throw new common_1.HttpException(errorResponse, 403);
     }
     logError(errorResponse, request) {
         return `URL: '${request.url}'\nMethod: ${request.method}\nTimestamp: '${new Date().toISOString()}'\nError Message: ${errorResponse.error.message}\n\n`;

@@ -23,6 +23,7 @@ import { WarehouseStaffPermissions } from './roles/warehouse-staff.permissions';
 import { InventoryManagerPermissions } from './roles/inventory-manager.permission';
 import { SalesPermissions } from './roles/sales.permissions';
 import { MarketingPermissions } from './roles/marketing.permissions';
+import { AccountantPermissions } from './roles/accountant.permissions';
 
 @Injectable()
 export class CompanyAccessService {
@@ -533,6 +534,11 @@ export class CompanyAccessService {
         name: 'marketing',
         displayName: 'Marketing',
         permissions: MarketingPermissions,
+      },
+      {
+        name: 'accountant',
+        displayName: 'Accountant',
+        permissions: AccountantPermissions,
       },
     ];
 

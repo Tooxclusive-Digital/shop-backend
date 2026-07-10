@@ -48,7 +48,26 @@ export class JwtAuthGuard implements CanActivate {
       );
 
       if (!hasPermission) {
-        this.handleUnauthorized(
+        this.handleForbidden(
+          request,
+          `You don't have permission to perform this action.`,
+        );
+      }
+    }
+
+    // Check company role from metadata — @SetMetadata('roles', ['owner'])
+    // previously had no consumer (this codebase's actual "role" for a user
+    // is the company_roles.name string set on request.user by
+    // PrimaryGuard/JwtStrategy, not a fixed 'super_admin' concept), so this
+    // was silently unenforced everywhere it was applied.
+    const requiredRoles =
+      this.reflector.get<string[]>('roles', context.getHandler()) || [];
+
+    if (requiredRoles.length > 0) {
+      const hasRole = !!user?.role && requiredRoles.includes(user.role);
+
+      if (!hasRole) {
+        this.handleForbidden(
           request,
           `You don't have permission to perform this action.`,
         );
@@ -58,6 +77,9 @@ export class JwtAuthGuard implements CanActivate {
     return true;
   }
 
+  // Actual auth failures (no/invalid token, no user) — 401. The frontend
+  // treats 401 as "token expired" and auto-retries after a refresh, so this
+  // must stay reserved for cases a token refresh could plausibly fix.
   private handleUnauthorized(request: AuthenticatedRequest, error: any): void {
     const errorResponse: CustomHttpExceptionResponse = {
       status: 'error',
@@ -67,6 +89,22 @@ export class JwtAuthGuard implements CanActivate {
     const errorLog = this.logError(errorResponse, request);
     this.writeErrorLogToFile(errorLog);
     throw new HttpException(errorResponse, 401);
+  }
+
+  // Authenticated but not allowed (missing permission/role) — 403. This
+  // must NOT be 401: a valid, freshly-refreshed token will never gain a
+  // permission it doesn't have, so treating this like an expired token
+  // sends the frontend into an infinite refresh-and-retry loop instead of
+  // surfacing "you don't have access" once.
+  private handleForbidden(request: AuthenticatedRequest, error: any): void {
+    const errorResponse: CustomHttpExceptionResponse = {
+      status: 'error',
+      error: { message: error },
+    };
+
+    const errorLog = this.logError(errorResponse, request);
+    this.writeErrorLogToFile(errorLog);
+    throw new HttpException(errorResponse, 403);
   }
 
   private logError(

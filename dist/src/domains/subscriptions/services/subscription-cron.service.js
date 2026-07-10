@@ -23,7 +23,6 @@ const drizzle_orm_1 = require("drizzle-orm");
 const company_subscriptions_service_1 = require("./company-subscriptions.service");
 const subscription_notification_service_1 = require("../../notification/services/subscription-notification.service");
 const date_fns_1 = require("date-fns");
-const CRON_ENABLED = process.env.NODE_ENV === 'production';
 let SubscriptionCronService = SubscriptionCronService_1 = class SubscriptionCronService {
     constructor(db, subscriptions, notifications) {
         this.db = db;
@@ -191,19 +190,19 @@ let SubscriptionCronService = SubscriptionCronService_1 = class SubscriptionCron
             .from(schema_1.users)
             .innerJoin(schema_1.companies, (0, drizzle_orm_1.eq)(schema_1.users.companyId, schema_1.companies.id))
             .innerJoin(schema_1.companyRoles, (0, drizzle_orm_1.eq)(schema_1.users.companyRoleId, schema_1.companyRoles.id))
-            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.users.companyId, companyId), (0, drizzle_orm_1.eq)(schema_1.companyRoles.name, 'owner')))
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.users.companyId, companyId), (0, drizzle_orm_1.inArray)(schema_1.companyRoles.name, ['owner', 'accountant'])))
             .execute();
     }
 };
 exports.SubscriptionCronService = SubscriptionCronService;
 __decorate([
-    (0, schedule_1.Cron)('0 9 * * *', { disabled: !CRON_ENABLED }),
+    (0, schedule_1.Cron)('0 9 * * *'),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", []),
     __metadata("design:returntype", Promise)
 ], SubscriptionCronService.prototype, "processExpiredSubscriptions", null);
 __decorate([
-    (0, schedule_1.Cron)('0 9 * * *', { disabled: !CRON_ENABLED }),
+    (0, schedule_1.Cron)('0 9 * * *'),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", []),
     __metadata("design:returntype", Promise)

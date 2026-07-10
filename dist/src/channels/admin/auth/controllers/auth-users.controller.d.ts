@@ -1,4 +1,5 @@
 import { InviteUserDto } from '../dto/invite-user.dto';
+import { EditUserRoleDto } from '../dto/edit-user-role.dto';
 import { User } from "../../common/types/user.type";
 import { UserService } from "../../../../domains/auth/services";
 import { InvitationsService } from "../../../../domains/auth/services/invitations.service";
@@ -16,7 +17,7 @@ export declare class AuthUsersController {
         message: string;
         email: string;
     }>;
-    editUserRole(dto: InviteUserDto, id: string): Promise<void>;
+    editUserRole(dto: EditUserRoleDto, id: string): Promise<void>;
     getCompanyUsers(user: User): Promise<{
         id: string;
         email: string;

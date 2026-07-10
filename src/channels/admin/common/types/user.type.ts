@@ -3,7 +3,10 @@ export type User = {
   username: string;
   email: string;
   password: string;
-  role: 'admin' | 'manager' | 'support' | 'staff';
+  // Actual company role name (e.g. 'owner', 'manager', 'accountant', ...) —
+  // an open set defined by DefaultRolePermissions + any custom roles, not a
+  // fixed union.
+  role: string;
   companyId: string;
   permissions: string[];
   firstName: string;

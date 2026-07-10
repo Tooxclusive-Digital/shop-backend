@@ -27,6 +27,7 @@ import { CampaignsAdminModule } from './campaigns/campaigns-admin.module';
 import { AdminSubscriptionsModule } from './subscriptions/subscriptions.module';
 import { LoyaltyAdminModule } from './loyalty/loyalty-admin.module';
 import { AssistantAdminModule } from './assistant/assistant-admin.module';
+import { AdminSeoModule } from './seo/seo.module';
 
 @Module({
   imports: [
@@ -56,6 +57,7 @@ import { AssistantAdminModule } from './assistant/assistant-admin.module';
     AdminSubscriptionsModule,
     LoyaltyAdminModule,
     AssistantAdminModule,
+    AdminSeoModule,
   ],
   providers: [AwsService],
   exports: [AwsService],

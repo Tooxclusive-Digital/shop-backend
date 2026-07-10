@@ -8,7 +8,7 @@ import { CartTotalsService } from './cart-totals.service';
 import { InventoryAvailabilityService } from '../../inventory/services/inventory-availability.service';
 import { BundleAvailabilityService, type BundleComponentSelection } from "../../../catalog/services/bundle-availability.service";
 import { BundleComponentsService } from "../../../catalog/services/bundle-components.service";
-import { DiscountValidationService } from '../../discounts/discount-validation.service';
+import { DiscountValidationService } from '../../discounts/services/discount-validation.service';
 export declare class CartItemMutationService {
     private readonly db;
     private readonly cache;

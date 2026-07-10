@@ -18,7 +18,7 @@ import {
 
 import { CartQueryService } from './cart-query.service';
 import { InventoryAvailabilityService } from '../../inventory/services/inventory-availability.service';
-import { DiscountValidationService } from '../../discounts/discount-validation.service';
+import { DiscountValidationService } from '../../discounts/services/discount-validation.service';
 
 type Money = string;
 type WeightValue = string | number | null;

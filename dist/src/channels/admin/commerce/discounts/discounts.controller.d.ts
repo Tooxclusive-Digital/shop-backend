@@ -1,6 +1,6 @@
 import { BaseController } from "../../../../infrastructure/interceptor/base.controller";
 import { User } from "../../common/types/user.type";
-import { DiscountCodesService } from "../../../../domains/commerce/discounts/discount-codes.service";
+import { DiscountCodesService } from "../../../../domains/commerce/discounts/services/discount-codes.service";
 import { CreateDiscountCodeDto, UpdateDiscountCodeDto, ListDiscountCodesDto, StoreScopedQueryDto } from './dto/discount-code.dto';
 export declare class DiscountsController extends BaseController {
     private readonly discountCodes;

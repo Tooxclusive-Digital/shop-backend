@@ -19,7 +19,7 @@ const jwt_auth_guard_1 = require("../../common/guards/jwt-auth.guard");
 const plan_guard_1 = require("../../common/guards/plan.guard");
 const require_plan_feature_decorator_1 = require("../../common/decorator/require-plan-feature.decorator");
 const current_user_decorator_1 = require("../../common/decorator/current-user.decorator");
-const discount_codes_service_1 = require("../../../../domains/commerce/discounts/discount-codes.service");
+const discount_codes_service_1 = require("../../../../domains/commerce/discounts/services/discount-codes.service");
 const discount_code_dto_1 = require("./dto/discount-code.dto");
 let DiscountsController = class DiscountsController extends base_controller_1.BaseController {
     constructor(discountCodes) {

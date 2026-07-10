@@ -24,7 +24,7 @@ const cart_totals_service_1 = require("./cart-totals.service");
 const inventory_availability_service_1 = require("../../inventory/services/inventory-availability.service");
 const bundle_availability_service_1 = require("../../../catalog/services/bundle-availability.service");
 const bundle_components_service_1 = require("../../../catalog/services/bundle-components.service");
-const discount_validation_service_1 = require("../../discounts/discount-validation.service");
+const discount_validation_service_1 = require("../../discounts/services/discount-validation.service");
 let CartItemMutationService = class CartItemMutationService {
     constructor(db, cache, auditService, cartQuery, cartTotals, availability, bundleAvailability, bundleComponentsService, discountValidation) {
         this.db = db;

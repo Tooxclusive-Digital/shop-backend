@@ -16,12 +16,13 @@ import { CreateCustomerDto } from 'src/domains/customers/dto/register-customer.d
 import { ApiKeyGuard } from 'src/domains/iam/api-keys/guard/api-key.guard';
 import { ApiScopes } from 'src/domains/iam/api-keys/decorators/api-scopes.decorator';
 import { ApiKeyThrottlerGuard } from '../common/guards/api-key-throttler.guard';
+import { ApiConsumptionGuard } from '../common/guards/api-consumption.guard';
 import { KeyCompanyId } from '../common/decorators/api-key-context.decorator';
 
 @ApiTags('Customers')
 @ApiSecurity('api-key')
 @Controller('v1/customers')
-@UseGuards(ApiKeyGuard, ApiKeyThrottlerGuard)
+@UseGuards(ApiKeyGuard, ApiKeyThrottlerGuard, ApiConsumptionGuard)
 export class ExternalCustomersController extends BaseController {
   constructor(private readonly customers: AdminCustomersService) {
     super();

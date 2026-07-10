@@ -97,7 +97,7 @@ export const campaignEventTypeEnum = pgEnum('campaign_event_type', [
   'complained',
 ]);
 
-export const creditChannelEnum = pgEnum('credit_channel', ['email', 'sms']);
+export const creditChannelEnum = pgEnum('credit_channel', ['email', 'sms', 'api']);
 
 export const creditTransactionTypeEnum = pgEnum('credit_transaction_type', [
   'topup',

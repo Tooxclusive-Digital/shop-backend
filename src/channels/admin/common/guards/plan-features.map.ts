@@ -54,7 +54,7 @@ export const FEATURE_MIN_PLAN: Record<PlanFeatureKey, PlanName> = {
   // ── Pro ───────────────────────────────────────────────────
   abandonedCarts: 'Pro',
   customDomain: 'Pro',
-  apiAccess: 'Pro',
+  apiAccess: 'Growth',
   webhooks: 'Pro',
   zohoIntegration: 'Pro',
   blogPosts: 'Pro',

@@ -15,6 +15,8 @@ import { CreateApiKeyDto } from './dto/create-api-key.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { ApiKeysService } from 'src/domains/iam/api-keys/api-keys.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
+import { PlanGuard } from '../../common/guards/plan.guard';
+import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 
 @Controller('api-keys')
 @UseGuards(JwtAuthGuard)
@@ -34,6 +36,8 @@ export class ApiKeysController extends BaseController {
 
   @Post()
   @SetMetadata('permissions', ['apikeys.create'])
+  @UseGuards(PlanGuard)
+  @RequirePlanFeature('apiAccess')
   async createApiKey(@CurrentUser() user: User, @Body() body: CreateApiKeyDto) {
     const { apiKey, rawKey } = await this.apiKeysService.createKey(
       user.companyId,

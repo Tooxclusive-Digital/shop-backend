@@ -11,6 +11,7 @@ import {
 import { ApiKeyGuard } from 'src/domains/iam/api-keys/guard/api-key.guard';
 import { ApiScopes } from 'src/domains/iam/api-keys/decorators/api-scopes.decorator';
 import { ApiKeyThrottlerGuard } from '../common/guards/api-key-throttler.guard';
+import { ApiConsumptionGuard } from '../common/guards/api-consumption.guard';
 import {
   KeyCompanyId,
   KeyStoreId,
@@ -19,7 +20,7 @@ import {
 @ApiTags('Products')
 @ApiSecurity('api-key')
 @Controller('v1/products')
-@UseGuards(ApiKeyGuard, ApiKeyThrottlerGuard)
+@UseGuards(ApiKeyGuard, ApiKeyThrottlerGuard, ApiConsumptionGuard)
 @Throttle({ default: { ttl: seconds(60), limit: 60 } })
 @ApiScopes('products:read')
 export class ExternalProductsController extends BaseController {

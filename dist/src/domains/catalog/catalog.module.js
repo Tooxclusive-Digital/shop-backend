@@ -27,6 +27,7 @@ const barcode_service_1 = require("./services/barcode.service");
 const bundle_availability_service_1 = require("./services/bundle-availability.service");
 const bundle_components_service_1 = require("./services/bundle-components.service");
 const inventory_availability_service_1 = require("../commerce/inventory/services/inventory-availability.service");
+const product_content_generation_service_1 = require("./services/product-content-generation.service");
 let CatalogModule = class CatalogModule {
 };
 exports.CatalogModule = CatalogModule;
@@ -52,6 +53,7 @@ exports.CatalogModule = CatalogModule = __decorate([
             products_report_service_1.ProductsReportService,
             bundle_availability_service_1.BundleAvailabilityService,
             bundle_components_service_1.BundleComponentsService,
+            product_content_generation_service_1.ProductContentGenerationService,
         ],
         exports: [
             products_service_1.ProductsService,
@@ -65,6 +67,7 @@ exports.CatalogModule = CatalogModule = __decorate([
             products_report_service_1.ProductsReportService,
             bundle_availability_service_1.BundleAvailabilityService,
             bundle_components_service_1.BundleComponentsService,
+            product_content_generation_service_1.ProductContentGenerationService,
         ],
     })
 ], CatalogModule);

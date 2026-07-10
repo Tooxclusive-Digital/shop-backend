@@ -7,12 +7,15 @@ import { ProductsReportService } from "../../../../domains/catalog/reports/produ
 import { BundleComponentsService } from "../../../../domains/catalog/services/bundle-components.service";
 import { UpdateBundleComponentsDto } from './dto/update-bundle-components.dto';
 import { PlanGuard } from '../../common/guards/plan.guard';
+import { ProductContentGenerationService } from "../../../../domains/catalog/services/product-content-generation.service";
+import { GenerateProductContentDto } from "../../../../domains/catalog/dtos/products/generate-product-content.dto";
 export declare class ProductsController extends BaseController {
     private readonly productsService;
     private readonly productsReportService;
     private readonly bundleComponentsService;
     private readonly planGuard;
-    constructor(productsService: ProductsService, productsReportService: ProductsReportService, bundleComponentsService: BundleComponentsService, planGuard: PlanGuard);
+    private readonly productContentGeneration;
+    constructor(productsService: ProductsService, productsReportService: ProductsReportService, bundleComponentsService: BundleComponentsService, planGuard: PlanGuard, productContentGeneration: ProductContentGenerationService);
     listProductsAdmin(user: User, query: ProductQueryDto): Promise<{
         items: any[];
         total: number;
@@ -85,6 +88,7 @@ export declare class ProductsController extends BaseController {
         width: any;
         height: any;
     }>;
+    generateContent(user: User, dto: GenerateProductContentDto): Promise<import("src/domains/catalog/services/product-content-generation.service").GeneratedProductContent>;
     createProduct(user: User, dto: CreateProductDto, ip: string): Promise<import("src/domains/catalog/mappers/product.mapper").ProductDetailResponse>;
     updateProduct(user: User, productId: string, dto: UpdateProductDto, ip: string): Promise<import("src/domains/catalog/mappers/product.mapper").ProductDetailResponse>;
     getBundleComponents(user: User, productId: string): Promise<{

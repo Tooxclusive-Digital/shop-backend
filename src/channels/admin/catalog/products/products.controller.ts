@@ -11,6 +11,7 @@ import {
   SetMetadata,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { User } from 'src/channels/admin/common/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { ProductsService } from 'src/domains/catalog/services/products.service';
@@ -23,6 +24,8 @@ import { ProductsReportService } from 'src/domains/catalog/reports/products-repo
 import { BundleComponentsService } from 'src/domains/catalog/services/bundle-components.service';
 import { UpdateBundleComponentsDto } from './dto/update-bundle-components.dto';
 import { PlanGuard } from '../../common/guards/plan.guard';
+import { ProductContentGenerationService } from 'src/domains/catalog/services/product-content-generation.service';
+import { GenerateProductContentDto } from 'src/domains/catalog/dtos/products/generate-product-content.dto';
 
 @Controller('catalog/products')
 @UseGuards(JwtAuthGuard)
@@ -32,6 +35,7 @@ export class ProductsController extends BaseController {
     private readonly productsReportService: ProductsReportService,
     private readonly bundleComponentsService: BundleComponentsService,
     private readonly planGuard: PlanGuard,
+    private readonly productContentGeneration: ProductContentGenerationService,
   ) {
     super();
   }
@@ -98,6 +102,27 @@ export class ProductsController extends BaseController {
     @Param('productId') productId: string,
   ) {
     return this.productsService.getProductForEdit(user.companyId, productId);
+  }
+
+  // ----------------- AI: Generate product content -----------------
+  @Post('generate-content')
+  // products.update alone — every role with products.create also has
+  // products.update (confirmed across role definitions), but not vice
+  // versa (e.g. staff), so gating on update covers both create and edit
+  // flows without wrongly excluding update-only roles.
+  @SetMetadata('permissions', ['products.update'])
+  // Read-only (returns suggested copy, doesn't persist anything), same
+  // plan gate as SEO generation since both are "AI content tools" at the
+  // same tier. ThrottlerGuard must be applied explicitly here — see the
+  // identical note on SeoController.
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async generateContent(
+    @CurrentUser() user: User,
+    @Body() dto: GenerateProductContentDto,
+  ) {
+    await this.planGuard.assertFeature(user.companyId, 'seoGeneration');
+    return this.productContentGeneration.generate(dto);
   }
 
   // ----------------- Create Product (draft) -----------------

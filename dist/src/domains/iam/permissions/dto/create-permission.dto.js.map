@@ -1,1 +1,0 @@
-{"version":3,"file":"create-permission.dto.js","sourceRoot":"","sources":["../../../../../../src/domains/iam/permissions/dto/create-permission.dto.ts"],"names":[],"mappings":";;;;;;;;;;;;AAAA,qDAAuD;AAEvD,MAAa,mBAAmB;CAQ/B;AARD,kDAQC;AALC;IAFC,IAAA,0BAAQ,GAAE;IACV,IAAA,4BAAU,GAAE;;mDACE;AAIf;IAFC,IAAA,0BAAQ,GAAE;IACV,IAAA,4BAAU,GAAE;;yDACQ"}

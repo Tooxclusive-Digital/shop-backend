@@ -1,0 +1,67 @@
+import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { Throttle, seconds } from '@nestjs/throttler';
+import { BaseController } from 'src/infrastructure/interceptor/base.controller';
+import { ProductsService } from 'src/domains/catalog/services/products.service';
+import { ProductQueryDto } from 'src/domains/catalog/dtos/products/product-query.dto';
+import {
+  mapProductsListToStorefront,
+  mapProductToDetailResponse,
+} from 'src/domains/catalog/mappers/product.mapper';
+import { ApiKeyGuard } from 'src/domains/iam/api-keys/guard/api-key.guard';
+import { ApiScopes } from 'src/domains/iam/api-keys/decorators/api-scopes.decorator';
+import { ApiKeyThrottlerGuard } from '../common/guards/api-key-throttler.guard';
+import {
+  KeyCompanyId,
+  KeyStoreId,
+} from '../common/decorators/api-key-context.decorator';
+
+@Controller('v1/products')
+@UseGuards(ApiKeyGuard, ApiKeyThrottlerGuard)
+@Throttle({ default: { ttl: seconds(60), limit: 60 } })
+@ApiScopes('products:read')
+export class ExternalProductsController extends BaseController {
+  constructor(private readonly productsService: ProductsService) {
+    super();
+  }
+
+  @Get()
+  async list(
+    @KeyCompanyId() companyId: string,
+    @KeyStoreId() storeId: string,
+    @Query() query: ProductQueryDto,
+  ) {
+    const products = await this.productsService.listProducts(
+      companyId,
+      storeId,
+      query,
+    );
+    return mapProductsListToStorefront(products as any);
+  }
+
+  @Get('category/:slug')
+  async listByCategory(
+    @KeyCompanyId() companyId: string,
+    @KeyStoreId() storeId: string,
+    @Param('slug') slug: string,
+    @Query() query: ProductQueryDto,
+  ) {
+    return this.productsService.listCollectionProductsByCategorySlug(
+      companyId,
+      storeId,
+      slug,
+      query,
+    );
+  }
+
+  @Get(':slug')
+  async detail(
+    @KeyCompanyId() companyId: string,
+    @Param('slug') slug: string,
+  ) {
+    const product = await this.productsService.getProductWithRelationsBySlug(
+      companyId,
+      slug,
+    );
+    return mapProductToDetailResponse(product as any);
+  }
+}

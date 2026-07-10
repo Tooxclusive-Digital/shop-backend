@@ -27,7 +27,11 @@ async function bootstrap() {
   );
   app.useLogger(app.get(Logger));
 
-  app.setGlobalPrefix('api');
+  // External partner API is served bare at /v1/* (fronted by api.<domain>);
+  // everything else keeps the /api prefix
+  app.setGlobalPrefix('api', {
+    exclude: ['v1', 'v1/{*path}'],
+  });
 
   // register Fastify plugins via import’d variables
   const fastify = app.getHttpAdapter().getInstance();
@@ -90,7 +94,7 @@ async function bootstrap() {
 
     methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
     credentials: true,
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Store-Host'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Store-Host', 'X-API-Key'],
     exposedHeaders: ['Content-Length', 'Content-Type'],
   });
 

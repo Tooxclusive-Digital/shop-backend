@@ -15,8 +15,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.DiscountValidationService = void 0;
 const common_1 = require("@nestjs/common");
 const drizzle_orm_1 = require("drizzle-orm");
-const drizzle_module_1 = require("../../../infrastructure/drizzle/drizzle.module");
-const schema_1 = require("../../../infrastructure/drizzle/schema");
+const drizzle_module_1 = require("../../../../infrastructure/drizzle/drizzle.module");
+const schema_1 = require("../../../../infrastructure/drizzle/schema");
 let DiscountValidationService = class DiscountValidationService {
     constructor(db) {
         this.db = db;

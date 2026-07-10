@@ -1,4 +1,4 @@
-import { db } from "../../../infrastructure/drizzle/types/drizzle";
+import { db } from "../../../../infrastructure/drizzle/types/drizzle";
 export type DiscountValidationContext = {
     cartId: string;
     subtotal: number;

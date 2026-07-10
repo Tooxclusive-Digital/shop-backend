@@ -20,7 +20,7 @@ const audit_service_1 = require("../../../audit/audit.service");
 const schema_1 = require("../../../../infrastructure/drizzle/schema");
 const cart_query_service_1 = require("./cart-query.service");
 const inventory_availability_service_1 = require("../../inventory/services/inventory-availability.service");
-const discount_validation_service_1 = require("../../discounts/discount-validation.service");
+const discount_validation_service_1 = require("../../discounts/services/discount-validation.service");
 let CartTotalsService = class CartTotalsService {
     constructor(db, cartQuery, auditService, inventoryAvailability, discountValidation) {
         this.db = db;

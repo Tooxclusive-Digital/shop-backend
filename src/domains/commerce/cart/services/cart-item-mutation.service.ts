@@ -30,7 +30,7 @@ import {
   type BundleComponentSelection,
 } from 'src/domains/catalog/services/bundle-availability.service';
 import { BundleComponentsService } from 'src/domains/catalog/services/bundle-components.service';
-import { DiscountValidationService } from '../../discounts/discount-validation.service';
+import { DiscountValidationService } from '../../discounts/services/discount-validation.service';
 
 type Money = string;
 

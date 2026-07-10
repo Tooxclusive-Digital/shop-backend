@@ -24,6 +24,7 @@ export type PlanFeatureKey =
   | 'productReviews'
   | 'quotes'
   | 'revenueReports'
+  | 'seoGeneration'
   | 'shippingIntegrations'
   | 'shippingZones'
   | 'sms'

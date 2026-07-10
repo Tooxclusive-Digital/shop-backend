@@ -3,7 +3,7 @@ import { AuditService } from "../../../audit/audit.service";
 import { User } from "../../../../channels/admin/common/types/user.type";
 import { CartQueryService } from './cart-query.service';
 import { InventoryAvailabilityService } from '../../inventory/services/inventory-availability.service';
-import { DiscountValidationService } from '../../discounts/discount-validation.service';
+import { DiscountValidationService } from '../../discounts/services/discount-validation.service';
 export declare class CartTotalsService {
     private readonly db;
     private readonly cartQuery;

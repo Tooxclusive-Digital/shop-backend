@@ -8,8 +8,8 @@ var __decorate = (this && this.__decorate) || function (decorators, target, key,
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DiscountsModule = void 0;
 const common_1 = require("@nestjs/common");
-const discount_codes_service_1 = require("./discount-codes.service");
-const discount_validation_service_1 = require("./discount-validation.service");
+const discount_codes_service_1 = require("./services/discount-codes.service");
+const discount_validation_service_1 = require("./services/discount-validation.service");
 let DiscountsModule = class DiscountsModule {
 };
 exports.DiscountsModule = DiscountsModule;

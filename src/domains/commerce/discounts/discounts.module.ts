@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
-import { DiscountCodesService } from './discount-codes.service';
-import { DiscountValidationService } from './discount-validation.service';
+import { DiscountCodesService } from './services/discount-codes.service';
+import { DiscountValidationService } from './services/discount-validation.service';
 
 @Module({
   providers: [DiscountCodesService, DiscountValidationService],

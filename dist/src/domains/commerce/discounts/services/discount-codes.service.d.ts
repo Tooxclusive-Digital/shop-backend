@@ -1,4 +1,4 @@
-import { db } from "../../../infrastructure/drizzle/types/drizzle";
+import { db } from "../../../../infrastructure/drizzle/types/drizzle";
 export type DiscountCodeType = 'percentage' | 'fixed' | 'free_shipping';
 export type DiscountEligibility = 'all' | 'first_time_customer';
 export type CreateDiscountCodeInput = {

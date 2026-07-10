@@ -505,6 +505,13 @@
       "when": 1783719935745,
       "tag": "0071_thin_vanisher",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1783720312327,
+      "tag": "0072_worthless_night_nurse",
+      "breakpoints": true
     }
   ]
 }

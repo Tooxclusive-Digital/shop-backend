@@ -1,4 +1,5 @@
 import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Throttle, seconds } from '@nestjs/throttler';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { ProductsService } from 'src/domains/catalog/services/products.service';
@@ -15,6 +16,8 @@ import {
   KeyStoreId,
 } from '../common/decorators/api-key-context.decorator';
 
+@ApiTags('Products')
+@ApiSecurity('api-key')
 @Controller('v1/products')
 @UseGuards(ApiKeyGuard, ApiKeyThrottlerGuard)
 @Throttle({ default: { ttl: seconds(60), limit: 60 } })
@@ -25,6 +28,10 @@ export class ExternalProductsController extends BaseController {
   }
 
   @Get()
+  @ApiOperation({
+    summary: 'List/search products',
+    description: 'Requires scope products:read. Supports search via query.',
+  })
   async list(
     @KeyCompanyId() companyId: string,
     @KeyStoreId() storeId: string,
@@ -39,6 +46,7 @@ export class ExternalProductsController extends BaseController {
   }
 
   @Get('category/:slug')
+  @ApiOperation({ summary: 'List products in a category (by category slug)' })
   async listByCategory(
     @KeyCompanyId() companyId: string,
     @KeyStoreId() storeId: string,
@@ -54,6 +62,10 @@ export class ExternalProductsController extends BaseController {
   }
 
   @Get(':slug')
+  @ApiOperation({
+    summary: 'Product detail (by product slug)',
+    description: 'Includes variants, options, images, and pricing.',
+  })
   async detail(
     @KeyCompanyId() companyId: string,
     @Param('slug') slug: string,

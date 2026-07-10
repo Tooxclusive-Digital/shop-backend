@@ -1,4 +1,5 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Throttle, seconds } from '@nestjs/throttler';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
@@ -8,6 +9,8 @@ import { ApiKeyThrottlerGuard } from '../common/guards/api-key-throttler.guard';
 import { KeyCompanyId } from '../common/decorators/api-key-context.decorator';
 import { InventoryQueryDto } from './dto/inventory-query.dto';
 
+@ApiTags('Inventory')
+@ApiSecurity('api-key')
 @Controller('v1/inventory')
 @UseGuards(ApiKeyGuard, ApiKeyThrottlerGuard)
 @Throttle({ default: { ttl: seconds(60), limit: 60 } })
@@ -18,6 +21,12 @@ export class ExternalInventoryController extends BaseController {
   }
 
   @Get()
+  @ApiOperation({
+    summary: 'Stock overview',
+    description:
+      'Requires scope inventory:read. Search by product name, variant ' +
+      'title, or SKU; filter by locationId for branch availability.',
+  })
   async overview(
     @KeyCompanyId() companyId: string,
     @Query() query: InventoryQueryDto,

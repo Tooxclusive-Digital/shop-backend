@@ -1,4 +1,5 @@
 import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Throttle, seconds } from '@nestjs/throttler';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { OrdersService } from 'src/domains/commerce/orders/orders.service';
@@ -11,6 +12,8 @@ import {
   KeyStoreId,
 } from '../common/decorators/api-key-context.decorator';
 
+@ApiTags('Orders')
+@ApiSecurity('api-key')
 @Controller('v1/orders')
 @UseGuards(ApiKeyGuard, ApiKeyThrottlerGuard)
 @Throttle({ default: { ttl: seconds(60), limit: 60 } })
@@ -21,6 +24,11 @@ export class ExternalOrdersController extends BaseController {
   }
 
   @Get()
+  @ApiOperation({
+    summary: 'List/search orders',
+    description:
+      'Requires scope orders:read. Search matches order number or order id.',
+  })
   async list(
     @KeyCompanyId() companyId: string,
     @KeyStoreId() storeId: string,
@@ -30,6 +38,12 @@ export class ExternalOrdersController extends BaseController {
   }
 
   @Get(':id')
+  @ApiOperation({
+    summary: 'Order detail',
+    description:
+      'Includes items plus payment and fulfillment status — use this ' +
+      'instead of separate payment-verification or delivery endpoints.',
+  })
   async detail(@KeyCompanyId() companyId: string, @Param('id') id: string) {
     return this.orders.getOrder(companyId, id);
   }

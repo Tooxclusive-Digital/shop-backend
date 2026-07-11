@@ -295,7 +295,10 @@ export class DashboardAnalyticsService {
    * Timeseries (cached)
    */
   async timeseries(args: DashboardRangeArgs & { bucket?: 'hour' | 'day' }) {
-    const bucket = args.bucket ?? 'day';
+    // whitelisted then inlined — binding it as a parameter makes Postgres
+    // treat the SELECT and GROUP BY date_trunc calls as different expressions
+    const bucket = args.bucket === 'hour' ? 'hour' : 'day';
+    const trunc = sql.raw(`date_trunc('${bucket}', "storefront_events"."ts")`);
     const cacheKeyParts = [
       'analytics',
       'dashboard',
@@ -310,14 +313,14 @@ export class DashboardAnalyticsService {
       async () => {
         const rows = await this.db
           .select({
-            t: sql<string>`date_trunc(${bucket}, ${storefrontEvents.ts})`,
+            t: sql<string>`${trunc}`,
             pageViews: sql<number>`count(*)`,
             visits: sql<number>`count(distinct ${storefrontEvents.sessionId})`,
           })
           .from(storefrontEvents)
           .where(this.eventWhere(args))
-          .groupBy(sql`date_trunc(${bucket}, ${storefrontEvents.ts})`)
-          .orderBy(sql`date_trunc(${bucket}, ${storefrontEvents.ts})`)
+          .groupBy(trunc)
+          .orderBy(trunc)
           .execute();
 
         return rows.map((r) => ({

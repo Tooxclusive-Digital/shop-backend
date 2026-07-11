@@ -5,8 +5,8 @@ import { lowCreditHtml } from '../templates/low-credit.html';
 
 const FROM = 'MyCenta <billing@mycenta.com>';
 
-const TOPUP_URL = process.env.FRONTEND_URL
-  ? `${process.env.FRONTEND_URL}/billing`
+const TOPUP_URL = process.env.CLIENT_DASHBOARD_URL
+  ? `${process.env.CLIENT_DASHBOARD_URL}/billing`
   : 'https://app.mycenta.com/billing';
 
 @Injectable()

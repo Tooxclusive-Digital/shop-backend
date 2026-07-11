@@ -36,7 +36,9 @@ export class BillingPaystackService {
   }
 
   private get frontendUrl(): string {
-    return this.config.get<string>('FRONTEND_URL') ?? 'http://localhost:3000';
+    return (
+      this.config.get<string>('CLIENT_DASHBOARD_URL') ?? 'http://localhost:3000'
+    );
   }
 
   private toKobo(amountNGN: number): number {

@@ -11,9 +11,8 @@ import {
 
 const FROM = 'Tyler from MyCenta <hello@mycenta.com>';
 
-const DASHBOARD_URL = process.env.CLIENT_DASHBOARD_URL
-  ? process.env.CLIENT_DASHBOARD_URL
-  : 'https://app.mycenta.com';
+// CLIENT_DASHBOARD_URL is the admin origin only (no path)
+const DASHBOARD_URL = `${process.env.CLIENT_DASHBOARD_URL ?? 'https://app.mycenta.com'}/dashboard`;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

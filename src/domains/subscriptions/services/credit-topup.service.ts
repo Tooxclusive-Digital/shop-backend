@@ -72,7 +72,7 @@ export class CreditTopupService {
       email: userEmail,
       amountNGN: bundle.amountNGN,
       reference,
-      callbackUrl: `${process.env.FRONTEND_URL}/marketing/credits?topup=success`,
+      callbackUrl: `${process.env.CLIENT_DASHBOARD_URL}/marketing/credits?topup=success`,
       metadata: {
         companyId,
         credits: bundle.credits,

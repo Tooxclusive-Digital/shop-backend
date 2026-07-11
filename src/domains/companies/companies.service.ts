@@ -162,10 +162,7 @@ export class CompaniesService {
   }
 
   // ── Registration ──────────────────────────────────────────
-  async register(
-    dto: CreateCompanyDto,
-    opts?: { emailPreVerified?: boolean },
-  ) {
+  async register(dto: CreateCompanyDto, opts?: { emailPreVerified?: boolean }) {
     await this.checkCompanySlugAvailable(dto.slug);
     await this.checkUserNotExists(dto.email);
 

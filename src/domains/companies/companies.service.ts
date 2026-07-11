@@ -133,12 +133,22 @@ export class CompaniesService {
   private async postRegistration(
     company: { id: string; name: string },
     user: { id: string },
+    opts?: { emailPreVerified?: boolean },
   ) {
-    // 1) send verification email
-    await this.verificationService.generateVerificationToken(
-      user.id,
-      company.name,
-    );
+    // 1) send verification email — skipped when the email is already
+    //    verified by an identity provider (Google signup)
+    if (opts?.emailPreVerified) {
+      await this.db
+        .update(users)
+        .set({ isVerified: true })
+        .where(eq(users.id, user.id))
+        .execute();
+    } else {
+      await this.verificationService.generateVerificationToken(
+        user.id,
+        company.name,
+      );
+    }
 
     // 2) seed permissions
     await this.permissionService.seedDefaultPermissionsForCompany(company.id);
@@ -152,7 +162,10 @@ export class CompaniesService {
   }
 
   // ── Registration ──────────────────────────────────────────
-  async register(dto: CreateCompanyDto) {
+  async register(
+    dto: CreateCompanyDto,
+    opts?: { emailPreVerified?: boolean },
+  ) {
     await this.checkCompanySlugAvailable(dto.slug);
     await this.checkUserNotExists(dto.email);
 
@@ -162,7 +175,7 @@ export class CompaniesService {
       return this.createUserAndBootstrapCompany(trx, company, dto);
     });
 
-    await this.postRegistration(company, partialUser);
+    await this.postRegistration(company, partialUser, opts);
 
     // Re-fetch full user so we have companyRoleId for permissions
     const [fullUser] = await this.db

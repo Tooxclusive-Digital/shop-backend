@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { FastifyReply } from 'fastify';
 import { LoginDto } from '../dto/login.dto';
+import { GoogleLoginDto } from '../dto/google-login.dto';
 import { VerifyLoginDto } from '../dto/token.dto';
 import { JwtType, User } from 'src/channels/admin/common/types/user.type';
 import { AuthService } from 'src/domains/auth/services';
@@ -32,6 +33,38 @@ export class AuthLoginController {
     const result = await this.auth.login(dto, ip);
 
     // short-circuit for 2FA setup/verify
+    if ('status' in result) return result;
+
+    const { user, backendTokens, permissions, onboardingCompleted } = result;
+
+    reply.setCookie('Authentication', backendTokens.refreshToken, {
+      httpOnly: true,
+      secure: isProd,
+      sameSite: isProd ? 'none' : 'lax',
+      path: '/',
+    });
+
+    return {
+      success: true,
+      message: 'Login successful',
+      user,
+      backendTokens,
+      permissions,
+      onboardingCompleted,
+    };
+  }
+
+  @Post('google')
+  @HttpCode(HttpStatus.OK)
+  async googleLogin(
+    @Body() dto: GoogleLoginDto,
+    @Res({ passthrough: true }) reply: FastifyReply,
+    @Ip() ip: string,
+  ) {
+    const isProd = process.env.NODE_ENV === 'production';
+    const result = await this.auth.loginWithGoogle(dto.idToken, ip);
+
+    // unknown email — the UI routes to registration with the ticket
     if ('status' in result) return result;
 
     const { user, backendTokens, permissions, onboardingCompleted } = result;

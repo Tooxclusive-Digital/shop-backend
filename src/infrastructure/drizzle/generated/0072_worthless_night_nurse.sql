@@ -1,0 +1,1 @@
+ALTER TABLE "credit_balance" ADD COLUMN "low_credit_notified_at" timestamp with time zone;

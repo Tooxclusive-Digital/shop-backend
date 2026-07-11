@@ -7,7 +7,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { ScheduleModule } from '@nestjs/schedule';
 import { DomainsModule } from './domains/domains.module';
 import { CacheModule } from './infrastructure/cache/cache.module';
-import { ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule, seconds } from '@nestjs/throttler';
 import { ChannelsModule } from './channels/channels.module';
 
 @Module({
@@ -24,6 +24,7 @@ import { ChannelsModule } from './channels/channels.module';
         JWT_EXPIRATION: Joi.string().required(),
         JWT_REFRESH_EXPIRATION: Joi.string().required(),
         JWT_SECRET: Joi.string().required(),
+        API_KEY_PEPPER: Joi.string().required(),
         RESEND_API_KEY: Joi.string().required(),
         DATABASE_URL: Joi.string().required(),
         CLIENT_URL: Joi.string().required(),
@@ -51,7 +52,9 @@ import { ChannelsModule } from './channels/channels.module';
     ThrottlerModule.forRoot({
       throttlers: [
         {
-          ttl: 60,
+          // ttl is in milliseconds since @nestjs/throttler v5 — the previous
+          // bare `60` meant 100 requests per 60ms, i.e. no limiting at all
+          ttl: seconds(60),
           limit: 100, // general safety net
         },
       ],

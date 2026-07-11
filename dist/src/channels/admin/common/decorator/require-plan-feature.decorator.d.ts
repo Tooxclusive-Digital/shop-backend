@@ -1,3 +1,0 @@
-export type PlanFeatureKey = 'abandonedCarts' | 'analyticsBasic' | 'analyticsDeep' | 'apiAccess' | 'bulkActions' | 'barcodes' | 'blogPosts' | 'bundles' | 'customDomain' | 'customOrders' | 'customerGroups' | 'dispatch' | 'discountCodes' | 'emailCampaigns' | 'facebookPixel' | 'googleAnalytics' | 'invoicing' | 'multiLocation' | 'orders' | 'pos' | 'productReviews' | 'quotes' | 'revenueReports' | 'seoGeneration' | 'shippingIntegrations' | 'shippingZones' | 'sms' | 'staffActivityLogs' | 'subscriberManagement' | 'taxSettings' | 'webhooks' | 'zohoIntegration' | 'loyaltyProgram' | 'paymentLinks';
-export declare const PLAN_FEATURE_KEY = "planFeature";
-export declare const RequirePlanFeature: (feature: PlanFeatureKey) => import("@nestjs/common").CustomDecorator<string>;

@@ -1,8 +1,0 @@
-export declare class UpdateBankAccountDto {
-    label?: string;
-    bankName?: string;
-    accountName?: string;
-    accountNumber?: string;
-    tin?: string | null;
-    sortOrder?: number;
-}

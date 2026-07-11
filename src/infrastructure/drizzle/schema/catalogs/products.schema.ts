@@ -65,5 +65,15 @@ export const products = pgTable(
     index('idx_products_company_id').on(t.companyId),
     index('idx_products_store_id').on(t.storeId),
     index('idx_products_company_status').on(t.companyId, t.status),
+
+    // keyset pagination on the external API: seek by (createdAt, id)
+    // within a store + status (btree scans backwards for the DESC order)
+    index('idx_products_store_status_created_id').on(
+      t.companyId,
+      t.storeId,
+      t.status,
+      t.createdAt,
+      t.id,
+    ),
   ],
 );

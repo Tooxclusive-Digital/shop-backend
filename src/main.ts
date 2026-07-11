@@ -11,6 +11,8 @@ import fastifyCompress from '@fastify/compress';
 import fastifyCookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
 import { isAllowedOrigin } from './infrastructure/cors/is-allowed-origin';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { ExternalModule } from './channels/external/external.module';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestFastifyApplication>(
@@ -27,7 +29,11 @@ async function bootstrap() {
   );
   app.useLogger(app.get(Logger));
 
-  app.setGlobalPrefix('api');
+  // External partner API is served bare at /v1/* (fronted by api.<domain>);
+  // everything else keeps the /api prefix
+  app.setGlobalPrefix('api', {
+    exclude: ['v1', 'v1/{*path}'],
+  });
 
   // register Fastify plugins via import’d variables
   const fastify = app.getHttpAdapter().getInstance();
@@ -90,11 +96,33 @@ async function bootstrap() {
 
     methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
     credentials: true,
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Store-Host'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Store-Host', 'X-API-Key'],
     exposedHeaders: ['Content-Length', 'Content-Type'],
   });
 
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+
+  // Partner API docs — external channel only, never admin/storefront routes
+  const externalApiConfig = new DocumentBuilder()
+    .setTitle('Partner API')
+    .setDescription(
+      'API-key authenticated integration API. Payment and delivery status ' +
+        'are read as fields on the order resource. Rate limits: 60 reads/min ' +
+        'and 10 writes/min per company.',
+    )
+    .setVersion('1.0')
+    .addApiKey(
+      { type: 'apiKey', name: 'X-API-Key', in: 'header' },
+      'api-key',
+    )
+    .build();
+  const externalDoc = SwaggerModule.createDocument(app, externalApiConfig, {
+    include: [ExternalModule],
+  });
+  SwaggerModule.setup('v1/docs', app, externalDoc, {
+    useGlobalPrefix: false,
+    jsonDocumentUrl: 'v1/docs/openapi.json',
+  });
 
   const port = process.env.PORT! || 8000;
   await app.listen(port, '0.0.0.0');

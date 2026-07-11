@@ -22,6 +22,12 @@ export const creditBalance = pgTable(
 
     balance: integer('balance').notNull().default(0),
     lifetimeCredits: integer('lifetime_credits').notNull().default(0),
+
+    // When the last low-credit warning email went out — cooldown marker so
+    // the daily cron doesn't email the same company every day
+    lowCreditNotifiedAt: timestamp('low_credit_notified_at', {
+      withTimezone: true,
+    }),
   },
   (t) => [index('credit_balance_company_idx').on(t.companyId)],
 );

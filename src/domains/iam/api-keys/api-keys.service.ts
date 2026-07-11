@@ -12,6 +12,8 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { apiKeys } from 'src/infrastructure/drizzle/schema';
 import { CreateApiKeyDto } from './dto/create-api-key.dto';
 import { ConfigService } from '@nestjs/config';
+import { isApiScope } from './api-scopes';
+import { BadRequestException } from '@nestjs/common';
 
 type ApiKeyRow = typeof apiKeys.$inferSelect;
 
@@ -78,6 +80,13 @@ export class ApiKeysService {
     companyId: string,
     dto: CreateApiKeyDto,
   ): Promise<{ apiKey: ApiKeyRow; rawKey: string }> {
+    const invalidScopes = (dto.scopes ?? []).filter((s) => !isApiScope(s));
+    if (invalidScopes.length) {
+      throw new BadRequestException(
+        `Unknown API scope(s): ${invalidScopes.join(', ')}`,
+      );
+    }
+
     const envPrefix = dto.prefix ?? 'pk_live';
 
     const { rawKey, prefix } = this.generateKey(envPrefix);

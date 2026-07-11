@@ -363,4 +363,146 @@ export class DashboardAnalyticsService {
       },
     );
   }
+
+  // ─────────────────────────────────────────────
+  // Traffic sources — classify session referrers
+  // ─────────────────────────────────────────────
+  private classifySource(referrer: string | null): string {
+    if (!referrer || !referrer.trim()) return 'Direct';
+    let host: string;
+    try {
+      host = new URL(referrer).hostname.toLowerCase().replace(/^www\./, '');
+    } catch {
+      return 'Other';
+    }
+    if (
+      /(^|\.)google\./.test(host) ||
+      host.includes('bing.') ||
+      host.includes('duckduckgo.') ||
+      host.includes('yahoo.')
+    )
+      return 'Search';
+    if (host.includes('instagram.')) return 'Instagram';
+    if (
+      host.includes('facebook.') ||
+      host === 'fb.com' ||
+      host === 'l.facebook.com'
+    )
+      return 'Facebook';
+    if (host.includes('whatsapp.') || host === 'wa.me') return 'WhatsApp';
+    if (host.includes('tiktok.')) return 'TikTok';
+    if (host.includes('twitter.') || host === 'x.com' || host === 't.co')
+      return 'X (Twitter)';
+    if (host.includes('youtube.') || host === 'youtu.be') return 'YouTube';
+    if (host.includes('linkedin.')) return 'LinkedIn';
+    return host;
+  }
+
+  async trafficSources(args: DashboardRangeArgs & { limit?: number }) {
+    const limit = args.limit ?? 10;
+
+    return this.cache.getOrSetVersioned(
+      args.companyId,
+      ['analytics', 'dashboard', 'traffic-sources', this.keySuffix(args)],
+      async () => {
+        const rows = await this.db
+          .select({
+            referrer: storefrontSessions.referrer,
+            visits: sql<number>`count(*)`,
+          })
+          .from(storefrontSessions)
+          .where(this.sessionWhere(args))
+          .groupBy(storefrontSessions.referrer)
+          .execute();
+
+        const bySource = new Map<string, number>();
+        let total = 0;
+        for (const r of rows) {
+          const source = this.classifySource(r.referrer);
+          const visits = Number(r.visits ?? 0);
+          bySource.set(source, (bySource.get(source) ?? 0) + visits);
+          total += visits;
+        }
+
+        const sources = Array.from(bySource.entries())
+          .map(([source, visits]) => ({
+            source,
+            visits,
+            share: total > 0 ? visits / total : 0,
+          }))
+          .sort((a, b) => b.visits - a.visits)
+          .slice(0, limit);
+
+        return { total, sources };
+      },
+    );
+  }
+
+  // ─────────────────────────────────────────────
+  // Conversion funnel — sessions through purchase
+  // ─────────────────────────────────────────────
+  async conversionFunnel(args: DashboardRangeArgs) {
+    return this.cache.getOrSetVersioned(
+      args.companyId,
+      ['analytics', 'dashboard', 'funnel', this.keySuffix(args)],
+      async () => {
+        const distinctSessionsFor = async (event: string) => {
+          const clauses = [
+            eq(storefrontEvents.companyId, args.companyId),
+            eq(storefrontEvents.event, event),
+            gte(storefrontEvents.ts, args.from),
+            lt(storefrontEvents.ts, args.to),
+          ];
+          if (args.storeId)
+            clauses.push(eq(storefrontEvents.storeId, args.storeId));
+
+          const [row] = await this.db
+            .select({
+              n: sql<number>`count(distinct ${storefrontEvents.sessionId})`,
+            })
+            .from(storefrontEvents)
+            .where(and(...clauses))
+            .execute();
+          return Number(row?.n ?? 0);
+        };
+
+        const [[visitsRow], addToCart, beginCheckout, purchase] =
+          await Promise.all([
+            this.db
+              .select({ n: sql<number>`count(*)` })
+              .from(storefrontSessions)
+              .where(this.sessionWhere(args))
+              .execute(),
+            distinctSessionsFor('add_to_cart'),
+            distinctSessionsFor('begin_checkout'),
+            distinctSessionsFor('purchase'),
+          ]);
+
+        const visits = Number(visitsRow?.n ?? 0);
+        const rate = (n: number, of: number) => (of > 0 ? n / of : 0);
+
+        return {
+          steps: [
+            { step: 'visits', sessions: visits, rateFromPrevious: 1 },
+            {
+              step: 'add_to_cart',
+              sessions: addToCart,
+              rateFromPrevious: rate(addToCart, visits),
+            },
+            {
+              step: 'begin_checkout',
+              sessions: beginCheckout,
+              rateFromPrevious: rate(beginCheckout, addToCart),
+            },
+            {
+              step: 'purchase',
+              sessions: purchase,
+              rateFromPrevious: rate(purchase, beginCheckout),
+            },
+          ],
+          overallConversion: rate(purchase, visits),
+        };
+      },
+    );
+  }
 }

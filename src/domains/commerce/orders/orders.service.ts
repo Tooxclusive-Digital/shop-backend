@@ -225,7 +225,7 @@ export class OrdersService {
   // GET /orders
   // -----------------------
   async listOrders(companyId: string, q: ListOrdersDto) {
-    const limit = Math.min(Number(q.limit ?? 50), 200);
+    const limit = Number(q.limit ?? 50);
     const offset = Number(q.offset ?? 0);
 
     const where = and(

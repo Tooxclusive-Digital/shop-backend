@@ -20,7 +20,7 @@ export class ListOrdersDto {
   @Type(() => Number)
   @IsOptional()
   @IsInt()
-  @Min(500)
+  @Min(1)
   limit?: number;
 
   @Type(() => Number)

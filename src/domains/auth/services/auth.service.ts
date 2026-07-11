@@ -4,6 +4,7 @@ import {
   Inject,
   BadRequestException,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { eq } from 'drizzle-orm';
@@ -281,5 +282,99 @@ export class AuthService {
   async logout(user: User) {
     await this.session.revokeSession(user.id);
     return { message: 'Logged out successfully' };
+  }
+
+  // -----------------------------
+  // Google sign-in
+  // -----------------------------
+
+  /**
+   * Verify a Google ID token server-side. The token comes from the admin
+   * app's own OAuth flow, but we never trust it without checking Google.
+   */
+  private async verifyGoogleIdToken(idToken: string): Promise<{
+    email: string;
+    firstName?: string;
+    lastName?: string;
+  }> {
+    const clientId = this.configService.get<string>('GOOGLE_CLIENT_ID');
+    if (!clientId) {
+      throw new BadRequestException('Google sign-in is not configured');
+    }
+
+    const res = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+    );
+    if (!res.ok) throw new UnauthorizedException('Google sign-in failed');
+
+    const info = (await res.json()) as {
+      aud?: string;
+      email?: string;
+      email_verified?: string | boolean;
+      given_name?: string;
+      family_name?: string;
+    };
+
+    const emailVerified =
+      info.email_verified === true || info.email_verified === 'true';
+    if (info.aud !== clientId || !info.email || !emailVerified) {
+      throw new UnauthorizedException('Google sign-in failed');
+    }
+
+    return {
+      email: info.email.trim().toLowerCase(),
+      firstName: info.given_name,
+      lastName: info.family_name,
+    };
+  }
+
+  /**
+   * Google entry point: existing users are logged in directly (email
+   * ownership is proven by Google, so no password/2FA step); unknown
+   * emails get a short-lived signup ticket the register form redeems.
+   */
+  async loginWithGoogle(idToken: string, ip: string) {
+    const profile = await this.verifyGoogleIdToken(idToken);
+
+    const user = await this.userService.findUserByEmail(profile.email);
+    if (user) {
+      return this.completeLogin(user, ip);
+    }
+
+    const jwtSecret = this.configService.get<string>('JWT_SECRET');
+    const ticket = this.jwtService.sign(
+      { ...profile, purpose: 'google-signup' },
+      { secret: jwtSecret, expiresIn: 15 * 60 },
+    );
+
+    return {
+      status: 'needs_registration' as const,
+      ticket,
+      profile,
+    };
+  }
+
+  /** Redeemed by company registration to skip the password step. */
+  verifyGoogleSignupTicket(ticket: string): {
+    email: string;
+    firstName?: string;
+    lastName?: string;
+  } {
+    const jwtSecret = this.configService.get<string>('JWT_SECRET');
+    try {
+      const payload = this.jwtService.verify(ticket, { secret: jwtSecret });
+      if (payload?.purpose !== 'google-signup' || !payload?.email) {
+        throw new Error('bad ticket');
+      }
+      return {
+        email: payload.email,
+        firstName: payload.firstName,
+        lastName: payload.lastName,
+      };
+    } catch {
+      throw new UnauthorizedException(
+        'Google signup session expired — please try again',
+      );
+    }
   }
 }

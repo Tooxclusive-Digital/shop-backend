@@ -73,10 +73,7 @@ export class ExternalProductsController extends BaseController {
     summary: 'Product detail (by product slug)',
     description: 'Includes variants, options, images, and pricing.',
   })
-  async detail(
-    @KeyCompanyId() companyId: string,
-    @Param('slug') slug: string,
-  ) {
+  async detail(@KeyCompanyId() companyId: string, @Param('slug') slug: string) {
     const product = await this.productsService.getProductWithRelationsBySlug(
       companyId,
       slug,

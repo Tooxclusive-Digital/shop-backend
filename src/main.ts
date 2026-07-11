@@ -96,7 +96,12 @@ async function bootstrap() {
 
     methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
     credentials: true,
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Store-Host', 'X-API-Key'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Store-Host',
+      'X-API-Key',
+    ],
     exposedHeaders: ['Content-Length', 'Content-Type'],
   });
 
@@ -111,10 +116,7 @@ async function bootstrap() {
         'and 10 writes/min per company.',
     )
     .setVersion('1.0')
-    .addApiKey(
-      { type: 'apiKey', name: 'X-API-Key', in: 'header' },
-      'api-key',
-    )
+    .addApiKey({ type: 'apiKey', name: 'X-API-Key', in: 'header' }, 'api-key')
     .build();
   const externalDoc = SwaggerModule.createDocument(app, externalApiConfig, {
     include: [ExternalModule],

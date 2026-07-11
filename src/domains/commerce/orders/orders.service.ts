@@ -384,7 +384,6 @@ export class OrdersService {
         firstItemImageUrl: summary?.firstItemImageUrl ?? null, // ← add
       };
     });
-
   }
 
   // -----------------------

@@ -36,6 +36,7 @@ import {
   UpdateProductDto,
 } from '../dtos/products';
 import { CategoriesService } from './categories.service';
+import { decodeCursor } from 'src/infrastructure/pagination/cursor';
 import { LinkedProductsService } from './linked-products.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import {
@@ -784,7 +785,7 @@ export class ProductsService {
   async listProducts(
     companyId: string,
     storeId: string,
-    query: ProductQueryDto,
+    query: ProductQueryDto & { cursor?: string; keyset?: boolean },
   ) {
     const {
       search,
@@ -794,6 +795,9 @@ export class ProductsService {
       limit = 50,
       offset = 0,
     } = query;
+    // keyset mode (external API): seek via (createdAt, id) instead of OFFSET
+    const keyset = query.keyset === true || query.cursor != null;
+    const cursor = query.cursor ? decodeCursor(query.cursor) : null;
 
     return this.cache.getOrSetVersioned(
       companyId,
@@ -808,6 +812,8 @@ export class ProductsService {
           productType: productType ?? null,
           limit,
           offset,
+          cursor: query.cursor ?? null,
+          keyset,
         }),
       ],
       async () => {
@@ -829,6 +835,12 @@ export class ProductsService {
         }
 
         if (search) whereClauses.push(ilike(products.name, `%${search}%`));
+
+        if (cursor) {
+          whereClauses.push(
+            sql`(${products.createdAt}, ${products.id}) < (${cursor.t}::timestamptz, ${cursor.id}::uuid)`,
+          );
+        }
 
         // 1) Page products first
         let pageQuery = this.db
@@ -871,9 +883,11 @@ export class ProductsService {
 
         const page = await pageQuery
           .where(and(...whereClauses))
-          .orderBy(sql`${products.createdAt} DESC`)
-          .limit(limit)
-          .offset(offset)
+          .orderBy(sql`${products.createdAt} DESC`, sql`${products.id} DESC`)
+          // keyset fetches one extra row so the caller can tell whether a
+          // next page exists without a COUNT
+          .limit(keyset ? limit + 1 : limit)
+          .offset(keyset ? 0 : offset)
           .execute();
 
         if (page.length === 0) return [];

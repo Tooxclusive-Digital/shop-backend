@@ -153,6 +153,15 @@ export const orders = pgTable(
 
     // ✅ helpful for finance/reporting and billing pipelines
     index('orders_company_created_idx').on(t.companyId, t.createdAt),
+
+    // keyset pagination on the external API: seek by (createdAt, id)
+    // within a store (btree scans backwards for the DESC order)
+    index('orders_store_created_id_idx').on(
+      t.companyId,
+      t.storeId,
+      t.createdAt,
+      t.id,
+    ),
     index('orders_company_store_created_idx').on(
       t.companyId,
       t.storeId,

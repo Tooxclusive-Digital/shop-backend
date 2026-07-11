@@ -1,0 +1,2 @@
+CREATE INDEX "idx_products_store_status_created_id" ON "products" USING btree ("company_id","store_id","status","created_at","id");--> statement-breakpoint
+CREATE INDEX "orders_store_created_id_idx" ON "orders" USING btree ("company_id","store_id","created_at","id");

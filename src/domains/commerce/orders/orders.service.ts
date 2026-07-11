@@ -25,6 +25,10 @@ import {
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
 import { ListOrdersDto } from './dto/list-orders.dto';
+import {
+  decodeCursor,
+  sliceCursorPage,
+} from 'src/infrastructure/pagination/cursor';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.service';
 import { NotificationsService } from 'src/domains/notification/services/notifications.service';
@@ -257,6 +261,61 @@ export class OrdersService {
       .where(where)
       .execute();
 
+    const enrichedRows = await this.enrichOrderRows(companyId, rows);
+
+    return { rows: enrichedRows, count: Number(count ?? 0), limit, offset };
+  }
+
+  /**
+   * Keyset-paginated order listing for the external API — seeks via
+   * (createdAt, id) instead of OFFSET so deep pages stay O(page), and
+   * skips the COUNT(*) offset pagination needs.
+   */
+  async listOrdersKeyset(
+    companyId: string,
+    q: Omit<ListOrdersDto, 'offset'> & { cursor?: string },
+  ) {
+    const limit = Number(q.limit ?? 50);
+    const cursor = q.cursor ? decodeCursor(q.cursor) : null;
+
+    const where = and(
+      eq(orders.companyId, companyId),
+      eq(orders.storeId, q.storeId),
+      q.status ? eq(orders.status, q.status as any) : undefined,
+      q.channel ? eq(orders.channel, q.channel as any) : undefined,
+      q.search
+        ? or(
+            ilike(orders.orderNumber, `%${q.search}%`),
+            ilike(sql`${orders.id}::text`, `%${q.search}%`),
+            ilike(sql`${orders.shippingAddress}::text`, `%${q.search}%`),
+          )
+        : undefined,
+      cursor
+        ? sql`(${orders.createdAt}, ${orders.id}) < (${cursor.t}::timestamptz, ${cursor.id}::uuid)`
+        : undefined,
+    );
+
+    const rows = await this.db
+      .select()
+      .from(orders)
+      .where(where)
+      .orderBy(desc(orders.createdAt), desc(orders.id))
+      .limit(limit + 1)
+      .execute();
+
+    const { data, nextCursor } = sliceCursorPage(
+      rows as (typeof orders.$inferSelect)[],
+      limit,
+    );
+    const enriched = await this.enrichOrderRows(companyId, data);
+
+    return { data: enriched, nextCursor, limit };
+  }
+
+  private async enrichOrderRows(
+    companyId: string,
+    rows: (typeof orders.$inferSelect)[],
+  ) {
     // ── Enrich with item count + first item name ──
     const orderIds = rows.map((o) => o.id);
 
@@ -316,7 +375,7 @@ export class OrdersService {
         }
       }
     }
-    const enrichedRows = rows.map((order) => {
+    return rows.map((order) => {
       const summary = itemSummaryMap.get(order.id);
       return {
         ...order,
@@ -326,7 +385,6 @@ export class OrdersService {
       };
     });
 
-    return { rows: enrichedRows, count: Number(count ?? 0), limit, offset };
   }
 
   // -----------------------

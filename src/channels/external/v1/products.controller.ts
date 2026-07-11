@@ -4,6 +4,7 @@ import { Throttle, seconds } from '@nestjs/throttler';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { ProductsService } from 'src/domains/catalog/services/products.service';
 import { ExternalProductQueryDto } from './dto/external-product-query.dto';
+import { sliceCursorPage } from 'src/infrastructure/pagination/cursor';
 import {
   mapProductsListToStorefront,
   mapProductToDetailResponse,
@@ -31,19 +32,24 @@ export class ExternalProductsController extends BaseController {
   @Get()
   @ApiOperation({
     summary: 'List/search products',
-    description: 'Requires scope products:read. Supports search via query.',
+    description:
+      'Requires scope products:read. Supports search via query. ' +
+      'Cursor-paginated: pass nextCursor from the previous response.',
   })
   async list(
     @KeyCompanyId() companyId: string,
     @KeyStoreId() storeId: string,
     @Query() query: ExternalProductQueryDto,
   ) {
-    const products = await this.productsService.listProducts(
-      companyId,
-      storeId,
-      query,
+    const rows = await this.productsService.listProducts(companyId, storeId, {
+      ...query,
+      keyset: true,
+    });
+    const { data, nextCursor } = sliceCursorPage(
+      rows as any[],
+      Number(query.limit ?? 50),
     );
-    return mapProductsListToStorefront(products as any);
+    return { data: mapProductsListToStorefront(data as any), nextCursor };
   }
 
   @Get('category/:slug')

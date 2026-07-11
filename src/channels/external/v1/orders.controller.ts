@@ -28,14 +28,15 @@ export class ExternalOrdersController extends BaseController {
   @ApiOperation({
     summary: 'List/search orders',
     description:
-      'Requires scope orders:read. Search matches order number or order id.',
+      'Requires scope orders:read. Search matches order number or order ' +
+      'id. Cursor-paginated: pass nextCursor from the previous response.',
   })
   async list(
     @KeyCompanyId() companyId: string,
     @KeyStoreId() storeId: string,
     @Query() query: ExternalListOrdersDto,
   ) {
-    return this.orders.listOrders(companyId, { ...query, storeId });
+    return this.orders.listOrdersKeyset(companyId, { ...query, storeId });
   }
 
   @Get(':id')

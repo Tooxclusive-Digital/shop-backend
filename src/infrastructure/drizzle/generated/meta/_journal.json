@@ -512,6 +512,13 @@
       "when": 1783720312327,
       "tag": "0072_worthless_night_nurse",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1783762002910,
+      "tag": "0073_blue_black_tarantula",
+      "breakpoints": true
     }
   ]
 }

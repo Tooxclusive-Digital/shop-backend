@@ -2,12 +2,17 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { EmployeeInvitationService } from './employee-invitation.service';
 import { ContactNotificationService } from './contact-notification.service';
+import {
+  OnboardingDripService,
+  OnboardingDripPayload,
+} from './onboarding-drip.service';
 
 @Processor('emailQueue')
 export class EmailQueueProcessor extends WorkerHost {
   constructor(
     private readonly employeeInvitationService: EmployeeInvitationService,
     private readonly contactNotificationService: ContactNotificationService,
+    private readonly onboardingDrip: OnboardingDripService,
   ) {
     super();
   }
@@ -23,6 +28,10 @@ export class EmailQueueProcessor extends WorkerHost {
           await this.contactNotificationService.sendContactNotification(
             job.data,
           );
+          break;
+
+        case 'onboardingDrip':
+          await this.onboardingDrip.sendStep(job.data as OnboardingDripPayload);
           break;
 
         default:

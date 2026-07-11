@@ -17,6 +17,7 @@ import { AbandonedCartNotificationService } from './services/abandoned-cart-noti
 import { OrderPaymentConfirmedNotificationService } from './services/order-payment-confirmed.service';
 import { BankTransferEvidenceUploadedNotificationService } from './services/bank-transfer-evidence-uploaded.service';
 import { CreditNotificationService } from './services/credit-notification.service';
+import { OnboardingDripService } from './services/onboarding-drip.service';
 
 @Module({
   imports: [
@@ -43,6 +44,7 @@ import { CreditNotificationService } from './services/credit-notification.servic
     OrderPaymentConfirmedNotificationService,
     BankTransferEvidenceUploadedNotificationService,
     CreditNotificationService,
+    OnboardingDripService,
   ],
   exports: [
     NotificationsService,
@@ -59,6 +61,7 @@ import { CreditNotificationService } from './services/credit-notification.servic
     OrderPaymentConfirmedNotificationService,
     BankTransferEvidenceUploadedNotificationService,
     CreditNotificationService,
+    OnboardingDripService,
   ],
 })
 export class NotificationModule {}

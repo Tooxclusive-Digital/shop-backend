@@ -19,6 +19,7 @@ import { UpdateCompanyDto } from './dto/update-company.dto';
 import { InvoiceService } from '../billing/invoice/invoice.service';
 import { ManualOrdersService } from '../commerce/orders/manual-orders.service';
 import { CompanySubscriptionsService } from '../subscriptions/services/company-subscriptions.service';
+import { OnboardingDripService } from 'src/domains/notification/services/onboarding-drip.service';
 
 @Injectable()
 export class CompaniesService {
@@ -32,6 +33,7 @@ export class CompaniesService {
     private readonly invoiceService: InvoiceService,
     private readonly manualOrdersService: ManualOrdersService,
     private readonly subscriptions: CompanySubscriptionsService, // ← add
+    private readonly onboardingDrip: OnboardingDripService,
   ) {}
 
   // ── Helpers ───────────────────────────────────────────────
@@ -159,6 +161,21 @@ export class CompaniesService {
 
     // 4) start 14-day trial ← new
     await this.subscriptions.startTrial(company.id);
+
+    // 5) onboarding email drip (fire-and-forget — never blocks signup)
+    const [owner] = await this.db
+      .select({ email: users.email, firstName: users.firstName })
+      .from(users)
+      .where(eq(users.id, user.id))
+      .execute();
+    if (owner) {
+      await this.onboardingDrip
+        .scheduleForNewMerchant({
+          email: owner.email,
+          firstName: owner.firstName ?? 'there',
+        })
+        .catch(() => undefined);
+    }
   }
 
   // ── Registration ──────────────────────────────────────────

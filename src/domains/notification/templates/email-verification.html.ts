@@ -110,7 +110,7 @@ export const emailVerificationHtml = (
                 <div style="height: 1px; background-color: #eef2f6; margin-bottom: 18px;"></div>
                 <p style="margin: 0 0 14px 0">If you did not initiate this request, please ignore this email.</p>
                 <p style="margin: 0">
-                  Welcome to smarter hiring,<br />
+                  Welcome to smarter selling,<br />
                   <strong>The My Centa Team</strong>
                 </p>
                 <p style="margin: 16px 0 0 0; font-size: 12px; color: #64748b">

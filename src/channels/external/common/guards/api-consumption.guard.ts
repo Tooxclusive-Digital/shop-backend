@@ -55,15 +55,25 @@ export class ApiConsumptionGuard implements CanActivate {
         req.apiKey?.id ?? 'unknown',
       );
       res.header('X-Credits-Remaining', String(balance));
-    } catch {
-      throw new HttpException(
-        {
-          code: 'INSUFFICIENT_CREDITS',
-          message:
-            'Insufficient credits to make API calls. Top up your credit balance.',
-        },
-        HttpStatus.PAYMENT_REQUIRED,
-      );
+    } catch (error: any) {
+      // Only an actual empty balance is 402 — anything else (DB errors,
+      // missing enum value, etc.) must surface as a real 500, not be
+      // silently blamed on the merchant's credits
+      const message: string = error?.message ?? '';
+      if (
+        message.includes('Insufficient credits') ||
+        message.includes('No credit balance')
+      ) {
+        throw new HttpException(
+          {
+            code: 'INSUFFICIENT_CREDITS',
+            message:
+              'Insufficient credits to make API calls. Top up your credit balance.',
+          },
+          HttpStatus.PAYMENT_REQUIRED,
+        );
+      }
+      throw error;
     }
 
     return true;

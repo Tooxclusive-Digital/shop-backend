@@ -7,7 +7,10 @@ import { ApiKeyGuard } from 'src/domains/iam/api-keys/guard/api-key.guard';
 import { ApiScopes } from 'src/domains/iam/api-keys/decorators/api-scopes.decorator';
 import { ApiKeyThrottlerGuard } from '../common/guards/api-key-throttler.guard';
 import { ApiConsumptionGuard } from '../common/guards/api-consumption.guard';
-import { KeyCompanyId } from '../common/decorators/api-key-context.decorator';
+import {
+  KeyCompanyId,
+  KeyStoreId,
+} from '../common/decorators/api-key-context.decorator';
 import { InventoryQueryDto } from './dto/inventory-query.dto';
 
 @ApiTags('Inventory')
@@ -30,9 +33,11 @@ export class ExternalInventoryController extends BaseController {
   })
   async overview(
     @KeyCompanyId() companyId: string,
+    @KeyStoreId() storeId: string,
     @Query() query: InventoryQueryDto,
   ) {
     return this.inventoryStock.getInventoryOverview(companyId, {
+      storeId,
       search: query.search,
       locationId: query.locationId,
       limit: query.limit,

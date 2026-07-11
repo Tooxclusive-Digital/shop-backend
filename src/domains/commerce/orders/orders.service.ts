@@ -250,7 +250,7 @@ export class OrdersService {
       .select()
       .from(orders)
       .where(where)
-      .orderBy(desc(orders.createdAt))
+      .orderBy(desc(orders.createdAt), desc(orders.id))
       .limit(limit)
       .offset(offset)
       .execute();

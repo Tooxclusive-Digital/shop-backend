@@ -116,6 +116,9 @@ async function bootstrap() {
         'and 10 writes/min per company.',
     )
     .setVersion('1.0')
+    // servers make Postman/OpenAPI importers resolve absolute request URLs
+    .addServer(process.env.PARTNER_API_URL ?? 'https://api.mycenta.com')
+    .addServer(`http://localhost:${process.env.PORT || 8000}`)
     .addApiKey({ type: 'apiKey', name: 'X-API-Key', in: 'header' }, 'api-key')
     .build();
   const externalDoc = SwaggerModule.createDocument(app, externalApiConfig, {

@@ -18,6 +18,11 @@ import { RefreshCustomerTokenDto } from 'src/domains/customers/dto/refresh-custo
 import { StorefrontGuard } from '../common/guard/storefront.guard';
 import { CustomersService } from 'src/domains/customers/customers.service';
 import { CustomerAuthService } from 'src/domains/customers/customer-auth.service';
+import { GoogleCustomerAuthService } from 'src/domains/customers/google-customer-auth.service';
+import {
+  GoogleOAuthExchangeDto,
+  GoogleOAuthRedeemDto,
+} from './dto/google-oauth.dto';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { CurrentCompanyId } from '../common/decorators/current-company-id.decorator';
 import { CustomerJwtGuard } from '../common/guard/customer-jwt.guard';
@@ -31,6 +36,7 @@ export class CustomersController {
   constructor(
     private readonly customersService: CustomersService,
     private readonly customerAuthService: CustomerAuthService,
+    private readonly googleAuth: GoogleCustomerAuthService,
     private readonly loyaltyService: LoyaltyService,
   ) {}
 
@@ -49,6 +55,24 @@ export class CustomersController {
   @Post('login')
   login(@Body() dto: LoginCustomerDto, @CurrentCompanyId() companyId: string) {
     return this.customerAuthService.login(companyId, dto);
+  }
+
+  // ── Google sign-in (broker exchanges the Google code; the merchant
+  //    domain redeems the one-time code for the normal token pair) ──
+  @Post('oauth/google/exchange')
+  googleExchange(
+    @Body() dto: GoogleOAuthExchangeDto,
+    @CurrentCompanyId() companyId: string,
+  ) {
+    return this.googleAuth.exchangeGoogleCode(companyId, dto);
+  }
+
+  @Post('oauth/google/redeem')
+  googleRedeem(
+    @Body() dto: GoogleOAuthRedeemDto,
+    @CurrentCompanyId() companyId: string,
+  ) {
+    return this.googleAuth.redeemRedirectCode(companyId, dto.code);
   }
 
   // ✅ Exchanges a refresh token for a new access/refresh pair — lets the

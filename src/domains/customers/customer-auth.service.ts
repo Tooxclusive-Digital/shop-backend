@@ -113,6 +113,15 @@ export class CustomerAuthService {
     };
   }
 
+  /** Public wrapper — used by Google sign-in to mint the same token pair. */
+  async issueTokensFor(input: {
+    customerId: string;
+    companyId: string;
+    email: string;
+  }) {
+    return this.issueTokens(input);
+  }
+
   private buildDisplayName(dto: RegisterCustomerDto) {
     const first = (dto.firstName ?? '').trim();
     const last = (dto.lastName ?? '').trim();

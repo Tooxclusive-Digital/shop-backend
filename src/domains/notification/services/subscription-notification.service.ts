@@ -8,12 +8,12 @@ import { format } from 'date-fns';
 
 const FROM = 'MyCenta <billing@mycenta.com>';
 
-const BILLING_URL = process.env.FRONTEND_URL
-  ? `${process.env.FRONTEND_URL}/billing`
+const BILLING_URL = process.env.CLIENT_DASHBOARD_URL
+  ? `${process.env.CLIENT_DASHBOARD_URL}/billing`
   : 'https://app.mycenta.com/billing';
 
-const PLANS_URL = process.env.FRONTEND_URL
-  ? `${process.env.FRONTEND_URL}/billing/plans`
+const PLANS_URL = process.env.CLIENT_DASHBOARD_URL
+  ? `${process.env.CLIENT_DASHBOARD_URL}/billing/plans`
   : 'https://app.mycenta.com/billing/plans';
 
 @Injectable()

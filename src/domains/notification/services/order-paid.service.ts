@@ -19,8 +19,8 @@ export class OrderPaidAdminNotificationService {
 
   async sendOrderPaidAdminEmail(input: SendOrderPaidAdminEmailInput) {
     try {
-      const orderUrl = process.env.FRONTEND_URL
-        ? `${process.env.FRONTEND_URL}/sales/orders/${input.orderId}`
+      const orderUrl = process.env.CLIENT_DASHBOARD_URL
+        ? `${process.env.CLIENT_DASHBOARD_URL}/sales/orders/${input.orderId}`
         : undefined;
 
       await this.resend.client.emails.send({

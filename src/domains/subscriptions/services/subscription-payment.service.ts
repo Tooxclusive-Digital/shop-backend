@@ -64,7 +64,7 @@ export class SubscriptionPaymentService {
       email: userEmail,
       amountNGN,
       reference,
-      callbackUrl: `${process.env.FRONTEND_URL}/billing?sub=success`,
+      callbackUrl: `${process.env.CLIENT_DASHBOARD_URL}/billing?sub=success`,
       metadata: {
         companyId,
         planId,
@@ -190,7 +190,7 @@ export class SubscriptionPaymentService {
       email: userEmail,
       amountNGN,
       reference,
-      callbackUrl: `${process.env.FRONTEND_URL}/billing?sub=success`,
+      callbackUrl: `${process.env.CLIENT_DASHBOARD_URL}/billing?sub=success`,
       metadata: {
         companyId,
         planId: sub.planId,

@@ -12,12 +12,15 @@ import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
 import { ListCustomersDto } from 'src/domains/customers/dto/list-customers.dto';
-import { CreateCustomerDto } from 'src/domains/customers/dto/register-customer.dto';
+import { ExternalCreateCustomerDto } from './dto/external-create-customer.dto';
 import { ApiKeyGuard } from 'src/domains/iam/api-keys/guard/api-key.guard';
 import { ApiScopes } from 'src/domains/iam/api-keys/decorators/api-scopes.decorator';
 import { ApiKeyThrottlerGuard } from '../common/guards/api-key-throttler.guard';
 import { ApiConsumptionGuard } from '../common/guards/api-consumption.guard';
-import { KeyCompanyId } from '../common/decorators/api-key-context.decorator';
+import {
+  KeyCompanyId,
+  KeyStoreId,
+} from '../common/decorators/api-key-context.decorator';
 
 @ApiTags('Customers')
 @ApiSecurity('api-key')
@@ -60,8 +63,14 @@ export class ExternalCustomersController extends BaseController {
   @Throttle({ default: { ttl: seconds(60), limit: 10 } })
   async create(
     @KeyCompanyId() companyId: string,
-    @Body() dto: CreateCustomerDto,
+    @KeyStoreId() storeId: string,
+    @Body() dto: ExternalCreateCustomerDto,
   ) {
-    return this.customers.adminCreateCustomer(companyId, dto, null);
+    // the key's store wins — external callers don't know internal store ids
+    return this.customers.adminCreateCustomer(
+      companyId,
+      { ...dto, storeId },
+      null,
+    );
   }
 }

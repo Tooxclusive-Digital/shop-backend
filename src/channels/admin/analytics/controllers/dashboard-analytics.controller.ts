@@ -86,4 +86,36 @@ export class DashboardAnalyticsController extends BaseController {
     });
     return data;
   }
+
+  @Get('traffic-sources')
+  async trafficSources(
+    @CurrentUser() user: User,
+    @Query('from') from: string,
+    @Query('to') to: string,
+    @Query('storeId') storeId?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.dash.trafficSources({
+      companyId: user.companyId,
+      storeId: storeId ?? null,
+      from: new Date(from),
+      to: new Date(to),
+      limit: Number(limit ?? 10),
+    });
+  }
+
+  @Get('funnel')
+  async funnel(
+    @CurrentUser() user: User,
+    @Query('from') from: string,
+    @Query('to') to: string,
+    @Query('storeId') storeId?: string,
+  ) {
+    return this.dash.conversionFunnel({
+      companyId: user.companyId,
+      storeId: storeId ?? null,
+      from: new Date(from),
+      to: new Date(to),
+    });
+  }
 }

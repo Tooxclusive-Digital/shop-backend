@@ -398,6 +398,28 @@ export class DashboardAnalyticsService {
     return host;
   }
 
+  private async sourceCounts(args: DashboardRangeArgs) {
+    const rows = await this.db
+      .select({
+        referrer: storefrontSessions.referrer,
+        visits: sql<number>`count(*)`,
+      })
+      .from(storefrontSessions)
+      .where(this.sessionWhere(args))
+      .groupBy(storefrontSessions.referrer)
+      .execute();
+
+    const bySource = new Map<string, number>();
+    let total = 0;
+    for (const r of rows) {
+      const source = this.classifySource(r.referrer);
+      const visits = Number(r.visits ?? 0);
+      bySource.set(source, (bySource.get(source) ?? 0) + visits);
+      total += visits;
+    }
+    return { bySource, total };
+  }
+
   async trafficSources(args: DashboardRangeArgs & { limit?: number }) {
     const limit = args.limit ?? 10;
 
@@ -405,35 +427,34 @@ export class DashboardAnalyticsService {
       args.companyId,
       ['analytics', 'dashboard', 'traffic-sources', this.keySuffix(args)],
       async () => {
-        const rows = await this.db
-          .select({
-            referrer: storefrontSessions.referrer,
-            visits: sql<number>`count(*)`,
+        // previous period of equal length, ending where this one starts
+        const spanMs = args.to.getTime() - args.from.getTime();
+        const prevArgs: DashboardRangeArgs = {
+          ...args,
+          from: new Date(args.from.getTime() - spanMs),
+          to: args.from,
+        };
+
+        const [current, previous] = await Promise.all([
+          this.sourceCounts(args),
+          this.sourceCounts(prevArgs),
+        ]);
+
+        const sources = Array.from(current.bySource.entries())
+          .map(([source, visits]) => {
+            const prev = previous.bySource.get(source) ?? 0;
+            return {
+              source,
+              visits,
+              share: current.total > 0 ? visits / current.total : 0,
+              previousVisits: prev,
+              changePct: prev > 0 ? (visits - prev) / prev : null,
+            };
           })
-          .from(storefrontSessions)
-          .where(this.sessionWhere(args))
-          .groupBy(storefrontSessions.referrer)
-          .execute();
-
-        const bySource = new Map<string, number>();
-        let total = 0;
-        for (const r of rows) {
-          const source = this.classifySource(r.referrer);
-          const visits = Number(r.visits ?? 0);
-          bySource.set(source, (bySource.get(source) ?? 0) + visits);
-          total += visits;
-        }
-
-        const sources = Array.from(bySource.entries())
-          .map(([source, visits]) => ({
-            source,
-            visits,
-            share: total > 0 ? visits / total : 0,
-          }))
           .sort((a, b) => b.visits - a.visits)
           .slice(0, limit);
 
-        return { total, sources };
+        return { total: current.total, previousTotal: previous.total, sources };
       },
     );
   }

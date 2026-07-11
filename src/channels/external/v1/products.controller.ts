@@ -3,7 +3,7 @@ import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Throttle, seconds } from '@nestjs/throttler';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { ProductsService } from 'src/domains/catalog/services/products.service';
-import { ProductQueryDto } from 'src/domains/catalog/dtos/products/product-query.dto';
+import { ExternalProductQueryDto } from './dto/external-product-query.dto';
 import {
   mapProductsListToStorefront,
   mapProductToDetailResponse,
@@ -36,7 +36,7 @@ export class ExternalProductsController extends BaseController {
   async list(
     @KeyCompanyId() companyId: string,
     @KeyStoreId() storeId: string,
-    @Query() query: ProductQueryDto,
+    @Query() query: ExternalProductQueryDto,
   ) {
     const products = await this.productsService.listProducts(
       companyId,
@@ -52,7 +52,7 @@ export class ExternalProductsController extends BaseController {
     @KeyCompanyId() companyId: string,
     @KeyStoreId() storeId: string,
     @Param('slug') slug: string,
-    @Query() query: ProductQueryDto,
+    @Query() query: ExternalProductQueryDto,
   ) {
     return this.productsService.listCollectionProductsByCategorySlug(
       companyId,

@@ -94,12 +94,12 @@ export const emailVerificationHtml = (
             <!-- CTA -->
             <tr>
               <td style="padding: 0 26px 0 26px" align="center">
-                <a href="https://app.mycenta.com/verify-email" style="background-color: #00626F; color: #ffffff; padding: 12px 22px; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 14px; display: inline-block;">
+                <a href="https://app.salescenta.com/verify-email" style="background-color: #00626F; color: #ffffff; padding: 12px 22px; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 14px; display: inline-block;">
                   Click to Verify
                 </a>
                 <div style="margin-top: 10px; font-size: 12px; color: #64748b; line-height: 1.6;">
                   Or copy and paste this link into your browser:<br />
-                  <span style="word-break: break-all; color: #00626F">https://app.mycenta.com/verify-email</span>
+                  <span style="word-break: break-all; color: #00626F">https://app.salescenta.com/verify-email</span>
                 </div>
               </td>
             </tr>

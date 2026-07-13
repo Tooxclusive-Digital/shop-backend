@@ -49,7 +49,7 @@ export const subscriptionPastDueHtml = (
             <tr>
               <td class="px" style="padding: 8px 24px 14px 24px;">
                 <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; color:#111827;">
-                  <div style="font-size:12px; color:#6b7280; letter-spacing:0.02em;">MyCenta</div>
+                  <img src="https://centa-hr.s3.eu-west-3.amazonaws.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png" alt="SalesCenta" style="height:24px; width:auto; display:block;" />
                   <div style="font-size:18px; font-weight:700; margin-top:4px;">
                     Payment failed
                   </div>

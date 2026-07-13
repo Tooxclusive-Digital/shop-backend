@@ -39,7 +39,7 @@ export class AbandonedCartNotificationService {
     try {
       await this.resend.client.emails.send({
         to: [payload.to],
-        from: `${payload.storeName} <noreply@mycenta.com>`,
+        from: `${payload.storeName} <noreply@salescenta.com>`,
         subject: `You left something in your cart`,
         html: abandonedCartHtml(data),
       });

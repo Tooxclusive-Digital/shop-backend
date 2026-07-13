@@ -3,11 +3,11 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { lowCreditHtml } from '../templates/low-credit.html';
 
-const FROM = 'MyCenta <billing@mycenta.com>';
+const FROM = 'MyCenta <billing@salescenta.com>';
 
 const TOPUP_URL = process.env.CLIENT_DASHBOARD_URL
   ? `${process.env.CLIENT_DASHBOARD_URL}/billing`
-  : 'https://app.mycenta.com/billing';
+  : 'https://app.salescenta.com/billing';
 
 @Injectable()
 export class CreditNotificationService {

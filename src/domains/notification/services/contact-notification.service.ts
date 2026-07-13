@@ -42,7 +42,7 @@ export class ContactNotificationService {
     try {
       await this.resend.client.emails.send({
         to: Array.isArray(payload.to) ? payload.to : [payload.to],
-        from: `${payload.fromName ?? safeStore} <noreply@mycenta.com>`,
+        from: `${payload.fromName ?? safeStore} <noreply@salescenta.com>`,
         replyTo: `${(payload.customerName ?? '').trim() || payload.customerEmail} <${payload.customerEmail}>`,
         subject: `[${safeStore}] ${safeSubject}`,
         html: contactNotificationHtml(templateData),

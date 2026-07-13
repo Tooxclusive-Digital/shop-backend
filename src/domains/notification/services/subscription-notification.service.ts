@@ -6,15 +6,15 @@ import { subscriptionPastDueHtml } from '../templates/subscription-past-due.html
 import { subscriptionInvoiceHtml } from '../templates/subscription-invoice.html';
 import { format } from 'date-fns';
 
-const FROM = 'MyCenta <billing@mycenta.com>';
+const FROM = 'MyCenta <billing@salescenta.com>';
 
 const BILLING_URL = process.env.CLIENT_DASHBOARD_URL
   ? `${process.env.CLIENT_DASHBOARD_URL}/billing`
-  : 'https://app.mycenta.com/billing';
+  : 'https://app.salescenta.com/billing';
 
 const PLANS_URL = process.env.CLIENT_DASHBOARD_URL
   ? `${process.env.CLIENT_DASHBOARD_URL}/billing/plans`
-  : 'https://app.mycenta.com/billing/plans';
+  : 'https://app.salescenta.com/billing/plans';
 
 @Injectable()
 export class SubscriptionNotificationService {

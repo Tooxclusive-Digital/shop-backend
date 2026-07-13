@@ -37,8 +37,8 @@ export const feedbackHtml = (d: FeedbackTemplateData): string => `
               <td style="padding: 22px 26px 10px 26px">
                 <table width="100%">
                   <tr>
-                    <td align="left" valign="middle" style="font-size: 15px; font-weight: 700; color: #0f172a;">
-                      MyCenta
+                    <td align="left" valign="middle">
+                      <img src="https://centa-hr.s3.eu-west-3.amazonaws.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png" alt="SalesCenta" style="height:22px; width:auto; display:block;" />
                     </td>
                     <td align="right" valign="middle" style="font-size: 12px; color: #64748b">
                       User Feedback

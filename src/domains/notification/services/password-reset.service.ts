@@ -10,7 +10,7 @@ export class PasswordResetEmailService {
     try {
       await this.resend.client.emails.send({
         to: email,
-        from: 'noreply@mycenta.com',
+        from: 'noreply@salescenta.com',
         subject: 'Reset your password',
         html: passwordResetHtml({ name, verifyLink: url }),
       });

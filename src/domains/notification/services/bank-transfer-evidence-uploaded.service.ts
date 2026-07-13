@@ -26,7 +26,7 @@ export class BankTransferEvidenceUploadedNotificationService {
 
       await this.resend.client.emails.send({
         to: input.toEmail,
-        from: 'noreply@mycenta.com',
+        from: 'noreply@salescenta.com',
         subject: `Action Needed — Bank Transfer Proof for Order ${input.orderNumber}`,
         html: bankTransferEvidenceUploadedHtml({
           orderNumber: input.orderNumber,

@@ -16,7 +16,7 @@ export class InvitationService {
     try {
       await this.resend.client.emails.send({
         to: email,
-        from: `Invitation to Join as ${role} <noreply@mycenta.com>`,
+        from: `Invitation to Join as ${role} <noreply@salescenta.com>`,
         subject: `Invitation to Join ${companyName} as ${role}`,
         html: invitationHtml({ name, companyName, verifyLink: url }),
       });

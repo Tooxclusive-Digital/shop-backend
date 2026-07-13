@@ -28,7 +28,7 @@ export class FeedbackNotificationService {
     try {
       await this.resend.client.emails.send({
         to: ['tylertooxclusive@gmail.com'],
-        from: 'MyCenta Feedback <noreply@mycenta.com>',
+        from: 'MyCenta Feedback <noreply@salescenta.com>',
         subject: `[Feedback] ${payload.category} — ${payload.platform}`,
         html: feedbackHtml(templateData),
       });

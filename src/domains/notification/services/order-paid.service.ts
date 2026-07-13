@@ -25,7 +25,7 @@ export class OrderPaidAdminNotificationService {
 
       await this.resend.client.emails.send({
         to: input.toEmail,
-        from: 'noreply@mycenta.com',
+        from: 'noreply@salescenta.com',
         subject: `Payment Confirmed — Order ${input.reference}`,
         html: orderPaidAdminHtml({
           orderId: input.orderId,

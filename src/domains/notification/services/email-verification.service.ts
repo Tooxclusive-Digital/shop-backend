@@ -11,7 +11,7 @@ export class EmailVerificationService {
     try {
       await this.resend.client.emails.send({
         to: email,
-        from: 'noreply@mycenta.com',
+        from: 'noreply@salescenta.com',
         subject: 'Verify your email',
         html: emailVerificationHtml({
           verificationCode: token,
@@ -28,7 +28,7 @@ export class EmailVerificationService {
     try {
       await this.resend.client.emails.send({
         to: email,
-        from: 'noreply@mycenta.com',
+        from: 'noreply@salescenta.com',
         subject: 'Your login verification code',
         html: verifyLoginHtml({
           verificationCode: token,

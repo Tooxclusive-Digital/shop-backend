@@ -122,6 +122,12 @@ export const orderPaymentConfirmedHtml = (
                 This email was sent automatically. Please do not reply unless you have a question.
               </td>
             </tr>
+            <tr>
+              <td style="padding: 10px 6px 0 6px; text-align: center;">
+                <span style="font-size: 11px; color: #94a3b8; vertical-align: middle;">Powered by</span>
+                <img src="https://centa-hr.s3.eu-west-3.amazonaws.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png" alt="SalesCenta" style="height:14px; width:auto; vertical-align: middle; margin-left: 6px;" />
+              </td>
+            </tr>
           </table>
         </td>
       </tr>

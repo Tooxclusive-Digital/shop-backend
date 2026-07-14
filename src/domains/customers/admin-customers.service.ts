@@ -621,6 +621,8 @@ export class AdminCustomersService {
             ? [
                 or(
                   ilike(customers.displayName, `%${s}%`),
+                  ilike(customers.firstName, `%${s}%`),
+                  ilike(customers.lastName, `%${s}%`),
                   ilike(customers.billingEmail, `%${s}%`),
                   ilike(customerCredentials.email, `%${s}%`),
                   ilike(customers.phone, `%${s}%`),
@@ -631,6 +633,8 @@ export class AdminCustomersService {
                     AND (
                       ca.addressee ILIKE ${`%${s}%`}
                       OR ca.company_name ILIKE ${`%${s}%`}
+                      OR ca.first_name ILIKE ${`%${s}%`}
+                      OR ca.last_name ILIKE ${`%${s}%`}
                     )
                 )`,
                 ),

@@ -15,6 +15,7 @@ import {
   ToggleStorePaymentMethodDto,
   UpsertBankTransferConfigDto,
   UpsertGatewayConfigDto,
+  UpsertWhatsAppConfigDto,
 } from '../dto/payment-methods.dto';
 import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
 import { JwtAuthGuard } from 'src/channels/admin/common/guards/jwt-auth.guard';
@@ -78,5 +79,18 @@ export class PaymentMethodsController extends BaseController {
     @Body() dto: UpsertBankTransferConfigDto,
   ) {
     return this.storeMethods.upsertBankTransfer(user.companyId, dto);
+  }
+
+  /**
+   * Upsert WhatsApp checkout config (merchant's WhatsApp number)
+   * POST /payments/admin/stores/payment-methods/whatsapp
+   */
+  @Post('admin/stores/payment-methods/whatsapp')
+  @SetMetadata('permissions', ['payments.write'])
+  async upsertWhatsApp(
+    @CurrentUser() user: User,
+    @Body() dto: UpsertWhatsAppConfigDto,
+  ) {
+    return this.storeMethods.upsertWhatsApp(user.companyId, dto);
   }
 }

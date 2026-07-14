@@ -26,6 +26,7 @@ import {
   products,
   productVariants,
   bundleItems,
+  stores,
 } from 'src/infrastructure/drizzle/schema'; // adjust barrel exports
 import { CartService } from 'src/domains/commerce/cart/cart.service';
 import { ShippingOptionsService } from 'src/domains/fulfillment/shipping/services/shipping-options.service';
@@ -37,6 +38,13 @@ import { InventoryStockService } from '../inventory/services/inventory-stock.ser
 import { randomUUID } from 'crypto';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { CompleteCheckoutDto } from './dto/complete-checkout.dto';
+import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
+import {
+  buildWhatsAppCheckoutUrl,
+  buildWhatsAppOrderMessage,
+} from './helpers/whatsapp-message.helper';
+
+const WHATSAPP_RESERVATION_TTL_MS = 48 * 60 * 60 * 1000; // 48 hours
 
 type Money = string;
 type CheckoutRow = typeof checkouts.$inferSelect;
@@ -56,6 +64,7 @@ export class CheckoutService {
     private readonly stock: InventoryStockService,
     private readonly shippingOptions: ShippingOptionsService,
     private readonly invoiceService: InvoiceService,
+    private readonly paymentMethods: PaymentMethodsService,
   ) {}
 
   private toMoney(v: any): Money {
@@ -839,20 +848,32 @@ export class CheckoutService {
   // -----------------------
   // Lock checkout (optional step)
   // -----------------------
-  async lock(companyId: string, checkoutId: string, user?: User, ip?: string) {
+  async lock(
+    companyId: string,
+    checkoutId: string,
+    user?: User,
+    ip?: string,
+    paymentMethodType?: string,
+  ) {
     const checkout = await this.getCheckout(companyId, checkoutId);
     this.assertMutableStatusOrThrow(checkout);
     this.assertNotExpiredOrThrow(checkout);
 
+    const isWhatsAppCheckout = paymentMethodType === 'whatsapp';
+
     // enforce required fields
     if (checkout.deliveryMethodType === 'shipping') {
-      if (!checkout.shippingAddress)
-        throw new BadRequestException('Shipping address is required');
-      const hasShippingOption = !!checkout.shippingQuote?.shippingOptionId;
-      const hasShippingRate = !!checkout.selectedShippingRateId;
-      const hasShippingLabel = !!checkout.shippingMethodLabel;
-      if (!hasShippingOption && !hasShippingRate && !hasShippingLabel)
-        throw new BadRequestException('Shipping rate is required');
+      // WhatsApp only needs the delivery method decided — no detailed
+      // address/shipping-rate requirement, matching complete()'s gate.
+      if (!isWhatsAppCheckout) {
+        if (!checkout.shippingAddress)
+          throw new BadRequestException('Shipping address is required');
+        const hasShippingOption = !!checkout.shippingQuote?.shippingOptionId;
+        const hasShippingRate = !!checkout.selectedShippingRateId;
+        const hasShippingLabel = !!checkout.shippingMethodLabel;
+        if (!hasShippingOption && !hasShippingRate && !hasShippingLabel)
+          throw new BadRequestException('Shipping rate is required');
+      }
     }
     if (checkout.deliveryMethodType === 'pickup') {
       if (!checkout.pickupLocationId)
@@ -885,6 +906,14 @@ export class CheckoutService {
   }
 
   async generateOrderNumber(tx: any, companyId: string): Promise<string> {
+    return this.generateOrderNumberWithPrefix(tx, companyId, 'ORD');
+  }
+
+  private async generateOrderNumberWithPrefix(
+    tx: any,
+    companyId: string,
+    prefix: string,
+  ): Promise<string> {
     const [row] = await tx
       .insert(orderCounters)
       .values({
@@ -904,7 +933,7 @@ export class CheckoutService {
       .returning({ nextNumber: orderCounters.nextNumber });
 
     const seq = Number(row.nextNumber);
-    return `ORD-${String(seq).padStart(6, '0')}`;
+    return `${prefix}-${String(seq).padStart(6, '0')}`;
   }
 
   // -----------------------
@@ -1007,15 +1036,26 @@ export class CheckoutService {
 
       if (!items.length) throw new BadRequestException('Checkout has no items');
 
+      const paymentMethodTypeForDelivery = dto?.paymentMethodType;
+      const isWhatsAppCheckoutForDelivery =
+        paymentMethodTypeForDelivery === 'whatsapp';
+
       // 4) Enforce delivery selections
       if (co.deliveryMethodType === 'shipping') {
-        if (!co.shippingAddress)
-          throw new BadRequestException('Shipping address is required');
-        const hasShippingOption = !!co.shippingQuote?.shippingOptionId;
-        const hasShippingRate = !!co.selectedShippingRateId;
-        const hasShippingLabel = !!co.shippingMethodLabel;
-        if (!hasShippingOption && !hasShippingRate && !hasShippingLabel)
-          throw new BadRequestException('Shipping rate is required');
+        // WhatsApp checkout only needs the delivery method decided (per the
+        // "no detailed address fields" simplification) — it doesn't reconcile
+        // a shipping fee/address against an online payment, so neither a
+        // full shipping address nor a priced shipping option is required
+        // the way they are for gateway/bank/cash orders.
+        if (!isWhatsAppCheckoutForDelivery) {
+          if (!co.shippingAddress)
+            throw new BadRequestException('Shipping address is required');
+          const hasShippingOption = !!co.shippingQuote?.shippingOptionId;
+          const hasShippingRate = !!co.selectedShippingRateId;
+          const hasShippingLabel = !!co.shippingMethodLabel;
+          if (!hasShippingOption && !hasShippingRate && !hasShippingLabel)
+            throw new BadRequestException('Shipping rate is required');
+        }
       } else if (co.deliveryMethodType === 'pickup') {
         if (!co.pickupLocationId)
           throw new BadRequestException('Pickup location is required');
@@ -1051,7 +1091,6 @@ export class CheckoutService {
         );
       }
 
-      const channel = (co.channel as any) ?? 'online';
       const paymentMethodType = dto?.paymentMethodType;
       const paymentProvider = dto?.paymentProvider ?? null;
 
@@ -1062,6 +1101,23 @@ export class CheckoutService {
       if (paymentMethodType === 'gateway' && !paymentProvider) {
         throw new BadRequestException('Payment provider is required');
       }
+
+      const isWhatsAppCheckout = paymentMethodType === 'whatsapp';
+
+      if (isWhatsAppCheckout && (!dto?.customerName || !dto?.customerPhone)) {
+        throw new BadRequestException(
+          'Name and phone are required for WhatsApp checkout',
+        );
+      }
+
+      // WhatsApp checkout is its own channel, regardless of what the
+      // checkout record was created with — the merchant needs to see these
+      // orders tagged distinctly (pending_whatsapp status + whatsapp
+      // channel badge), same as other online orders reserve stock rather
+      // than deduct it immediately.
+      const channel = isWhatsAppCheckout
+        ? 'whatsapp'
+        : ((co.channel as any) ?? 'online');
 
       await tx
         .update(checkouts)
@@ -1075,10 +1131,44 @@ export class CheckoutService {
         )
         .execute();
 
+      // For WhatsApp checkout, resolve the merchant's number up front —
+      // fail fast if it's not configured/enabled rather than creating an
+      // order we can't hand off anywhere.
+      let whatsappMerchantNumber: string | null = null;
+      let storeName = 'the store';
+
+      if (isWhatsAppCheckout) {
+        const methods = await this.paymentMethods.listStoreMethods(
+          companyId,
+          co.storeId,
+        );
+        const whatsappRow = methods.find(
+          (r: any) => r.method === 'whatsapp' && r.isEnabled,
+        );
+        whatsappMerchantNumber = (whatsappRow?.config as any)?.phoneNumber ?? null;
+
+        if (!whatsappMerchantNumber) {
+          throw new BadRequestException(
+            'WhatsApp checkout is not available for this store',
+          );
+        }
+
+        const [store] = await tx
+          .select({ name: stores.name })
+          .from(stores)
+          .where(and(eq(stores.companyId, companyId), eq(stores.id, co.storeId)))
+          .limit(1)
+          .execute();
+
+        storeName = store?.name ?? storeName;
+      }
+
       // 6) Create order first (so we have orderId for reservations)
       let orderRow: any;
       let didCreateOrder = false;
-      const orderNumber = await this.generateOrderNumber(tx, companyId);
+      const orderNumber = isWhatsAppCheckout
+        ? await this.generateOrderNumberWithPrefix(tx, companyId, 'SC')
+        : await this.generateOrderNumber(tx, companyId);
 
       try {
         const [order] = await tx
@@ -1090,8 +1180,12 @@ export class CheckoutService {
             checkoutId: co.id,
             cartId: co.cartId,
 
-            status: channel === 'online' ? 'pending_payment' : 'paid',
-            channel: co.channel as any,
+            status: isWhatsAppCheckout
+              ? 'pending_whatsapp'
+              : channel === 'online'
+                ? 'pending_payment'
+                : 'paid',
+            channel: channel as any,
             currency: co.currency,
 
             customerId: (cart as any).customerId ?? null,
@@ -1306,8 +1400,12 @@ export class CheckoutService {
         }
       }
 
+      const whatsappExpiresAt = isWhatsAppCheckout
+        ? new Date(Date.now() + WHATSAPP_RESERVATION_TTL_MS)
+        : null;
+
       for (const effect of stockEffectItems) {
-        if (channel === 'online') {
+        if (channel === 'online' || isWhatsAppCheckout) {
           await this.stock.reserveInTx(
             tx,
             companyId,
@@ -1315,6 +1413,7 @@ export class CheckoutService {
             origin,
             effect.variantId,
             effect.quantity,
+            whatsappExpiresAt,
           );
         } else {
           if ((this.stock as any).deductAvailableInTx) {
@@ -1372,10 +1471,12 @@ export class CheckoutService {
       }
 
       // 8.5) Invoice is optional for online checkout
-      // Create/issue only for non-online channels (e.g. POS/offline)
+      // Create/issue only for non-online, non-WhatsApp channels (e.g.
+      // POS/offline) — WhatsApp orders aren't paid yet, so nothing to
+      // invoice until a merchant records payment manually.
       let invoice: any = null;
 
-      if (channel !== 'online') {
+      if (channel !== 'online' && !isWhatsAppCheckout) {
         invoice = await this.invoiceService.createDraftFromOrder(
           {
             orderId: orderRow.id,
@@ -1408,6 +1509,10 @@ export class CheckoutService {
       //
       // Non-online:
       // - create a paid/succeeded record if needed for POS bookkeeping
+      //
+      // WhatsApp: no payment record at all yet — nothing has been paid,
+      // the merchant confirms manually later via record-payment, which
+      // creates its own payment row at that point.
       let paymentRow: any = null;
 
       // idempotency should be anchored to orderId, not invoiceId
@@ -1423,7 +1528,7 @@ export class CheckoutService {
         .limit(1)
         .execute();
 
-      if (!existingPayment) {
+      if (!existingPayment && !isWhatsAppCheckout) {
         const amountMinor = Math.round(Number(orderRow.total ?? 0) * 100);
 
         const method =
@@ -1490,7 +1595,66 @@ export class CheckoutService {
         )
         .execute();
 
-      return { ...orderRow, invoice, payment: paymentRow };
+      let whatsappUrl: string | null = null;
+      if (isWhatsAppCheckout && whatsappMerchantNumber) {
+        const firstItem = items[0];
+        let firstItemImageUrl: string | null = null;
+
+        if (firstItem) {
+          const [variantImage] = firstItem.variantId
+            ? await tx
+                .select({ url: productImages.url })
+                .from(productVariants)
+                .leftJoin(
+                  productImages,
+                  eq(productImages.id, productVariants.imageId),
+                )
+                .where(
+                  and(
+                    eq(productVariants.companyId, companyId),
+                    eq(productVariants.id, firstItem.variantId),
+                  ),
+                )
+                .limit(1)
+                .execute()
+            : [];
+
+          firstItemImageUrl = variantImage?.url ?? null;
+
+          if (!firstItemImageUrl && firstItem.productId) {
+            const [productImage] = await tx
+              .select({ url: productImages.url })
+              .from(productImages)
+              .where(
+                and(
+                  eq(productImages.companyId, companyId),
+                  eq(productImages.productId, firstItem.productId),
+                ),
+              )
+              .orderBy(productImages.position)
+              .limit(1)
+              .execute();
+
+            firstItemImageUrl = productImage?.url ?? null;
+          }
+        }
+
+        const message = buildWhatsAppOrderMessage({
+          storeName,
+          reference: orderRow.orderNumber,
+          items: items.map((it) => ({
+            name: it.name,
+            quantity: Number(it.quantity ?? 0),
+            unitPrice: Number(it.unitPrice ?? 0),
+          })),
+          imageUrl: firstItemImageUrl,
+          total: Number(orderRow.total ?? 0),
+          customerName: dto.customerName,
+        });
+        whatsappUrl = buildWhatsAppCheckoutUrl(whatsappMerchantNumber, message);
+      }
+
+      return { ...orderRow, invoice, payment: paymentRow, whatsappUrl };
     });
 
     await this.cache.bumpCompanyVersion(companyId);

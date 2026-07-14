@@ -4,6 +4,7 @@ export enum PaymentMethodType {
   cash = 'cash',
   other = 'other',
   pos = 'pos',
+  whatsapp = 'whatsapp',
 }
 
 export enum PaymentProvider {
@@ -38,4 +39,10 @@ export interface UpsertBankTransferConfigInput {
   storeId: string;
   enabled: boolean;
   config?: Record<string, any>;
+}
+
+export interface UpsertWhatsAppConfigInput {
+  storeId: string;
+  enabled: boolean;
+  config: { phoneNumber: string };
 }

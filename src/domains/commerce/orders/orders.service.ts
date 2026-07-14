@@ -510,6 +510,11 @@ export class OrdersService {
 
     if (!order) throw new NotFoundException('Order not found');
 
+    // TODO: for pending_whatsapp orders, this is where an automated
+    // payment-link generation flow would plug in instead of (or ahead of)
+    // manual recording — e.g. generating a Paystack payment link and
+    // sending it back to the merchant/customer. For now merchants confirm
+    // payment manually via this same endpoint, same as any other order.
     return this.paymentService.recordOrderPayment(
       {
         orderId,
@@ -663,6 +668,7 @@ export class OrdersService {
 
       const cancellableStatuses = [
         'pending_payment',
+        'pending_whatsapp',
         'lay_buy',
         'paid',
         'awaiting_dispatch',

@@ -36,7 +36,10 @@ export class CampaignSendService {
   // -----------------------
   async sendTest(companyId: string, campaignId: string, toEmail: string) {
     const campaign = await this.campaignService.getById(companyId, campaignId);
-    const config = await this.emailConfig.getConfigOrThrow(companyId);
+    const config = await this.emailConfig.getConfigOrThrow(
+      companyId,
+      campaign.storeId,
+    );
 
     if (!campaign.contentJson) {
       throw new BadRequestException(
@@ -117,7 +120,10 @@ export class CampaignSendService {
       );
     }
 
-    const config = await this.emailConfig.getConfigOrThrow(companyId);
+    const config = await this.emailConfig.getConfigOrThrow(
+      companyId,
+      campaign.storeId,
+    );
 
     // ── Resolve audience ────────────────────────────────────
     const { emails, count } = await this.audience.resolve(

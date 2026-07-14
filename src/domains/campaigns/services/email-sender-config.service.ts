@@ -1,6 +1,6 @@
 // src/domains/campaigns/services/email-sender-config.service.ts
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { emailSenderConfig } from 'src/infrastructure/drizzle/schema';
@@ -17,8 +17,8 @@ export class EmailSenderConfigService {
   // -----------------------
   // Helpers
   // -----------------------
-  private cacheKey(companyId: string) {
-    return ['email-sender-config', companyId];
+  private cacheKey(companyId: string, storeId: string) {
+    return ['email-sender-config', companyId, storeId];
   }
 
   private async bumpCompany(companyId: string) {
@@ -28,15 +28,20 @@ export class EmailSenderConfigService {
   // -----------------------
   // GET config
   // -----------------------
-  async getConfig(companyId: string) {
+  async getConfig(companyId: string, storeId: string) {
     return this.cache.getOrSetVersioned(
       companyId,
-      this.cacheKey(companyId),
+      this.cacheKey(companyId, storeId),
       async () => {
         const [row] = await this.db
           .select()
           .from(emailSenderConfig)
-          .where(eq(emailSenderConfig.companyId, companyId))
+          .where(
+            and(
+              eq(emailSenderConfig.companyId, companyId),
+              eq(emailSenderConfig.storeId, storeId),
+            ),
+          )
           .execute();
 
         return row ?? null;
@@ -48,8 +53,8 @@ export class EmailSenderConfigService {
   // GET config or throw
   // (used by send service — must have config before sending)
   // -----------------------
-  async getConfigOrThrow(companyId: string) {
-    const config = await this.getConfig(companyId);
+  async getConfigOrThrow(companyId: string, storeId: string) {
+    const config = await this.getConfig(companyId, storeId);
 
     if (!config) {
       throw new NotFoundException(
@@ -63,11 +68,20 @@ export class EmailSenderConfigService {
   // -----------------------
   // UPSERT config
   // -----------------------
-  async upsertConfig(companyId: string, dto: UpsertEmailSenderConfigDto) {
+  async upsertConfig(
+    companyId: string,
+    storeId: string,
+    dto: UpsertEmailSenderConfigDto,
+  ) {
     const [existing] = await this.db
       .select()
       .from(emailSenderConfig)
-      .where(eq(emailSenderConfig.companyId, companyId))
+      .where(
+        and(
+          eq(emailSenderConfig.companyId, companyId),
+          eq(emailSenderConfig.storeId, storeId),
+        ),
+      )
       .execute();
 
     let result;
@@ -77,6 +91,7 @@ export class EmailSenderConfigService {
         .insert(emailSenderConfig)
         .values({
           companyId,
+          storeId,
           fromEmail: dto.fromEmail,
           fromName: dto.fromName,
           logoUrl: dto.logoUrl ?? null,
@@ -102,7 +117,12 @@ export class EmailSenderConfigService {
           footerTagline: dto.footerTagline ?? null,
           updatedAt: new Date(),
         })
-        .where(eq(emailSenderConfig.companyId, companyId))
+        .where(
+          and(
+            eq(emailSenderConfig.companyId, companyId),
+            eq(emailSenderConfig.storeId, storeId),
+          ),
+        )
         .returning()
         .execute();
 

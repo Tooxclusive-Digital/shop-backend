@@ -5,13 +5,14 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, ilike, or, sql } from 'drizzle-orm';
+import { and, eq, ilike, isNotNull, lt, or, sql } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
   inventoryItems,
   inventoryLocations,
   inventoryReservations,
+  orders,
   products,
   productVariants,
 } from 'src/infrastructure/drizzle/schema';
@@ -564,6 +565,7 @@ export class InventoryStockService {
     locationId: string,
     productVariantId: string,
     qty: number,
+    expiresAt: Date | null = null,
   ) {
     if (!Number.isFinite(qty) || qty <= 0) return;
 
@@ -634,7 +636,7 @@ export class InventoryStockService {
         productVariantId,
         quantity: qty,
         status: 'reserved' as any,
-        expiresAt: null,
+        expiresAt,
       } as any)
       .onConflictDoUpdate({
         target: [
@@ -646,6 +648,7 @@ export class InventoryStockService {
         set: {
           quantity: qty,
           status: 'reserved' as any,
+          expiresAt,
         },
       })
       .execute();
@@ -811,6 +814,77 @@ export class InventoryStockService {
           ),
         )
         .execute();
+    }
+  }
+
+  /**
+   * General-purpose reservation expiry sweep. Finds every `reserved`
+   * inventory_reservations row past its expiresAt (set by whichever flow
+   * opted into a TTL — currently only WhatsApp checkout does), releases
+   * the stock, and — scoped deliberately to pending_whatsapp orders only —
+   * cancels the order too. Other flows that later start setting expiresAt
+   * are still released here, but won't have their order auto-cancelled
+   * unless explicitly added below, so this stays safe to extend.
+   */
+  async sweepExpiredReservations(): Promise<void> {
+    const expired = await this.db
+      .select({
+        orderId: inventoryReservations.orderId,
+        companyId: inventoryReservations.companyId,
+      })
+      .from(inventoryReservations)
+      .where(
+        and(
+          eq(inventoryReservations.status, 'reserved' as any),
+          isNotNull(inventoryReservations.expiresAt),
+          lt(inventoryReservations.expiresAt, new Date()),
+        ),
+      )
+      .execute();
+
+    // de-dupe to one release pass per order (an order can reserve several
+    // variant/location rows, all sharing the same expiresAt)
+    const seen = new Set<string>();
+    const orderRefs = expired.filter((r) => {
+      const key = `${r.companyId}:${r.orderId}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+    for (const ref of orderRefs) {
+      await this.db.transaction(async (tx) => {
+        await this.releaseOrderReservationsInTx(
+          tx,
+          ref.companyId,
+          ref.orderId,
+        );
+
+        const [order] = await tx
+          .select({ status: orders.status })
+          .from(orders)
+          .where(
+            and(
+              eq(orders.companyId, ref.companyId),
+              eq(orders.id, ref.orderId),
+            ),
+          )
+          .for('update')
+          .execute();
+
+        if (order?.status === 'pending_whatsapp') {
+          await tx
+            .update(orders)
+            .set({ status: 'cancelled' as any, updatedAt: new Date() })
+            .where(
+              and(
+                eq(orders.companyId, ref.companyId),
+                eq(orders.id, ref.orderId),
+              ),
+            )
+            .execute();
+        }
+      });
     }
   }
 

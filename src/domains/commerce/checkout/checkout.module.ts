@@ -11,9 +11,10 @@ import { StoresService } from '../stores/stores.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { CheckoutPaymentsService } from './checkout-payment.service';
 import { CartModule } from '../cart/cart.module';
+import { PaymentModule } from 'src/domains/billing/payment/payment.module';
 
 @Module({
-  imports: [CartModule],
+  imports: [CartModule, PaymentModule],
   providers: [
     CheckoutService,
     InventoryStockService,

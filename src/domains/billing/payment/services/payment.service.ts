@@ -1824,7 +1824,7 @@ export class PaymentService {
 
       if (!order) throw new NotFoundException('Order not found');
 
-      const allowedStatuses = ['pending_payment', 'draft'];
+      const allowedStatuses = ['pending_payment', 'pending_whatsapp', 'draft'];
       if (!allowedStatuses.includes((order as any).status)) {
         throw new BadRequestException('Order is not awaiting payment');
       }

@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Put, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Put,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
@@ -14,15 +22,18 @@ export class EmailSenderConfigController extends BaseController {
   }
 
   @Get()
-  getConfig(@CurrentUser() user: User) {
-    return this.emailConfig.getConfig(user.companyId);
+  getConfig(@CurrentUser() user: User, @Query('storeId') storeId?: string) {
+    if (!storeId) throw new BadRequestException('storeId is required');
+    return this.emailConfig.getConfig(user.companyId, storeId);
   }
 
   @Put()
   upsertConfig(
     @CurrentUser() user: User,
+    @Query('storeId') storeId: string | undefined,
     @Body() body: UpsertEmailSenderConfigDto,
   ) {
-    return this.emailConfig.upsertConfig(user.companyId, body);
+    if (!storeId) throw new BadRequestException('storeId is required');
+    return this.emailConfig.upsertConfig(user.companyId, storeId, body);
   }
 }

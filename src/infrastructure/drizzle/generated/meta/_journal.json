@@ -519,6 +519,13 @@
       "when": 1783762002910,
       "tag": "0073_blue_black_tarantula",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1784043948193,
+      "tag": "0074_rich_true_believers",
+      "breakpoints": true
     }
   ]
 }

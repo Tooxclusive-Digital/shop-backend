@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
+import { isValidPhoneNumber } from 'libphonenumber-js';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import { paymentMethods, stores } from 'src/infrastructure/drizzle/schema';
@@ -14,6 +15,7 @@ import {
   ToggleStorePaymentMethodInput,
   UpsertBankTransferConfigInput,
   UpsertGatewayConfigInput,
+  UpsertWhatsAppConfigInput,
 } from '../inputs';
 
 @Injectable()
@@ -72,6 +74,7 @@ export class PaymentMethodsService {
 
     const bankTransfer = rows.find((r: any) => r.method === 'bank_transfer');
     const cash = rows.find((r: any) => r.method === 'cash'); // ✅ add this
+    const whatsapp = rows.find((r: any) => r.method === 'whatsapp');
 
     return {
       storeId,
@@ -97,6 +100,11 @@ export class PaymentMethodsService {
               },
             ]
           : []),
+
+        // Never expose the merchant's actual phone number to the storefront —
+        // it's only needed server-side to build the wa.me link on checkout
+        // completion, so we just flag availability here.
+        ...(whatsapp?.isEnabled ? [{ method: 'whatsapp', available: true }] : []),
       ],
     };
   }
@@ -140,6 +148,19 @@ export class PaymentMethodsService {
       )
       .limit(1)
       .execute();
+
+    // Hard gate: WhatsApp checkout can't be enabled without a valid saved
+    // number, even via this generic toggle path (upsertWhatsApp enforces
+    // it too, but a merchant could save the number disabled, then flip
+    // the switch through this endpoint instead).
+    if (dto.enabled && dto.method === PaymentMethodType.whatsapp) {
+      const phoneNumber = (existing?.[0]?.config as any)?.phoneNumber;
+      if (!isValidPhoneNumber(phoneNumber ?? '')) {
+        throw new BadRequestException(
+          'A valid phone number is required to enable WhatsApp checkout.',
+        );
+      }
+    }
 
     if (existing?.[0]) {
       const [updated] = await this.db
@@ -322,6 +343,85 @@ export class PaymentMethodsService {
       'payment_setup_complete',
       true,
     );
+
+    return result;
+  }
+
+  async upsertWhatsApp(companyId: string, dto: UpsertWhatsAppConfigInput) {
+    const method = PaymentMethodType.whatsapp;
+
+    const phoneNumber = dto.config?.phoneNumber?.trim();
+
+    // Hard gate: cannot enable WhatsApp checkout without a valid number.
+    // (Saving a number while disabled is still allowed, so a merchant can
+    // fill the field in before flipping the toggle on.)
+    if (dto.enabled && !isValidPhoneNumber(phoneNumber ?? '')) {
+      throw new BadRequestException(
+        'A valid phone number is required to enable WhatsApp checkout.',
+      );
+    }
+
+    const rows = await this.db
+      .select()
+      .from(paymentMethods)
+      .where(
+        and(
+          eq(paymentMethods.companyId, companyId),
+          eq(paymentMethods.storeId, dto.storeId),
+          eq(paymentMethods.method, method as any),
+          sql`${paymentMethods.provider} IS NULL` as any,
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    const existing = rows?.[0] ?? null;
+
+    const nextConfig = { phoneNumber: phoneNumber ?? null };
+
+    let result;
+
+    if (existing) {
+      const [updated] = await this.db
+        .update(paymentMethods)
+        .set({
+          isEnabled: dto.enabled,
+          status: dto.enabled === true ? 'connected' : 'disconnected',
+          config: nextConfig,
+          updatedAt: new Date(),
+        } as any)
+        .where(eq(paymentMethods.id, existing.id))
+        .returning()
+        .execute();
+
+      result = updated;
+    } else {
+      const [created] = await this.db
+        .insert(paymentMethods)
+        .values({
+          companyId,
+          storeId: dto.storeId,
+          method: method as any,
+          provider: null,
+          isEnabled: dto.enabled,
+          status: dto.enabled === true ? 'connected' : 'disconnected',
+          config: nextConfig,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        } as any)
+        .returning()
+        .execute();
+
+      result = created;
+    }
+
+    if (dto.enabled) {
+      await this.companySettings.markOnboardingStep(
+        companyId,
+        'payment_setup_complete',
+        true,
+      );
+    }
 
     return result;
   }

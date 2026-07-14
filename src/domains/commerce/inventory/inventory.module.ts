@@ -9,6 +9,7 @@ import { InventoryTransfersService } from './services/inventory-transfers.servic
 import { InventoryLedgerService } from './services/inventory-ledger.service';
 import { InventoryAvailabilityService } from './services/inventory-availability.service';
 import { InventoryReportService } from './reports/inventory-report.service';
+import { InventoryReservationExpiryCronService } from './services/inventory-reservation-expiry.cron.service';
 
 @Module({
   imports: [DrizzleModule, CacheModule, AuditModule],
@@ -19,6 +20,7 @@ import { InventoryReportService } from './reports/inventory-report.service';
     InventoryLedgerService,
     InventoryAvailabilityService,
     InventoryReportService,
+    InventoryReservationExpiryCronService,
   ],
   exports: [
     InventoryStockService,

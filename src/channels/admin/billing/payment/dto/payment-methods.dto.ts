@@ -14,6 +14,7 @@ export enum PaymentMethodType {
   cash = 'cash',
   other = 'other',
   pos = 'pos',
+  whatsapp = 'whatsapp',
 }
 
 export enum PaymentProvider {
@@ -95,4 +96,25 @@ export class UpsertBankTransferConfigDto {
   @IsOptional()
   @IsObject()
   config?: Record<string, any>;
+}
+
+export class WhatsAppConfigDto {
+  @IsString()
+  @IsNotEmpty()
+  phoneNumber: string;
+}
+
+/**
+ * Upsert WhatsApp checkout config (merchant's WhatsApp number for
+ * "Checkout via WhatsApp" deep links)
+ */
+export class UpsertWhatsAppConfigDto {
+  @IsUUID()
+  storeId: string;
+
+  @IsBoolean()
+  enabled: boolean;
+
+  @IsObject()
+  config: WhatsAppConfigDto;
 }

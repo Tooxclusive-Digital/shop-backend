@@ -5,9 +5,11 @@ import {
   timestamp,
   index,
   text,
+  unique,
 } from 'drizzle-orm/pg-core';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { companies } from '../companies/companies.schema';
+import { stores } from '../commerce/stores/stores.schema';
 
 export const emailSenderConfig = pgTable(
   'email_sender_config',
@@ -23,8 +25,13 @@ export const emailSenderConfig = pgTable(
 
     companyId: uuid('company_id')
       .notNull()
-      .unique() // one config per company
       .references(() => companies.id, { onDelete: 'cascade' }),
+
+    // One config per store — nullable during migration for any rows
+    // created before per-store scoping existed.
+    storeId: uuid('store_id').references(() => stores.id, {
+      onDelete: 'cascade',
+    }),
 
     fromEmail: varchar('from_email', { length: 255 }).notNull(), // hello@serene.ng
     fromName: varchar('from_name', { length: 255 }).notNull(), // Serene Supplies
@@ -38,7 +45,11 @@ export const emailSenderConfig = pgTable(
     socialLinks: text('social_links_json'), // { instagram, twitter, facebook }
     footerTagline: varchar('footer_tagline', { length: 255 }), // optional e.g. "Quality you can trust"
   },
-  (t) => [index('email_sender_config_company_idx').on(t.companyId)],
+  (t) => [
+    index('email_sender_config_company_idx').on(t.companyId),
+    index('email_sender_config_store_idx').on(t.storeId),
+    unique('email_sender_config_store_unique').on(t.storeId),
+  ],
 );
 
 export type EmailSenderConfig = typeof emailSenderConfig.$inferSelect;

@@ -98,9 +98,16 @@ export class StorefrontCheckoutController {
   lock(
     @CurrentCompanyId() companyId: string,
     @Param('checkoutId') checkoutId: string,
+    @Body() body: { paymentMethodType?: string } | undefined,
     @Ip() ip: string,
   ) {
-    return this.checkout.lock(companyId, checkoutId, undefined, ip);
+    return this.checkout.lock(
+      companyId,
+      checkoutId,
+      undefined,
+      ip,
+      body?.paymentMethodType,
+    );
   }
 
   // --------------------------------

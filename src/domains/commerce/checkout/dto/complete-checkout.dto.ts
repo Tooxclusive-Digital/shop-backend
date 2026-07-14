@@ -27,7 +27,8 @@ export enum CheckoutPaymentMethodType {
 
 export class CompleteCheckoutDto {
   @IsEnum(CheckoutPaymentMethodType, {
-    message: 'paymentMethodType must be gateway, bank_transfer, cash, or whatsapp',
+    message:
+      'paymentMethodType must be gateway, bank_transfer, cash, or whatsapp',
   })
   paymentMethodType!: CheckoutPaymentMethodType;
 
@@ -35,15 +36,11 @@ export class CompleteCheckoutDto {
   @IsString({ message: 'paymentProvider must be a string' })
   paymentProvider!: string;
 
-  @ValidateIf(
-    (o) => o.paymentMethodType === CheckoutPaymentMethodType.WHATSAPP,
-  )
+  @ValidateIf((o) => o.paymentMethodType === CheckoutPaymentMethodType.WHATSAPP)
   @IsString({ message: 'customerName is required for WhatsApp checkout' })
   customerName!: string;
 
-  @ValidateIf(
-    (o) => o.paymentMethodType === CheckoutPaymentMethodType.WHATSAPP,
-  )
+  @ValidateIf((o) => o.paymentMethodType === CheckoutPaymentMethodType.WHATSAPP)
   @IsString()
   @Validate(IsNigerianPhoneNumberConstraint)
   customerPhone!: string;

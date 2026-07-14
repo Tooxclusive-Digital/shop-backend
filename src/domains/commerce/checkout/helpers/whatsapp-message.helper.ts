@@ -26,8 +26,7 @@ export function buildWhatsAppOrderMessage(input: {
     `Hello! I'd like to order from ${input.storeName}`,
     `Order ref: ${input.reference}`,
     ...input.items.map(
-      (item) =>
-        `${item.name} x${item.quantity} — ${formatNGN(item.unitPrice)}`,
+      (item) => `${item.name} x${item.quantity} — ${formatNGN(item.unitPrice)}`,
     ),
     `Total: ${formatNGN(input.total)}`,
     `Name: ${input.customerName}`,

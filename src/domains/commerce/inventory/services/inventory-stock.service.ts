@@ -854,11 +854,7 @@ export class InventoryStockService {
 
     for (const ref of orderRefs) {
       await this.db.transaction(async (tx) => {
-        await this.releaseOrderReservationsInTx(
-          tx,
-          ref.companyId,
-          ref.orderId,
-        );
+        await this.releaseOrderReservationsInTx(tx, ref.companyId, ref.orderId);
 
         const [order] = await tx
           .select({ status: orders.status })

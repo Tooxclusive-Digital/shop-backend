@@ -1145,7 +1145,8 @@ export class CheckoutService {
         const whatsappRow = methods.find(
           (r: any) => r.method === 'whatsapp' && r.isEnabled,
         );
-        whatsappMerchantNumber = (whatsappRow?.config as any)?.phoneNumber ?? null;
+        whatsappMerchantNumber =
+          (whatsappRow?.config as any)?.phoneNumber ?? null;
 
         if (!whatsappMerchantNumber) {
           throw new BadRequestException(
@@ -1156,7 +1157,9 @@ export class CheckoutService {
         const [store] = await tx
           .select({ name: stores.name })
           .from(stores)
-          .where(and(eq(stores.companyId, companyId), eq(stores.id, co.storeId)))
+          .where(
+            and(eq(stores.companyId, companyId), eq(stores.id, co.storeId)),
+          )
           .limit(1)
           .execute();
 

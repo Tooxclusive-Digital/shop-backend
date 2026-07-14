@@ -104,7 +104,9 @@ export class PaymentMethodsService {
         // Never expose the merchant's actual phone number to the storefront —
         // it's only needed server-side to build the wa.me link on checkout
         // completion, so we just flag availability here.
-        ...(whatsapp?.isEnabled ? [{ method: 'whatsapp', available: true }] : []),
+        ...(whatsapp?.isEnabled
+          ? [{ method: 'whatsapp', available: true }]
+          : []),
       ],
     };
   }

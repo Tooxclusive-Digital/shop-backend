@@ -21,17 +21,17 @@ import { ConvertQuoteToManualOrderDto } from './dto/convert-quote-to-manual-orde
 import { QuoteService } from 'src/domains/commerce/quote/quote.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { PlanGuard } from '../../common/guards/plan.guard';
-import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { QuotePdfService } from 'src/domains/commerce/quote/quote-pdf.service';
+import { QuoteBrandingService } from 'src/domains/commerce/quote/quote-branding.service';
+import { UpdateQuoteBrandingDto } from './dto/update-quote-branding.dto';
 
 @Controller('quotes')
-@UseGuards(JwtAuthGuard, PlanGuard)
-@RequirePlanFeature('quotes')
+@UseGuards(JwtAuthGuard)
 export class QuoteController extends BaseController {
   constructor(
     private readonly quoteService: QuoteService,
     private readonly quotePdfService: QuotePdfService,
+    private readonly quoteBrandingService: QuoteBrandingService,
   ) {
     super();
   }
@@ -40,6 +40,28 @@ export class QuoteController extends BaseController {
   @SetMetadata('permissions', ['quotes.read'])
   getQuotes(@CurrentUser() user: User, @Query() query: GetQuotesQueryDto) {
     return this.quoteService.findAll(user.companyId, query);
+  }
+
+  // NOTE: must come before ':quoteId' so it isn't swallowed by that route.
+  @Get('branding')
+  @SetMetadata('permissions', ['quotes.read'])
+  getQuoteBranding(
+    @CurrentUser() user: User,
+    @Query('storeId') storeId?: string,
+  ) {
+    return this.quoteBrandingService.getBranding(
+      user.companyId,
+      storeId ?? null,
+    );
+  }
+
+  @Post('branding')
+  @SetMetadata('permissions', ['quotes.update'])
+  upsertQuoteBranding(
+    @CurrentUser() user: User,
+    @Body() dto: UpdateQuoteBrandingDto,
+  ) {
+    return this.quoteBrandingService.upsertBranding(user.companyId, dto);
   }
 
   @Get(':quoteId')

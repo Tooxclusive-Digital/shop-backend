@@ -7,6 +7,7 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import {
   invoiceBranding,
+  quoteBranding,
   quoteRequestItems,
   quoteRequests,
 } from 'src/infrastructure/drizzle/schema';
@@ -61,6 +62,10 @@ export class QuotePdfService {
     const resolvedStoreId = storeId ?? quote.storeId ?? null;
     const branding = await this.getBranding(companyId, resolvedStoreId);
     const normalizedBranding = this.normalizeBranding(branding);
+    const quoteOnlyBranding = await this.getQuoteBranding(
+      companyId,
+      resolvedStoreId,
+    );
 
     const currency = 'NGN';
     const fmt = (minor: number | null) =>
@@ -70,12 +75,23 @@ export class QuotePdfService {
         minimumFractionDigits: 2,
       }).format((minor ?? 0) / 100);
 
-    const lineItems = items.map((it) => ({
-      description: it.nameSnapshot ?? 'Item',
-      quantity: Number(it.quantity ?? 1),
-      unitPrice: fmt(it.unitPriceMinor as any),
-      lineTotal: fmt((it.unitPriceMinor as any) * Number(it.quantity ?? 1)),
-    }));
+    // Some lines (e.g. "Service charge") are total-only — unitPriceMinor is
+    // nullable in the DB precisely to support this, but the template never
+    // rendered it that way until now.
+    const lineItems = items.map((it) => {
+      const hasUnitPrice =
+        it.unitPriceMinor !== null && it.unitPriceMinor !== undefined;
+      const quantity = Number(it.quantity ?? 1);
+
+      return {
+        description: it.nameSnapshot ?? 'Item',
+        quantity,
+        unitPrice: hasUnitPrice ? fmt(it.unitPriceMinor as any) : null,
+        lineTotal: hasUnitPrice
+          ? fmt((it.unitPriceMinor as any) * quantity)
+          : null,
+      };
+    });
 
     const data = {
       quote: {
@@ -98,13 +114,17 @@ export class QuotePdfService {
         email: quote.customerEmail ?? '',
       },
       branding: {
+        // Wide hero banner takes priority over the small corner logo.
+        bannerUrl: quoteOnlyBranding?.bannerUrl ?? null,
         logoUrl: normalizedBranding.logoUrl,
         primaryColor: normalizedBranding.primaryColor,
         bankDetails: normalizedBranding.bankDetails,
+        altPaymentMethod: quoteOnlyBranding?.altPaymentMethod ?? null,
         footerNote: normalizedBranding.footerNote,
       },
       lines: lineItems,
       note: quote.customerNote ?? null,
+      paymentTerms: (quote as any).paymentTerms ?? null,
     };
 
     const html = wrapInHtml(this.renderQuoteTemplate(data));
@@ -131,12 +151,24 @@ export class QuotePdfService {
   }
 
   private renderQuoteTemplate(data: any): string {
+    const bank = data.branding.bankDetails;
+    const hasBankDetails =
+      bank && (bank.bankName || bank.accountName || bank.accountNumber);
+    const altPayment = data.branding.altPaymentMethod;
+    const hasAltPayment = altPayment?.label && altPayment?.value;
+
     return `
 <div style="padding: 0 10px; font-size: 13px; color: #222;">
 
+${
+  data.branding.bannerUrl
+    ? `<div style="margin-bottom:28px;"><img src="${data.branding.bannerUrl}" style="display:block; width:100%; max-height:180px; object-fit:cover;" /></div>`
+    : ''
+}
+
 <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:36px;">
   <div>
-    ${data.branding.logoUrl ? `<img src="${data.branding.logoUrl}" style="height:48px; margin-bottom:12px;" />` : ''}
+    ${!data.branding.bannerUrl && data.branding.logoUrl ? `<img src="${data.branding.logoUrl}" style="height:48px; margin-bottom:12px;" />` : ''}
     <div style="font-weight:700; font-size:14px; margin-bottom:4px;">${data.supplier.name}</div>
     <div style="color:#666; line-height:1.6;">${data.supplier.address}</div>
     ${data.supplier.email ? `<div style="color:#666;">${data.supplier.email}</div>` : ''}
@@ -152,10 +184,33 @@ export class QuotePdfService {
 
 <hr style="border:none; border-top:1px solid #eee; margin-bottom:28px;" />
 
-<div style="margin-bottom:32px;">
-  <div style="font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; margin-bottom:8px;">Prepared For</div>
-  <div style="font-weight:600; font-size:12px; margin-bottom:4px;">${data.customer.name}</div>
-  <div style="color:#666;">${data.customer.email}</div>
+<div style="display:flex; justify-content:space-between; gap:24px; margin-bottom:32px;">
+  <div style="flex:1;">
+    <div style="font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; margin-bottom:8px;">Prepared For</div>
+    <div style="font-weight:600; font-size:12px; margin-bottom:4px;">${data.customer.name}</div>
+    <div style="color:#666;">${data.customer.email}</div>
+  </div>
+
+  ${
+    hasBankDetails || hasAltPayment
+      ? `<div style="flex:1; text-align:right;">
+          <div style="font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; margin-bottom:8px;">Pay To</div>
+          ${
+            hasBankDetails
+              ? `${bank.accountName ? `<div style="color:#333;">${bank.accountName}</div>` : ''}
+                 ${bank.accountNumber ? `<div style="color:#666;">Acct no: ${bank.accountNumber}</div>` : ''}
+                 ${bank.bankName ? `<div style="color:#666;">${bank.bankName}</div>` : ''}`
+              : ''
+          }
+          ${
+            hasAltPayment
+              ? `<div style="margin-top:8px; font-style:italic; color:#999; font-size:11px;">${altPayment.label}:</div>
+                 <div style="font-weight:600; color:#333;">${altPayment.value}</div>`
+              : ''
+          }
+        </div>`
+      : ''
+  }
 </div>
 
 <table style="width:100%; border-collapse:collapse; margin-bottom:32px;">
@@ -173,9 +228,9 @@ export class QuotePdfService {
         (l: any) => `
     <tr style="border-bottom:1px solid #f5f5f5;">
       <td style="padding:12px 16px; color:#333;">${l.description}</td>
-      <td style="padding:12px 16px; text-align:right; color:#555;">${l.quantity}</td>
-      <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice}</td>
-      <td style="padding:12px 16px; text-align:right; font-weight:600; color:#222;">${l.lineTotal}</td>
+      <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice === null ? '' : l.quantity}</td>
+      <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice ?? ''}</td>
+      <td style="padding:12px 16px; text-align:right; font-weight:600; color:#222;">${l.lineTotal ?? ''}</td>
     </tr>`,
       )
       .join('')}
@@ -188,6 +243,12 @@ ${
         <div style="font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; margin-bottom:8px;">Note</div>
         <div style="color:#555; line-height:1.6;">${data.note}</div>
        </div>`
+    : ''
+}
+
+${
+  data.paymentTerms
+    ? `<div style="margin-bottom:32px; font-weight:700; font-style:italic; font-size:11px; text-align:center; color:#333;">${data.paymentTerms}</div>`
     : ''
 }
 
@@ -230,6 +291,36 @@ ${
         ),
       )
       .orderBy(desc(invoiceBranding.storeId))
+      .execute();
+
+    return rows[0] ?? null;
+  }
+
+  private async getQuoteBranding(companyId: string, storeId?: string | null) {
+    if (!storeId) {
+      const [b] = await this.db
+        .select()
+        .from(quoteBranding)
+        .where(
+          and(
+            eq(quoteBranding.companyId, companyId),
+            isNull(quoteBranding.storeId),
+          ),
+        )
+        .execute();
+      return b ?? null;
+    }
+
+    const rows = await this.db
+      .select()
+      .from(quoteBranding)
+      .where(
+        and(
+          eq(quoteBranding.companyId, companyId),
+          or(eq(quoteBranding.storeId, storeId), isNull(quoteBranding.storeId)),
+        ),
+      )
+      .orderBy(desc(quoteBranding.storeId))
       .execute();
 
     return rows[0] ?? null;

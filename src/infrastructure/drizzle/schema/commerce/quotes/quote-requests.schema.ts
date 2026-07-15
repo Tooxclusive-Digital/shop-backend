@@ -35,6 +35,10 @@ export const quoteRequests = pgTable(
     customerNote: text('customer_note'),
     customerName: text('customer_name'),
 
+    // Business terms shown on the quote PDF (e.g. deposit/payment schedule)
+    // — distinct from customerNote, which is the customer's own message.
+    paymentTerms: text('payment_terms'),
+
     // Optional metadata (utm, referrer, device, etc.)
     meta: jsonb('meta').$type<Record<string, unknown>>(),
 

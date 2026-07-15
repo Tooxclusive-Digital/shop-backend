@@ -22,7 +22,6 @@ export type PlanFeatureKey =
   | 'orders'
   | 'pos'
   | 'productReviews'
-  | 'quotes'
   | 'revenueReports'
   | 'seoGeneration'
   | 'shippingIntegrations'

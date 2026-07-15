@@ -132,6 +132,7 @@ export class QuoteService {
       meta,
       expiresAt,
       customerName,
+      paymentTerms,
     } = dto;
     const items = dto.items ?? [];
 
@@ -151,6 +152,7 @@ export class QuoteService {
           customerEmail,
           customerNote,
           customerName,
+          paymentTerms,
           meta,
           expiresAt,
           status: 'new',
@@ -846,6 +848,10 @@ export class QuoteService {
           dto.customerNote === undefined
             ? existing.customerNote
             : dto.customerNote,
+        paymentTerms:
+          dto.paymentTerms === undefined
+            ? existing.paymentTerms
+            : dto.paymentTerms,
         meta: dto.meta ?? existing.meta,
         archivedAt:
           nextStatus === 'archived'

@@ -526,6 +526,13 @@
       "when": 1784043948193,
       "tag": "0074_rich_true_believers",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1784131910731,
+      "tag": "0075_freezing_adam_warlock",
+      "breakpoints": true
     }
   ]
 }

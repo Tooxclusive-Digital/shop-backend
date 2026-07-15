@@ -30,7 +30,6 @@ export const FEATURE_MIN_PLAN: Record<PlanFeatureKey, PlanName> = {
   emailCampaigns: 'Starter',
   dispatch: 'Starter',
   invoicing: 'Pro',
-  quotes: 'Pro',
   // ── Growth ────────────────────────────────────────────────
   analyticsDeep: 'Growth',
   multiLocation: 'Growth',

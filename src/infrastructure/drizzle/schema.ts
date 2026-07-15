@@ -100,6 +100,7 @@ export * from './schema/commerce/orders/order-dispatch.schema';
 
 //  QUOTE REQUESTS
 export * from './schema/commerce/quotes/quote-requests.schema';
+export * from './schema/commerce/quotes/quote-branding.schema';
 
 // INVOICE
 export * from './schema/billing/invoice/invoice-series.schema';

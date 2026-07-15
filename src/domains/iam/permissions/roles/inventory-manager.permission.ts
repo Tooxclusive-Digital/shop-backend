@@ -37,8 +37,10 @@ export const InventoryManagerPermissions = [
   'categories.read',
   'attributes.read',
 
-  // Orders — visibility only
+  // Orders — visibility + dispatch confirmation (admin UI gates the
+  // confirm-dispatch action on orders.update)
   'orders.read',
+  'orders.update',
 
   // Shipping — config awareness
   'shipping.zones.read',

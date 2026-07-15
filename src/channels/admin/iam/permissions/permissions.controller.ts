@@ -41,6 +41,8 @@ export class PermissionsController extends BaseController {
   // }
 
   // @Post('sync')
+  // @UseGuards(JwtAuthGuard)
+  // @SetMetadata('permissions', ['permissions.manage'])
   // syncAllCompanyPermissions() {
   //   return this.permissionsService.syncAllCompanyPermissions();
   // }

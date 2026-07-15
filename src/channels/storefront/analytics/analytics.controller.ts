@@ -201,10 +201,31 @@ export class AnalyticsController {
     if (!mapping) throw new BadRequestException('Unknown host');
 
     // 4) Track
+    // TrackEventDto is a flat wire shape (path/referrer/title/cartId/...),
+    // but StorefrontAnalyticsService expects the nested TrackEventInput
+    // shape (context.*/links.*) — map explicitly rather than passing dto
+    // straight through, which previously left path/referrer/title always
+    // undefined and silently recorded every event with path = null.
     const stored = await this.sf.trackEvent({
       companyId: mapping.companyId,
       storeId: mapping.storeId ?? null,
-      inputs: dto,
+      inputs: {
+        sessionId: dto.sessionId,
+        event: dto.event,
+        context: {
+          host: dto.host,
+          path: dto.path,
+          referrer: dto.referrer,
+          title: dto.title,
+        },
+        links: {
+          cartId: dto.cartId,
+          checkoutId: dto.checkoutId,
+          orderId: dto.orderId,
+          paymentId: dto.paymentId,
+        },
+        meta: dto.meta,
+      },
     });
 
     return { data: { ok: true, sessionId: dto.sessionId, stored } };

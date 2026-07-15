@@ -78,9 +78,6 @@ export const SalesPermissions = [
   'shipping.carriers.read',
   'shipping.rates.read',
 
-  // Analytics — sales reporting
-  'analytics.read',
-
   // Users — read company users (e.g. assign to orders)
   'users.read',
 ];

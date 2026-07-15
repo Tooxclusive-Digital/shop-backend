@@ -35,7 +35,4 @@ export const WarehouseStaffPermissions = [
 
   // Carts — ops visibility
   'carts.read',
-
-  // Analytics — basic
-  'analytics.read',
 ];

@@ -44,7 +44,4 @@ export const AccountantPermissions = [
   'billing.taxes.create',
   'billing.taxes.update',
   'billing.taxes.delete',
-
-  // Revenue/analytics — read only
-  'analytics.read',
 ];

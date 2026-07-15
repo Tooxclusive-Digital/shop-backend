@@ -30,9 +30,6 @@ export const MarketingPermissions = [
   // Media — upload images for campaigns and blog
   'media.upload',
 
-  // Analytics — campaign and customer performance
-  'analytics.read',
-
   // Users — read only
   'users.read',
 ];

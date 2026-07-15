@@ -44,7 +44,4 @@ export const InventoryManagerPermissions = [
   'shipping.zones.read',
   'shipping.carriers.read',
   'shipping.rates.read',
-
-  // Analytics
-  'analytics.read',
 ];

@@ -340,13 +340,14 @@ export class OrderDispatchService {
 
     await this.cache.bumpCompanyVersion(companyId);
 
-    // ✅ notify owners + managers — outside transaction so email
-    // failure never rolls back the dispatch
+    // ✅ notify owners + accountants — inventory_manager is the one who just
+    // performed the dispatch, so they don't need to notify themselves.
+    // Outside transaction so email failure never rolls back the dispatch.
     try {
       const [actorName, recipientEmails, store, itemCountRow] =
         await Promise.all([
           this.getActorName(actor.id),
-          this.getUserEmailsByRoles(companyId, ['owner', 'manager']),
+          this.getUserEmailsByRoles(companyId, ['owner', 'accountant']),
           this.db.query.stores.findFirst({
             columns: { name: true },
             where: (f, { and, eq }) =>

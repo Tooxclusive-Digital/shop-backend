@@ -199,6 +199,21 @@ export class CompanyAccessService {
   public async seedDefaultPermissionsForCompany(
     companyId: string,
   ): Promise<void> {
+    // isSystem distinguishes our built-in roles (sales, manager, etc.) from
+    // roles a merchant created/customized themselves — only system roles
+    // get reconciled against DefaultRolePermissions; custom roles are
+    // never touched here.
+    const systemRoles = await this.db
+      .select({
+        id: companyRoles.id,
+        name: companyRoles.name,
+      })
+      .from(companyRoles)
+      .where(
+        and(eq(companyRoles.companyId, companyId), eq(companyRoles.isSystem, true)),
+      )
+      .execute();
+
     const roles = await this.getRolesByCompany(companyId);
 
     const existingRows = await this.db
@@ -237,24 +252,59 @@ export class CompanyAccessService {
       }
     }
 
-    if (toInsert.length === 0) return;
+    if (toInsert.length > 0) {
+      const CHUNK = 1000;
+      for (let i = 0; i < toInsert.length; i += CHUNK) {
+        const chunk = toInsert.slice(i, i + CHUNK);
+        await this.db
+          .insert(companyRolePermissions)
+          .values(
+            chunk.map((x) => ({
+              companyRoleId: x.roleId,
+              permissionId: x.permissionId,
+            })),
+          )
+          .onConflictDoNothing()
+          .execute();
+      }
+    }
 
-    const CHUNK = 1000;
-    for (let i = 0; i < toInsert.length; i += CHUNK) {
-      const chunk = toInsert.slice(i, i + CHUNK);
+    // Revoke: for system roles only, remove any granted permission that is
+    // no longer in that role's default list (e.g. analytics.read dropped
+    // from sales) — the insert loop above is additive-only and would never
+    // otherwise reflect a permission being taken away in code.
+    const toRevoke: Array<{ roleId: string; permId: string }> = [];
+    const systemRoleIds = new Set(systemRoles.map((r) => r.id));
+
+    for (const role of systemRoles) {
+      const permittedKeys = new Set(
+        (DefaultRolePermissions as any)[role.name] || [],
+      );
+      for (const r of existingRows) {
+        if (r.roleId !== role.id) continue;
+        const permKey = allPermissions.find((p) => p.id === r.permId)?.key;
+        if (permKey && !permittedKeys.has(permKey)) {
+          toRevoke.push({ roleId: r.roleId, permId: r.permId });
+        }
+      }
+    }
+
+    for (const { roleId, permId } of toRevoke) {
+      if (!systemRoleIds.has(roleId)) continue;
       await this.db
-        .insert(companyRolePermissions)
-        .values(
-          chunk.map((x) => ({
-            companyRoleId: x.roleId,
-            permissionId: x.permissionId,
-          })),
+        .delete(companyRolePermissions)
+        .where(
+          and(
+            eq(companyRolePermissions.companyRoleId, roleId),
+            eq(companyRolePermissions.permissionId, permId),
+          ),
         )
-        .onConflictDoNothing()
         .execute();
     }
 
-    await this.cache.bumpCompanyVersion(companyId);
+    if (toInsert.length > 0 || toRevoke.length > 0) {
+      await this.cache.bumpCompanyVersion(companyId);
+    }
   }
 
   async syncAllCompanyPermissions() {

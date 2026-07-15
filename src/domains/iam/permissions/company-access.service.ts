@@ -210,7 +210,10 @@ export class CompanyAccessService {
       })
       .from(companyRoles)
       .where(
-        and(eq(companyRoles.companyId, companyId), eq(companyRoles.isSystem, true)),
+        and(
+          eq(companyRoles.companyId, companyId),
+          eq(companyRoles.isSystem, true),
+        ),
       )
       .execute();
 

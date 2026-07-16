@@ -59,6 +59,9 @@ export const SalesPermissions = [
   'billing.invoiceTemplates.preview',
   'billing.invoiceBranding.read',
 
+  // Taxes — read only, needed to apply rates on invoices (no editing)
+  'billing.taxes.read',
+
   // Payments
   'payments.read',
   'payments.write',

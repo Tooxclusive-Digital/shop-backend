@@ -163,6 +163,7 @@ export class BarcodeService {
 
     return {
       id: variant.id,
+      productId: variant.productId,
       title: variant.title,
       sku: variant.sku ?? null,
       barcode: variant.barcode ?? null,

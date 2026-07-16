@@ -117,7 +117,7 @@ export class CategoriesController extends BaseController {
   }
 
   @Get('categories/admin')
-  @SetMetadata('permissions', ['categories.read'])
+  @SetMetadata('permissions', ['categories.catalog.read'])
   async listCategoriesAdmin(
     @CurrentUser() user: User,
     @Query('storeId') storeId?: string,
@@ -129,7 +129,7 @@ export class CategoriesController extends BaseController {
   }
 
   @Get('categories/:categoryId/admin')
-  @SetMetadata('permissions', ['categories.read'])
+  @SetMetadata('permissions', ['categories.catalog.read'])
   async getCategoryAdmin(
     @CurrentUser() user: User,
     @Param('categoryId') categoryId: string,
@@ -146,7 +146,7 @@ export class CategoriesController extends BaseController {
   }
 
   @Get('categories/:categoryId/products/admin')
-  @SetMetadata('permissions', ['categories.read'])
+  @SetMetadata('permissions', ['categories.catalog.read'])
   async listCategoryProductsAdmin(
     @CurrentUser() user: User,
     @Param('categoryId') categoryId: string,

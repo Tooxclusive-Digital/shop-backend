@@ -24,13 +24,13 @@ export class PermissionsController extends BaseController {
     super();
   }
 
-  // ⚠️ Disabled — these were completely unauthenticated (no JwtAuthGuard),
-  // so anyone on the internet could trigger a full permissions
-  // reset/resync for every company. Uncomment + redeploy only when you
-  // actually need to run a seed/backfill, then re-comment and redeploy
-  // again afterward. Don't leave these live.
+  // ⚠️ Disabled — uncomment + redeploy only when you actually need to run a
+  // seed/backfill or full resync, then re-comment and redeploy again
+  // afterward. Don't leave these live.
   //
   // @Post('seed')
+  // @UseGuards(JwtAuthGuard)
+  // @SetMetadata('permissions', ['permissions.manage'])
   // seedPermissions() {
   //   return this.permissionsService.create();
   // }

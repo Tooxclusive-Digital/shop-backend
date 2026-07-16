@@ -5,6 +5,7 @@ import {
   Get,
   Put,
   Query,
+  SetMetadata,
   UseGuards,
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
@@ -22,12 +23,14 @@ export class EmailSenderConfigController extends BaseController {
   }
 
   @Get()
+  @SetMetadata('permissions', ['campaigns.read'])
   getConfig(@CurrentUser() user: User, @Query('storeId') storeId?: string) {
     if (!storeId) throw new BadRequestException('storeId is required');
     return this.emailConfig.getConfig(user.companyId, storeId);
   }
 
   @Put()
+  @SetMetadata('permissions', ['campaigns.manage'])
   upsertConfig(
     @CurrentUser() user: User,
     @Query('storeId') storeId: string | undefined,

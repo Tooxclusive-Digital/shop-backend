@@ -40,7 +40,7 @@ export class DiscountsController extends BaseController {
   }
 
   @Get()
-  @SetMetadata('permissions', ['discounts.read'])
+  @SetMetadata('permissions', ['discounts.manage_view'])
   list(@CurrentUser() user: User, @Query() q: ListDiscountCodesDto) {
     return this.discountCodes.list(user.companyId, q.storeId, {
       status: q.status,
@@ -49,7 +49,7 @@ export class DiscountsController extends BaseController {
   }
 
   @Get(':id')
-  @SetMetadata('permissions', ['discounts.read'])
+  @SetMetadata('permissions', ['discounts.manage_view'])
   get(
     @CurrentUser() user: User,
     @Param('id') id: string,
@@ -80,7 +80,7 @@ export class DiscountsController extends BaseController {
   }
 
   @Get(':id/redemptions')
-  @SetMetadata('permissions', ['discounts.read'])
+  @SetMetadata('permissions', ['discounts.manage_view'])
   redemptions(
     @CurrentUser() user: User,
     @Param('id') id: string,

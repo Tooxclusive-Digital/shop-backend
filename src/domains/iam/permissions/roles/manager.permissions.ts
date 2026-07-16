@@ -1,6 +1,7 @@
 export const ManagerPermissions = [
   // Products / Catalog
   'products.read',
+  'products.catalog.read',
   'products.create',
   'products.update',
   'products.delete',
@@ -9,6 +10,7 @@ export const ManagerPermissions = [
   'products.manage_seo',
 
   'categories.read',
+  'categories.catalog.read',
   'categories.create',
   'categories.update',
   'categories.delete',
@@ -25,6 +27,7 @@ export const ManagerPermissions = [
   'inventory.items.update', // Manually change stock
   'inventory.adjust', // Can adjust inventory generally
   'inventory.manage_rules', // Allocation rules, safety stock rules
+  'inventory.dispatches.read', // Access to the Dispatches fulfillment page
 
   // Inventory Locations
   'locations.read',
@@ -68,11 +71,24 @@ export const ManagerPermissions = [
 
   // Discounts / Promotions
   'discounts.read',
+  'discounts.manage_view',
   'discounts.create',
   'discounts.update',
   'discounts.delete',
 
   'promotions.manage',
+
+  // Campaigns
+  'campaigns.read',
+  'campaigns.manage',
+
+  // Credits
+  'credits.read',
+  'credits.manage',
+
+  // Loyalty
+  'loyalty.read',
+  'loyalty.manage',
 
   // Payments
   'payments.read',

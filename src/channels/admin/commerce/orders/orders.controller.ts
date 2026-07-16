@@ -56,6 +56,16 @@ export class OrdersController extends BaseController {
   }
 
   // ✅ static routes before :id
+  @Get('status-counts')
+  @SetMetadata('permissions', ['orders.read'])
+  getStatusCounts(
+    @CurrentUser() user: User,
+    @Query('storeId') storeId: string,
+  ) {
+    return this.orders.getStatusCounts(user.companyId, storeId);
+  }
+
+  // ✅ static routes before :id
   @Get('dispatches')
   @SetMetadata('permissions', ['orders.read'])
   listDispatches(

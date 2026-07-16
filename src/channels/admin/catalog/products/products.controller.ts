@@ -65,6 +65,21 @@ export class ProductsController extends BaseController {
     return products;
   }
 
+  @Get('status-counts')
+  @SetMetadata('permissions', ['products.read'])
+  getStatusCounts(
+    @CurrentUser() user: User,
+    @Query('storeId') storeId?: string,
+    @Query('search') search?: string,
+    @Query('categoryId') categoryId?: string,
+  ) {
+    return this.productsService.getStatusCounts(user.companyId, {
+      storeId,
+      search,
+      categoryId,
+    });
+  }
+
   @Get(':productId')
   @SetMetadata('permissions', ['products.read'])
   async getProduct(

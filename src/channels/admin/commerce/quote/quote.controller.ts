@@ -43,6 +43,15 @@ export class QuoteController extends BaseController {
   }
 
   // NOTE: must come before ':quoteId' so it isn't swallowed by that route.
+  @Get('status-counts')
+  @SetMetadata('permissions', ['quotes.read'])
+  getStatusCounts(
+    @CurrentUser() user: User,
+    @Query('storeId') storeId: string,
+  ) {
+    return this.quoteService.getStatusCounts(user.companyId, storeId);
+  }
+
   @Get('branding')
   @SetMetadata('permissions', ['quotes.read'])
   getQuoteBranding(

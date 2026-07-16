@@ -752,6 +752,39 @@ export class QuoteService {
   /**
    * List quotes (store-scoped) + cached, with optional search & limit
    */
+  /**
+   * One grouped-count query for every status tab, instead of the admin UI
+   * firing a separate full findAll() call per tab just to read `count`.
+   */
+  async getStatusCounts(companyId: string, storeId: string) {
+    const rows = await this.db
+      .select({
+        status: quoteRequests.status,
+        count: sql<number>`count(*)`,
+      })
+      .from(quoteRequests)
+      .where(
+        and(
+          eq(quoteRequests.companyId, companyId),
+          eq(quoteRequests.storeId, storeId),
+          isNull(quoteRequests.deletedAt),
+        ),
+      )
+      .groupBy(quoteRequests.status)
+      .execute();
+
+    const byStatus: Record<string, number> = {};
+    let allExcludingArchived = 0;
+
+    for (const row of rows) {
+      const n = Number(row.count ?? 0);
+      byStatus[row.status as string] = n;
+      if (row.status !== 'archived') allExcludingArchived += n;
+    }
+
+    return { all: allExcludingArchived, byStatus };
+  }
+
   async findAll(companyId: string, query: GetQuotesQueryDto) {
     const limit = Math.min(Number(query.limit ?? 50), 200);
     const offset = Number(query.offset ?? 0);

@@ -228,6 +228,34 @@ export class OrdersService {
   // -----------------------
   // GET /orders
   // -----------------------
+  /**
+   * One grouped-count query for every status tab, instead of the admin UI
+   * firing a separate full listOrders() call (with its row fetch + item
+   * enrichment) per tab just to read `count`.
+   */
+  async getStatusCounts(companyId: string, storeId: string) {
+    const rows = await this.db
+      .select({
+        status: orders.status,
+        count: sql<number>`count(*)`,
+      })
+      .from(orders)
+      .where(and(eq(orders.companyId, companyId), eq(orders.storeId, storeId)))
+      .groupBy(orders.status)
+      .execute();
+
+    const counts: Record<string, number> = {};
+    let all = 0;
+
+    for (const row of rows) {
+      const n = Number(row.count ?? 0);
+      counts[row.status as string] = n;
+      all += n;
+    }
+
+    return { all, byStatus: counts };
+  }
+
   async listOrders(companyId: string, q: ListOrdersDto) {
     const limit = Number(q.limit ?? 50);
     const offset = Number(q.offset ?? 0);

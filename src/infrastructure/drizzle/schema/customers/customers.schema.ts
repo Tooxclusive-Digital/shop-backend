@@ -50,6 +50,13 @@ export const customers = pgTable(
     marketingOptIn: boolean('marketing_opt_in').notNull().default(false),
     isActive: boolean('is_active').notNull().default(true),
 
+    /**
+     * Set when Resend reports a hard/soft bounce for this address.
+     * Excluded from all future campaign sends regardless of marketingOptIn.
+     */
+    emailBounced: boolean('email_bounced').notNull().default(false),
+    emailBouncedAt: timestamp('email_bounced_at', { withTimezone: true }),
+
     notes: text('notes'),
 
     createdAt: timestamp('created_at', { withTimezone: true })

@@ -37,6 +37,7 @@ export class CampaignAudienceService {
             eq(customers.storeId, storeId),
             eq(customers.isActive, true),
             eq(customers.marketingOptIn, true),
+            eq(customers.emailBounced, false),
             isNotNull(customers.billingEmail),
           ),
         )

@@ -148,6 +148,36 @@ export class CampaignWebhookService {
           })
           .execute();
 
+        // Suppress immediately — don't wait on the cron sweep to catch it.
+        // The cron (CampaignBounceSuppressionCronService) re-does this same
+        // update from the campaignEvents row as a backstop, so it stays a
+        // no-op here if this branch already ran.
+        await this.db
+          .update(customers)
+          .set({
+            emailBounced: true,
+            emailBouncedAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(customers.companyId, companyId),
+              eq(customers.billingEmail, recipientEmail),
+            ),
+          )
+          .execute();
+
+        await this.db
+          .update(subscribers)
+          .set({ status: 'bounced', updatedAt: new Date() })
+          .where(
+            and(
+              eq(subscribers.companyId, companyId),
+              eq(subscribers.email, recipientEmail),
+            ),
+          )
+          .execute();
+
         break;
       }
 

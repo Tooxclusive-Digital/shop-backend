@@ -6,6 +6,7 @@ import { CampaignService } from './services/campaigns.service';
 import { CampaignAudienceService } from './services/campaign-audience.service';
 import { CampaignSendService } from './services/campaign-send.service';
 import { CampaignWebhookService } from './services/campaign-webhook.service';
+import { CampaignBounceSuppressionCronService } from './services/campaign-bounce-suppression.cron.service';
 import { CampaignUnsubscribeService } from './services/campaign-unsubscribe.service';
 import { CampaignReportPdfService } from './services/campaign-report-pdf.service';
 import { CampaignReportCsvService } from './services/campaign-report-csv.service';
@@ -28,6 +29,7 @@ import { AwsService } from 'src/infrastructure/aws/aws.service';
     CampaignAudienceService,
     CampaignSendService,
     CampaignWebhookService,
+    CampaignBounceSuppressionCronService,
     CampaignUnsubscribeService,
     CampaignReportPdfService,
     CampaignReportCsvService,
@@ -39,6 +41,7 @@ import { AwsService } from 'src/infrastructure/aws/aws.service';
     CampaignAudienceService,
     CampaignSendService,
     CampaignWebhookService,
+    CampaignBounceSuppressionCronService,
     CampaignUnsubscribeService,
     CampaignReportPdfService,
     CampaignReportCsvService,

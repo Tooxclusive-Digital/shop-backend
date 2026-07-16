@@ -9,6 +9,7 @@ export const InventoryManagerPermissions = [
   'inventory.items.update',
   'inventory.adjust',
   'inventory.manage_rules',
+  'inventory.dispatches.read',
 
   // Locations — full control
   'locations.read',
@@ -29,12 +30,14 @@ export const InventoryManagerPermissions = [
   'inventory.adjustments.create',
   'inventory.adjustments.approve',
 
-  // Products — stock context
+  // Products — stock context + catalog management
   'products.read',
+  'products.catalog.read',
   'products.create',
   'products.update',
   'products.manage_media',
   'categories.read',
+  'categories.catalog.read',
   'attributes.read',
 
   // Orders — visibility + dispatch confirmation (admin UI gates the

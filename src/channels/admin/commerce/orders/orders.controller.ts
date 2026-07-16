@@ -67,7 +67,7 @@ export class OrdersController extends BaseController {
 
   // ✅ static routes before :id
   @Get('dispatches')
-  @SetMetadata('permissions', ['orders.read'])
+  @SetMetadata('permissions', ['inventory.dispatches.read'])
   listDispatches(
     @CurrentUser() user: User,
     @Query('storeId') storeId: string,
@@ -103,7 +103,7 @@ export class OrdersController extends BaseController {
   }
 
   @Get(':id/dispatch')
-  @SetMetadata('permissions', ['orders.read'])
+  @SetMetadata('permissions', ['inventory.dispatches.read'])
   getDispatch(@CurrentUser() user: User, @Param('id') id: string) {
     return this.dispatch.getDispatch(user.companyId, id);
   }

@@ -34,13 +34,13 @@ export class LoyaltyController extends BaseController {
   // ── Settings ──────────────────────────────────────────────────────────────
 
   @Get('settings')
-  @SetMetadata('permissions', ['settings.read'])
+  @SetMetadata('permissions', ['loyalty.read'])
   getSettings(@CurrentUser() user: User) {
     return this.loyalty.getSettings(user.companyId);
   }
 
   @Put('settings')
-  @SetMetadata('permissions', ['customers.update'])
+  @SetMetadata('permissions', ['loyalty.manage'])
   upsertSettings(
     @CurrentUser() user: User,
     @Body() dto: UpsertLoyaltySettingsDto,
@@ -51,7 +51,7 @@ export class LoyaltyController extends BaseController {
   // ── Top customers leaderboard ─────────────────────────────────────────────
 
   @Get('top-customers')
-  @SetMetadata('permissions', ['customers.read'])
+  @SetMetadata('permissions', ['loyalty.read'])
   topCustomers(@CurrentUser() user: User) {
     return this.loyalty.getTopCustomers(user.companyId);
   }
@@ -59,7 +59,7 @@ export class LoyaltyController extends BaseController {
   // ── Per-customer ──────────────────────────────────────────────────────────
 
   @Get('customers/:customerId/balance')
-  @SetMetadata('permissions', ['customers.read'])
+  @SetMetadata('permissions', ['loyalty.read'])
   getBalance(
     @CurrentUser() user: User,
     @Param('customerId') customerId: string,
@@ -68,7 +68,7 @@ export class LoyaltyController extends BaseController {
   }
 
   @Get('customers/:customerId/ledger')
-  @SetMetadata('permissions', ['customers.read'])
+  @SetMetadata('permissions', ['loyalty.read'])
   getLedger(
     @CurrentUser() user: User,
     @Param('customerId') customerId: string,
@@ -78,7 +78,7 @@ export class LoyaltyController extends BaseController {
   }
 
   @Post('customers/:customerId/adjust')
-  @SetMetadata('permissions', ['customers.update'])
+  @SetMetadata('permissions', ['loyalty.manage'])
   adjustPoints(
     @CurrentUser() user: User,
     @Param('customerId') customerId: string,
@@ -95,7 +95,7 @@ export class LoyaltyController extends BaseController {
   // ── Redemption ────────────────────────────────────────────────────────────
 
   @Post('redeem')
-  @SetMetadata('permissions', ['orders.update'])
+  @SetMetadata('permissions', ['loyalty.manage'])
   redeemPoints(@CurrentUser() user: User, @Body() dto: RedeemPointsDto) {
     return this.loyalty.redeemPoints(
       user.companyId,

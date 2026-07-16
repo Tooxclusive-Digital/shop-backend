@@ -8,6 +8,7 @@ import {
   Patch,
   Post,
   Query,
+  SetMetadata,
   UseGuards,
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
@@ -47,21 +48,25 @@ export class CampaignsController extends BaseController {
   // ── CRUD ────────────────────────────────────────────────────
 
   @Post()
+  @SetMetadata('permissions', ['campaigns.manage'])
   create(@CurrentUser() user: User, @Body() body: CreateCampaignDto) {
     return this.campaignService.create(user.companyId, body);
   }
 
   @Get()
+  @SetMetadata('permissions', ['campaigns.read'])
   list(@CurrentUser() user: User, @Query() q: ListCampaignsDto) {
     return this.campaignService.list(user.companyId, q);
   }
 
   @Get(':id')
+  @SetMetadata('permissions', ['campaigns.read'])
   getById(@CurrentUser() user: User, @Param('id') id: string) {
     return this.campaignService.getById(user.companyId, id);
   }
 
   @Patch(':id')
+  @SetMetadata('permissions', ['campaigns.manage'])
   update(
     @CurrentUser() user: User,
     @Param('id') id: string,
@@ -71,6 +76,7 @@ export class CampaignsController extends BaseController {
   }
 
   @Delete(':id')
+  @SetMetadata('permissions', ['campaigns.manage'])
   delete(@CurrentUser() user: User, @Param('id') id: string) {
     return this.campaignService.delete(user.companyId, id);
   }
@@ -78,6 +84,7 @@ export class CampaignsController extends BaseController {
   // ── Scheduling ──────────────────────────────────────────────
 
   @Post(':id/schedule')
+  @SetMetadata('permissions', ['campaigns.manage'])
   schedule(
     @CurrentUser() user: User,
     @Param('id') id: string,
@@ -91,6 +98,7 @@ export class CampaignsController extends BaseController {
   }
 
   @Post(':id/unschedule')
+  @SetMetadata('permissions', ['campaigns.manage'])
   unschedule(@CurrentUser() user: User, @Param('id') id: string) {
     return this.campaignService.unschedule(user.companyId, id);
   }
@@ -98,11 +106,13 @@ export class CampaignsController extends BaseController {
   // ── Sending ─────────────────────────────────────────────────
 
   @Post(':id/send')
+  @SetMetadata('permissions', ['campaigns.manage'])
   sendNow(@CurrentUser() user: User, @Param('id') id: string) {
     return this.campaignSendService.sendNow(user.companyId, id);
   }
 
   @Post(':id/test')
+  @SetMetadata('permissions', ['campaigns.manage'])
   sendTest(
     @CurrentUser() user: User,
     @Param('id') id: string,
@@ -114,6 +124,7 @@ export class CampaignsController extends BaseController {
   // ── Reports ─────────────────────────────────────────────────
 
   @Get(':id/report/pdf')
+  @SetMetadata('permissions', ['campaigns.read'])
   getReportPdf(@CurrentUser() user: User, @Param('id') id: string) {
     return this.reportPdfService.generateAndUploadReport({
       companyId: user.companyId,
@@ -122,6 +133,7 @@ export class CampaignsController extends BaseController {
   }
 
   @Get(':id/report/csv')
+  @SetMetadata('permissions', ['campaigns.read'])
   getReportCsv(@CurrentUser() user: User, @Param('id') id: string) {
     return this.reportCsvService.generateCsv({
       companyId: user.companyId,
@@ -132,6 +144,7 @@ export class CampaignsController extends BaseController {
   // ── Audience preview ────────────────────────────────────────
 
   @Get('audience/count')
+  @SetMetadata('permissions', ['campaigns.read'])
   audienceCount(@CurrentUser() user: User, @Query() q: AudienceCountDto) {
     return this.audienceService.count(
       user.companyId,

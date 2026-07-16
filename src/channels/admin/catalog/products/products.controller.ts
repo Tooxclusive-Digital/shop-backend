@@ -43,7 +43,7 @@ export class ProductsController extends BaseController {
   // ----------------- List Products -----------------
 
   @Get('admin')
-  @SetMetadata('permissions', ['products.read'])
+  @SetMetadata('permissions', ['products.catalog.read'])
   listProductsAdmin(
     @CurrentUser() user: User,
     @Query() query: ProductQueryDto,
@@ -66,7 +66,7 @@ export class ProductsController extends BaseController {
   }
 
   @Get('status-counts')
-  @SetMetadata('permissions', ['products.read'])
+  @SetMetadata('permissions', ['products.catalog.read'])
   getStatusCounts(
     @CurrentUser() user: User,
     @Query('storeId') storeId?: string,
@@ -111,7 +111,7 @@ export class ProductsController extends BaseController {
 
   @Get(':productId/edit')
   @UseGuards(JwtAuthGuard)
-  @SetMetadata('permissions', ['products.read'])
+  @SetMetadata('permissions', ['products.catalog.read'])
   async getProductForEdit(
     @CurrentUser() user: User,
     @Param('productId') productId: string,

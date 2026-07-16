@@ -28,9 +28,6 @@ export const SalesPermissions = [
   'customers.create',
   'customers.update',
 
-  // Discounts — read only (apply, not manage)
-  'discounts.read',
-
   // Quotes — full lifecycle
   'quotes.read',
   'quotes.create',

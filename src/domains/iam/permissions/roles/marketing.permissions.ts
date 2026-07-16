@@ -13,13 +13,27 @@ export const MarketingPermissions = [
 
   // Discounts / Promotions — view and run promo campaigns
   'discounts.read',
+  'discounts.manage_view',
+  'discounts.create',
+  'discounts.update',
+  'discounts.delete',
   'promotions.manage',
 
   // Campaigns / Newsletters
+  'campaigns.read',
+  'campaigns.manage',
   'mail.subscribers.read',
   'mail.subscribers.update',
   'mail.messages.read',
   'mail.messages.update',
+
+  // Credits (needed to send campaigns, which consume credits)
+  'credits.read',
+  'credits.manage',
+
+  // Loyalty program
+  'loyalty.read',
+  'loyalty.manage',
 
   // Content
   'blog.posts.read',

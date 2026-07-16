@@ -5,7 +5,8 @@ export const PermissionKeys = [
   'setup.complete',
 
   // Products / Catalog
-  'products.read',
+  'products.read', // basic product data lookup (e.g. referencing a product in a campaign) — not the catalog management UI
+  'products.catalog.read', // access to the Products/Bundles/Barcodes management pages
   'products.create',
   'products.update',
   'products.delete',
@@ -13,7 +14,8 @@ export const PermissionKeys = [
   'products.manage_media',
   'products.manage_seo',
 
-  'categories.read',
+  'categories.read', // basic category data lookup (e.g. product form dropdowns) — not the Collections management page
+  'categories.catalog.read', // access to the Collections management page
   'categories.create',
   'categories.update',
   'categories.delete',
@@ -30,6 +32,7 @@ export const PermissionKeys = [
   'inventory.items.update', // Manually change stock
   'inventory.adjust', // Can adjust inventory generally
   'inventory.manage_rules', // Allocation rules, safety stock rules
+  'inventory.dispatches.read', // Access to the Dispatches fulfillment page
 
   // Inventory Locations
   'locations.read',
@@ -72,12 +75,25 @@ export const PermissionKeys = [
   'customers.delete',
 
   // Discounts / Promotions
-  'discounts.read',
+  'discounts.read', // read discount data (e.g. applying a code at checkout) — not the discounts management page
+  'discounts.manage_view', // access to the Discounts management page
   'discounts.create',
   'discounts.update',
   'discounts.delete',
 
   'promotions.manage',
+
+  // Campaigns (email marketing)
+  'campaigns.read',
+  'campaigns.manage',
+
+  // Credits (SMS/email sending credits)
+  'credits.read',
+  'credits.manage',
+
+  // Loyalty program
+  'loyalty.read',
+  'loyalty.manage',
 
   // Payments
   'payments.read',

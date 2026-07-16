@@ -720,7 +720,9 @@ export class ProductsService {
         .execute(),
     ]);
 
-    const byStatus: Record<string, number> = { archived: Number(archivedCount ?? 0) };
+    const byStatus: Record<string, number> = {
+      archived: Number(archivedCount ?? 0),
+    };
     let all = byStatus.archived;
 
     for (const row of nonArchivedRows) {

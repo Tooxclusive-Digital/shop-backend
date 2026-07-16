@@ -684,6 +684,54 @@ export class ProductsService {
   // ----------------- Read / Query -----------------
 
   // Admin panel
+  /**
+   * One grouped-count pass for all product tabs (all/active/archived),
+   * instead of the admin UI firing a separate listProductsAdmin() call
+   * per tab just to read `total`.
+   *
+   * Mirrors listProductsAdmin's status semantics: "archived" means
+   * deletedAt IS NOT NULL regardless of the status column, so it needs
+   * its own count rather than being folded into the status GROUP BY.
+   */
+  async getStatusCounts(
+    companyId: string,
+    filters: { storeId?: string; search?: string; categoryId?: string },
+  ) {
+    const { storeId, search } = filters;
+
+    const baseWhere = [eq(products.companyId, companyId)];
+    if (storeId) baseWhere.push(eq(products.storeId, storeId));
+    if (search) baseWhere.push(ilike(products.name, `%${search}%`));
+
+    const [nonArchivedRows, [{ count: archivedCount }]] = await Promise.all([
+      this.db
+        .select({
+          status: products.status,
+          count: sql<number>`count(distinct ${products.id})`,
+        })
+        .from(products)
+        .where(and(...baseWhere, isNull(products.deletedAt)))
+        .groupBy(products.status)
+        .execute(),
+      this.db
+        .select({ count: sql<number>`count(distinct ${products.id})` })
+        .from(products)
+        .where(and(...baseWhere, isNotNull(products.deletedAt)))
+        .execute(),
+    ]);
+
+    const byStatus: Record<string, number> = { archived: Number(archivedCount ?? 0) };
+    let all = byStatus.archived;
+
+    for (const row of nonArchivedRows) {
+      const n = Number(row.count ?? 0);
+      byStatus[row.status as string] = n;
+      all += n;
+    }
+
+    return { all, byStatus };
+  }
+
   async listProductsAdmin(companyId: string, query: ProductQueryDto) {
     const {
       search,

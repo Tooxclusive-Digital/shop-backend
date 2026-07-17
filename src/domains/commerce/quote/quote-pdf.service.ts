@@ -93,6 +93,13 @@ export class QuotePdfService {
       };
     });
 
+    const subTotalMinor = items.reduce((sum, it) => {
+      const hasUnitPrice =
+        it.unitPriceMinor !== null && it.unitPriceMinor !== undefined;
+      if (!hasUnitPrice) return sum;
+      return sum + (it.unitPriceMinor as any) * Number(it.quantity ?? 1);
+    }, 0);
+
     const data = {
       quote: {
         number: (quote as any).quoteNumber ?? quoteId.slice(0, 8),
@@ -102,6 +109,8 @@ export class QuotePdfService {
           year: 'numeric',
         }),
       },
+      subTotal: fmt(subTotalMinor),
+      total: fmt(subTotalMinor),
       supplier: {
         name: normalizedBranding.supplierName ?? 'Your Company',
         address: normalizedBranding.supplierAddress ?? '',
@@ -125,6 +134,7 @@ export class QuotePdfService {
       lines: lineItems,
       note: quote.customerNote ?? null,
       paymentTerms: (quote as any).paymentTerms ?? null,
+      exclusiveOfVat: Boolean((quote as any).totalsSnapshot?.tax),
     };
 
     const html = wrapInHtml(this.renderQuoteTemplate(data));
@@ -151,12 +161,6 @@ export class QuotePdfService {
   }
 
   private renderQuoteTemplate(data: any): string {
-    const bank = data.branding.bankDetails;
-    const hasBankDetails =
-      bank && (bank.bankName || bank.accountName || bank.accountNumber);
-    const altPayment = data.branding.altPaymentMethod;
-    const hasAltPayment = altPayment?.label && altPayment?.value;
-
     return `
 <div style="padding: 0 10px; font-size: 13px; color: #222;">
 
@@ -177,58 +181,40 @@ ${
   </div>
   <div style="text-align:right;">
     <div style="font-size:26px; font-weight:700; letter-spacing:2px; color:#111; margin-bottom:12px;">QUOTE</div>
-    <div style="margin-bottom:4px;"><strong>#</strong> ${data.quote.number}</div>
-    <div style="color:#555;">Date: ${data.quote.createdAt}</div>
+    <div style="margin-bottom:4px;"><strong># ${data.quote.number}</strong></div>
   </div>
 </div>
 
-<hr style="border:none; border-top:1px solid #eee; margin-bottom:28px;" />
-
 <div style="display:flex; justify-content:space-between; gap:24px; margin-bottom:32px;">
   <div style="flex:1;">
-    <div style="font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; margin-bottom:8px;">Prepared For</div>
+    <div style="font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; margin-bottom:8px;">Bill To</div>
     <div style="font-weight:600; font-size:12px; margin-bottom:4px;">${data.customer.name}</div>
     <div style="color:#666;">${data.customer.email}</div>
   </div>
 
-  ${
-    hasBankDetails || hasAltPayment
-      ? `<div style="flex:1; text-align:right;">
-          <div style="font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; margin-bottom:8px;">Pay To</div>
-          ${
-            hasBankDetails
-              ? `${bank.accountName ? `<div style="color:#333;">${bank.accountName}</div>` : ''}
-                 ${bank.accountNumber ? `<div style="color:#666;">Acct no: ${bank.accountNumber}</div>` : ''}
-                 ${bank.bankName ? `<div style="color:#666;">${bank.bankName}</div>` : ''}`
-              : ''
-          }
-          ${
-            hasAltPayment
-              ? `<div style="margin-top:8px; font-style:italic; color:#999; font-size:11px;">${altPayment.label}:</div>
-                 <div style="font-weight:600; color:#333;">${altPayment.value}</div>`
-              : ''
-          }
-        </div>`
-      : ''
-  }
+  <div style="flex:1; text-align:right;">
+    <div style="margin-bottom:6px;"><span style="color:#666;">Quote Date :</span> ${data.quote.createdAt}</div>
+  </div>
 </div>
 
-<table style="width:100%; border-collapse:collapse; margin-bottom:32px;">
+<table style="width:100%; border-collapse:collapse; margin-bottom:0;">
   <thead>
-    <tr style="border-bottom:2px solid #eee;">
-      <th style="text-align:left; padding:10px 16px; font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; font-weight:600;">Description</th>
-      <th style="text-align:right; padding:10px 16px; font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; font-weight:600;">Qty</th>
-      <th style="text-align:right; padding:10px 16px; font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; font-weight:600;">Unit Price</th>
-      <th style="text-align:right; padding:10px 16px; font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; font-weight:600;">Total</th>
+    <tr style="background:#1e293b;">
+      <th style="text-align:left; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">#</th>
+      <th style="text-align:left; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Item &amp; Description</th>
+      <th style="text-align:right; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Qty</th>
+      <th style="text-align:right; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Rate</th>
+      <th style="text-align:right; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Amount</th>
     </tr>
   </thead>
   <tbody>
     ${data.lines
       .map(
-        (l: any) => `
+        (l: any, i: number) => `
     <tr style="border-bottom:1px solid #f5f5f5;">
+      <td style="padding:12px 16px; color:#333;">${i + 1}</td>
       <td style="padding:12px 16px; color:#333;">${l.description}</td>
-      <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice === null ? '' : l.quantity}</td>
+      <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice === null ? '' : l.quantity.toFixed(2)}</td>
       <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice ?? ''}</td>
       <td style="padding:12px 16px; text-align:right; font-weight:600; color:#222;">${l.lineTotal ?? ''}</td>
     </tr>`,
@@ -237,10 +223,29 @@ ${
   </tbody>
 </table>
 
+<div style="display:flex; justify-content:flex-end; margin-bottom:32px;">
+  <table style="border-collapse:collapse; min-width:280px;">
+    <tr>
+      <td style="padding:10px 16px; color:#555;">Sub Total</td>
+      <td style="padding:10px 16px; text-align:right; color:#222;">${data.subTotal}</td>
+    </tr>
+    <tr style="background:#f1f5f9;">
+      <td style="padding:10px 16px; font-weight:700; color:#111;">Total</td>
+      <td style="padding:10px 16px; text-align:right; font-weight:700; color:#111;">${data.total}</td>
+    </tr>
+  </table>
+</div>
+
+${
+  data.exclusiveOfVat
+    ? `<div style="margin-bottom:32px; text-align:right; font-size:10px; color:#999;">Prices exclusive of VAT</div>`
+    : ''
+}
+
 ${
   data.note
-    ? `<div style="margin-bottom:32px; padding:16px; background:#f9f9f9; border-radius:6px;">
-        <div style="font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; margin-bottom:8px;">Note</div>
+    ? `<div style="margin-bottom:32px;">
+        <div style="font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; margin-bottom:8px;">Notes</div>
         <div style="color:#555; line-height:1.6;">${data.note}</div>
        </div>`
     : ''
@@ -258,6 +263,11 @@ ${
        <div style="font-size:10px; color:#999; line-height:1.6;">${data.branding.footerNote}</div>`
     : ''
 }
+
+<div style="margin-top:10px;text-align:center;">
+  <span style="font-size: 11px; color: #94a3b8; vertical-align: middle;">Powered by</span>
+  <img src="https://centa-hr.s3.eu-west-3.amazonaws.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png" alt="SalesCenta" style="height:14px; width:auto; vertical-align: middle; margin-left: 6px;" />
+</div>
 
 </div>
   `.trim();

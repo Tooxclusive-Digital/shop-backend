@@ -196,7 +196,12 @@ export class QuoteService {
           return [
             v.id,
             {
-              unitPrice: unitPrice === null ? null : Number(unitPrice),
+              // productVariants stores naira as a decimal (e.g. 8500.00),
+              // but unitPriceMinor is minor units (kobo) — the PDF/quote
+              // formatter divides by 100, so convert here or amounts show
+              // 100x too small.
+              unitPrice:
+                unitPrice === null ? null : Math.round(Number(unitPrice) * 100),
               currency: v.currency ?? null,
             },
           ];
@@ -412,7 +417,10 @@ export class QuoteService {
               productName: v.productName ?? null,
               title: v.title ?? null,
               imageUrl: v.imageUrl ?? null,
-              unitPrice: unitPrice === null ? null : Number(unitPrice),
+              // See comment at the other variantById map above — naira
+              // decimal needs converting to minor units (kobo) here too.
+              unitPrice:
+                unitPrice === null ? null : Math.round(Number(unitPrice) * 100),
               currency: v.currency ?? null,
             },
           ];

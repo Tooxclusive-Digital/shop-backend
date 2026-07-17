@@ -32,6 +32,7 @@ export async function buildSalesCentaPoweredByFooter(): Promise<string> {
 
   return `
     <div style="width:100%; text-align:center; font-family:'Helvetica', sans-serif;">
+      <div style="border-top:1px solid #e2e8f0; width:90%; margin:0 auto 6px;"></div>
       <span style="font-size:11px; color:#64748b; vertical-align:middle;">Powered by</span>
       ${
         logoDataUri

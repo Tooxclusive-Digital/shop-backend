@@ -130,6 +130,9 @@ export * from './schema/billing/tax/taxes.schema';
 // BLOG POSTS
 export * from './schema/content/blog/blog.schema';
 
+// PLATFORM CONTENT (SaaS-owned blog/tips, separate from merchant blogPosts)
+export * from './schema/platform-content/platform-content.schema';
+
 // ANALYTICS
 export * from './schema/analytics/analytics-tags.schema';
 export * from './schema/analytics/storefront-events.schema';

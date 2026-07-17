@@ -17,6 +17,7 @@ import {
   renderOfferLetter,
   wrapInHtml,
 } from 'src/common/utils/renderOfferLetter';
+import { buildSalesCentaPoweredByFooter } from 'src/common/utils/salescenta-footer';
 import { AuditService } from 'src/domains/audit/audit.service';
 
 function remapEachLineVars(template: string, vars: string[]) {
@@ -622,6 +623,9 @@ export class InvoicePdfService {
       format,
       margin,
       printBackground: true,
+      displayHeaderFooter: true,
+      headerTemplate: '<div></div>',
+      footerTemplate: await buildSalesCentaPoweredByFooter(),
     });
 
     await browser.close();

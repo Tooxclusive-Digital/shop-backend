@@ -32,12 +32,12 @@ export async function buildSalesCentaPoweredByFooter(): Promise<string> {
 
   return `
     <div style="width:100%; text-align:center; font-family:'Helvetica', sans-serif;">
-      <div style="border-top:1px solid #e2e8f0; width:90%; margin:0 auto 6px;"></div>
-      <span style="font-size:11px; color:#64748b; vertical-align:middle;">Powered by</span>
+      <div style="border-top:1px solid #e2e8f0; width:90%; margin:0 auto 10px;"></div>
+      <span style="font-size:10px; color:#94a3b8; vertical-align:middle;">Powered by</span>
       ${
         logoDataUri
-          ? `<img src="${logoDataUri}" alt="SalesCenta" style="height:18px; width:auto; vertical-align:middle; margin-left:8px;" />`
-          : `<span style="font-size:12px; font-weight:700; color:#4032c8; vertical-align:middle; margin-left:6px;">SalesCenta</span>`
+          ? `<img src="${logoDataUri}" alt="SalesCenta" style="height:16px; width:auto; vertical-align:middle; margin-left:6px; filter:grayscale(1) opacity(0.55);" />`
+          : `<span style="font-size:11px; font-weight:700; color:#94a3b8; vertical-align:middle; margin-left:6px;">SalesCenta</span>`
       }
     </div>
   `;

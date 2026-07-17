@@ -68,12 +68,14 @@ export class QuotePdfService {
     );
 
     const currency = 'NGN';
-    const fmt = (minor: number | null) =>
+    // Despite the column name, unitPriceMinor stores the plain naira
+    // decimal as-is (not minor units/kobo) — no /100 here.
+    const fmt = (amount: number | null) =>
       new Intl.NumberFormat('en-NG', {
         style: 'currency',
         currency,
         minimumFractionDigits: 2,
-      }).format((minor ?? 0) / 100);
+      }).format(amount ?? 0);
 
     // Some lines (e.g. "Service charge") are total-only — unitPriceMinor is
     // nullable in the DB precisely to support this, but the template never
@@ -133,7 +135,6 @@ export class QuotePdfService {
       },
       lines: lineItems,
       note: quote.customerNote ?? null,
-      paymentTerms: (quote as any).paymentTerms ?? null,
       exclusiveOfVat: Boolean((quote as any).totalsSnapshot?.tax),
     };
 
@@ -252,26 +253,25 @@ ${
 }
 
 ${
-  data.paymentTerms
-    ? `<div style="margin-bottom:32px; font-weight:700; font-style:italic; font-size:11px; text-align:center; color:#333;">${data.paymentTerms}</div>`
-    : ''
-}
-
-${
   data.branding.footerNote
     ? `<hr style="border:none; border-top:1px solid #eee; margin-top:32px; margin-bottom:16px;" />
        <div style="font-size:10px; color:#999; line-height:1.6;">${data.branding.footerNote}</div>`
     : ''
 }
 
-<div style="margin-top:10px;text-align:center;">
-  <span style="font-size: 11px; color: #94a3b8; vertical-align: middle;">Powered by</span>
-  <img src="https://centa-hr.s3.eu-west-3.amazonaws.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png" alt="SalesCenta" style="height:14px; width:auto; vertical-align: middle; margin-left: 6px;" />
-</div>
-
 </div>
   `.trim();
   }
+
+  // Rendered by Playwright into the page's own footer margin — pinned to
+  // the physical bottom of every page regardless of body content length,
+  // unlike a block at the end of the HTML body.
+  private readonly POWERED_BY_FOOTER = `
+    <div style="width:100%; text-align:center; font-family:'Helvetica', sans-serif;">
+      <span style="font-size:9px; color:#94a3b8; vertical-align:middle;">Powered by</span>
+      <img src="https://centa-hr.s3.eu-west-3.amazonaws.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png" alt="SalesCenta" style="height:11px; width:auto; vertical-align:middle; margin-left:6px;" />
+    </div>
+  `;
 
   private async getBranding(companyId: string, storeId?: string | null) {
     if (!storeId) {
@@ -379,6 +379,9 @@ ${
       format: 'A4',
       margin: { top: '14mm', bottom: '20mm', left: '12mm', right: '12mm' },
       printBackground: true,
+      displayHeaderFooter: true,
+      headerTemplate: '<div></div>',
+      footerTemplate: this.POWERED_BY_FOOTER,
     });
 
     await browser.close();

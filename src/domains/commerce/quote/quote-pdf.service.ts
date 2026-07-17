@@ -14,6 +14,34 @@ import {
 import { wrapInHtml } from 'src/common/utils/renderOfferLetter';
 import { AuditService } from 'src/domains/audit/audit.service';
 
+const SALESCENTA_LOGO_URL =
+  'https://centa-hr.s3.eu-west-3.amazonaws.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png';
+
+// Playwright's PDF footerTemplate renders in a separate, restricted
+// Chromium context that does not reliably load remote <img> src values
+// (no networkidle wait applies there) — a plain URL silently fails to
+// render even though it works fine in the main document body. Fetching
+// once and inlining as a data URI sidesteps that entirely. Cached at
+// module scope so repeated quote PDF generations in the same process
+// don't refetch it.
+let cachedLogoDataUri: string | null = null;
+
+async function getSalesCentaLogoDataUri(): Promise<string | null> {
+  if (cachedLogoDataUri) return cachedLogoDataUri;
+
+  try {
+    const res = await fetch(SALESCENTA_LOGO_URL);
+    if (!res.ok) return null;
+
+    const contentType = res.headers.get('content-type') ?? 'image/png';
+    const buffer = Buffer.from(await res.arrayBuffer());
+    cachedLogoDataUri = `data:${contentType};base64,${buffer.toString('base64')}`;
+    return cachedLogoDataUri;
+  } catch {
+    return null;
+  }
+}
+
 @Injectable()
 export class QuotePdfService {
   private readonly DEFAULT_LOGO_URL =
@@ -265,13 +293,23 @@ ${
 
   // Rendered by Playwright into the page's own footer margin — pinned to
   // the physical bottom of every page regardless of body content length,
-  // unlike a block at the end of the HTML body.
-  private readonly POWERED_BY_FOOTER = `
+  // unlike a block at the end of the HTML body. Logo must be a data URI
+  // (see getSalesCentaLogoDataUri) since remote <img> src values don't
+  // reliably load inside this restricted footer context.
+  private async buildPoweredByFooter(): Promise<string> {
+    const logoDataUri = await getSalesCentaLogoDataUri();
+
+    return `
     <div style="width:100%; text-align:center; font-family:'Helvetica', sans-serif;">
       <span style="font-size:9px; color:#94a3b8; vertical-align:middle;">Powered by</span>
-      <img src="https://centa-hr.s3.eu-west-3.amazonaws.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png" alt="SalesCenta" style="height:11px; width:auto; vertical-align:middle; margin-left:6px;" />
+      ${
+        logoDataUri
+          ? `<img src="${logoDataUri}" alt="SalesCenta" style="height:11px; width:auto; vertical-align:middle; margin-left:6px;" />`
+          : `<span style="font-size:9px; font-weight:700; color:#4032c8; vertical-align:middle; margin-left:4px;">SalesCenta</span>`
+      }
     </div>
   `;
+  }
 
   private async getBranding(companyId: string, storeId?: string | null) {
     if (!storeId) {
@@ -381,7 +419,7 @@ ${
       printBackground: true,
       displayHeaderFooter: true,
       headerTemplate: '<div></div>',
-      footerTemplate: this.POWERED_BY_FOOTER,
+      footerTemplate: await this.buildPoweredByFooter(),
     });
 
     await browser.close();

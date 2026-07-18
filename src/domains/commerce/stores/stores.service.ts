@@ -402,8 +402,7 @@ export class StoresService {
   ): Promise<{ url: string | null }> {
     const domains = await this.getStoreDomains(companyId, storeId);
 
-    const primary =
-      domains.find((d: any) => d.isPrimary) ?? domains[0] ?? null;
+    const primary = domains.find((d: any) => d.isPrimary) ?? domains[0] ?? null;
 
     if (!primary) return { url: null };
 

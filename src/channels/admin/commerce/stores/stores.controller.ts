@@ -122,6 +122,17 @@ export class StoresController extends BaseController {
     return this.storesService.getStoreDomains(user.companyId, storeId);
   }
 
+  // Small "View store" surface for mobile/admin home screens — just the
+  // resolved public URL rather than the full domains payload.
+  @Get(':storeId/public-url')
+  @SetMetadata('permissions', ['stores.read'])
+  getPrimaryStoreUrl(
+    @CurrentUser() user: User,
+    @Param('storeId') storeId: string,
+  ) {
+    return this.storesService.getPrimaryStoreUrl(user.companyId, storeId);
+  }
+
   @Patch(':storeId/domains')
   @SetMetadata('permissions', ['stores.manage_domains'])
   updateStoreDomains(

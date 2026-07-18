@@ -1,11 +1,32 @@
-import { OmitType } from '@nestjs/swagger';
-import { IsOptional, IsString } from 'class-validator';
-import { ListOrdersDto } from 'src/domains/commerce/orders/dto/list-orders.dto';
+import { IsOptional, IsString, IsInt, Min } from 'class-validator';
+import { Type } from 'class-transformer';
 
 // External callers never supply storeId — it comes from the API key
-export class ExternalListOrdersDto extends OmitType(ListOrdersDto, [
-  'storeId',
-] as const) {
+export class ExternalListOrdersDto {
+  @IsOptional()
+  @IsString()
+  status?: string;
+
+  @IsOptional()
+  @IsString()
+  channel?: string;
+
+  @IsOptional()
+  @IsString()
+  search?: string;
+
+  @Type(() => Number)
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  limit?: number;
+
+  @Type(() => Number)
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  offset?: number;
+
   // opaque cursor from a previous response's nextCursor
   @IsOptional()
   @IsString()

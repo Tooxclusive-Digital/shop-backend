@@ -1,20 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
-import {
-  quoteNotificationHtml,
-  QuoteNotificationItem,
-} from '../templates/quote-notification.html';
-
-interface QuoteNotificationPayload {
-  to: string | string[];
-  fromName?: string;
-  storeName?: string;
-  customerEmail: string;
-  customerName?: string;
-  quoteId: string;
-  customerNote?: string | null;
-  items: QuoteNotificationItem[];
-}
+import { quoteNotificationHtml } from '../templates/quote-notification.html';
+import { QuoteNotificationPayload } from '../input/quote-notification.type';
 
 @Injectable()
 export class QuoteNotificationService {

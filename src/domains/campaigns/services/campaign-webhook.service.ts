@@ -9,22 +9,7 @@ import {
   subscribers,
 } from 'src/infrastructure/drizzle/schema';
 import { CampaignService } from './campaigns.service';
-
-export type ResendWebhookPayload = {
-  type:
-    | 'email.sent'
-    | 'email.delivered'
-    | 'email.opened'
-    | 'email.clicked'
-    | 'email.bounced'
-    | 'email.complained'
-    | 'email.unsubscribed';
-  data: {
-    email_id: string; // resendMessageId
-    to: string[];
-    click?: { link: string };
-  };
-};
+import { ResendWebhookPayload } from '../inputs/resend-webhook.type';
 
 @Injectable()
 export class CampaignWebhookService {

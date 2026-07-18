@@ -4,22 +4,7 @@ import {
   abandonedCartHtml,
   AbandonedCartTemplateData,
 } from '../templates/abandoned-cart.html';
-
-export interface AbandonedCartEmailPayload {
-  to: string;
-  storeName: string;
-  customerName?: string | null;
-  cartTotal: string;
-  currency: string;
-  items: {
-    name: string;
-    quantity: number;
-    unitPrice: string;
-    imageUrl?: string | null;
-  }[];
-  recoveryUrl: string;
-  abandonedAt?: string | null;
-}
+import { AbandonedCartEmailPayload } from '../input/abandoned-cart-email.type';
 
 @Injectable()
 export class AbandonedCartNotificationService {

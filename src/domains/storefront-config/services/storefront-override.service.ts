@@ -4,7 +4,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { storefrontOverrides, stores } from 'src/infrastructure/drizzle/schema';
-import { UpsertStorefrontOverrideDto } from '../dto/upsert-storefront-override.dto';
+import { UpsertStorefrontOverrideInput } from '../input/upsert-storefront-override.type';
 import {
   StorefrontConfigV1Schema,
   StorefrontOverridesV1Schema, // ✅ add this export from ../schema
@@ -72,7 +72,7 @@ export class StorefrontOverrideService {
   async upsertOverride(
     companyId: string,
     storeId: string,
-    dto: UpsertStorefrontOverrideDto,
+    dto: UpsertStorefrontOverrideInput,
   ) {
     const store = await this.assertStore(storeId);
     const status = dto.status ?? 'draft';

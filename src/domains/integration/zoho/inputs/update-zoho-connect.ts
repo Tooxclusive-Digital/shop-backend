@@ -1,4 +1,4 @@
-export interface UpdateZohoConnectionDto {
+export interface UpdateZohoConnectionInput {
   refreshToken?: string;
   region?: string;
   zohoOrganizationId?: string | null;

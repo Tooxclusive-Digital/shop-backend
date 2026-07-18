@@ -12,12 +12,10 @@ import {
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { User } from 'src/channels/admin/common/types/user.type';
-import {
-  CreateOptionDto,
-  CreateOptionValueDto,
-  UpdateOptionDto,
-  UpdateOptionValueDto,
-} from '../dtos/options';
+import { CreateOptionInput } from '../input/options/create-option.type';
+import { CreateOptionValueInput } from '../input/options/create-option-value.type';
+import { UpdateOptionInput } from '../input/options/update-option.type';
+import { UpdateOptionValueInput } from '../input/options/update-option-value.type';
 
 @Injectable()
 export class OptionsService {
@@ -113,7 +111,7 @@ export class OptionsService {
   async createOption(
     companyId: string,
     productId: string,
-    dto: CreateOptionDto,
+    dto: CreateOptionInput,
     user?: User,
     ip?: string,
   ) {
@@ -160,7 +158,7 @@ export class OptionsService {
   async updateOption(
     companyId: string,
     optionId: string,
-    dto: UpdateOptionDto,
+    dto: UpdateOptionInput,
     user?: User,
     ip?: string,
   ) {
@@ -282,7 +280,7 @@ export class OptionsService {
   async createOptionValue(
     companyId: string,
     optionId: string,
-    dto: CreateOptionValueDto,
+    dto: CreateOptionValueInput,
     user?: User,
     ip?: string,
   ) {
@@ -326,7 +324,7 @@ export class OptionsService {
   async updateOptionValue(
     companyId: string,
     valueId: string,
-    dto: UpdateOptionValueDto,
+    dto: UpdateOptionValueInput,
     user?: User,
     ip?: string,
   ) {

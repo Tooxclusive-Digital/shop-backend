@@ -5,27 +5,7 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { notifications } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { defaultId } from 'src/infrastructure/drizzle/id';
-
-export type NotificationType =
-  | 'new_order'
-  | 'dispatch_requested'
-  | 'payment_received'
-  | 'order_cancelled'
-  | 'low_stock'
-  | 'order_fulfilled'
-  | 'new_quote';
-
-export type NotificationChannel = 'in_app' | 'push' | 'both';
-
-export interface CreateNotificationInput {
-  companyId: string;
-  userId?: string | null;
-  type: NotificationType;
-  title: string;
-  body?: string | null;
-  data?: Record<string, any> | null;
-  channel?: NotificationChannel;
-}
+import { CreateNotificationInput } from '../input/create-notification.type';
 
 @Injectable()
 export class NotificationsService {

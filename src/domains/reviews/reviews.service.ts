@@ -12,9 +12,10 @@ import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { User } from 'src/channels/admin/common/types/user.type';
 import { productReviews, products } from 'src/infrastructure/drizzle/schema';
-import { ReviewQueryDto, UpdateReviewDto } from './dto';
-import { CreateStorefrontReviewDto } from './dto/create-storefront-review.dto';
-import { StorefrontReviewQueryDto } from './dto/storefront-review-query.dto';
+import { ReviewQueryInput } from './input/review-query.type';
+import { UpdateReviewInput } from './input/update-review.type';
+import { CreateStorefrontReviewInput } from './input/create-storefront-review.type';
+import { StorefrontReviewQueryInput } from './input/storefront-review-query.type';
 
 @Injectable()
 export class ReviewsService {
@@ -48,7 +49,7 @@ export class ReviewsService {
   }
 
   // ------------- list (admin) -------------
-  async listReviews(companyId: string, query: ReviewQueryDto) {
+  async listReviews(companyId: string, query: ReviewQueryInput) {
     const {
       productId,
       search,
@@ -105,36 +106,36 @@ export class ReviewsService {
         storeId ? eq(products.storeId, storeId) : undefined,
       );
 
-      // ✅ total count (same join + same filters)
-      const [{ count }] = await this.db
-        .select({ count: sql<number>`count(*)` })
-        .from(productReviews)
-        .innerJoin(
-          products,
-          and(
-            eq(products.id, productReviews.productId),
-            eq(products.companyId, productReviews.companyId),
-          ),
-        )
-        .where(joinedWhere)
-        .execute();
-
-      // ✅ items
-      const rows = await this.db
-        .select({ review: productReviews })
-        .from(productReviews)
-        .innerJoin(
-          products,
-          and(
-            eq(products.id, productReviews.productId),
-            eq(products.companyId, productReviews.companyId),
-          ),
-        )
-        .where(joinedWhere)
-        .orderBy(desc(productReviews.createdAt))
-        .limit(limit)
-        .offset(offset)
-        .execute();
+      // count + items share the join/filters but not results — parallel.
+      const [[{ count }], rows] = await Promise.all([
+        this.db
+          .select({ count: sql<number>`count(*)` })
+          .from(productReviews)
+          .innerJoin(
+            products,
+            and(
+              eq(products.id, productReviews.productId),
+              eq(products.companyId, productReviews.companyId),
+            ),
+          )
+          .where(joinedWhere)
+          .execute(),
+        this.db
+          .select({ review: productReviews })
+          .from(productReviews)
+          .innerJoin(
+            products,
+            and(
+              eq(products.id, productReviews.productId),
+              eq(products.companyId, productReviews.companyId),
+            ),
+          )
+          .where(joinedWhere)
+          .orderBy(desc(productReviews.createdAt))
+          .limit(limit)
+          .offset(offset)
+          .execute(),
+      ]);
 
       return {
         items: rows.map((r) => r.review),
@@ -142,6 +143,69 @@ export class ReviewsService {
         limit,
         offset,
       };
+    });
+  }
+
+  /**
+   * One aggregate for the admin tab badges (all / approved / pending) —
+   * a single filtered-count query instead of three paginated list calls.
+   */
+  async statusCounts(
+    companyId: string,
+    query: { storeId?: string; search?: string } = {},
+  ) {
+    const normalizedSearch = (query.search ?? '').trim();
+
+    const cacheKey = [
+      'reviews',
+      'status-counts',
+      'store',
+      query.storeId ?? 'any',
+      'search',
+      normalizedSearch || 'none',
+    ];
+
+    return this.cache.getOrSetVersioned(companyId, cacheKey, async () => {
+      const where: any[] = [
+        eq(productReviews.companyId, companyId),
+        sql`${productReviews.deletedAt} IS NULL`,
+      ];
+
+      if (normalizedSearch) {
+        const q = `%${normalizedSearch}%`;
+        where.push(
+          or(
+            ilike(productReviews.authorName, q),
+            ilike(productReviews.authorEmail, q),
+            ilike(productReviews.review, q),
+          ),
+        );
+      }
+
+      const joinedWhere = and(
+        ...where,
+        query.storeId ? eq(products.storeId, query.storeId) : undefined,
+      );
+
+      const [row] = await this.db
+        .select({
+          all: sql<number>`count(*)`,
+          approved: sql<number>`count(*) filter (where ${productReviews.isApproved} = true)`,
+        })
+        .from(productReviews)
+        .innerJoin(
+          products,
+          and(
+            eq(products.id, productReviews.productId),
+            eq(products.companyId, productReviews.companyId),
+          ),
+        )
+        .where(joinedWhere)
+        .execute();
+
+      const all = Number(row?.all ?? 0);
+      const approved = Number(row?.approved ?? 0);
+      return { all, approved, pending: all - approved };
     });
   }
 
@@ -191,7 +255,7 @@ export class ReviewsService {
   async updateReview(
     companyId: string,
     reviewId: string,
-    dto: UpdateReviewDto,
+    dto: UpdateReviewInput,
     user?: User,
     ip?: string,
   ) {
@@ -257,7 +321,7 @@ export class ReviewsService {
     companyId: string,
     storeId: string,
     productId: string,
-    dto: CreateStorefrontReviewDto,
+    dto: CreateStorefrontReviewInput,
     ip?: string,
     userAgent?: string,
   ) {
@@ -320,7 +384,7 @@ export class ReviewsService {
   async listStorefrontReviewsByProduct(
     companyId: string,
     productId: string,
-    query: StorefrontReviewQueryDto,
+    query: StorefrontReviewQueryInput,
   ) {
     await this.assertProductBelongsToCompany(companyId, productId);
 

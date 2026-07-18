@@ -3,17 +3,10 @@ import { and, asc, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { companyBankAccounts } from 'src/infrastructure/drizzle/schema';
-
-export interface CreateBankAccountInput {
-  label: string;
-  bankName: string;
-  accountName: string;
-  accountNumber: string;
-  tin?: string | null;
-  sortOrder?: number;
-}
-
-export type UpdateBankAccountInput = Partial<CreateBankAccountInput>;
+import {
+  CreateBankAccountInput,
+  UpdateBankAccountInput,
+} from './input/bank-account.type';
 
 @Injectable()
 export class CompanyBankAccountsService {

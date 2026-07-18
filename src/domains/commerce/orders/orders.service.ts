@@ -24,7 +24,7 @@ import {
   companySubscriptions,
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
-import { ListOrdersDto } from './dto/list-orders.dto';
+import { ListOrdersInput } from './input/list-orders.type';
 import {
   decodeCursor,
   sliceCursorPage,
@@ -34,6 +34,7 @@ import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.servic
 import { NotificationsService } from 'src/domains/notification/services/notifications.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
+import { RecordOrderPaymentInput } from './input/record-order-payment.type';
 
 @Injectable()
 export class OrdersService {
@@ -256,7 +257,7 @@ export class OrdersService {
     return { all, byStatus: counts };
   }
 
-  async listOrders(companyId: string, q: ListOrdersDto) {
+  async listOrders(companyId: string, q: ListOrdersInput) {
     const limit = Number(q.limit ?? 50);
     const offset = Number(q.offset ?? 0);
 
@@ -274,20 +275,22 @@ export class OrdersService {
         : undefined,
     );
 
-    const rows = await this.db
-      .select()
-      .from(orders)
-      .where(where)
-      .orderBy(desc(orders.createdAt), desc(orders.id))
-      .limit(limit)
-      .offset(offset)
-      .execute();
-
-    const [{ count }] = await this.db
-      .select({ count: sql<number>`count(*)` })
-      .from(orders)
-      .where(where)
-      .execute();
+    // rows + count share filters but not results — run in parallel.
+    const [rows, [{ count }]] = await Promise.all([
+      this.db
+        .select()
+        .from(orders)
+        .where(where)
+        .orderBy(desc(orders.createdAt), desc(orders.id))
+        .limit(limit)
+        .offset(offset)
+        .execute(),
+      this.db
+        .select({ count: sql<number>`count(*)` })
+        .from(orders)
+        .where(where)
+        .execute(),
+    ]);
 
     const enrichedRows = await this.enrichOrderRows(companyId, rows);
 
@@ -301,7 +304,7 @@ export class OrdersService {
    */
   async listOrdersKeyset(
     companyId: string,
-    q: Omit<ListOrdersDto, 'offset'> & { cursor?: string },
+    q: Omit<ListOrdersInput, 'offset'> & { cursor?: string },
   ) {
     const limit = Number(q.limit ?? 50);
     const cursor = q.cursor ? decodeCursor(q.cursor) : null;
@@ -492,12 +495,7 @@ export class OrdersService {
   async recordPayment(
     companyId: string,
     orderId: string,
-    dto: {
-      amount: number;
-      method: 'bank_transfer' | 'cash' | 'card_manual' | 'other' | 'gateway';
-      reference?: string | null;
-      note?: string | null;
-    },
+    dto: RecordOrderPaymentInput,
     userId: string,
   ) {
     // Enterprise: check for an unpaid invoice linked to this order

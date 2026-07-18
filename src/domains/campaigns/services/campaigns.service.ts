@@ -11,9 +11,9 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { campaigns } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import {
-  CreateCampaignDto,
-  ListCampaignsDto,
-  UpdateCampaignDto,
+  CreateCampaignInput,
+  ListCampaignsInput,
+  UpdateCampaignInput,
 } from '../inputs/campaigns.type';
 
 @Injectable()
@@ -46,7 +46,7 @@ export class CampaignService {
   // -----------------------
   // CREATE — saves as draft
   // -----------------------
-  async create(companyId: string, dto: CreateCampaignDto) {
+  async create(companyId: string, dto: CreateCampaignInput) {
     const [created] = await this.db
       .insert(campaigns)
       .values({
@@ -71,7 +71,7 @@ export class CampaignService {
   // -----------------------
   // LIST
   // -----------------------
-  async list(companyId: string, q: ListCampaignsDto) {
+  async list(companyId: string, q: ListCampaignsInput) {
     const limit = Math.min(Number(q.limit ?? 50), 200);
     const offset = Number(q.offset ?? 0);
 
@@ -119,7 +119,11 @@ export class CampaignService {
   // -----------------------
   // UPDATE — draft only
   // -----------------------
-  async update(companyId: string, campaignId: string, dto: UpdateCampaignDto) {
+  async update(
+    companyId: string,
+    campaignId: string,
+    dto: UpdateCampaignInput,
+  ) {
     const existing = await this.findByIdOrThrow(companyId, campaignId);
 
     if (!['draft', 'scheduled'].includes(existing.status)) {

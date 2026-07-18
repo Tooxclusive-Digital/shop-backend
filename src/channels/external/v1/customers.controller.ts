@@ -11,7 +11,7 @@ import { Throttle, seconds } from '@nestjs/throttler';
 import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
-import { ListCustomersDto } from 'src/domains/customers/dto/list-customers.dto';
+import { ListCustomersDto } from './dto/external-list-customers.dto';
 import { ExternalCreateCustomerDto } from './dto/external-create-customer.dto';
 import { ApiKeyGuard } from 'src/domains/iam/api-keys/guard/api-key.guard';
 import { ApiScopes } from 'src/domains/iam/api-keys/decorators/api-scopes.decorator';

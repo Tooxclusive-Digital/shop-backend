@@ -17,11 +17,9 @@ import {
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { User } from 'src/channels/admin/common/types/user.type';
-import {
-  CreateLocationDto,
-  UpdateLocationDto,
-  UpdateStoreLocationsDto,
-} from '../dto';
+import { CreateLocationInput } from '../input/create-location.type';
+import { UpdateLocationInput } from '../input/update-location.type';
+import { UpdateStoreLocationsInput } from '../input/update-store-locations.type';
 
 @Injectable()
 export class InventoryLocationsService {
@@ -72,7 +70,7 @@ export class InventoryLocationsService {
 
   async createLocation(
     companyId: string,
-    dto: CreateLocationDto,
+    dto: CreateLocationInput,
     user?: User,
     ip?: string,
   ) {
@@ -224,7 +222,7 @@ export class InventoryLocationsService {
   async updateLocation(
     companyId: string,
     locationId: string,
-    dto: UpdateLocationDto,
+    dto: UpdateLocationInput,
     user?: User,
     ip?: string,
   ) {
@@ -423,7 +421,7 @@ export class InventoryLocationsService {
   async updateStoreLocations(
     companyId: string,
     storeId: string,
-    dto: UpdateStoreLocationsDto,
+    dto: UpdateStoreLocationsInput,
     user?: User,
     ip?: string,
   ) {

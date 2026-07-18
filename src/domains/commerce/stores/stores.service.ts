@@ -15,9 +15,9 @@ import {
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { User } from 'src/channels/admin/common/types/user.type';
-import { CreateStoreDto } from './dto/create-store.dto';
+import { CreateStoreInput } from './input/create-store.type';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
-import { UpdateStoreDto } from './dto/update-store.dto';
+import { UpdateStoreInput } from './input/update-store.type';
 
 @Injectable()
 export class StoresService {
@@ -71,7 +71,7 @@ export class StoresService {
 
   async createStore(
     companyId: string,
-    payload: CreateStoreDto,
+    payload: CreateStoreInput,
     user?: User,
     ip?: string,
   ) {
@@ -217,7 +217,7 @@ export class StoresService {
   async updateStore(
     companyId: string,
     storeId: string,
-    payload: UpdateStoreDto,
+    payload: UpdateStoreInput,
     user?: User,
     ip?: string,
   ) {

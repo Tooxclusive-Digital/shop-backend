@@ -7,6 +7,7 @@ import { users, companyRoles } from 'src/infrastructure/drizzle/schema';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { UpdateProfileInput } from '../inputs';
+import { EditUserRoleInput } from '../inputs/edit-user-role.type';
 
 @Injectable()
 export class UserService {
@@ -111,7 +112,7 @@ export class UserService {
     return allUsers;
   }
 
-  async editUserRole(userId: string, dto: { companyRoleId: string }) {
+  async editUserRole(userId: string, dto: EditUserRoleInput) {
     const [existing] = await this.db
       .select({ companyId: users.companyId })
       .from(users)

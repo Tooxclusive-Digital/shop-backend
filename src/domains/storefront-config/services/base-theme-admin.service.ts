@@ -8,8 +8,8 @@ import {
   storefrontBases,
   storefrontThemes,
 } from 'src/infrastructure/drizzle/schema';
-import { CreateBaseDto, UpdateBaseDto } from '../dto/base-theme.dto';
-import { CreateThemeDto, UpdateThemeDto } from '../dto/theme.dto';
+import { CreateBaseInput, UpdateBaseInput } from '../input/base-theme.type';
+import { CreateThemeInput, UpdateThemeInput } from '../input/theme.type';
 import { storefrontBaseSchemaV1, storefrontThemeSchemaV1 } from '../schema';
 import { validateOrThrowZod } from '../validators/validate-or-throw-zod';
 
@@ -24,7 +24,7 @@ export class BaseThemeAdminService {
   /* BASES                                                                  */
   /* ===================================================================== */
 
-  async createBase(dto: CreateBaseDto) {
+  async createBase(dto: CreateBaseInput) {
     try {
       storefrontBaseSchemaV1.parse({
         key: dto.key,
@@ -96,7 +96,7 @@ export class BaseThemeAdminService {
     return base;
   }
 
-  async updateBase(baseId: string, dto: UpdateBaseDto) {
+  async updateBase(baseId: string, dto: UpdateBaseInput) {
     try {
       storefrontBaseSchemaV1.parse({
         key: dto.key,
@@ -162,7 +162,7 @@ export class BaseThemeAdminService {
    * Create a company-scoped theme preset.
    * (Global presets should be created by a separate admin path/service.)
    */
-  async createTheme(companyId: string, dto: CreateThemeDto) {
+  async createTheme(companyId: string, dto: CreateThemeInput) {
     try {
       storefrontThemeSchemaV1.parse({
         key: dto.key,
@@ -211,7 +211,7 @@ export class BaseThemeAdminService {
    * Optional: create a GLOBAL theme preset (platform admin only).
    * If you don't need this yet, remove it and keep global themes seeded/migrated.
    */
-  async createGlobalTheme(dto: CreateThemeDto) {
+  async createGlobalTheme(dto: CreateThemeInput) {
     try {
       storefrontThemeSchemaV1.parse({
         key: dto.key,
@@ -321,7 +321,7 @@ export class BaseThemeAdminService {
    * - company users can update only their company themes
    * - (global themes should be updated by platform admin path/service)
    */
-  async updateTheme(companyId: string, themeId: string, dto: UpdateThemeDto) {
+  async updateTheme(companyId: string, themeId: string, dto: UpdateThemeInput) {
     // First: ensure it exists and is company-owned
     const existing = await this.db.query.storefrontThemes.findFirst({
       where: eq(storefrontThemes.id, themeId),

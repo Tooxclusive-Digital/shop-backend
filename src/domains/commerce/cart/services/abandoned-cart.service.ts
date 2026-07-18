@@ -5,7 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, isNull, lte, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { randomBytes } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
@@ -81,12 +81,15 @@ export class AbandonedCartService {
     );
 
     const now = new Date();
-    for (const cart of stale) {
-      await this.db
-        .update(carts)
-        .set({ status: 'abandoned', abandonedAt: now })
-        .where(eq(carts.id, cart.id));
-    }
+    await this.db
+      .update(carts)
+      .set({ status: 'abandoned', abandonedAt: now })
+      .where(
+        inArray(
+          carts.id,
+          stale.map((c) => c.id),
+        ),
+      );
 
     // Auto-send recovery emails for carts with identified customers
     const companyIds = [...new Set(stale.map((c) => c.companyId))];

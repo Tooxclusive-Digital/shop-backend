@@ -1,15 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { feedbackHtml, FeedbackTemplateData } from '../templates/feedback.html';
-
-interface FeedbackNotificationPayload {
-  companyId: string;
-  companyName: string; // ← add
-  category: string;
-  message: string;
-  platform: string;
-  submittedAt: string;
-}
+import { FeedbackNotificationPayload } from '../input/feedback-notification.type';
 
 @Injectable()
 export class FeedbackNotificationService {

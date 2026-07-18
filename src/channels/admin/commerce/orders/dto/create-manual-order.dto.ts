@@ -7,6 +7,20 @@ import {
   IsObject,
   IsBoolean,
 } from 'class-validator';
+const SALES_CHANNELS = [
+  'manual',
+  'pos',
+  'whatsapp',
+  'instagram',
+  'facebook',
+  'tiktok',
+  'chowdeck',
+  'glovo',
+  'jumia',
+  'konga',
+  'amazon',
+] as const;
+type SalesChannel = (typeof SALES_CHANNELS)[number];
 
 export class CreateManualOrderDto {
   @IsOptional()
@@ -40,31 +54,8 @@ export class CreateManualOrderDto {
    * - pos (in-store)
    */
   @IsOptional()
-  @IsIn([
-    'manual',
-    'pos',
-    'whatsapp',
-    'instagram',
-    'facebook',
-    'tiktok',
-    'chowdeck',
-    'glovo',
-    'jumia',
-    'konga',
-    'amazon',
-  ])
-  channel?:
-    | 'manual'
-    | 'pos'
-    | 'whatsapp'
-    | 'instagram'
-    | 'facebook'
-    | 'tiktok'
-    | 'chowdeck'
-    | 'glovo'
-    | 'jumia'
-    | 'konga'
-    | 'amazon';
+  @IsIn(SALES_CHANNELS)
+  channel?: SalesChannel;
 
   @IsUUID()
   originInventoryLocationId!: string;

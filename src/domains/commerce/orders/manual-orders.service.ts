@@ -25,9 +25,9 @@ import {
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
-import { CreateManualOrderDto } from './dto/create-manual-order.dto';
-import { AddManualOrderItemDto } from './dto/add-manual-order-item.dto';
-import { UpdateManualOrderItemDto } from './dto/update-manual-order-item.dto';
+import { CreateManualOrderInput } from './input/create-manual-order.type';
+import { AddManualOrderItemInput } from './input/add-manual-order-item.type';
+import { UpdateManualOrderItemInput } from './input/update-manual-order-item.type';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
 
@@ -90,7 +90,7 @@ export class ManualOrdersService {
   // ✅ UPDATED createManualOrder() (only changed orderNumber part)
   async createManualOrder(
     companyId: string,
-    input: CreateManualOrderDto,
+    input: CreateManualOrderInput,
     actor?: User,
     ip?: string,
     ctx?: { tx?: TxOrDb },
@@ -384,7 +384,7 @@ export class ManualOrdersService {
 
   async addItem(
     companyId: string,
-    input: AddManualOrderItemDto,
+    input: AddManualOrderItemInput,
     isQuoteDerived?: boolean,
     actor?: User,
     ip?: string,
@@ -685,7 +685,7 @@ export class ManualOrdersService {
    */
   async updateItem(
     companyId: string,
-    input: UpdateManualOrderItemDto,
+    input: UpdateManualOrderItemInput,
     actor?: User,
     ip?: string,
     ctx?: { tx?: TxOrDb },

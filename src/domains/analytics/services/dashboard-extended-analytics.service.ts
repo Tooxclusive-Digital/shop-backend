@@ -11,26 +11,14 @@ import {
   inventoryItems,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
+import {
+  AnalyticsRange,
+  ExtendedAnalyticsArgs,
+} from '../input/extended-analytics.type';
 
 // ─────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────
-
-export type CompareMode = 'wow' | 'mom' | 'yoy' | 'custom';
-
-export type AnalyticsRange = {
-  from: Date;
-  to: Date;
-};
-
-export type ExtendedAnalyticsArgs = {
-  companyId: string;
-  storeId?: string | null;
-  from: Date;
-  to: Date;
-  compareMode?: CompareMode;
-  compareTo?: AnalyticsRange; // only used when compareMode = 'custom'
-};
 
 type Delta = {
   current: number;

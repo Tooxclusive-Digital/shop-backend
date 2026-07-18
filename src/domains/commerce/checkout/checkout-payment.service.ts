@@ -8,6 +8,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import { payments, invoiceBranding } from 'src/infrastructure/drizzle/schema';
+import { InitBankTransferForCheckoutInput } from './input/init-bank-transfer.type';
 
 @Injectable()
 export class CheckoutPaymentsService {
@@ -24,7 +25,7 @@ export class CheckoutPaymentsService {
   async initBankTransferForCheckout(
     companyId: string,
     storeId: string,
-    dto: { checkoutId: string; customerEmail?: string; customerPhone?: string },
+    dto: InitBankTransferForCheckoutInput,
   ) {
     return this.db.transaction(async (tx) => {
       // 1) Find order created from checkout

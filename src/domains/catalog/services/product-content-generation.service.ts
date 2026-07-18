@@ -1,7 +1,8 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
-import { GenerateProductContentDto } from '../dtos/products/generate-product-content.dto';
+import { GenerateProductContentInput } from '../input/products/generate-product-content.type';
+import { GeneratedProductContent } from '../input/generated-product-content.type';
 
 const SYSTEM_PROMPT = `You are a product copywriter for an e-commerce platform used by small and medium merchants in Nigeria. Given a product's name, existing description, and categories, write on-page marketing copy for the product detail page.
 
@@ -24,7 +25,7 @@ function stripHtml(input: string): string {
     .trim();
 }
 
-function buildUserMessage(dto: GenerateProductContentDto): string {
+function buildUserMessage(dto: GenerateProductContentInput): string {
   const lines = [`Product name: ${dto.name}`];
   if (dto.description)
     lines.push(`Existing description: ${stripHtml(dto.description)}`);
@@ -32,13 +33,6 @@ function buildUserMessage(dto: GenerateProductContentDto): string {
     lines.push(`Categories: ${dto.categoryNames.join(', ')}`);
   return lines.join('\n');
 }
-
-export type GeneratedProductContent = {
-  description: string;
-  details: string;
-  howItFeelsAndLooks: string;
-  whyYouWillLoveIt: string;
-};
 
 @Injectable()
 export class ProductContentGenerationService {
@@ -55,7 +49,7 @@ export class ProductContentGenerationService {
   }
 
   async generate(
-    dto: GenerateProductContentDto,
+    dto: GenerateProductContentInput,
   ): Promise<GeneratedProductContent> {
     const userMessage = buildUserMessage(dto);
 

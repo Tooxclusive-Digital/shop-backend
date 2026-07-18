@@ -16,10 +16,13 @@ import {
   blogPostProducts,
   products,
 } from 'src/infrastructure/drizzle/schema';
-import { CreateBlogPostDto, BlogPostStatus } from './dto/create-blog-post.dto';
-import { UpdateBlogPostDto } from './dto/update-blog-post.dto';
+import {
+  CreateBlogPostInput,
+  BlogPostStatus,
+} from './input/create-blog-post.type';
+import { UpdateBlogPostInput } from './input/update-blog-post.type';
+import { BlogPostsAdminQueryInput } from './input/blog-posts-admin-query.type';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
-import { BlogPostsAdminQueryDto } from './dto/blog-posts-admin-query.dto';
 
 @Injectable()
 export class BlogService {
@@ -33,7 +36,7 @@ export class BlogService {
   // -----------------------------
   // Create
   // -----------------------------
-  async create(user: User, dto: CreateBlogPostDto, ip: string) {
+  async create(user: User, dto: CreateBlogPostInput, ip: string) {
     // slug uniqueness
     const existing = await this.db
       .select({ id: blogPosts.id })
@@ -143,7 +146,7 @@ export class BlogService {
   // List (admin)
   // -----------------------------
 
-  async listAdmin(user: User, filters: BlogPostsAdminQueryDto = {}) {
+  async listAdmin(user: User, filters: BlogPostsAdminQueryInput = {}) {
     return this.cache.getOrSetVersioned(
       user.companyId,
       [
@@ -290,7 +293,7 @@ export class BlogService {
   // -----------------------------
   // Update
   // -----------------------------
-  async update(user: User, id: string, dto: UpdateBlogPostDto, ip: string) {
+  async update(user: User, id: string, dto: UpdateBlogPostInput, ip: string) {
     const existing = await this.db
       .select()
       .from(blogPosts)

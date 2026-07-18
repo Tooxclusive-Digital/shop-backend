@@ -15,7 +15,7 @@ import { CreateCustomerAddressDto } from './dto/create-address.dto';
 import { UpdateCustomerAddressDto } from './dto/update-address.dto';
 import { RegisterCustomerDto } from './dto/register-customer.dto';
 import { LoginCustomerDto } from './dto/login-customer.dto';
-import { RefreshCustomerTokenDto } from 'src/domains/customers/dto/refresh-customer-token.dto';
+import { RefreshCustomerTokenDto } from './dto/refresh-customer-token.dto';
 import { StorefrontGuard } from '../common/guard/storefront.guard';
 import { CustomersService } from 'src/domains/customers/customers.service';
 import { CustomerAuthService } from 'src/domains/customers/customer-auth.service';

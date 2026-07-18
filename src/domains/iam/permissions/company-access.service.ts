@@ -277,32 +277,48 @@ export class CompanyAccessService {
     // from sales) — the insert loop above is additive-only and would never
     // otherwise reflect a permission being taken away in code.
     const toRevoke: Array<{ roleId: string; permId: string }> = [];
-    const systemRoleIds = new Set(systemRoles.map((r) => r.id));
+    const permIdToKey = new Map<string, string>(
+      allPermissions.map((p) => [p.id, p.key]),
+    );
+    const rowsByRole = new Map<string, typeof existingRows>();
+    for (const r of existingRows) {
+      const list = rowsByRole.get(r.roleId);
+      if (list) list.push(r);
+      else rowsByRole.set(r.roleId, [r]);
+    }
 
     for (const role of systemRoles) {
       const permittedKeys = new Set(
         (DefaultRolePermissions as any)[role.name] || [],
       );
-      for (const r of existingRows) {
-        if (r.roleId !== role.id) continue;
-        const permKey = allPermissions.find((p) => p.id === r.permId)?.key;
+      for (const r of rowsByRole.get(role.id) ?? []) {
+        const permKey = permIdToKey.get(r.permId);
         if (permKey && !permittedKeys.has(permKey)) {
           toRevoke.push({ roleId: r.roleId, permId: r.permId });
         }
       }
     }
 
-    for (const { roleId, permId } of toRevoke) {
-      if (!systemRoleIds.has(roleId)) continue;
-      await this.db
-        .delete(companyRolePermissions)
-        .where(
-          and(
-            eq(companyRolePermissions.companyRoleId, roleId),
-            eq(companyRolePermissions.permissionId, permId),
-          ),
-        )
-        .execute();
+    // Batched: one DELETE per role instead of one per (role, perm) pair.
+    if (toRevoke.length > 0) {
+      const revokeByRole = new Map<string, string[]>();
+      for (const { roleId, permId } of toRevoke) {
+        const list = revokeByRole.get(roleId);
+        if (list) list.push(permId);
+        else revokeByRole.set(roleId, [permId]);
+      }
+
+      for (const [roleId, permIds] of revokeByRole) {
+        await this.db
+          .delete(companyRolePermissions)
+          .where(
+            and(
+              eq(companyRolePermissions.companyRoleId, roleId),
+              inArray(companyRolePermissions.permissionId, permIds),
+            ),
+          )
+          .execute();
+      }
     }
 
     if (toInsert.length > 0 || toRevoke.length > 0) {

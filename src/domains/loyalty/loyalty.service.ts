@@ -16,6 +16,7 @@ import {
   orders,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { UpsertLoyaltySettingsInput } from './input/upsert-loyalty-settings.type';
 
 // ── Pure calculation helpers (no DB, O(1)) ────────────────────────────────
 
@@ -64,16 +65,7 @@ export class LoyaltyService {
     );
   }
 
-  async upsertSettings(
-    companyId: string,
-    dto: {
-      enabled?: boolean;
-      earnRate?: number;
-      earnAmount?: number;
-      pointValueMinor?: number;
-      minRedemptionPoints?: number;
-    },
-  ) {
+  async upsertSettings(companyId: string, dto: UpsertLoyaltySettingsInput) {
     const [existing] = await this.db
       .select({ id: loyaltySettings.id })
       .from(loyaltySettings)

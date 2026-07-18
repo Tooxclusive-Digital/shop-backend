@@ -12,6 +12,8 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { ContactNotificationService } from '../notification/services/contact-notification.service';
 import { AkismetClient } from 'akismet-api';
+import { CreateSubscriberInput } from './input/create-subscriber.type';
+import { CreateContactMessageInput } from './input/create-contact-message.type';
 
 @Injectable()
 export class MailService {
@@ -223,7 +225,7 @@ export class MailService {
 
   async createSubscriber(
     companyId: string,
-    dto: { email: string; storeId?: string; source?: string },
+    dto: CreateSubscriberInput,
     metadata?: any,
   ) {
     const email = this.normalizeEmail(dto.email);
@@ -249,15 +251,7 @@ export class MailService {
 
   async createContactMessage(
     companyId: string,
-    dto: {
-      storeId: string;
-      name?: string;
-      email: string;
-      phone?: string;
-      company?: string;
-      message: string;
-      subject?: string;
-    },
+    dto: CreateContactMessageInput,
     metadata?: any,
   ) {
     const normalizedEmail = this.normalizeEmail(dto.email);

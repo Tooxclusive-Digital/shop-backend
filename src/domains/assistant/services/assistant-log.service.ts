@@ -4,25 +4,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { assistantLogs } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-
-export type LoggedToolCall = {
-  name: string;
-  args: Record<string, unknown>;
-  result: unknown;
-};
-
-export type AssistantLogEntry = {
-  companyId: string;
-  storeId: string;
-  userId: string;
-  userMessage: string;
-  assistantReply: string;
-  toolCalls: LoggedToolCall[] | null;
-  model: string;
-  latencyMs: number;
-};
-
-export type GoodExample = { userMessage: string; assistantReply: string };
+import { AssistantLogEntry, GoodExample } from '../input/assistant-log.type';
 
 const GOOD_EXAMPLES_LIMIT = 20;
 const GOOD_EXAMPLES_TTL_SECONDS = 12 * 60 * 60;

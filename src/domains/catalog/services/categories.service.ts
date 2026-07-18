@@ -20,11 +20,9 @@ import {
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { User } from 'src/channels/admin/common/types/user.type';
-import {
-  CreateCategoryDto,
-  UpdateCategoryDto,
-  AssignCategoriesDto,
-} from '../dtos/categories';
+import { CreateCategoryInput } from '../input/categories/create-category.type';
+import { UpdateCategoryInput } from '../input/categories/update-category.type';
+import { AssignCategoriesInput } from '../input/categories/assign-categories.type';
 import { slugify } from '../utils/slugify';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { defaultId } from 'src/infrastructure/drizzle/id';
@@ -649,7 +647,7 @@ export class CategoriesService {
   // ----------------- Create -----------------
   async createCategory(
     companyId: string,
-    dto: CreateCategoryDto,
+    dto: CreateCategoryInput,
     user?: User,
     ip?: string,
   ) {
@@ -798,7 +796,7 @@ export class CategoriesService {
   async updateCategory(
     companyId: string,
     categoryId: string,
-    dto: UpdateCategoryDto,
+    dto: UpdateCategoryInput,
     user?: User,
     ip?: string,
   ) {
@@ -1063,7 +1061,7 @@ export class CategoriesService {
   async assignCategoriesToProduct(
     companyId: string,
     productId: string,
-    dto: AssignCategoriesDto,
+    dto: AssignCategoriesInput,
     user?: User,
     ip?: string,
   ) {

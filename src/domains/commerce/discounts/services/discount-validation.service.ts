@@ -7,24 +7,12 @@ import {
   discountCodeRedemptions,
   orders,
 } from 'src/infrastructure/drizzle/schema';
+import {
+  DiscountValidationContext,
+  DiscountValidationResult,
+} from '../input/discount-validation.type';
 
 type TxOrDb = db | any;
-
-export type DiscountValidationContext = {
-  cartId: string;
-  subtotal: number;
-  customerId?: string | null;
-  guestToken?: string | null;
-};
-
-export type DiscountValidationResult =
-  | {
-      valid: true;
-      discountCodeId: string;
-      discountAmount: number;
-      type: 'percentage' | 'fixed' | 'free_shipping';
-    }
-  | { valid: false; reason: string };
 
 @Injectable()
 export class DiscountValidationService {

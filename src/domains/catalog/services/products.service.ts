@@ -29,12 +29,10 @@ import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { User } from 'src/channels/admin/common/types/user.type';
 import { slugify } from '../utils/slugify';
-import {
-  AssignProductCategoriesDto,
-  CreateProductDto,
-  ProductQueryDto,
-  UpdateProductDto,
-} from '../dtos/products';
+import { AssignProductCategoriesInput } from '../input/products/assign-categories.type';
+import { CreateProductInput } from '../input/products/create-product.type';
+import { ProductQueryInput } from '../input/products/product-query.type';
+import { UpdateProductInput } from '../input/products/update-product.type';
 import { CategoriesService } from './categories.service';
 import { decodeCursor } from 'src/infrastructure/pagination/cursor';
 import { LinkedProductsService } from './linked-products.service';
@@ -189,24 +187,29 @@ export class ProductsService {
     baseSlug: string,
     excludeId?: string,
   ): Promise<string> {
-    let candidate = baseSlug;
-    let suffix = 2;
+    // One query fetches every slug that could collide (the base and any
+    // "-N" variant), then the first free candidate is picked in memory —
+    // instead of probing candidates one DB round-trip at a time.
+    const rows = await this.db
+      .select({ id: products.id, slug: products.slug })
+      .from(products)
+      .where(
+        and(
+          eq(products.companyId, companyId),
+          ilike(products.slug, `${baseSlug}%`),
+        ),
+      )
+      .execute();
 
-    // Bounded — a runaway loop here would mean something else is wrong.
-    for (let i = 0; i < 1000; i++) {
-      const existing = await this.db
-        .select({ id: products.id })
-        .from(products)
-        .where(
-          and(eq(products.companyId, companyId), eq(products.slug, candidate)),
-        )
-        .execute();
+    const taken = new Set(
+      rows.filter((r) => r.id !== excludeId).map((r) => r.slug),
+    );
 
-      const conflict = existing.find((p) => p.id !== excludeId);
-      if (!conflict) return candidate;
+    if (!taken.has(baseSlug)) return baseSlug;
 
-      candidate = `${baseSlug}-${suffix}`;
-      suffix += 1;
+    for (let suffix = 2; suffix < 1000; suffix++) {
+      const candidate = `${baseSlug}-${suffix}`;
+      if (!taken.has(candidate)) return candidate;
     }
 
     throw new ConflictException(
@@ -309,7 +312,7 @@ export class ProductsService {
   //////////////////////////////////////////////////////
   async createProduct(
     companyId: string,
-    dto: CreateProductDto,
+    dto: CreateProductInput,
     user?: User,
     ip?: string,
   ) {
@@ -734,12 +737,13 @@ export class ProductsService {
     return { all, byStatus };
   }
 
-  async listProductsAdmin(companyId: string, query: ProductQueryDto) {
+  async listProductsAdmin(companyId: string, query: ProductQueryInput) {
     const {
       search,
       status,
       storeId,
       productType,
+      sort,
       limit = 50,
       offset = 0,
     } = query;
@@ -755,6 +759,7 @@ export class ProductsService {
           search: search ?? null,
           status: status ?? null,
           productType: productType ?? null,
+          sort: sort ?? null,
           limit,
           offset,
         }),
@@ -777,21 +782,18 @@ export class ProductsService {
 
         if (search) whereClauses.push(ilike(products.name, `%${search}%`));
 
-        // ✅ count (no category joins)
-        const [{ count: basicCount }] = await this.db
-          .select({ count: sql<number>`count(distinct ${products.id})` })
-          .from(products)
-          .where(and(...whereClauses))
-          .execute();
+        // count + items are independent — run in parallel. (The
+        // variant-count query below depends on items, so it stays after.)
+        const [[{ count: basicCount }], items] = await Promise.all([
+          this.db
+            .select({ count: sql<number>`count(distinct ${products.id})` })
+            .from(products)
+            .where(and(...whereClauses))
+            .execute(),
+          this.listProducts(companyId, storeId as string, query),
+        ]);
 
         const total = Number(basicCount) || 0;
-
-        // ✅ items list must also receive storeId
-        const items = await this.listProducts(
-          companyId,
-          storeId as string,
-          query,
-        );
 
         // ✅ add variantCount (1 grouped query)
         const productIds = items.map((p: any) => p.id).filter(Boolean);
@@ -835,13 +837,14 @@ export class ProductsService {
   async listProducts(
     companyId: string,
     storeId: string,
-    query: ProductQueryDto & { cursor?: string; keyset?: boolean },
+    query: ProductQueryInput & { cursor?: string; keyset?: boolean },
   ) {
     const {
       search,
       status,
       categoryId,
       productType,
+      sort,
       limit = 50,
       offset = 0,
     } = query;
@@ -860,6 +863,7 @@ export class ProductsService {
           status: status ?? null,
           categoryId: categoryId ?? null,
           productType: productType ?? null,
+          sort: sort ?? null,
           limit,
           offset,
           cursor: query.cursor ?? null,
@@ -931,9 +935,47 @@ export class ProductsService {
             );
         }
 
+        // Keyset paging seeks on (createdAt DESC, id DESC), so it always
+        // uses the default newest-first order; sort only applies to
+        // offset-paged (admin/mobile) listings.
+        //
+        // Stock sorts order by the same aggregate the list's stock badge
+        // shows (sum of available at the online-fulfilment location), as a
+        // correlated scalar subquery so the DB sorts the full set — not
+        // just the loaded page.
+        let orderBy: any[];
+        if (keyset || !sort || sort === 'newest') {
+          orderBy = [sql`${products.createdAt} DESC`, sql`${products.id} DESC`];
+        } else if (sort === 'oldest') {
+          orderBy = [sql`${products.createdAt} ASC`, sql`${products.id} ASC`];
+        } else if (sort === 'name_asc') {
+          orderBy = [sql`${products.name} ASC`, sql`${products.id} ASC`];
+        } else if (sort === 'name_desc') {
+          orderBy = [sql`${products.name} DESC`, sql`${products.id} DESC`];
+        } else {
+          const sortLocationId = await this.resolveOnlineLocationId(
+            companyId,
+            storeId,
+          );
+          const stockExpr = sql`(
+            SELECT COALESCE(SUM(${inventoryItems.available}), 0)
+            FROM ${productVariants}
+            LEFT JOIN ${inventoryItems}
+              ON ${inventoryItems.companyId} = ${productVariants.companyId}
+             AND ${inventoryItems.productVariantId} = ${productVariants.id}
+             ${sortLocationId ? sql`AND ${inventoryItems.locationId} = ${sortLocationId}` : sql``}
+            WHERE ${productVariants.companyId} = ${products.companyId}
+              AND ${productVariants.productId} = ${products.id}
+          )`;
+          orderBy =
+            sort === 'stock_asc'
+              ? [sql`${stockExpr} ASC`, sql`${products.id} ASC`]
+              : [sql`${stockExpr} DESC`, sql`${products.id} DESC`];
+        }
+
         const page = await pageQuery
           .where(and(...whereClauses))
-          .orderBy(sql`${products.createdAt} DESC`, sql`${products.id} DESC`)
+          .orderBy(...orderBy)
           // keyset fetches one extra row so the caller can tell whether a
           // next page exists without a COUNT
           .limit(keyset ? limit + 1 : limit)
@@ -1679,7 +1721,7 @@ export class ProductsService {
   async updateProduct(
     companyId: string,
     productId: string,
-    dto: UpdateProductDto,
+    dto: UpdateProductInput,
     user?: User,
     ip?: string,
   ) {
@@ -2365,7 +2407,7 @@ export class ProductsService {
   async assignCategories(
     companyId: string,
     productId: string,
-    dto: AssignProductCategoriesDto,
+    dto: AssignProductCategoriesInput,
     user?: User,
     ip?: string,
   ) {
@@ -2471,7 +2513,7 @@ export class ProductsService {
     companyId: string,
     storeId: string,
     categorySlug: string,
-    query: ProductQueryDto,
+    query: ProductQueryInput,
   ): Promise<
     CollectionResponse<ReturnType<typeof mapProductToCollectionListResponse>>
   > {
@@ -2778,7 +2820,7 @@ export class ProductsService {
     companyId: string,
     storeId: string,
     parentCategoryId: string,
-    query: ProductQueryDto,
+    query: ProductQueryInput,
   ) {
     const { status, search, limit = 8, offset = 0 } = query;
     const effectiveStatus = status ?? 'active';
@@ -3171,7 +3213,7 @@ export class ProductsService {
     companyId: string,
     storeId: string,
     parentSlug: string,
-    query: ProductQueryDto,
+    query: ProductQueryInput,
   ) {
     const parent = await this.db
       .select({ id: categories.id })

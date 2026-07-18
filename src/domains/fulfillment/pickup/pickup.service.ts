@@ -13,8 +13,8 @@ import {
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { User } from 'src/channels/admin/common/types/user.type';
-import { CreatePickupLocationDto } from './dto/create-pickup.dto';
-import { UpdatePickupDto } from './dto/update-pickup.dto';
+import { CreatePickupLocationInput } from './input/create-pickup.type';
+import { UpdatePickupInput } from './input/update-pickup.type';
 
 @Injectable()
 export class PickupService {
@@ -124,7 +124,7 @@ export class PickupService {
    */
   async create(
     companyId: string,
-    dto: CreatePickupLocationDto,
+    dto: CreatePickupLocationInput,
     user?: User,
     ip?: string,
   ) {
@@ -217,7 +217,7 @@ export class PickupService {
   async update(
     companyId: string,
     id: string,
-    dto: UpdatePickupDto,
+    dto: UpdatePickupInput,
     user?: User,
     ip?: string,
   ) {

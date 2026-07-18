@@ -6,11 +6,9 @@ import {
   AssistantToolsService,
 } from './assistant-tools.service';
 import { AssistantHistoryService } from './assistant-history.service';
-import {
-  AssistantLogService,
-  GoodExample,
-  LoggedToolCall,
-} from './assistant-log.service';
+import { AssistantLogService } from './assistant-log.service';
+import { GoodExample, LoggedToolCall } from '../input/assistant-log.type';
+import { ChatTurn } from '../input/chat-turn.type';
 
 const ADMIN_PAGE_REFERENCE = `Admin dashboard page reference (use these when a merchant asks "where can I find X" or "where do I go to do Y" — answer with the page name and path directly, don't call a tool for this):
 - Overview (home dashboard): /dashboard
@@ -42,13 +40,6 @@ Rules:
 - Keep answers short and direct — a sentence or two, with the concrete numbers the merchant asked for.
 - Every amount a tool returns is already a real currency value (e.g. naira, not kobo) — present it as-is, never divide or multiply it.
 - When listing records, lead with whichever identifier a merchant would actually recognize at a glance (e.g. an order number), not an internal database id or a differently-scoped record's number — follow each tool's own description for which field that is.`;
-
-export type ChatTurn = {
-  role: 'user' | 'assistant';
-  content: string;
-  logId?: string | null; // NEW — only meaningful on assistant turns
-  feedback?: 'good' | 'bad' | null;
-};
 
 // Turns manually-rated "good" past replies into a few-shot preamble. These
 // are a STYLE reference (tone, format, brevity) only — the example

@@ -18,42 +18,7 @@ import { ManualOrdersService } from './manual-orders.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { sql } from 'drizzle-orm/sql/sql';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
-
-export type POSCheckoutDto = {
-  storeId: string;
-  currency?: string;
-  originInventoryLocationId: string;
-
-  applyVat: boolean;
-
-  items: {
-    variantId: string;
-    quantity: number;
-    unitPrice?: number | null;
-  }[];
-
-  customItems: {
-    name: string;
-    quantity: number;
-    unitPrice: number;
-    note?: string | null;
-  }[];
-
-  discounts: {
-    label: string;
-    amount: number; // major
-  }[];
-
-  paymentMethod: 'cash' | 'pos_machine' | 'bank_transfer';
-
-  customer?: {
-    name?: string | null;
-    phone?: string | null;
-    email?: string | null;
-  } | null;
-
-  note?: string | null;
-};
+import { POSCheckoutInput } from './input/pos-checkout.type';
 
 @Injectable()
 export class POSService {
@@ -67,7 +32,7 @@ export class POSService {
     private readonly stock: InventoryStockService, // ← add
   ) {}
 
-  async checkout(companyId: string, dto: POSCheckoutDto, actor: User) {
+  async checkout(companyId: string, dto: POSCheckoutInput, actor: User) {
     const currency = dto.currency ?? 'NGN';
 
     // ── 1. Create order ────────────────────────────────────────────────────────
@@ -281,7 +246,7 @@ export class POSService {
     companyId: string,
     orderId: string,
     storeId: string,
-    items: POSCheckoutDto['customItems'],
+    items: POSCheckoutInput['customItems'],
     currency: string,
   ) {
     for (const item of items) {

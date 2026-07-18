@@ -99,6 +99,12 @@ export class AdminCustomersController extends BaseController {
     return this.adminCustomers.listPeople(user.companyId, dto);
   }
 
+  @Get('status-counts')
+  @SetMetadata('permissions', ['customers.read'])
+  statusCounts(@CurrentUser() user: User, @Query() dto: ListCustomersDto) {
+    return this.adminCustomers.peopleCounts(user.companyId, dto);
+  }
+
   @Get('only')
   @SetMetadata('permissions', ['customers.read'])
   listCustomersOnly(@CurrentUser() user: User, @Query() dto: ListCustomersDto) {

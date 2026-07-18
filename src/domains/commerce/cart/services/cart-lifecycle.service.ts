@@ -16,7 +16,7 @@ import { carts } from 'src/infrastructure/drizzle/schema';
 import { createHash, randomBytes } from 'node:crypto';
 import { CartQueryService } from './cart-query.service';
 import { TokenGeneratorService } from 'src/domains/auth/services';
-import { CreateCartDto } from '../dto';
+import { CreateCartInput } from '../input/create-cart.type';
 
 @Injectable()
 export class CartLifecycleService {
@@ -46,7 +46,7 @@ export class CartLifecycleService {
   async createCart(
     companyId: string,
     storeId: string,
-    dto: CreateCartDto,
+    dto: CreateCartInput,
     user?: User,
     ip?: string,
   ) {

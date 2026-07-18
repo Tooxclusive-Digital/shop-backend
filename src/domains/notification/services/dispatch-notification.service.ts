@@ -3,41 +3,10 @@ import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { requestDispatchHtml } from '../templates/request-dispatch.html';
 import { confirmDispatchHtml } from '../templates/confirm-dispatch.html';
-
-type RequestDispatchEmailInput = {
-  toEmail: string;
-  orderNumber: string;
-  orderId: string;
-  customerName: string | null;
-  itemCount: number;
-  total: string | null;
-  currency: string | null;
-  requestedBy: string | null;
-  storeName?: string;
-  shippingAddress?: {
-    city?: string | null;
-    state?: string | null;
-    country?: string | null;
-  } | null;
-};
-
-type ConfirmDispatchEmailInput = {
-  toEmail: string;
-  orderNumber: string;
-  orderId: string;
-  customerName: string | null;
-  itemCount: number;
-  total: string | null;
-  currency: string | null;
-  confirmedBy: string | null;
-  dispatchedAt: string | null;
-  storeName?: string;
-  shippingAddress?: {
-    city?: string | null;
-    state?: string | null;
-    country?: string | null;
-  } | null;
-};
+import {
+  RequestDispatchEmailInput,
+  ConfirmDispatchEmailInput,
+} from '../input/dispatch-notification.type';
 
 @Injectable()
 export class DispatchNotificationService {

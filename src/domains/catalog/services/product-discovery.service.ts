@@ -14,26 +14,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { orders } from 'src/infrastructure/drizzle/schema'; // or wherever you export it
 import { orderItems } from 'src/infrastructure/drizzle/schema'; // or wherever you export it
-
-/**
- * Matches what your `mapProductsListToStorefront()` expects.
- */
-export type ProductListRowStoreFront = {
-  id: string;
-  name: string;
-  slug: string;
-  imageUrl: string | null;
-
-  minPrice: number | null;
-  maxPrice: number | null;
-  minSalePrice: number | null;
-  maxSalePrice: number | null;
-
-  ratingCount: number;
-  averageRating: number;
-
-  categories?: { id: string; name: string }[];
-};
+import { ProductListRowStoreFront } from '../input/product-list-row-storefront.type';
 
 type DiscoveryOpts = {
   limit?: number;

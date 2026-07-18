@@ -10,30 +10,14 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import { paymentLinks, payments } from 'src/infrastructure/drizzle/schema';
 import { nanoid } from 'nanoid';
-
-export type CreatePaymentLinkDto = {
-  storeId: string;
-  title: string;
-  description?: string;
-  currency: string;
-  amountMinor: number;
-  maxUses?: number;
-  expiresAt?: string;
-};
-
-export type UpdatePaymentLinkDto = {
-  title?: string;
-  description?: string;
-  status?: 'active' | 'inactive';
-  maxUses?: number;
-  expiresAt?: string | null;
-};
+import { CreatePaymentLinkInput } from './input/create-payment-link.type';
+import { UpdatePaymentLinkInput } from './input/update-payment-link.type';
 
 @Injectable()
 export class PaymentLinksService {
   constructor(@Inject(DRIZZLE) private readonly db: DbType) {}
 
-  async create(companyId: string, userId: string, dto: CreatePaymentLinkDto) {
+  async create(companyId: string, userId: string, dto: CreatePaymentLinkInput) {
     if (!dto.storeId) throw new BadRequestException('storeId is required');
 
     const token = nanoid(12);
@@ -117,7 +101,7 @@ export class PaymentLinksService {
     return link ?? null;
   }
 
-  async update(companyId: string, id: string, dto: UpdatePaymentLinkDto) {
+  async update(companyId: string, id: string, dto: UpdatePaymentLinkInput) {
     const link = await this.getById(companyId, id);
 
     const [updated] = await this.db

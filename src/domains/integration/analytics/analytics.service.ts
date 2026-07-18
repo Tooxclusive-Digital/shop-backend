@@ -9,8 +9,8 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
-import { CreateAnalyticsDto } from './dto/create-analytics.dto';
-import { UpdateAnalyticsDto } from './dto/update-analytics.dto';
+import { CreateAnalyticsInput } from './input/create-analytics.type';
+import { UpdateAnalyticsInput } from './input/update-analytics.type';
 import { AnalyticsProviders, isValidProvider } from './analytics.providers';
 import type { User } from 'src/channels/admin/common/types/user.type';
 import { analyticsIntegrations } from 'src/infrastructure/drizzle/schema';
@@ -29,7 +29,7 @@ export class AnalyticsService {
   async upsertForCompany(
     companyId: string,
     storeId: string,
-    dto: CreateAnalyticsDto,
+    dto: CreateAnalyticsInput,
     user: User,
     ip: string,
   ) {
@@ -156,7 +156,7 @@ export class AnalyticsService {
     companyId: string,
     storeId: string,
     provider: string,
-    dto: UpdateAnalyticsDto,
+    dto: UpdateAnalyticsInput,
     user: User,
     ip: string,
   ) {

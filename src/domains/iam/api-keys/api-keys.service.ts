@@ -10,7 +10,7 @@ import { and, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { apiKeys } from 'src/infrastructure/drizzle/schema';
-import { CreateApiKeyDto } from './dto/create-api-key.dto';
+import { CreateApiKeyInput } from './input/create-api-key.type';
 import { ConfigService } from '@nestjs/config';
 import { isApiScope } from './api-scopes';
 import { BadRequestException } from '@nestjs/common';
@@ -78,7 +78,7 @@ export class ApiKeysService {
    */
   async createKey(
     companyId: string,
-    dto: CreateApiKeyDto,
+    dto: CreateApiKeyInput,
   ): Promise<{ apiKey: ApiKeyRow; rawKey: string }> {
     const invalidScopes = (dto.scopes ?? []).filter((s) => !isApiScope(s));
     if (invalidScopes.length) {

@@ -111,31 +111,30 @@ export class DashboardCommerceAnalyticsService {
   }
 
   private async computeCards(args: DashboardRangeArgs) {
-    // Total sales + orders
-    const [salesOrders] = await this.db
-      .select({
-        totalSalesMinor: sql<number>`coalesce(sum(${orders.total}), 0)`,
-        totalOrders: sql<number>`count(*)`,
-      })
-      .from(orders)
-      .where(this.orderWhere(args))
-      .execute();
-
-    // New customers
-    const [cust] = await this.db
-      .select({ newCustomers: sql<number>`count(*)` })
-      .from(customers)
-      .where(this.customerWhere(args))
-      .execute();
-
-    // Web visits (distinct sessions)
-    const [visits] = await this.db
-      .select({
-        webVisits: sql<number>`count(distinct ${storefrontEvents.sessionId})`,
-      })
-      .from(storefrontEvents)
-      .where(this.visitsWhere(args))
-      .execute();
+    // Sales/orders, new customers, and web visits are independent
+    // aggregates — run all three in parallel.
+    const [[salesOrders], [cust], [visits]] = await Promise.all([
+      this.db
+        .select({
+          totalSalesMinor: sql<number>`coalesce(sum(${orders.total}), 0)`,
+          totalOrders: sql<number>`count(*)`,
+        })
+        .from(orders)
+        .where(this.orderWhere(args))
+        .execute(),
+      this.db
+        .select({ newCustomers: sql<number>`count(*)` })
+        .from(customers)
+        .where(this.customerWhere(args))
+        .execute(),
+      this.db
+        .select({
+          webVisits: sql<number>`count(distinct ${storefrontEvents.sessionId})`,
+        })
+        .from(storefrontEvents)
+        .where(this.visitsWhere(args))
+        .execute(),
+    ]);
 
     return {
       totalSalesMinor: Number(salesOrders?.totalSalesMinor ?? 0),
@@ -146,47 +145,49 @@ export class DashboardCommerceAnalyticsService {
   }
 
   private async computeGrossSalesCards(args: DashboardRangeArgs) {
-    const [gross] = await this.db
-      .select({
-        grossSalesMinor: sql<number>`
+    // Gross-sales sum and order-status counts are independent — parallel.
+    const [[gross], [counts]] = await Promise.all([
+      this.db
+        .select({
+          grossSalesMinor: sql<number>`
         coalesce(
           nullif(sum(${orders.subtotalMinor}), 0),
           sum(cast(${orders.subtotal} as numeric) * 100)
         )
       `,
-      })
-      .from(orders)
-      .where(
-        and(
-          eq(orders.companyId, args.companyId),
-          eq(orders.status, 'fulfilled'),
-          gte(orders.createdAt, args.from),
-          lt(orders.createdAt, args.to),
-          args.storeId ? eq(orders.storeId, args.storeId) : undefined,
-        ),
-      )
-      .execute();
-
-    const [counts] = await this.db
-      .select({
-        totalOrders: sql<number>`count(*)`,
-        fulfilledOrders: sql<number>`
+        })
+        .from(orders)
+        .where(
+          and(
+            eq(orders.companyId, args.companyId),
+            eq(orders.status, 'fulfilled'),
+            gte(orders.createdAt, args.from),
+            lt(orders.createdAt, args.to),
+            args.storeId ? eq(orders.storeId, args.storeId) : undefined,
+          ),
+        )
+        .execute(),
+      this.db
+        .select({
+          totalOrders: sql<number>`count(*)`,
+          fulfilledOrders: sql<number>`
         sum(case when ${orders.status} = 'fulfilled' then 1 else 0 end)::int
       `,
-        onHoldOrders: sql<number>`
+          onHoldOrders: sql<number>`
         sum(case when ${orders.status} = 'pending_payment' then 1 else 0 end)::int
       `,
-      })
-      .from(orders)
-      .where(
-        and(
-          eq(orders.companyId, args.companyId),
-          gte(orders.createdAt, args.from),
-          lt(orders.createdAt, args.to),
-          args.storeId ? eq(orders.storeId, args.storeId) : undefined,
-        ),
-      )
-      .execute();
+        })
+        .from(orders)
+        .where(
+          and(
+            eq(orders.companyId, args.companyId),
+            gte(orders.createdAt, args.from),
+            lt(orders.createdAt, args.to),
+            args.storeId ? eq(orders.storeId, args.storeId) : undefined,
+          ),
+        )
+        .execute(),
+    ]);
 
     return {
       grossSalesMinor: Number(gross?.grossSalesMinor ?? 0),
@@ -210,14 +211,17 @@ export class DashboardCommerceAnalyticsService {
       args.companyId,
       cacheKeyParts,
       async () => {
-        const current = await this.computeGrossSalesCards(args);
         const { prevFrom, prevTo } = this.previousRange(args);
-        const previous = await this.computeGrossSalesCards({
-          companyId: args.companyId,
-          storeId: args.storeId ?? null,
-          from: prevFrom,
-          to: prevTo,
-        });
+        // Current and previous period are independent — parallel.
+        const [current, previous] = await Promise.all([
+          this.computeGrossSalesCards(args),
+          this.computeGrossSalesCards({
+            companyId: args.companyId,
+            storeId: args.storeId ?? null,
+            from: prevFrom,
+            to: prevTo,
+          }),
+        ]);
 
         return {
           ...current,
@@ -260,15 +264,17 @@ export class DashboardCommerceAnalyticsService {
       args.companyId,
       cacheKeyParts,
       async () => {
-        const current = await this.computeCards(args);
-
         const { prevFrom, prevTo } = this.previousRange(args);
-        const previous = await this.computeCards({
-          companyId: args.companyId,
-          storeId: args.storeId ?? null,
-          from: prevFrom,
-          to: prevTo,
-        });
+        // Current and previous period are independent — parallel.
+        const [current, previous] = await Promise.all([
+          this.computeCards(args),
+          this.computeCards({
+            companyId: args.companyId,
+            storeId: args.storeId ?? null,
+            from: prevFrom,
+            to: prevTo,
+          }),
+        ]);
 
         return {
           ...current,

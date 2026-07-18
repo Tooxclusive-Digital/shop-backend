@@ -6,7 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -116,22 +116,30 @@ export class CreditTopupService {
       );
     }
 
-    // ── Idempotent — safe to call twice ───────────────────────
-    if (request.status === 'paid') {
-      this.logger.warn(`[CreditTopup] Already confirmed: ${paystackReference}`);
-      return;
-    }
-
-    // ── Mark paid ─────────────────────────────────────────────
-    await this.db
+    // ── Idempotency gate — atomic flip, not check-then-act ────
+    // Two concurrent confirms (webhook + client verify) could both pass a
+    // plain status check; conditioning the UPDATE itself on the status
+    // lets exactly one caller win and perform the side effects.
+    const flipped = await this.db
       .update(creditTopupRequests)
       .set({
         status: 'paid',
         paidAt: new Date(),
         updatedAt: new Date(),
       })
-      .where(eq(creditTopupRequests.id, request.id))
+      .where(
+        and(
+          eq(creditTopupRequests.id, request.id),
+          ne(creditTopupRequests.status, 'paid'),
+        ),
+      )
+      .returning({ id: creditTopupRequests.id })
       .execute();
+
+    if (flipped.length === 0) {
+      this.logger.warn(`[CreditTopup] Already confirmed: ${paystackReference}`);
+      return;
+    }
 
     // ── Add credits to company balance ────────────────────────
     await this.credits.topUp(
@@ -152,6 +160,9 @@ export class CreditTopupService {
         amountNGN: request.amountNGN,
         paystackReference,
         paidAt: new Date(),
+      })
+      .onConflictDoNothing({
+        target: subscriptionInvoices.paystackReference,
       })
       .execute();
 

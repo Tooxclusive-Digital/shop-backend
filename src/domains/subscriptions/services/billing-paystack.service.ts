@@ -4,16 +4,9 @@ import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import { firstValueFrom } from 'rxjs';
 import * as crypto from 'crypto';
+import { InitializeBillingInput } from '../inputs/initialize-billing.type';
 
 const BASE_URL = 'https://api.paystack.co';
-
-type InitializeBillingInput = {
-  email: string;
-  amountNGN: number;
-  reference: string;
-  callbackUrl?: string;
-  metadata?: Record<string, any>;
-};
 
 @Injectable()
 export class BillingPaystackService {

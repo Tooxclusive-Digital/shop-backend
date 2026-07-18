@@ -8,6 +8,7 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { FastifyReply } from 'fastify';
 import { LoginDto } from '../dto/login.dto';
 import { GoogleLoginDto } from '../dto/google-login.dto';
@@ -22,6 +23,10 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 export class AuthLoginController {
   constructor(private readonly auth: AuthService) {}
 
+  // ThrottlerGuard must be applied explicitly here — ThrottlerModule.forRoot
+  // alone does not enforce @Throttle, see other controllers for the same note.
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @Post('login')
   @HttpCode(HttpStatus.OK)
   async login(
@@ -54,6 +59,8 @@ export class AuthLoginController {
     };
   }
 
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @Post('google')
   @HttpCode(HttpStatus.OK)
   async googleLogin(
@@ -87,6 +94,8 @@ export class AuthLoginController {
   }
 
   // 2FA
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @HttpCode(HttpStatus.OK)
   @Post('verify-code')
   async verifyLogin(
@@ -116,7 +125,8 @@ export class AuthLoginController {
     };
   }
 
-  @UseGuards(RefreshJwtGuard)
+  @UseGuards(RefreshJwtGuard, ThrottlerGuard)
+  @Throttle({ default: { limit: 30, ttl: 600_000 } })
   @Post('refresh')
   async refreshToken(@CurrentUser() user: JwtType) {
     return this.auth.refreshToken(user);

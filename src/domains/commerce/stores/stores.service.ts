@@ -389,6 +389,30 @@ export class StoresService {
   }
 
   /**
+   * Lightweight "View store" URL for a "home screen" style surface — just
+   * the resolved public URL, not the full domains list. Reuses the same
+   * versioned cache entry as getStoreDomains (bumped on any domain write
+   * via updateStoreDomains), so there's no separate invalidation to wire.
+   * Returns null when the store has no domain configured yet — there is
+   * no fallback subdomain scheme to build a URL from.
+   */
+  async getPrimaryStoreUrl(
+    companyId: string,
+    storeId: string,
+  ): Promise<{ url: string | null }> {
+    const domains = await this.getStoreDomains(companyId, storeId);
+
+    const primary =
+      domains.find((d: any) => d.isPrimary) ?? domains[0] ?? null;
+
+    if (!primary) return { url: null };
+
+    const host = primary.domain as string;
+    const url = /^https?:\/\//i.test(host) ? host : `https://${host}`;
+    return { url };
+  }
+
+  /**
    * Replace all domains for a store with the given list.
    * This is similar in spirit to `updateCompanyRolePermissions`:
    * wipe current rows, insert new set, log, bump version.

@@ -11,6 +11,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 
 import { InviteUserDto } from '../dto/invite-user.dto';
 import { EditUserRoleDto } from '../dto/edit-user-role.dto';
@@ -35,16 +36,21 @@ export class AuthUsersController {
     private readonly userStoreAccess: UserStoreAccessService, // 👈
   ) {}
 
+  // ThrottlerGuard must be applied explicitly here — ThrottlerModule.forRoot
+  // alone does not enforce @Throttle.
   @HttpCode(HttpStatus.CREATED)
   @UseInterceptors(ResponseInterceptor)
   @Post('invite')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @SetMetadata('roles', ['owner'])
   @Audit({ action: 'New User Invite', entity: 'User' })
   async invite(@Body() dto: InviteUserDto, @CurrentUser() user: User) {
     return this.invitations.inviteUser(dto, user);
   }
 
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @HttpCode(HttpStatus.CREATED)
   @UseInterceptors(ResponseInterceptor)
   @Post('invite-user')

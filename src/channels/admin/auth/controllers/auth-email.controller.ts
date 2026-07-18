@@ -8,6 +8,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { RequestPasswordResetDto, TokenDto } from '../dto/token.dto';
 import { PasswordResetDto } from '../dto/user-email.dto';
 import {
@@ -30,19 +31,26 @@ export class AuthEmailController {
     private readonly loginVerification: LoginVerificationService,
   ) {}
 
+  // ThrottlerGuard must be applied explicitly here — ThrottlerModule.forRoot
+  // alone does not enforce @Throttle.
+  @UseGuards(JwtAuthGuard, ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @Post('resend-verification-email')
   @UseInterceptors(ResponseInterceptor)
-  @UseGuards(JwtAuthGuard)
   async resendVerificationEmail(@CurrentUser() user: User) {
     return this.verification.generateVerificationToken(user.id);
   }
 
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @Post('verify-email')
   @UseInterceptors(ResponseInterceptor)
   async verifyEmail(@Body() dto: TokenDto) {
     return this.verification.verifyToken(dto);
   }
 
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @Post('password-reset')
   @Audit({ action: 'Password Reset Request', entity: 'User' })
   @UseInterceptors(ResponseInterceptor)
@@ -50,6 +58,8 @@ export class AuthEmailController {
     await this.password.generatePasswordResetToken(dto.email);
   }
 
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @HttpCode(HttpStatus.OK)
   @Post('reset-password')
   @Audit({ action: 'Reset Password', entity: 'User' })
@@ -58,6 +68,8 @@ export class AuthEmailController {
     return this.password.resetPassword(dto.token, dto.password, ip);
   }
 
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @HttpCode(HttpStatus.OK)
   @Post('invite-password-reset')
   @UseInterceptors(ResponseInterceptor)
@@ -65,6 +77,8 @@ export class AuthEmailController {
     return this.password.invitationPasswordReset(dto.token, dto.password);
   }
 
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(ResponseInterceptor)
   @Post('resend-code')

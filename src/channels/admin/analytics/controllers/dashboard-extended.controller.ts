@@ -47,6 +47,7 @@ export class DashboardExtendedAnalyticsController extends BaseController {
    * GET /api/analytics/extended/admin/sales-cards?from=...&to=...&compareMode=mom
    */
   @Get('admin/sales-cards')
+  @RequirePlanFeature('analyticsBasic')
   async salesCards(
     @CurrentUser() user: User,
     @Query('from') from: string,
@@ -206,8 +207,9 @@ export class DashboardExtendedAnalyticsController extends BaseController {
    *
    * GET /api/analytics/extended/admin/overview?from=...&to=...&compareMode=yoy
    */
+  // Basic-tier: powers the home screen's Revenue cards on every plan.
   @Get('admin/overview')
-  @RequirePlanFeature('analyticsDeep')
+  @RequirePlanFeature('analyticsBasic')
   async overview(
     @CurrentUser() user: User,
     @Query('from') from: string,

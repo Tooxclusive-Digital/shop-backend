@@ -16,6 +16,10 @@ export class DashboardAnalyticsController extends BaseController {
     super();
   }
 
+  // Handler-level gate overrides the controller's analyticsDeep — the
+  // headline numbers (page views / visits) are basic-tier so every plan's
+  // home screen can show them; the deeper routes below stay Growth+.
+  @RequirePlanFeature('analyticsBasic')
   @Get('overview')
   async overview(
     @CurrentUser() user: User,
@@ -69,6 +73,8 @@ export class DashboardAnalyticsController extends BaseController {
   }
 
   // trend chart for the overview page
+  // Basic-tier: same headline series the overview cards' sparkline uses.
+  @RequirePlanFeature('analyticsBasic')
   @Get('timeseries')
   async timeseries(
     @CurrentUser() user: User,

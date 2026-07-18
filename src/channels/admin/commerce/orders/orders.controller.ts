@@ -91,6 +91,7 @@ export class OrdersController extends BaseController {
   // ─────────────────────────────────────────────
   // POS
   // ─────────────────────────────────────────────
+  @RequirePlanFeature('pos')
   @Post('pos-checkout')
   async checkout(@CurrentUser() user: User, @Body() dto: POSCheckoutDto) {
     return this.posService.checkout(user.companyId, dto, user);

@@ -21,7 +21,7 @@ import {
   userStoreAccess,
 } from 'src/infrastructure/drizzle/schema';
 import { User } from 'src/channels/admin/common/types/user.type';
-import { SetupCreateStoreAndDomainDto } from './dto/setup-store.dto';
+import { SetupCreateStoreAndDomainInput } from './input/setup-store.type';
 
 @Injectable()
 export class SetupService {
@@ -61,7 +61,7 @@ export class SetupService {
   }
 
   private normalizeAndValidateDomains(
-    domains: SetupCreateStoreAndDomainDto['domains'],
+    domains: SetupCreateStoreAndDomainInput['domains'],
   ) {
     const normalized = (domains ?? [])
       .map((d) => ({
@@ -152,7 +152,7 @@ export class SetupService {
    */
   async createStoreWithDomains(
     companyId: string,
-    input: SetupCreateStoreAndDomainDto,
+    input: SetupCreateStoreAndDomainInput,
     user?: User,
     ip?: string,
   ) {

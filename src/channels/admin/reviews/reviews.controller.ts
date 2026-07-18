@@ -34,6 +34,13 @@ export class ReviewsController extends BaseController {
     return this.reviewsService.listReviews(user.companyId, query);
   }
 
+  // ----------------- Tab counts (all/approved/pending) -----------------
+  @Get('status-counts')
+  @SetMetadata('permissions', ['reviews.read'])
+  async statusCounts(@CurrentUser() user: User, @Query() query: any) {
+    return this.reviewsService.statusCounts(user.companyId, query);
+  }
+
   // ----------------- Reviews by Product (approved only) -----------------
   @Get('product/:productId')
   @SetMetadata('permissions', ['reviews.read'])

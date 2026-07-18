@@ -20,16 +20,11 @@ import {
   orders,
   quoteRequests,
 } from 'src/infrastructure/drizzle/schema';
-import { UpdateCustomerProfileDto } from './dto/update-customer-profile.dto';
-import { CreateCustomerAddressDto } from './dto/create-address.dto';
-import { UpdateCustomerAddressDto } from './dto/update-address.dto';
+import { UpdateCustomerProfileInput } from './input/update-customer-profile.type';
+import { CreateCustomerAddressInput } from './input/create-address.type';
+import { UpdateCustomerAddressInput } from './input/update-address.type';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-
-export type AuthCustomer = {
-  id: string;
-  email: string;
-  companyId: string;
-};
+import { AuthCustomer } from './input/auth-customer.type';
 
 type ListCustomerOrdersOpts = {
   limit?: number;
@@ -119,7 +114,7 @@ export class CustomersService {
    */
   async updateProfile(
     authCustomer: AuthCustomer,
-    dto: UpdateCustomerProfileDto,
+    dto: UpdateCustomerProfileInput,
   ) {
     // (Optional) If you allow first/last name editing, maintain displayName
     const nextFirst = dto.firstName?.trim();
@@ -213,7 +208,7 @@ export class CustomersService {
 
   async createAddress(
     authCustomer: AuthCustomer,
-    dto: CreateCustomerAddressDto,
+    dto: CreateCustomerAddressInput,
   ) {
     if (dto.isDefaultBilling) {
       await this.clearDefaultFlag(authCustomer, 'billing');
@@ -252,7 +247,7 @@ export class CustomersService {
   async updateAddress(
     authCustomer: AuthCustomer,
     addressId: string,
-    dto: UpdateCustomerAddressDto,
+    dto: UpdateCustomerAddressInput,
   ) {
     const existing = await this.getAddress(authCustomer, addressId);
 

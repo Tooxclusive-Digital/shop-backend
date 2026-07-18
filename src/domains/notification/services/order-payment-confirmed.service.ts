@@ -1,16 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { orderPaymentConfirmedHtml } from '../templates/order-payment-confirmed.html';
-
-type SendOrderPaymentConfirmedEmailInput = {
-  toEmail: string;
-  orderNumber: string;
-  amount: number | null;
-  currency: string;
-  method: 'bank_transfer' | 'gateway' | 'cash' | 'card_manual' | 'other';
-  paidAt: string | null;
-  storeName?: string;
-};
+import { SendOrderPaymentConfirmedEmailInput } from '../input/order-payment-confirmed.type';
 
 @Injectable()
 export class OrderPaymentConfirmedNotificationService {

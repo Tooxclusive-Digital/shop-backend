@@ -80,15 +80,18 @@ export class SubscriptionsController extends BaseController {
   }
 
   // ── Verify subscription ───────────────────────────────────
+  // Returns the fresh billing summary so clients can update their cache
+  // directly instead of firing a follow-up fetch.
   @Post('verify')
-  verifySubscription(
+  async verifySubscription(
     @CurrentUser() user: User,
     @Body() body: VerifyTopupDto, // reuse same DTO — just needs reference
   ) {
-    return this.subscriptionPayment.verifyAndConfirm(
+    await this.subscriptionPayment.verifyAndConfirm(
       user.companyId,
       body.reference,
     );
+    return this.billingSummary.get(user.companyId);
   }
 
   @Post('renew')
@@ -115,9 +118,12 @@ export class SubscriptionsController extends BaseController {
   }
 
   // ── Manual verify fallback ────────────────────────────────
+  // Returns the fresh billing summary so clients can update their cache
+  // directly instead of firing a follow-up fetch.
   @Post('credits/verify')
-  verifyTopup(@CurrentUser() user: User, @Body() body: VerifyTopupDto) {
-    return this.topup.verifyAndConfirm(user.companyId, body.reference);
+  async verifyTopup(@CurrentUser() user: User, @Body() body: VerifyTopupDto) {
+    await this.topup.verifyAndConfirm(user.companyId, body.reference);
+    return this.billingSummary.get(user.companyId);
   }
 
   // ── Topup history ─────────────────────────────────────────

@@ -22,15 +22,14 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 
 import { CartQueryService } from './cart-query.service';
-import { AddCartItemDto, UpdateCartItemDto } from '../dto';
+import { AddCartItemInput } from '../input/add-cart-item.type';
+import { UpdateCartItemInput } from '../input/update-cart-item.type';
 import { CartTotalsService } from './cart-totals.service';
 import { InventoryAvailabilityService } from '../../inventory/services/inventory-availability.service';
-import {
-  BundleAvailabilityService,
-  type BundleComponentSelection,
-} from 'src/domains/catalog/services/bundle-availability.service';
+import { BundleAvailabilityService } from 'src/domains/catalog/services/bundle-availability.service';
 import { BundleComponentsService } from 'src/domains/catalog/services/bundle-components.service';
 import { DiscountValidationService } from '../../discounts/services/discount-validation.service';
+import { AddBundleItemInput } from '../input/add-bundle-item.type';
 
 type Money = string;
 
@@ -144,7 +143,7 @@ export class CartItemMutationService {
     companyId: string,
     storeId: string,
     cartId: string,
-    dto: AddCartItemDto,
+    dto: AddCartItemInput,
     user?: User,
     ip?: string,
   ) {
@@ -398,11 +397,7 @@ export class CartItemMutationService {
     companyId: string,
     storeId: string,
     cartId: string,
-    dto: {
-      bundleProductId: string;
-      quantity: number;
-      selections: BundleComponentSelection[];
-    },
+    dto: AddBundleItemInput,
     user?: User,
     ip?: string,
   ) {
@@ -676,7 +671,7 @@ export class CartItemMutationService {
     storeId: string,
     cartId: string,
     cartItemId: string,
-    dto: UpdateCartItemDto,
+    dto: UpdateCartItemInput,
     user?: User,
     ip?: string,
   ) {

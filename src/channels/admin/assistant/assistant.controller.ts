@@ -15,10 +15,10 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { User } from '../common/types/user.type';
 import { AssistantChatService } from 'src/domains/assistant/services/assistant-chat.service';
-import { ChatMessageDto } from 'src/domains/assistant/dto/chat-message.dto';
-import { HistoryQueryDto } from 'src/domains/assistant/dto/history-query.dto';
+import { ChatMessageDto } from './dto/chat-message.dto';
+import { HistoryQueryDto } from './dto/history-query.dto';
 import { isAllowedOrigin } from 'src/infrastructure/cors/is-allowed-origin';
-import { RateMessageDto } from 'src/domains/assistant/dto/rate-message.dto';
+import { RateMessageDto } from './dto/rate-message.dto';
 
 @Controller('admin/assistant')
 @UseGuards(JwtAuthGuard)

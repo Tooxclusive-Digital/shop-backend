@@ -5,10 +5,9 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PlanGuard } from '../../common/guards/plan.guard';
 import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
-import {
-  DashboardExtendedAnalyticsService,
-  CompareMode,
-} from 'src/domains/analytics/services/dashboard-extended-analytics.service';
+import { DashboardExtendedAnalyticsService } from 'src/domains/analytics/services/dashboard-extended-analytics.service';
+
+type CompareMode = 'wow' | 'mom' | 'yoy' | 'custom';
 
 @Controller('analytics/extended')
 @UseGuards(JwtAuthGuard, PlanGuard)

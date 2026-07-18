@@ -6,6 +6,7 @@ import {
   text,
   timestamp,
   index,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { companySubscriptions } from './company-subscriptions.schema';
@@ -56,6 +57,13 @@ export const subscriptionInvoices = pgTable(
     index('subscription_invoices_status_idx').on(t.status),
     index('subscription_invoices_sub_idx').on(t.subscriptionId),
     index('subscription_invoices_topup_idx').on(t.topupRequestId),
+    // Idempotency gate: one confirmed payment per Paystack reference —
+    // confirm() inserts here first (ON CONFLICT DO NOTHING) and only
+    // credits/activates when the insert wins, so a webhook + client-verify
+    // race can never double-credit. NULLs (manual invoices) are exempt.
+    uniqueIndex('subscription_invoices_paystack_ref_unique').on(
+      t.paystackReference,
+    ),
   ],
 );
 

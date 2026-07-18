@@ -27,9 +27,9 @@ import {
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { User } from 'src/channels/admin/common/types/user.type';
-import { CreateQuoteDto } from './dto/create-quote.dto';
-import { UpdateQuoteDto } from './dto/update-quote.dto';
-import { GetQuotesQueryDto } from './dto/get-quotes-query.dto';
+import { CreateQuoteInput } from './input/create-quote.type';
+import { UpdateQuoteInput } from './input/update-quote.type';
+import { GetQuotesQueryInput } from './input/get-quotes-query.type';
 import {
   inventoryItems,
   productImages,
@@ -42,6 +42,7 @@ import { QuoteNotificationService } from 'src/domains/notification/services/quot
 import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.service';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { NotificationsService } from 'src/domains/notification/services/notifications.service';
+import { SalesChannel } from './input/sales-channel.type';
 
 @Injectable()
 export class QuoteService {
@@ -121,7 +122,7 @@ export class QuoteService {
 
   async create(
     companyId: string,
-    dto: CreateQuoteDto,
+    dto: CreateQuoteInput,
     user?: User,
     ip?: string,
   ) {
@@ -303,7 +304,7 @@ export class QuoteService {
 
   async createFromStorefront(
     storeId: string,
-    dto: CreateQuoteDto,
+    dto: CreateQuoteInput,
     ip?: string,
   ) {
     const store = await this.db.query.stores.findFirst({
@@ -790,7 +791,7 @@ export class QuoteService {
     return { all: allExcludingArchived, byStatus };
   }
 
-  async findAll(companyId: string, query: GetQuotesQueryDto) {
+  async findAll(companyId: string, query: GetQuotesQueryInput) {
     const limit = Math.min(Number(query.limit ?? 50), 200);
     const offset = Number(query.offset ?? 0);
 
@@ -811,20 +812,22 @@ export class QuoteService {
         : undefined,
     );
 
-    const rows = await this.db
-      .select()
-      .from(quoteRequests)
-      .where(where)
-      .orderBy(desc(quoteRequests.createdAt))
-      .limit(limit)
-      .offset(offset)
-      .execute();
-
-    const [{ count }] = await this.db
-      .select({ count: sql<number>`count(*)` })
-      .from(quoteRequests)
-      .where(where)
-      .execute();
+    // rows + count share filters but not results — run in parallel.
+    const [rows, [{ count }]] = await Promise.all([
+      this.db
+        .select()
+        .from(quoteRequests)
+        .where(where)
+        .orderBy(desc(quoteRequests.createdAt))
+        .limit(limit)
+        .offset(offset)
+        .execute(),
+      this.db
+        .select({ count: sql<number>`count(*)` })
+        .from(quoteRequests)
+        .where(where)
+        .execute(),
+    ]);
 
     return { rows, count: Number(count ?? 0), limit, offset };
   }
@@ -860,7 +863,7 @@ export class QuoteService {
   async update(
     companyId: string,
     quoteId: string,
-    dto: UpdateQuoteDto,
+    dto: UpdateQuoteInput,
     user?: User,
     ip?: string,
   ) {
@@ -998,7 +1001,7 @@ export class QuoteService {
     input: {
       originInventoryLocationId: string;
       currency: string;
-      channel?: 'manual' | 'pos';
+      channel?: SalesChannel;
       fulfillmentModel?: 'stock_first' | 'payment_first';
       shippingAddress?: any;
       billingAddress?: any;
@@ -1205,7 +1208,7 @@ export class QuoteService {
       originInventoryLocationId: string;
       currency: string;
       fulfillmentModel?: 'stock_first' | 'payment_first'; // ← add this
-      channel?: 'manual' | 'pos';
+      channel?: SalesChannel;
       shippingAddress?: any;
       billingAddress?: any;
       customerId?: string | null;

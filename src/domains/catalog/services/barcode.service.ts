@@ -11,26 +11,11 @@ import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import * as bwipjs from 'bwip-js';
 import { inArray } from 'drizzle-orm';
-
-export type BarcodeFormat = 'code128' | 'ean13' | 'qrcode';
-
-export interface GenerateBarcodeResult {
-  variantId: string;
-  barcode: string;
-  barcodeImageUrl: string;
-  storageKey: string;
-}
-
-export interface BarcodeLabelData {
-  variantId: string;
-  productName: string;
-  variantTitle: string | null;
-  sku: string | null;
-  barcode: string;
-  barcodeImageUrl: string;
-  regularPrice: string | null;
-  currency: string | null;
-}
+import {
+  BarcodeFormat,
+  GenerateBarcodeResult,
+  BarcodeLabelData,
+} from '../input/barcode.type';
 
 @Injectable()
 export class BarcodeService {

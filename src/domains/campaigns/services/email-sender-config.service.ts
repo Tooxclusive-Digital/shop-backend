@@ -5,7 +5,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { emailSenderConfig } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { UpsertEmailSenderConfigDto } from '../inputs/email-sender.type';
+import { UpsertEmailSenderConfigInput } from '../inputs/email-sender.type';
 
 @Injectable()
 export class EmailSenderConfigService {
@@ -71,7 +71,7 @@ export class EmailSenderConfigService {
   async upsertConfig(
     companyId: string,
     storeId: string,
-    dto: UpsertEmailSenderConfigDto,
+    dto: UpsertEmailSenderConfigInput,
   ) {
     const [existing] = await this.db
       .select()

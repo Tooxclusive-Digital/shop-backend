@@ -5,8 +5,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
-import { CreateMediaDto } from './dto/create-media.dto';
-import { UploadEditorImageDto } from './dto/upload-editor-image.dto';
+import { CreateMediaInput } from './input/create-media.type';
+import { UploadEditorImageInput } from './input/upload-editor-image.type';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -14,13 +14,12 @@ import {
   productImages,
   products,
 } from 'src/infrastructure/drizzle/schema';
-import { GetMediaQueryDto } from './dto/get-media-query.dto';
+import { GetMediaQueryInput } from './input/get-media-query.type';
 import { and, eq, ilike, isNull, sql } from 'drizzle-orm';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import pngToIco from 'png-to-ico';
-
-export type PresignFileInput = { fileName: string; mimeType: string };
+import { PresignFileInput } from './input/presign-file.type';
 
 @Injectable()
 export class MediaService {
@@ -236,7 +235,7 @@ export class MediaService {
     };
   }
 
-  async uploadEditorImage(companyId: string, dto: UploadEditorImageDto) {
+  async uploadEditorImage(companyId: string, dto: UploadEditorImageInput) {
     const { base64, storeId } = dto;
 
     const payload = await this.buildMediaPayload({
@@ -257,7 +256,7 @@ export class MediaService {
     return created;
   }
 
-  async uploadMediaFile(companyId: string, dto: CreateMediaDto) {
+  async uploadMediaFile(companyId: string, dto: CreateMediaInput) {
     const { base64, fileName, mimeType, storeId } = dto;
 
     const payload = await this.buildMediaPayload({
@@ -285,7 +284,7 @@ export class MediaService {
   // List (Media + Product images)
   // --------------------------------------------------------------------------
 
-  async getMedia(companyId: string, query: GetMediaQueryDto) {
+  async getMedia(companyId: string, query: GetMediaQueryInput) {
     const { storeId, search, limit = 20 } = query;
 
     const generalMedia = await this.db

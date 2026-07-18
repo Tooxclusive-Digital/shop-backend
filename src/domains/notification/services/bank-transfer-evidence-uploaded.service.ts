@@ -1,16 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { bankTransferEvidenceUploadedHtml } from '../templates/bank-transfer-evidence-uploaded.html';
-
-type SendBankTransferEvidenceUploadedEmailInput = {
-  toEmail: string;
-  orderId: string;
-  orderNumber: string;
-  amount: number | null;
-  currency: string;
-  fileName: string;
-  storeName?: string;
-};
+import { SendBankTransferEvidenceUploadedEmailInput } from '../input/bank-transfer-evidence-uploaded.type';
 
 @Injectable()
 export class BankTransferEvidenceUploadedNotificationService {

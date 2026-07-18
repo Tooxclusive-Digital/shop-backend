@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import type { ChatTurn } from './assistant-chat.service';
+import type { ChatTurn } from '../input/chat-turn.type';
 
 const HISTORY_TTL_SECONDS = 24 * 60 * 60;
 const MAX_STORED_TURNS = 40;

@@ -1,4 +1,4 @@
-export type CreateCampaignDto = {
+export type CreateCampaignInput = {
   storeId: string;
   templateType: 'new_arrival' | 'promotion' | 'newsletter';
   audienceType?: 'all' | 'customers' | 'subscribers';
@@ -8,7 +8,7 @@ export type CreateCampaignDto = {
   channel?: 'email' | 'sms';
 };
 
-export type UpdateCampaignDto = Partial<{
+export type UpdateCampaignInput = Partial<{
   templateType: 'new_arrival' | 'promotion' | 'newsletter';
   audienceType: 'all' | 'customers' | 'subscribers';
   subject: string;
@@ -17,7 +17,7 @@ export type UpdateCampaignDto = Partial<{
   scheduledAt: string | null;
 }>;
 
-export type ListCampaignsDto = {
+export type ListCampaignsInput = {
   storeId: string;
   status?: 'draft' | 'scheduled' | 'sending' | 'sent' | 'failed';
   search?: string;

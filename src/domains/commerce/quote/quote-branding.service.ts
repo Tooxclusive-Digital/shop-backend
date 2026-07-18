@@ -3,6 +3,7 @@ import { and, desc, eq, isNull, or } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { quoteBranding } from 'src/infrastructure/drizzle/schema';
+import { UpsertQuoteBrandingInput } from './input/upsert-quote-branding.type';
 
 function pickProvided<T>(dto: any, key: string, fallback: T): T {
   return Object.prototype.hasOwnProperty.call(dto, key) ? dto[key] : fallback;
@@ -33,14 +34,7 @@ export class QuoteBrandingService {
     return rows[0] ?? null;
   }
 
-  async upsertBranding(
-    companyId: string,
-    dto: {
-      storeId?: string | null;
-      bannerUrl?: string | null;
-      altPaymentMethod?: { label?: string; value?: string } | null;
-    },
-  ) {
+  async upsertBranding(companyId: string, dto: UpsertQuoteBrandingInput) {
     const storeId = dto.storeId ?? null;
 
     const whereClause = storeId

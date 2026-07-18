@@ -16,15 +16,13 @@ import {
   subscribers,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import {
-  CreateCustomerAddressAdminDto,
-  ListCustomersDto,
-  UpdateCustomerAddressAdminDto,
-  UpdateCustomerAdminDto,
-} from './dto';
-import { CreateCustomerDto } from './dto/register-customer.dto';
+import { CreateCustomerAddressAdminInput } from './input/create-customer-address-admin.type';
+import { ListCustomersInput } from './input/list-customers.type';
+import { UpdateCustomerAddressAdminInput } from './input/update-customer-address-admin.type';
+import { UpdateCustomerAdminInput } from './input/update-customer-admin.type';
+import { CreateCustomerInput } from './input/register-customer.type';
 import { TokenGeneratorService } from '../auth/services';
-import { BulkCustomerRowDto } from './dto/bulk-customer-row.dto';
+import { BulkCustomerRowDto } from './validators/bulk-customer-row.validator';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
@@ -76,7 +74,7 @@ export class AdminCustomersService {
     return email.trim().toLowerCase();
   }
 
-  private buildDisplayName(dto: CreateCustomerDto) {
+  private buildDisplayName(dto: CreateCustomerInput) {
     const first = (dto.firstName ?? '').trim();
     const last = (dto.lastName ?? '').trim();
     const name = `${first} ${last}`.trim();
@@ -396,7 +394,7 @@ export class AdminCustomersService {
    */
   async adminCreateCustomer(
     companyId: string,
-    dto: CreateCustomerDto,
+    dto: CreateCustomerInput,
     actorUserId: string | null,
   ) {
     const loginEmail = this.normalizeEmail(dto.email);
@@ -498,7 +496,7 @@ export class AdminCustomersService {
   async createCustomerAddress(
     companyId: string,
     customerId: string,
-    dto: CreateCustomerAddressAdminDto,
+    dto: CreateCustomerAddressAdminInput,
     actorUserId: string | null,
   ) {
     await this.getCustomer(companyId, customerId);
@@ -573,7 +571,7 @@ export class AdminCustomersService {
     return created;
   }
 
-  async listCustomers(companyId: string, opts: ListCustomersDto) {
+  async listCustomers(companyId: string, opts: ListCustomersInput) {
     const s = opts.search?.trim();
 
     return this.db
@@ -690,7 +688,7 @@ export class AdminCustomersService {
       .execute();
   }
 
-  async listPeople(companyId: string, opts: ListCustomersDto) {
+  async listPeople(companyId: string, opts: ListCustomersInput) {
     const s = opts.search?.trim();
     const limit = Number(opts.limit ?? 20);
     const offset = Number(opts.offset ?? 0);
@@ -785,7 +783,13 @@ export class AdminCustomersService {
           `
       }
 
-      ${includeCustomers && includeSubscribers ? sql`UNION ALL` : sql``}
+      ${
+        /* The customers slot ALWAYS emits a SELECT (a real one, or the
+           WHERE false placeholder when excluded) — so the separator is
+           needed whenever the subscribers SELECT follows, not only when
+           both branches are "included". */
+        includeSubscribers ? sql`UNION ALL` : sql``
+      }
 
       ${
         includeSubscribers
@@ -823,14 +827,106 @@ export class AdminCustomersService {
           : sql``
       }
     )
-    SELECT *
+    SELECT *,
+      COUNT(*) OVER() AS "totalCount"
     FROM people
+    WHERE 1=1
+      ${
+        opts.marketingStatus
+          ? sql`AND "marketingStatus" = ${opts.marketingStatus}`
+          : sql``
+      }
+      ${
+        opts.onlyInactive
+          ? sql`AND "entityType" = 'customer' AND "isActive" = false`
+          : sql``
+      }
     ORDER BY "createdAt" DESC NULLS LAST
     LIMIT ${limit}
     OFFSET ${offset};
   `);
 
-    return rows;
+    const list = Array.isArray(rows) ? rows : ((rows as any).rows ?? []);
+    const count = Number((list[0] as any)?.totalCount ?? 0);
+    // Strip the window-count column from each row before returning.
+    const cleaned = list.map(({ totalCount: _t, ...rest }: any) => rest);
+
+    return { rows: cleaned, count };
+  }
+
+  /**
+   * Tab counts for the people list (all / customers / subscribers) — one
+   * round-trip with two scalar subqueries instead of loading every row
+   * client-side just to count it.
+   */
+  async peopleCounts(
+    companyId: string,
+    opts: { storeId?: string; search?: string; includeInactive?: boolean } = {},
+  ) {
+    const s = opts.search?.trim();
+
+    const rows = await this.db.execute(sql`
+      SELECT
+        (SELECT COUNT(*)
+         FROM ${customers}
+         LEFT JOIN ${customerCredentials}
+           ON ${customerCredentials.companyId} = ${customers.companyId}
+          AND ${customerCredentials.customerId} = ${customers.id}
+         WHERE ${customers.companyId} = ${companyId}
+           ${opts.storeId ? sql`AND ${customers.storeId} = ${opts.storeId}` : sql``}
+           ${opts.includeInactive ? sql`` : sql`AND ${customers.isActive} = true`}
+           ${
+             s
+               ? sql`AND (
+                   ${customers.displayName} ILIKE ${'%' + s + '%'}
+                   OR ${customers.firstName} ILIKE ${'%' + s + '%'}
+                   OR ${customers.lastName} ILIKE ${'%' + s + '%'}
+                   OR ${customers.billingEmail} ILIKE ${'%' + s + '%'}
+                   OR ${customerCredentials.email} ILIKE ${'%' + s + '%'}
+                   OR ${customers.phone} ILIKE ${'%' + s + '%'}
+                 )`
+               : sql``
+           }
+        )::int AS "customers",
+        (SELECT COUNT(*)
+         FROM ${subscribers}
+         WHERE ${subscribers.companyId} = ${companyId}
+           ${opts.storeId ? sql`AND ${subscribers.storeId} = ${opts.storeId}` : sql``}
+           ${s ? sql`AND ${subscribers.email} ILIKE ${'%' + s + '%'}` : sql``}
+        )::int AS "subscribers",
+        (SELECT COUNT(*)
+         FROM ${customers}
+         WHERE ${customers.companyId} = ${companyId}
+           AND ${customers.marketingOptIn} = true
+           ${opts.storeId ? sql`AND ${customers.storeId} = ${opts.storeId}` : sql``}
+           ${opts.includeInactive ? sql`` : sql`AND ${customers.isActive} = true`}
+        )::int AS "subscribedCustomers",
+        (SELECT COUNT(*)
+         FROM ${subscribers}
+         WHERE ${subscribers.companyId} = ${companyId}
+           AND ${subscribers.status} = 'subscribed'
+           ${opts.storeId ? sql`AND ${subscribers.storeId} = ${opts.storeId}` : sql``}
+        )::int AS "subscribedSubscribers",
+        (SELECT COUNT(*)
+         FROM ${customers}
+         WHERE ${customers.companyId} = ${companyId}
+           AND ${customers.isActive} = false
+           ${opts.storeId ? sql`AND ${customers.storeId} = ${opts.storeId}` : sql``}
+        )::int AS "inactive";
+    `);
+
+    const row: any = Array.isArray(rows) ? rows[0] : (rows as any).rows?.[0];
+    const customersCount = Number(row?.customers ?? 0);
+    const subscribersCount = Number(row?.subscribers ?? 0);
+    return {
+      all: customersCount + subscribersCount,
+      customers: customersCount,
+      subscribers: subscribersCount,
+      subscribed:
+        Number(row?.subscribedCustomers ?? 0) +
+        Number(row?.subscribedSubscribers ?? 0),
+      inactive: Number(row?.inactive ?? 0),
+    };
   }
 
   async getCustomer(companyId: string, customerId: string) {
@@ -928,7 +1024,7 @@ export class AdminCustomersService {
   async updateCustomer(
     companyId: string,
     customerId: string,
-    dto: UpdateCustomerAdminDto,
+    dto: UpdateCustomerAdminInput,
     actorUserId: string | null,
   ) {
     const before = await this.getCustomer(companyId, customerId);
@@ -1001,7 +1097,7 @@ export class AdminCustomersService {
     companyId: string,
     customerId: string,
     addressId: string,
-    dto: UpdateCustomerAddressAdminDto,
+    dto: UpdateCustomerAddressAdminInput,
     actorUserId: string | null,
   ) {
     await this.getCustomer(companyId, customerId);

@@ -1,4 +1,4 @@
-export type UpsertEmailSenderConfigDto = {
+export type UpsertEmailSenderConfigInput = {
   fromEmail: string;
   fromName: string;
   logoUrl?: string | null;

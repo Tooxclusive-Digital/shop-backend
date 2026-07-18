@@ -97,6 +97,34 @@ export class SubscriptionPaymentService {
     amountNGN: number,
     paystackCustomerCode?: string, // ← add
   ): Promise<void> {
+    // Idempotency gate: the invoice insert goes FIRST, racing on the
+    // unique paystack_reference index. Whichever caller wins the insert
+    // (client verify vs. webhook, retries, double-taps) performs the side
+    // effects; everyone else sees the conflict and returns without
+    // re-activating or double-crediting.
+    const inserted = await this.db
+      .insert(subscriptionInvoices)
+      .values({
+        companyId,
+        type: 'subscription',
+        status: 'paid',
+        amountNGN,
+        paystackReference,
+        paidAt: new Date(),
+      })
+      .onConflictDoNothing({
+        target: subscriptionInvoices.paystackReference,
+      })
+      .returning({ id: subscriptionInvoices.id })
+      .execute();
+
+    if (inserted.length === 0) {
+      this.logger.warn(
+        `[SubscriptionPayment] Already confirmed, skipping: ${paystackReference}`,
+      );
+      return;
+    }
+
     await this.subscriptions.activate(
       companyId,
       planId,
@@ -115,18 +143,6 @@ export class SubscriptionPaymentService {
         `Plan credits — ${plan.name}`,
       );
     }
-
-    await this.db
-      .insert(subscriptionInvoices)
-      .values({
-        companyId,
-        type: 'subscription',
-        status: 'paid',
-        amountNGN,
-        paystackReference,
-        paidAt: new Date(),
-      })
-      .execute();
 
     this.logger.log(
       `[SubscriptionPayment] Confirmed ${plan.name} for company ${companyId}`,

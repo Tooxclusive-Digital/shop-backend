@@ -22,11 +22,7 @@ import {
 import { getEffectivePrice } from '../utils/pricing';
 import { toCdnUrl } from 'src/infrastructure/cdn/to-cdn-url';
 import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
-
-export type BundleComponentSelection = {
-  componentProductId: string;
-  variantId: string;
-};
+import { BundleComponentSelection } from '../input/bundle-component-selection.type';
 
 /**
  * Computes how many units of a bundle can actually be sold, derived live

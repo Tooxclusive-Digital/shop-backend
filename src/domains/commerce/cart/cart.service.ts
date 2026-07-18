@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { User } from 'src/channels/admin/common/types/user.type';
-import { CreateCartDto } from './dto';
+import { CreateCartInput } from './input/create-cart.type';
 import { CartQueryService } from './services/cart-query.service';
 import { CartLifecycleService } from './services/cart-lifecycle.service';
 import { CartTokenService } from './services/cart-token.service';
@@ -51,7 +51,7 @@ export class CartService {
   createCart(
     companyId: string,
     storeId: string,
-    dto: CreateCartDto,
+    dto: CreateCartInput,
     user?: User,
     ip?: string,
   ) {

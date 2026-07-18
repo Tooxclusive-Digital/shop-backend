@@ -25,7 +25,7 @@ import { BundleComponentsService } from 'src/domains/catalog/services/bundle-com
 import { UpdateBundleComponentsDto } from './dto/update-bundle-components.dto';
 import { PlanGuard } from '../../common/guards/plan.guard';
 import { ProductContentGenerationService } from 'src/domains/catalog/services/product-content-generation.service';
-import { GenerateProductContentDto } from 'src/domains/catalog/dtos/products/generate-product-content.dto';
+import { GenerateProductContentDto } from './dto/generate-product-content.dto';
 
 @Controller('catalog/products')
 @UseGuards(JwtAuthGuard)

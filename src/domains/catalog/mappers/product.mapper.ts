@@ -10,7 +10,7 @@ import {
   productVariants,
 } from 'src/infrastructure/drizzle/schema';
 import { getEffectivePrice } from '../utils/pricing';
-import { StorefrontProductDto } from '../dtos/products/storefront-product.dto';
+import { StorefrontProduct } from '../input/products/storefront-product.type';
 import { toCdnUrl } from 'src/infrastructure/cdn/to-cdn-url';
 
 // ---- DB row types ----
@@ -581,7 +581,7 @@ export function mapProductToDetailResponse(
 
 export function mapProductsListToStorefront(
   rows: ProductListRowStoreFront[],
-): StorefrontProductDto[] {
+): StorefrontProduct[] {
   const rangeLabel = (min?: number | null, max?: number | null) => {
     if (min == null && max == null) return '';
     if (min != null && max != null)

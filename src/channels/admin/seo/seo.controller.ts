@@ -5,7 +5,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PlanGuard } from '../common/guards/plan.guard';
 import { RequirePlanFeature } from '../common/decorator/require-plan-feature.decorator';
 import { SeoGenerationService } from 'src/domains/seo-generation/services/seo-generation.service';
-import { GenerateSeoDto } from 'src/domains/seo-generation/dto/generate-seo.dto';
+import { GenerateSeoDto } from './dto/generate-seo.dto';
 
 @Controller('admin/seo')
 @UseGuards(JwtAuthGuard, PlanGuard)

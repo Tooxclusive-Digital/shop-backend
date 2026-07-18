@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "subscription_invoices_paystack_ref_unique" ON "subscription_invoices" USING btree ("paystack_reference");

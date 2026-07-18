@@ -38,6 +38,16 @@ export class ListCustomersDto {
   type: 'all' | 'customer' | 'subscriber' = 'all';
 
   @IsOptional()
+  @IsIn(['subscribed', 'unsubscribed', 'pending'])
+  marketingStatus?: 'subscribed' | 'unsubscribed' | 'pending';
+
+  // Only customers with isActive = false (the admin "Inactive" tab).
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  onlyInactive?: boolean;
+
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)

@@ -4,13 +4,10 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { customers, subscribers } from 'src/infrastructure/drizzle/schema';
-
-export type AudienceType = 'all' | 'customers' | 'subscribers';
-
-export type ResolvedAudience = {
-  emails: string[];
-  count: number;
-};
+import {
+  AudienceType,
+  ResolvedAudience,
+} from '../inputs/campaign-audience.type';
 
 @Injectable()
 export class CampaignAudienceService {

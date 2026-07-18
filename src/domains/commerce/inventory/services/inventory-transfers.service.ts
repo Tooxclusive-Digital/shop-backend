@@ -21,11 +21,12 @@ import {
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { User } from 'src/channels/admin/common/types/user.type';
-import { CreateTransferDto, UpdateTransferStatusDto } from '../dto';
+import { CreateTransferInput } from '../input/create-transfer.type';
+import { UpdateTransferStatusInput } from '../input/update-transfer-status.type';
 import { InventoryLocationsService } from './inventory-locations.service';
 import { InventoryStockService } from './inventory-stock.service';
 import { InventoryLedgerService } from './inventory-ledger.service';
-import { UpdateTransferItemsDto } from '../dto/update-transfer-items.dto';
+import { UpdateTransferItemsInput } from '../input/update-transfer-items.type';
 import { alias } from 'drizzle-orm/pg-core';
 
 type QtyLine = { productVariantId: string; quantity: number };
@@ -166,7 +167,7 @@ export class InventoryTransfersService {
 
   async createTransfer(
     companyId: string,
-    dto: CreateTransferDto,
+    dto: CreateTransferInput,
     user?: User,
     ip?: string,
   ) {
@@ -451,7 +452,7 @@ export class InventoryTransfersService {
   async updateTransferStatus(
     companyId: string,
     transferId: string,
-    dto: UpdateTransferStatusDto,
+    dto: UpdateTransferStatusInput,
     user?: User,
     ip?: string,
   ) {
@@ -584,7 +585,7 @@ export class InventoryTransfersService {
   async updateTransferItems(
     companyId: string,
     transferId: string,
-    dto: UpdateTransferItemsDto,
+    dto: UpdateTransferItemsInput,
     user?: User,
     ip?: string,
   ) {

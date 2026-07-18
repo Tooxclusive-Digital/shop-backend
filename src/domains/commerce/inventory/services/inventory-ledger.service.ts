@@ -9,6 +9,7 @@ import {
   productVariants,
 } from 'src/infrastructure/drizzle/schema';
 import { and, desc, eq, gte, ilike, inArray, lte, or, sql } from 'drizzle-orm';
+import { ListInventoryMovementsInput } from '../input/list-inventory-movements.type';
 
 type Ref =
   | { refType: 'order'; refId: string }
@@ -16,22 +17,6 @@ type Ref =
   | { refType: 'pos'; refId: string }
   | { refType: string; refId: string }
   | null;
-
-export type ListInventoryMovementsDto = {
-  limit?: number;
-  offset?: number;
-  storeId?: string;
-  locationId?: string;
-  orderId?: string;
-  refType?: string;
-  refId?: string;
-  productVariantId?: string;
-  type?: string;
-  types?: string[]; // ← add this
-  q?: string;
-  from?: string;
-  to?: string;
-};
 
 @Injectable()
 export class InventoryLedgerService {
@@ -118,7 +103,7 @@ export class InventoryLedgerService {
       .execute();
   }
 
-  async list(companyId: string, q: ListInventoryMovementsDto) {
+  async list(companyId: string, q: ListInventoryMovementsInput) {
     const limit = Math.min(Number(q.limit ?? 50), 200);
     const offset = Number(q.offset ?? 0);
 

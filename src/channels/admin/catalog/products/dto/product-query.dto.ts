@@ -1,4 +1,5 @@
 import {
+  IsIn,
   IsOptional,
   IsString,
   IsEnum,
@@ -28,6 +29,23 @@ export class ProductQueryDto {
   @IsOptional()
   @IsEnum(productTypeEnum.enumValues)
   productType?: (typeof productTypeEnum.enumValues)[number];
+
+  @IsOptional()
+  @IsIn([
+    'newest',
+    'oldest',
+    'name_asc',
+    'name_desc',
+    'stock_desc',
+    'stock_asc',
+  ])
+  sort?:
+    | 'newest'
+    | 'oldest'
+    | 'name_asc'
+    | 'name_desc'
+    | 'stock_desc'
+    | 'stock_asc';
 
   @IsOptional()
   @Type(() => Number)

@@ -17,18 +17,16 @@ import {
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { User } from 'src/channels/admin/common/types/user.type';
-import {
-  CreateVariantDto,
-  UpdateVariantDto,
-  VariantQueryDto,
-} from '../dtos/variants';
+import { CreateVariantInput } from '../input/variants/create-variant.type';
+import { UpdateVariantInput } from '../input/variants/update-variant.type';
+import { VariantQueryInput } from '../input/variants/variant-query.type';
 import {
   generateVariantCombinations,
   ProductOptionWithValues,
 } from '../utils/option-combinations';
 import { ImagesService } from './images.service';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
-import { StoreVariantQueryDto } from '../dtos/variants/store-vairants.dto';
+import { StoreVariantQueryInput } from '../input/variants/store-variants.type';
 import { CategoriesService } from './categories.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { BarcodeService } from './barcode.service';
@@ -148,7 +146,7 @@ export class VariantsService {
   async createVariant(
     companyId: string,
     productId: string,
-    dto: CreateVariantDto,
+    dto: CreateVariantInput,
     user?: User,
     ip?: string,
   ) {
@@ -242,7 +240,7 @@ export class VariantsService {
   }
 
   // ----------------- List / Query -----------------
-  async listVariants(companyId: string, query: VariantQueryDto) {
+  async listVariants(companyId: string, query: VariantQueryInput) {
     const { productId, search, isActive, limit = 50, offset = 0 } = query;
 
     const normalizedSearch = (search ?? '').trim();
@@ -327,7 +325,7 @@ export class VariantsService {
 
   async listStoreVariantsForCombobox(
     companyId: string,
-    query: StoreVariantQueryDto,
+    query: StoreVariantQueryInput,
   ) {
     const {
       storeId,
@@ -615,7 +613,7 @@ export class VariantsService {
   async updateVariant(
     companyId: string,
     variantId: string,
-    dto: UpdateVariantDto,
+    dto: UpdateVariantInput,
     user?: User,
     ip?: string,
   ) {

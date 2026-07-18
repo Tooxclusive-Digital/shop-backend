@@ -13,8 +13,8 @@ import {
   customers,
   customerCredentials,
 } from 'src/infrastructure/drizzle/schema';
-import { RegisterCustomerDto } from './dto/register-customer.dto';
-import { LoginCustomerDto } from './dto/login-customer.dto';
+import { RegisterCustomerInput } from './input/register-customer.type';
+import { LoginCustomerInput } from './input/login-customer.type';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 
@@ -122,7 +122,7 @@ export class CustomerAuthService {
     return this.issueTokens(input);
   }
 
-  private buildDisplayName(dto: RegisterCustomerDto) {
+  private buildDisplayName(dto: RegisterCustomerInput) {
     const first = (dto.firstName ?? '').trim();
     const last = (dto.lastName ?? '').trim();
     const full = `${first} ${last}`.trim();
@@ -133,7 +133,7 @@ export class CustomerAuthService {
   // Public methods
   // -----------------------------
 
-  async register(companyId: string, dto: RegisterCustomerDto) {
+  async register(companyId: string, dto: RegisterCustomerInput) {
     const email = this.normalizeEmail(dto.email);
 
     const existing = await this.findCredentialsByEmail(companyId, email);
@@ -260,7 +260,7 @@ export class CustomerAuthService {
     };
   }
 
-  async login(companyId: string, dto: LoginCustomerDto) {
+  async login(companyId: string, dto: LoginCustomerInput) {
     const email = this.normalizeEmail(dto.email);
 
     const creds = await this.findCredentialsByEmail(companyId, email);

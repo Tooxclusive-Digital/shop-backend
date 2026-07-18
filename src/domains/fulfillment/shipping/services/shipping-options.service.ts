@@ -5,19 +5,8 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { shippingOptions } from 'src/infrastructure/drizzle/schema';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
-
-export interface CreateShippingOptionDto {
-  storeId: string;
-  name: string;
-  states?: string[];
-  price?: string | number;
-  isActive?: boolean;
-  sortOrder?: number;
-}
-
-export type UpdateShippingOptionDto = Partial<
-  Omit<CreateShippingOptionDto, 'storeId'>
->;
+import { CreateShippingOptionInput } from '../input/create-shipping-option.type';
+import { UpdateShippingOptionInput } from '../input/update-shipping-option.type';
 
 @Injectable()
 export class ShippingOptionsService {
@@ -104,7 +93,7 @@ export class ShippingOptionsService {
   async create(
     companyId: string,
     storeId: string,
-    dto: CreateShippingOptionDto,
+    dto: CreateShippingOptionInput,
   ) {
     const [option] = await this.db
       .insert(shippingOptions)
@@ -131,7 +120,7 @@ export class ShippingOptionsService {
     return option;
   }
 
-  async update(id: string, companyId: string, dto: UpdateShippingOptionDto) {
+  async update(id: string, companyId: string, dto: UpdateShippingOptionInput) {
     await this.getById(id, companyId);
 
     const patch: Record<string, any> = { updatedAt: new Date() };

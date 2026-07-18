@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
-import { GenerateSeoDto } from '../dto/generate-seo.dto';
+import { GenerateSeoInput } from '../input/generate-seo.type';
 
 const SYSTEM_PROMPT = `You are an SEO copywriter for an e-commerce and content platform used by small and medium merchants in Nigeria. Given the details of a store's product, collection, or blog post, write a search-engine-optimized title and meta description for it.
 
@@ -23,7 +23,7 @@ function stripHtml(input: string): string {
     .trim();
 }
 
-function buildUserMessage(dto: GenerateSeoDto): string {
+function buildUserMessage(dto: GenerateSeoInput): string {
   if (dto.entityType === 'product') {
     if (!dto.name) {
       throw new BadRequestException(
@@ -85,7 +85,7 @@ export class SeoGenerationService {
   }
 
   async generate(
-    dto: GenerateSeoDto,
+    dto: GenerateSeoInput,
   ): Promise<{ seoTitle: string; seoDescription: string }> {
     const userMessage = buildUserMessage(dto);
 

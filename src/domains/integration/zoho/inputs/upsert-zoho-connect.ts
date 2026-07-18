@@ -1,4 +1,4 @@
-export interface UpsertZohoConnectionDto {
+export interface UpsertZohoConnectionInput {
   refreshToken: string;
   region?: string; // "com" | "eu" | "in" | ...
   zohoOrganizationId?: string | null;

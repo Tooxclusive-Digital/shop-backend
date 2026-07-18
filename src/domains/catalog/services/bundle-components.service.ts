@@ -16,11 +16,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { User } from 'src/channels/admin/common/types/user.type';
-
-export type BundleComponentInput = {
-  componentProductId: string;
-  quantity: number;
-};
+import { BundleComponentInput } from '../input/bundle-component.type';
 
 // Admin-facing CRUD for a "premium" bundle's components + discount setting.
 // Deliberately separate from the legacy `bundle_items`/`BundleAvailabilityService`

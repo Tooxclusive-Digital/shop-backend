@@ -73,22 +73,6 @@ export class DashboardAnalyticsService {
   private async computeOverview(
     args: DashboardRangeArgs,
   ): Promise<OverviewResult> {
-    // Page views
-    const [pv] = await this.db
-      .select({ count: sql<number>`count(*)` })
-      .from(storefrontEvents)
-      .where(this.eventWhere(args))
-      .execute();
-
-    // Visits = unique sessionId in events
-    const [visits] = await this.db
-      .select({
-        count: sql<number>`count(distinct ${storefrontEvents.sessionId})`,
-      })
-      .from(storefrontEvents)
-      .where(this.eventWhere(args))
-      .execute();
-
     // Bounce rate via session->count aggregation
     const { companyId, storeId, from, to } = args;
 
@@ -110,13 +94,29 @@ export class DashboardAnalyticsService {
       .groupBy(storefrontEvents.sessionId)
       .as('s');
 
-    const [bounceRow] = await this.db
-      .select({
-        bounces: sql<number>`sum(case when ${subquery.pvCount} = 1 then 1 else 0 end)`,
-        sessions: sql<number>`count(*)`,
-      })
-      .from(subquery)
-      .execute();
+    // Page views, unique visits, and bounce aggregation are independent
+    // reads over the same event range — run all three in parallel.
+    const [[pv], [visits], [bounceRow]] = await Promise.all([
+      this.db
+        .select({ count: sql<number>`count(*)` })
+        .from(storefrontEvents)
+        .where(this.eventWhere(args))
+        .execute(),
+      this.db
+        .select({
+          count: sql<number>`count(distinct ${storefrontEvents.sessionId})`,
+        })
+        .from(storefrontEvents)
+        .where(this.eventWhere(args))
+        .execute(),
+      this.db
+        .select({
+          bounces: sql<number>`sum(case when ${subquery.pvCount} = 1 then 1 else 0 end)`,
+          sessions: sql<number>`count(*)`,
+        })
+        .from(subquery)
+        .execute(),
+    ]);
 
     const pageViews = Number(pv?.count ?? 0);
     const visitCount = Number(visits?.count ?? 0);
@@ -158,8 +158,6 @@ export class DashboardAnalyticsService {
       args.companyId,
       cacheKeyParts,
       async () => {
-        const current = await this.computeOverview(args);
-
         const { prevFrom, prevTo } = this.previousRange(args);
         const prevArgs: DashboardRangeArgs = {
           companyId: args.companyId,
@@ -168,7 +166,11 @@ export class DashboardAnalyticsService {
           to: prevTo,
         };
 
-        const previous = await this.computeOverview(prevArgs);
+        // Current and previous period aggregates are independent — parallel.
+        const [current, previous] = await Promise.all([
+          this.computeOverview(args),
+          this.computeOverview(prevArgs),
+        ]);
 
         return {
           ...current,

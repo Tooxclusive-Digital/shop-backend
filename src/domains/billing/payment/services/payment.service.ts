@@ -33,6 +33,9 @@ import { NotificationsService } from 'src/domains/notification/services/notifica
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { OrderPaymentConfirmedNotificationService } from 'src/domains/notification/services/order-payment-confirmed.service';
 import { BankTransferEvidenceUploadedNotificationService } from 'src/domains/notification/services/bank-transfer-evidence-uploaded.service';
+import { RecordInvoicePaymentInput } from '../inputs/record-invoice-payment.type';
+import { FinalizePendingOrderBankTransferPaymentInput } from '../inputs/finalize-bank-transfer.type';
+import { RecordOrderPaymentInput } from '../inputs/record-order-payment.type';
 
 function sanitizeFileName(name: string) {
   return (name || 'upload')
@@ -242,23 +245,7 @@ export class PaymentService {
    * Also optionally attaches evidence (PDF/image) in the same call.
    */
   async recordInvoicePayment(
-    dto: {
-      invoiceId: string;
-      amount: number;
-      currency: string;
-      method:
-        | 'bank_transfer'
-        | 'cash'
-        | 'card_manual'
-        | 'other'
-        | 'gateway'
-        | 'pos';
-      reference?: string | null;
-      meta?: any;
-      evidenceDataUrl?: string;
-      evidenceFileName?: string;
-      evidenceNote?: string;
-    },
+    dto: RecordInvoicePaymentInput,
     companyId: string,
     userId: string,
   ) {
@@ -1103,11 +1090,7 @@ export class PaymentService {
   }
 
   async finalizePendingOrderBankTransferPayment(
-    dto: {
-      paymentId: string;
-      reference?: string | null;
-      evidenceRequired?: boolean;
-    },
+    dto: FinalizePendingOrderBankTransferPaymentInput,
     companyId: string,
     userId: string,
   ) {
@@ -1803,14 +1786,7 @@ export class PaymentService {
   // ── Direct order payment (no invoice) ────────────────────────────────────────
   // Used for Free/Starter/Growth/Pro plans where orders don't auto-create invoices.
   async recordOrderPayment(
-    dto: {
-      orderId: string;
-      amount: number;
-      currency: string;
-      method: 'bank_transfer' | 'cash' | 'card_manual' | 'other' | 'gateway';
-      reference?: string | null;
-      note?: string | null;
-    },
+    dto: RecordOrderPaymentInput,
     companyId: string,
     userId: string,
   ) {

@@ -15,8 +15,8 @@ import {
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { User } from 'src/channels/admin/common/types/user.type';
-import { CreateImageDto } from '../dtos/images/create-image.dto';
-import { UpdateImageDto } from '../dtos/images/update-image.dto';
+import { CreateImageInput } from '../input/images/create-image.type';
+import { UpdateImageInput } from '../input/images/update-image.type';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 
 type CreateImageOptions = {
@@ -145,7 +145,7 @@ export class ImagesService {
   async createImage(
     companyId: string,
     productId: string,
-    dto: CreateImageDto,
+    dto: CreateImageInput,
     user?: User,
     ip?: string,
     opts?: CreateImageOptions,
@@ -400,7 +400,7 @@ export class ImagesService {
   async createDefaultProductImage(
     companyId: string,
     productId: string,
-    dto: CreateImageDto,
+    dto: CreateImageInput,
     user?: User,
     ip?: string,
     opts?: CreateImageOptions,
@@ -475,7 +475,7 @@ export class ImagesService {
   async updateImage(
     companyId: string,
     imageId: string,
-    dto: UpdateImageDto,
+    dto: UpdateImageInput,
     user?: User,
     ip?: string,
   ) {

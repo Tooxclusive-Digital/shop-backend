@@ -1,0 +1,51 @@
+import {
+  productStatusEnum,
+  productTypeEnum,
+  ProductLinkType,
+} from 'src/infrastructure/drizzle/schema';
+
+export type UpdateProductImageInput = {
+  // preferred: server-issued S3 key
+  key: string;
+  url?: string;
+  altText?: string;
+  fileName?: string;
+  mimeType?: string;
+  position?: number;
+};
+
+export type UpdateProductInput = {
+  storeId: string;
+  name: string;
+  description?: string;
+  slug?: string;
+  status?: (typeof productStatusEnum.enumValues)[number];
+  productType?: (typeof productTypeEnum.enumValues)[number];
+  isGiftCard?: boolean;
+  seoTitle?: string;
+  seoDescription?: string;
+  metadata?: Record<string, any>;
+
+  // Categories
+  categoryIds?: string[];
+
+  // Linked products
+  links?: Partial<Record<ProductLinkType, string[]>>;
+
+  // Images (client-uploaded keys) — if omitted, do not replace images
+  images?: UpdateProductImageInput[];
+  defaultImageIndex?: number;
+  moq?: number;
+
+  // Simple product "variant" fields (top-level), used when productType === 'simple'
+  sku?: string;
+  barcode?: string;
+  regularPrice?: string;
+  salePrice?: string;
+  stockQuantity?: string;
+  lowStockThreshold?: string;
+  weight?: string;
+  length?: string;
+  width?: string;
+  height?: string;
+};

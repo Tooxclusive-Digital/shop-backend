@@ -13,8 +13,8 @@ import { AuditService } from 'src/domains/audit/audit.service';
 import type { User } from 'src/channels/admin/common/types/user.type';
 import { zohoConnections } from 'src/infrastructure/drizzle/schema';
 import { AllowedZohoRegions, ZohoRegion } from './types/types';
-import { UpdateZohoConnectionDto } from './inputs/update-zoho-connect';
-import { UpsertZohoConnectionDto } from './inputs/upsert-zoho-connect';
+import { UpdateZohoConnectionInput } from './inputs/update-zoho-connect';
+import { UpsertZohoConnectionInput } from './inputs/upsert-zoho-connect';
 import { getZohoAccountsBase } from './zoho.oauth';
 import axios from 'axios';
 
@@ -53,7 +53,7 @@ export class ZohoService {
   async upsertForStore(
     companyId: string,
     storeId: string,
-    dto: UpsertZohoConnectionDto,
+    dto: UpsertZohoConnectionInput,
     user: User,
     ip: string,
   ) {
@@ -245,7 +245,7 @@ export class ZohoService {
   async updateForStore(
     companyId: string,
     storeId: string,
-    dto: UpdateZohoConnectionDto,
+    dto: UpdateZohoConnectionInput,
     user?: User,
     ip?: string,
   ) {

@@ -8,6 +8,7 @@ import {
   onboardingGettingStartedHtml,
   onboardingTipsSupportHtml,
 } from '../templates/onboarding.html';
+import { OnboardingDripPayload } from '../input/onboarding-drip.type';
 
 const FROM = 'Tyler from MyCenta <hello@salescenta.com>';
 
@@ -15,12 +16,6 @@ const FROM = 'Tyler from MyCenta <hello@salescenta.com>';
 const DASHBOARD_URL = `${process.env.CLIENT_DASHBOARD_URL ?? 'https://app.salescenta.com'}/setup`;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-export type OnboardingDripPayload = {
-  email: string;
-  firstName: string;
-  step: 'welcome' | 'getting-started' | 'tips-support';
-};
 
 /**
  * Merchant onboarding drip: founder welcome immediately, getting-started

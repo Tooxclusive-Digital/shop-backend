@@ -11,14 +11,13 @@ import {
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { User } from 'src/channels/admin/common/types/user.type';
-import {
-  BarcodeService,
-  BarcodeFormat,
-} from 'src/domains/catalog/services/barcode.service';
+import { BarcodeService } from 'src/domains/catalog/services/barcode.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PlanGuard } from '../../common/guards/plan.guard';
 import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
+
+type BarcodeFormat = 'code128' | 'ean13' | 'qrcode';
 
 @Controller('catalog/barcodes')
 @UseGuards(JwtAuthGuard, PlanGuard)

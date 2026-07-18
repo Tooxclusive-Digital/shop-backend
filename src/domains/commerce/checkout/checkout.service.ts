@@ -30,14 +30,14 @@ import {
 } from 'src/infrastructure/drizzle/schema'; // adjust barrel exports
 import { CartService } from 'src/domains/commerce/cart/cart.service';
 import { ShippingOptionsService } from 'src/domains/fulfillment/shipping/services/shipping-options.service';
-import { CreateCheckoutFromCartDto } from './dto/create-checkout-from-cart.dto';
-import { SetCheckoutShippingDto } from './dto/set-checkout-shipping.dto';
-import { SetCheckoutPickupDto } from './dto/set-checkout-pickup.dto';
-import { ListCheckoutsDto } from './dto/list-checkouts.dto';
+import { CreateCheckoutFromCartInput } from './input/create-checkout-from-cart.type';
+import { SetCheckoutShippingInput } from './input/set-checkout-shipping.type';
+import { SetCheckoutPickupInput } from './input/set-checkout-pickup.type';
+import { ListCheckoutsInput } from './input/list-checkouts.type';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { randomUUID } from 'crypto';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
-import { CompleteCheckoutDto } from './dto/complete-checkout.dto';
+import { CompleteCheckoutInput } from './input/complete-checkout.type';
 import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
 import {
   buildWhatsAppCheckoutUrl,
@@ -93,7 +93,7 @@ export class CheckoutService {
     companyId: string,
     storeId: string,
     cartId: string,
-    dto: CreateCheckoutFromCartDto,
+    dto: CreateCheckoutFromCartInput,
     user?: User,
     ip?: string,
     opts?: { tx?: any }, // ✅ NEW
@@ -602,7 +602,7 @@ export class CheckoutService {
   // -----------------------
   // List checkouts
   // -----------------------
-  async listCheckouts(companyId: string, q: ListCheckoutsDto) {
+  async listCheckouts(companyId: string, q: ListCheckoutsInput) {
     const limit = Math.min(Number(q.limit ?? 50), 200);
     const offset = Number(q.offset ?? 0);
 
@@ -618,20 +618,22 @@ export class CheckoutService {
         : undefined,
     );
 
-    const rows = await this.db
-      .select()
-      .from(checkouts)
-      .where(where as any)
-      .orderBy(desc(checkouts.createdAt))
-      .limit(limit)
-      .offset(offset)
-      .execute();
-
-    const [{ count }] = await this.db
-      .select({ count: sql<number>`count(*)` })
-      .from(checkouts)
-      .where(where as any)
-      .execute();
+    // rows + count share filters but not results — run in parallel.
+    const [rows, [{ count }]] = await Promise.all([
+      this.db
+        .select()
+        .from(checkouts)
+        .where(where as any)
+        .orderBy(desc(checkouts.createdAt))
+        .limit(limit)
+        .offset(offset)
+        .execute(),
+      this.db
+        .select({ count: sql<number>`count(*)` })
+        .from(checkouts)
+        .where(where as any)
+        .execute(),
+    ]);
 
     return { rows, count: Number(count ?? 0), limit, offset };
   }
@@ -685,7 +687,7 @@ export class CheckoutService {
   async setShipping(
     companyId: string,
     checkoutId: string,
-    dto: SetCheckoutShippingDto,
+    dto: SetCheckoutShippingInput,
     user?: User,
     ip?: string,
   ) {
@@ -767,7 +769,7 @@ export class CheckoutService {
   async setPickup(
     companyId: string,
     checkoutId: string,
-    dto: SetCheckoutPickupDto,
+    dto: SetCheckoutPickupInput,
     user?: User,
     ip?: string,
   ) {
@@ -962,7 +964,7 @@ export class CheckoutService {
   async complete(
     companyId: string,
     checkoutId: string,
-    dto: CompleteCheckoutDto,
+    dto: CompleteCheckoutInput,
     user?: User,
     ip?: string,
   ) {
@@ -1816,7 +1818,7 @@ export class CheckoutService {
           billingAddress:
             dto?.billingAddress ?? (old as any).billingAddress ?? null,
 
-          // include whatever CreateCheckoutFromCartDto expects in your codebase:
+          // include whatever CreateCheckoutFromCartInput expects in your codebase:
           email: (old as any).email ?? null,
         } as any,
         undefined,

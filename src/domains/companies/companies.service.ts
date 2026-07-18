@@ -14,8 +14,8 @@ import { PermissionsService } from '../iam/permissions/permissions.service';
 import { CompanySettingsService } from '../company-settings/company-settings.service';
 import { VerificationService, TokenGeneratorService } from '../auth/services';
 import { SessionsService } from '../auth/services/sessions.service';
-import { CreateCompanyDto } from './dto/create-company.dto';
-import { UpdateCompanyDto } from './dto/update-company.dto';
+import { CreateCompanyInput } from './input/create-company.type';
+import { UpdateCompanyInput } from './input/update-company.type';
 import { InvoiceService } from '../billing/invoice/invoice.service';
 import { ManualOrdersService } from '../commerce/orders/manual-orders.service';
 import { CompanySubscriptionsService } from '../subscriptions/services/company-subscriptions.service';
@@ -67,7 +67,7 @@ export class CompaniesService {
     }
   }
 
-  private async createCompany(dto: CreateCompanyDto) {
+  private async createCompany(dto: CreateCompanyInput) {
     const [company] = await this.db
       .insert(companies)
       .values({
@@ -89,7 +89,7 @@ export class CompaniesService {
   private async createUserAndBootstrapCompany(
     trx: db,
     company: { id: string; name: string },
-    dto: CreateCompanyDto,
+    dto: CreateCompanyInput,
   ) {
     const hashedPassword = await bcrypt.hash(dto.password, 10);
 
@@ -179,7 +179,10 @@ export class CompaniesService {
   }
 
   // ── Registration ──────────────────────────────────────────
-  async register(dto: CreateCompanyDto, opts?: { emailPreVerified?: boolean }) {
+  async register(
+    dto: CreateCompanyInput,
+    opts?: { emailPreVerified?: boolean },
+  ) {
     await this.checkCompanySlugAvailable(dto.slug);
     await this.checkUserNotExists(dto.email);
 
@@ -255,7 +258,7 @@ export class CompaniesService {
   }
 
   // ── Update company ────────────────────────────────────────
-  async updateCompany(companyId: string, dto: UpdateCompanyDto) {
+  async updateCompany(companyId: string, dto: UpdateCompanyInput) {
     if (dto.slug) {
       await this.checkCompanySlugAvailable(dto.slug, companyId);
     }

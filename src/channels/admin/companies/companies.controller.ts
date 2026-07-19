@@ -1,4 +1,5 @@
 import {
+  SetMetadata,
   Body,
   Controller,
   Post,
@@ -67,12 +68,14 @@ export class CompaniesController {
 
   @Get()
   @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['stores.read'])
   async getPaymentSettings(@CurrentUser() user: User) {
     return this.companyService.getCompanyById(user.companyId);
   }
 
   @Patch()
   @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['stores.update'])
   async updateCompany(
     @CurrentUser() user: User,
     @Body() dto: UpdateCompanyDto,

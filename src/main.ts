@@ -6,7 +6,7 @@ import {
 } from '@nestjs/platform-fastify';
 import { AppModule } from './app.module';
 import { Logger } from 'nestjs-pino';
-import { ValidationPipe } from '@nestjs/common';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import fastifyCompress from '@fastify/compress';
 import fastifyCookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
@@ -105,7 +105,30 @@ async function bootstrap() {
     exposedHeaders: ['Content-Length', 'Content-Type'],
   });
 
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      // Log WHICH fields failed and why — a bare 400 with no detail has
+      // cost us real debugging time more than once.
+      exceptionFactory: (errors) => {
+        const flatten = (
+          errs: import('class-validator').ValidationError[],
+          path = '',
+        ): string[] =>
+          errs.flatMap((e) => {
+            const p = path ? `${path}.${e.property}` : e.property;
+            const own = Object.values(e.constraints ?? {}).map(
+              (msg) => `${p}: ${msg}`,
+            );
+            return [...own, ...flatten(e.children ?? [], p)];
+          });
+        const messages = flatten(errors);
+        console.warn('[validation]', messages.join(' | '));
+        return new BadRequestException(messages);
+      },
+    }),
+  );
 
   // Partner API docs — external channel only, never admin/storefront routes
   const externalApiConfig = new DocumentBuilder()

@@ -24,9 +24,12 @@ import {
  * Image DTO (S3 client-uploaded)
  * ----------------------------------- */
 export class UpdateProductImageDto {
-  // ✅ preferred: server-issued S3 key
+  // ✅ preferred: server-issued S3 key. Optional because kept existing
+  // images are re-submitted by url only — the service derives (and
+  // prefix-validates) the key from the url.
+  @IsOptional()
   @IsString()
-  key: string;
+  key?: string;
 
   // optional: allow url (fallback) but key should be the source of truth
   @IsOptional()

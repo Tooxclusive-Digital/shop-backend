@@ -167,6 +167,7 @@ export class AssistantChatService {
     storeId: string,
     userId: string,
     userMessage: string,
+    channel: 'web' | 'mobile' = 'web',
   ): Promise<{
     messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[];
     loggedToolCalls: LoggedToolCall[];
@@ -227,6 +228,7 @@ export class AssistantChatService {
       const result = await this.tools.runTool(call.function.name, args, {
         companyId,
         storeId,
+        channel,
       });
 
       loggedToolCalls.push({ name: call.function.name, args, result });
@@ -278,10 +280,17 @@ export class AssistantChatService {
     storeId: string,
     userId: string,
     userMessage: string,
+    channel: 'web' | 'mobile' = 'web',
   ): Promise<{ message: string; logId: string | null }> {
     const startedAt = Date.now();
     const { messages, loggedToolCalls, earlyReply } =
-      await this.prepareFinalCall(companyId, storeId, userId, userMessage);
+      await this.prepareFinalCall(
+        companyId,
+        storeId,
+        userId,
+        userMessage,
+        channel,
+      );
 
     if (earlyReply !== null) {
       const logId = await this.finish(

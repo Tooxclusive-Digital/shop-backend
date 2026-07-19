@@ -56,6 +56,19 @@ export class MediaController {
     return this.mediaService.removeMedia(user.companyId, mediaId);
   }
 
+  @Post('copy-to-product')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['media.upload'])
+  async copyToProduct(
+    @CurrentUser() user: User,
+    @Body() dto: { id: string; source?: 'media' | 'product-image' },
+  ) {
+    return this.mediaService.copyToProductKey(user.companyId, {
+      id: dto.id,
+      source: dto.source ?? 'media',
+    });
+  }
+
   @Post('products/presign')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['media.upload'])

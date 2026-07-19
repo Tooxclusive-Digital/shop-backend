@@ -5,8 +5,9 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 
 export type CreateProductImageInput = {
-  // preferred: server-issued S3 key (safe + validates ownership)
-  key: string;
+  // preferred: server-issued S3 key (safe + validates ownership).
+  // Optional — kept existing images are re-submitted by url only.
+  key?: string;
   url?: string;
   altText?: string;
   fileName?: string;

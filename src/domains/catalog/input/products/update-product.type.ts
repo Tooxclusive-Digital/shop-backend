@@ -6,7 +6,7 @@ import {
 
 export type UpdateProductImageInput = {
   // preferred: server-issued S3 key
-  key: string;
+  key?: string;
   url?: string;
   altText?: string;
   fileName?: string;

@@ -180,7 +180,23 @@ export class StorefrontConfigService {
           );
         }
 
-        return resolved;
+        // Attach the store's public URL so admin clients (e.g. the app's
+        // website editor) can offer a "visit website" link.
+        const primaryDomain = await this.db.query.storeDomains.findFirst({
+          where: and(
+            eq(storeDomains.storeId, storeId),
+            eq(storeDomains.isPrimary, true),
+          ),
+        });
+
+        return {
+          ...(resolved as Record<string, unknown>),
+          meta: {
+            ...((resolved as any)?.meta ?? {}),
+            storeId,
+            primaryDomain: primaryDomain?.domain ?? null,
+          },
+        };
       },
       { ttlSeconds: 300 },
     );

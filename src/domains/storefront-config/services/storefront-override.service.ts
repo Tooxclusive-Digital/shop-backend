@@ -34,12 +34,26 @@ export class StorefrontOverrideService {
   }
 
   async getPublishedOverride(companyId: string, storeId: string) {
+    return this.getOverride(companyId, storeId, 'published');
+  }
+
+  /**
+   * Raw override row for either status. The DRAFT variant is what section
+   * editors must read before writing back — upsertOverride replaces each
+   * top-level section wholesale, so writes must be based on the raw draft
+   * (not the resolved config) to avoid wiping sibling keys.
+   */
+  async getOverride(
+    companyId: string,
+    storeId: string,
+    status: 'draft' | 'published' = 'published',
+  ) {
     await this.assertStore(storeId);
     return this.db.query.storefrontOverrides.findFirst({
       where: and(
         eq(storefrontOverrides.companyId, companyId),
         eq(storefrontOverrides.storeId, storeId),
-        eq(storefrontOverrides.status, 'published' as any),
+        eq(storefrontOverrides.status, status as any),
       ),
     });
   }

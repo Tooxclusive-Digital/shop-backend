@@ -51,6 +51,7 @@ export class AssistantController extends BaseController {
       dto.storeId,
       user.id,
       dto.message,
+      dto.channel ?? 'web',
     );
   }
 

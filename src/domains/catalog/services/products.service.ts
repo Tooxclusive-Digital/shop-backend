@@ -383,12 +383,19 @@ export class ProductsService {
           const image = dto.images[i];
           const position = image.position ?? i;
 
+          const resolvedKey =
+            image.key ??
+            (image.url ? this.aws.extractKeyFromUrl(image.url) : null);
+          if (!resolvedKey) {
+            throw new BadRequestException('Image must include key or url');
+          }
+
           const img = await this.createProductImageFromS3Key({
             tx,
             companyId,
             product,
             image: {
-              key: image.key,
+              key: resolvedKey,
               mimeType: image.mimeType,
               fileName: image.fileName,
               altText: image.altText,
@@ -1544,6 +1551,10 @@ export class ProductsService {
             and(
               eq(productImages.companyId, companyId),
               eq(productImages.productId, productId),
+              // Soft-deleted rows must never surface — updates replace the
+              // image set by soft-deleting old rows, so including them shows
+              // phantom duplicates in the edit form.
+              isNull(productImages.deletedAt),
             ),
           )
           .orderBy(productImages.position)
@@ -1803,6 +1814,9 @@ export class ProductsService {
 
         const inserted: Array<{ id: string; url: string; position: number }> =
           [];
+        // Keys re-submitted in this update (e.g. kept existing images) must
+        // survive the cleanup below — only truly dropped objects get deleted.
+        const insertedKeys = new Set<string>();
 
         for (let i = 0; i < incoming.length; i++) {
           const img = incoming[i];
@@ -1880,6 +1894,7 @@ export class ProductsService {
             .execute();
 
           inserted.push({ id: row.id, url: row.url, position });
+          insertedKeys.add(finalKey);
         }
 
         const safeDefaultIndex =
@@ -1912,10 +1927,11 @@ export class ProductsService {
             )
             .execute();
 
-          // Best-effort S3 cleanup
+          // Best-effort S3 cleanup — but never delete an object that the
+          // new image set still references (kept existing images).
           for (const old of currentImages) {
             const oldKey = this.aws.extractKeyFromUrl(old.url);
-            if (!oldKey) continue;
+            if (!oldKey || insertedKeys.has(oldKey)) continue;
             try {
               await this.aws.deleteFromS3(oldKey);
             } catch {

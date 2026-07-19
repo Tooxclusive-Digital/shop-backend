@@ -18,7 +18,12 @@ import { HOW_TO_GUIDES } from '../data/how-to-guides';
 // AssistantChatService.chat(), which always overrides these two fields
 // before dispatching to a tool, so a prompt-injected message can never read
 // another company's data.
-export type ToolScope = { companyId: string; storeId: string };
+export type ToolScope = {
+  companyId: string;
+  storeId: string;
+  /** Which client is asking — how-to guides differ between web and app. */
+  channel?: 'web' | 'mobile';
+};
 
 const RANGE_PRESETS: Preset[] = [
   'today',
@@ -807,6 +812,33 @@ export class AssistantToolsService {
         if (bestScore < 1) best = null;
 
         if (!best) return { found: false };
+
+        // Mobile app callers get app-specific steps where they exist;
+        // web-only flows come back flagged so the model says so plainly
+        // instead of narrating dashboard clicks inside the app.
+        if (scope.channel === 'mobile') {
+          if (best.mobile?.available === false) {
+            return {
+              found: true,
+              title: best.title,
+              route: best.route,
+              webOnly: true,
+              steps: [
+                `This is only available on the web admin dashboard (${best.route}) — the mobile app doesn't have this flow. Tell the merchant to use the dashboard on a computer for this.`,
+              ],
+              gotchas: best.gotchas,
+            };
+          }
+          if (best.mobile?.steps) {
+            return {
+              found: true,
+              title: best.title,
+              route: best.route,
+              steps: best.mobile.steps,
+              gotchas: best.mobile.gotchas ?? best.gotchas,
+            };
+          }
+        }
 
         return {
           found: true,

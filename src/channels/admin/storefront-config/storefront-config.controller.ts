@@ -8,6 +8,7 @@ import {
   Patch,
   Post,
   Query,
+  SetMetadata,
   UseGuards,
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
@@ -35,6 +36,7 @@ export class StorefrontConfigController extends BaseController {
   }
 
   @Get('admin/stores/:storeId/config')
+  @SetMetadata('permissions', ['stores.read'])
   async getAdminResolvedConfig(
     @CurrentUser() user: User,
     @Param('storeId') storeId: string,
@@ -50,14 +52,21 @@ export class StorefrontConfigController extends BaseController {
   /* ===================================================================== */
 
   @Get('admin/stores/:storeId/override')
+  @SetMetadata('permissions', ['stores.read'])
   async getStorePublishedOverride(
     @CurrentUser() user: User,
     @Param('storeId') storeId: string,
+    @Query('status') status?: 'draft' | 'published',
   ) {
-    return this.overrides.getPublishedOverride(user.companyId, storeId);
+    return this.overrides.getOverride(
+      user.companyId,
+      storeId,
+      status === 'draft' ? 'draft' : 'published',
+    );
   }
 
   @Patch('admin/stores/:storeId/override')
+  @SetMetadata('permissions', ['stores.update'])
   async upsertStoreOverride(
     @CurrentUser() user: User,
     @Param('storeId') storeId: string,
@@ -67,6 +76,7 @@ export class StorefrontConfigController extends BaseController {
   }
 
   @Post('admin/stores/:storeId/override/publish')
+  @SetMetadata('permissions', ['stores.update'])
   async publishStoreOverride(
     @CurrentUser() user: User,
     @Param('storeId') storeId: string,
@@ -79,11 +89,13 @@ export class StorefrontConfigController extends BaseController {
   /* ===================================================================== */
 
   @Post('admin/bases')
+  @SetMetadata('permissions', ['stores.update'])
   async createBase(@Body() dto: CreateBaseDto) {
     return this.admin.createBase(dto);
   }
 
   @Get('admin/bases')
+  @SetMetadata('permissions', ['stores.read'])
   async listBases(@Query('activeOnly') activeOnly?: string) {
     return this.admin.listBases({
       activeOnly: activeOnly === 'true',
@@ -91,11 +103,13 @@ export class StorefrontConfigController extends BaseController {
   }
 
   @Get('admin/bases/:baseId')
+  @SetMetadata('permissions', ['stores.read'])
   async getBase(@Param('baseId') baseId: string) {
     return this.admin.getBaseById(baseId);
   }
 
   @Patch('admin/bases/:baseId')
+  @SetMetadata('permissions', ['stores.update'])
   async updateBase(
     @CurrentUser() user: User,
     @Param('baseId') baseId: string,
@@ -105,6 +119,7 @@ export class StorefrontConfigController extends BaseController {
   }
 
   @Delete('admin/bases/:baseId')
+  @SetMetadata('permissions', ['stores.update'])
   async deleteBase(@Param('baseId') baseId: string) {
     return this.admin.deleteBase(baseId);
   }
@@ -115,12 +130,14 @@ export class StorefrontConfigController extends BaseController {
 
   @UseGuards(JwtAuthGuard)
   @Post('admin/themes')
+  @SetMetadata('permissions', ['stores.update'])
   async createTheme(@CurrentUser() user: User, @Body() dto: CreateThemeDto) {
     return this.admin.createTheme(user.companyId, dto);
   }
 
   @UseGuards(JwtAuthGuard)
   @Get('admin/themes')
+  @SetMetadata('permissions', ['stores.read'])
   async listThemes(
     @CurrentUser() user: User,
     @Query('key') key?: string,
@@ -137,12 +154,14 @@ export class StorefrontConfigController extends BaseController {
 
   @UseGuards(JwtAuthGuard)
   @Get('admin/themes/:themeId')
+  @SetMetadata('permissions', ['stores.read'])
   async getTheme(@CurrentUser() user: User, @Param('themeId') themeId: string) {
     return this.admin.getThemeById(user.companyId, themeId);
   }
 
   @UseGuards(JwtAuthGuard)
   @Patch('admin/themes/:themeId')
+  @SetMetadata('permissions', ['stores.update'])
   async updateTheme(
     @CurrentUser() user: User,
     @Param('themeId') themeId: string,
@@ -153,6 +172,7 @@ export class StorefrontConfigController extends BaseController {
 
   @UseGuards(JwtAuthGuard)
   @Delete('admin/themes/:themeId')
+  @SetMetadata('permissions', ['stores.update'])
   async deleteTheme(
     @CurrentUser() user: User,
     @Param('themeId') themeId: string,

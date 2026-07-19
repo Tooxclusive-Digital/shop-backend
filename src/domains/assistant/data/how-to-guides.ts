@@ -14,6 +14,17 @@ export type HowToGuide = {
   route: string;
   steps: string[];
   gotchas: string | null;
+  /**
+   * Mobile-app variant. `available: false` = the flow doesn't exist in the
+   * app (web dashboard only). `steps` describe the app's own navigation
+   * (tabs + the More menu), verified against the app's screens. When
+   * omitted entirely, the web steps are served with no substitute.
+   */
+  mobile?: {
+    available?: false;
+    steps?: string[];
+    gotchas?: string | null;
+  };
 };
 
 export const HOW_TO_GUIDES: HowToGuide[] = [
@@ -37,6 +48,13 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Requires a plan with the emailCampaigns feature — the Campaigns and Credits nav items are locked otherwise.',
+    mobile: {
+      steps: [
+        'In the app, go to the More tab \u2192 Campaigns and tap the "+" button.',
+        'Fill in the campaign subject and email content in the builder.',
+        'Choose the audience and send or schedule it.',
+      ],
+    },
   },
   {
     id: 'discount_coupon',
@@ -49,6 +67,12 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'This only affects a single order, not a reusable code customers can enter at checkout. Say this plainly if a merchant asks for store-wide coupons — do not describe steps that would imply a coupon system exists.',
+    mobile: {
+      steps: [
+        'There is no store-wide discount/coupon code system on this platform.',
+        'The only way to discount is manually per order: in the app, open the order from the Orders tab and use its discount action, or apply a discount at the point of sale in the POS app.',
+      ],
+    },
   },
   {
     id: 'payment_method_setup',
@@ -69,6 +93,14 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Bank Transfer requires the merchant to manually confirm each payment after the customer uploads a receipt — it is not automatic like a card gateway.',
+    mobile: {
+      steps: [
+        'In the app, go to the More tab \u2192 Payment Methods.',
+        'Online section: toggle a gateway (e.g. Paystack) on, then tap "Settings" and enter its API keys.',
+        'Manual section: toggle Bank Transfer on and enter Bank Name, Account Name, and Account Number; Cash and POS Terminal just need toggling on.',
+        'Save in the settings sheet.',
+      ],
+    },
   },
   {
     id: 'invite_team_member',
@@ -89,6 +121,15 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
       'Click "Send invite".',
     ],
     gotchas: null,
+    mobile: {
+      steps: [
+        'In the app, go to the More tab \u2192 Team and tap the invite (person +) button.',
+        'Enter their full name and email, and pick a role.',
+        'Tap "Send invite" \u2014 they get an email to set up their account.',
+      ],
+      gotchas:
+        'Detailed role/permission editing is on the web dashboard under Team & Access Control \u2014 the app can invite with an existing role but not create new roles.',
+    },
   },
   {
     id: 'shipping_zones',
@@ -108,6 +149,13 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
       'Save the option — it appears in the shipping options list, where it can be toggled active/inactive or deleted.',
     ],
     gotchas: 'Shipping zone coverage is Nigeria-specific (states/LGAs).',
+    mobile: {
+      steps: [
+        'In the app, go to the More tab \u2192 Shipping and tap the "+" button.',
+        'Name the option, set the delivery fee, and pick which states it covers \u2014 leave states empty for a nationwide catch-all rate.',
+        'Save \u2014 the option appears in the list, where it can be toggled active or deleted.',
+      ],
+    },
   },
   {
     id: 'payment_link',
@@ -119,6 +167,7 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Do not describe a working payment-link creation flow — tell the merchant plainly that it is not live yet.',
+    mobile: { available: false },
   },
   {
     id: 'loyalty_program_setup',
@@ -134,6 +183,14 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Requires a plan with the loyaltyProgram feature. Points/balances are shared company-wide, not per-store.',
+    mobile: {
+      steps: [
+        'In the app, go to the More tab \u2192 Loyalty.',
+        'Toggle the programme on.',
+        'Tap "Edit rates" and set: points earned per amount spent, the naira value of one point, and the minimum points to redeem.',
+        'Save \u2014 customers then earn points automatically on paid orders, and points can be redeemed at the POS or when recording payment.',
+      ],
+    },
   },
   {
     id: 'manual_order',
@@ -158,6 +215,13 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Requires at least one inventory location already set up for the store. Choosing a fulfillment model (payment-first vs stock-first) is only available on the Enterprise plan.',
+    mobile: {
+      steps: [
+        'In the app, go to the Orders tab and tap the "+" button.',
+        'Pick the sales channel (e.g. WhatsApp, Instagram, manual), the currency, and the inventory location it is fulfilled from.',
+        'Create the order \u2014 this opens the order detail, where items, customer, shipping, and payment are added.',
+      ],
+    },
   },
   {
     id: 'pickup_location_setup',
@@ -173,6 +237,13 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Requires at least one inventory location to already exist for the store (set that up first under Settings > Inventory > Locations).',
+    mobile: {
+      steps: [
+        'In the app, go to the More tab \u2192 Pickup Locations and tap the "+" button.',
+        'Name the pickup point, choose which inventory location it draws stock from, and enter its address and state.',
+        'Toggle it active and save.',
+      ],
+    },
   },
   {
     id: 'issue_invoice',
@@ -188,6 +259,14 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Requires a plan with the invoicing feature, and at least one bank account configured under Invoice Settings before an invoice can be issued.',
+    mobile: {
+      steps: [
+        'Invoices are generated automatically as drafts from orders \u2014 there is no blank-form creation.',
+        'In the app, go to the Invoices tab and open the draft invoice.',
+        'Tap the "\u22ef" menu and choose "Issue Invoice", then confirm.',
+        'Once issued it is locked; record payments from the same menu ("Record Payment").',
+      ],
+    },
   },
   {
     id: 'connect_integration',
@@ -209,6 +288,7 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Only Google Analytics, Meta Pixel, and Zoho are supported — there is no generic/custom integration marketplace.',
+    mobile: { available: false },
   },
   {
     id: 'add_customer',
@@ -229,6 +309,13 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Only email is actually required — name and phone are optional. The customer is created under whichever store is currently active in the store switcher.',
+    mobile: {
+      steps: [
+        'In the app, go to the Customers tab and tap the "+" button.',
+        'Enter Email (required); optionally add first name, last name, and phone.',
+        'Tap create \u2014 the customer is added under the currently active store.',
+      ],
+    },
   },
   {
     id: 'bulk_import_customers',
@@ -248,6 +335,7 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'No fields are strictly required by the mapping step — anything left "Not mapped" is simply skipped, so double-check the mapping before uploading to avoid blank records.',
+    mobile: { available: false },
   },
   {
     id: 'add_inventory_location',
@@ -269,6 +357,13 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Only name and type are required. This is a plain list of stock locations — there is no separate "default/origin" flag here (pickup locations and manual orders pick from this same list when choosing where stock comes from).',
+    mobile: {
+      steps: [
+        'In the app, go to the More tab \u2192 Locations and tap the "+" button.',
+        'Enter a Name and choose the Type (Warehouse or Retail); optionally add the address.',
+        'Save \u2014 the location appears in the list.',
+      ],
+    },
   },
   {
     id: 'add_tax_rate',
@@ -285,6 +380,13 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'This is a single flat percentage rate per entry — there is no per-region or per-product-category tax configuration. Only one rate should typically be marked as default at a time.',
+    mobile: {
+      steps: [
+        'In the app, go to the More tab \u2192 Tax Settings and tap the "+" button.',
+        'Enter a Name (e.g. "VAT"), optional code, and the Rate as a percentage (e.g. 7.5).',
+        'Toggle "Inclusive tax" and/or "Default tax" as needed, then create.',
+      ],
+    },
   },
   {
     id: 'create_collection',
@@ -306,6 +408,12 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Collections are not plan-gated (unlike bundles, barcodes, and reviews) — available on every plan.',
+    mobile: {
+      steps: [
+        'In the app, go to the Products tab and switch to the "Collections" tab.',
+        'Tap the "+" button, enter a Name and optional description, and create.',
+      ],
+    },
   },
   {
     id: 'create_bundle',
@@ -326,6 +434,13 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Requires a plan with the bundles feature. At least 2 components must be added or the form blocks submission with "A bundle needs at least 2 components."',
+    mobile: {
+      steps: [
+        'In the app, go to the More tab \u2192 Bundles and create a new bundle.',
+        'Enter a Name and the bundle discount (%) \u2014 the price is the sum of components minus this discount.',
+        'Add at least 2 component products with quantities, then create the bundle.',
+      ],
+    },
   },
   {
     id: 'generate_barcodes',
@@ -344,6 +459,13 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'This operates store-wide on all variants at once — there is no picking individual products first. "Print Labels" only works after a generate/regenerate run has completed in that session. Requires a plan with the barcodes feature.',
+    mobile: {
+      steps: [
+        'In the app, go to the More tab \u2192 Barcodes.',
+        'Tap "Generate Missing Barcodes" (or "Regenerate All" to overwrite everything \u2014 old printed labels stop scanning).',
+        'When the run finishes, tap "Print Labels" to open the label PDF for printing or sharing.',
+      ],
+    },
   },
   {
     id: 'moderate_review',
@@ -364,6 +486,13 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'There is no way to publicly reply to a review or mark it "featured" — moderation is limited to approve/reject, editing the rating/text, and an internal note. Requires a plan with the productReviews feature.',
+    mobile: {
+      steps: [
+        'In the app, go to the More tab \u2192 Reviews and use the Pending / Approved / All chips to find the review.',
+        'Tap the review to open moderation.',
+        'Toggle Approved, adjust the rating or text if needed, optionally add an internal note, and save.',
+      ],
+    },
   },
   {
     id: 'convert_quote_to_order',
@@ -385,6 +514,13 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Requires a plan with the quotes feature. There is no built-in email/reply feature for quotes — pricing communication happens purely through the line items you add, not a message back to the customer. "Create Order" is disabled once a quote is archived.',
+    mobile: {
+      steps: [
+        'In the app, open Quotes (home screen quick action) and tap the quote.',
+        'Add items to price it, then tap the "Tap to convert this quote into an order" bar.',
+        'Choose channel, currency, and origin location in the convert sheet and submit \u2014 a draft order is created from the quote.',
+      ],
+    },
   },
   {
     id: 'recover_abandoned_cart',
@@ -403,6 +539,12 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Guest carts with no captured email cannot receive a recovery email at all — the button is replaced with a message explaining this. There is no bulk "recover all" action.',
+    mobile: {
+      steps: [
+        'Recovery emails already send automatically 1 hour after a cart is abandoned.',
+        'To follow up manually in the app: More tab \u2192 Abandoned Carts, tap the cart, then tap "Send recovery email" (or "Resend").',
+      ],
+    },
   },
   {
     id: 'adjust_stock',
@@ -423,6 +565,13 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Adjustments can only be made from the Inventory Overview table, not from the Movements page itself. There is no structured "reason" dropdown, just a free-text note.',
+    mobile: {
+      steps: [
+        'In the app, go to the More tab \u2192 Overview (under Inventory), find the variant at the right location, and tap "Adjust".',
+        'Enter a delta \u2014 positive to add stock, negative to reduce \u2014 with an optional note, and apply.',
+        'The change shows on More \u2192 Stock Movements (view-only).',
+      ],
+    },
   },
   {
     id: 'transfer_stock',
@@ -443,6 +592,13 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Requires a plan with the multiLocation feature. Stock genuinely only moves when the transfer is marked "Completed" — creating it or marking "In transit" has no stock effect.',
+    mobile: {
+      steps: [
+        'In the app, go to the More tab \u2192 Transfers and tap the "+" button.',
+        'Choose source and destination locations and add the variants and quantities, then create the transfer.',
+        'Open the transfer and use "Update status" \u2014 stock only actually moves when it is marked "Completed".',
+      ],
+    },
   },
   {
     id: 'confirm_dispatch',
@@ -461,6 +617,12 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       "Requires a plan with the dispatch feature. Confirming is irreversible. If there is not enough stock at the origin location, confirmation is blocked until that's resolved.",
+    mobile: {
+      steps: [
+        'Dispatches appear automatically in the app under More tab \u2192 Dispatches once an order is ready to ship.',
+        'Find the pending dispatch and confirm it \u2014 this deducts stock from the origin location and marks the order dispatched.',
+      ],
+    },
   },
   {
     id: 'write_blog_post',
@@ -477,6 +639,13 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'The slug is auto-generated from the title and cannot be typed manually when creating a post. Title needs at least 3 characters and the content field cannot be empty.',
+    mobile: {
+      steps: [
+        'In the app, go to the More tab \u2192 Blogpost and tap the "+" button.',
+        'Enter a Title and write the content; optionally add SEO fields, an excerpt, and a cover image.',
+        'Set the status (Draft or Publish) and create the post.',
+      ],
+    },
   },
   {
     id: 'upload_media_file',
@@ -491,6 +660,12 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'This page only accepts single-image uploads with no folder/tag organization exposed to the merchant — everything uploaded here is grouped the same way internally.',
+    mobile: {
+      steps: [
+        'In the app, go to the More tab \u2192 Files and tap the upload button.',
+        'Pick an image from the device, adjust the name if needed, and upload.',
+      ],
+    },
   },
   {
     id: 'invoice_template_branding',
@@ -510,6 +685,7 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       "There is no color-picker or custom brand color field currently exposed in the UI, even though the schema has room for one. Picking a template and saving branding are two separate actions — selecting a template doesn't save by itself.",
+    mobile: { available: false },
   },
   {
     id: 'create_api_key',
@@ -524,6 +700,7 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'There is no scope-selection step — every key gets the same fixed set of storefront-facing permissions (catalog, cart, checkout, orders, quotes, reviews, mail). The key is always scoped to whichever store is currently active; there is no store picker in the creation form.',
+    mobile: { available: false },
   },
   {
     id: 'customize_online_store',
@@ -543,5 +720,14 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     ],
     gotchas:
       'Only one theme is currently available to choose (others are marked "Coming soon"). Autosaving only updates the draft — nothing is live for customers until "Publish" is explicitly confirmed. There is no domain-management UI here.',
+    mobile: {
+      steps: [
+        'In the app, go to the More tab \u2192 "Edit Website" to change the announcement bar, homepage hero (photo, headline, button), homepage section order, brand colour, footer text, and SEO.',
+        'Edits save as a draft \u2014 tap "Publish" to make them live on the storefront.',
+        'Theme selection is under More tab \u2192 Themes; deeper layout editing (adding sections, header/nav) is on the web dashboard customiser.',
+      ],
+      gotchas:
+        'The app edits content and section arrangement \u2014 adding new section types is web-only.',
+    },
   },
 ];

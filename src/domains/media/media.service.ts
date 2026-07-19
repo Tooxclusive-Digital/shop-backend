@@ -314,6 +314,9 @@ export class MediaService {
         createdAt: productImages.createdAt,
         fileName: productImages.fileName,
         mimeType: productImages.mimeType,
+        // Without this the client can't tell these rows from library files
+        // and copy-to-product looks them up in the wrong table.
+        source: sql<'product-image'>`'product-image'`,
         size: productImages.size,
       })
       .from(productImages)
@@ -335,6 +338,66 @@ export class MediaService {
   // --------------------------------------------------------------------------
   // Delete (DB + S3) for MEDIA table rows
   // --------------------------------------------------------------------------
+
+  /**
+   * Duplicates a library file (or an existing product image) into a fresh
+   * product-scoped S3 key. Product images own their objects, so deleting
+   * the original from the media library can never break a product.
+   */
+  async copyToProductKey(
+    companyId: string,
+    input: { id: string; source: 'media' | 'product-image' },
+  ) {
+    let storageKey: string | null = null;
+    let url: string | null = null;
+    let fileName: string | null = null;
+    let mimeType: string | null = null;
+
+    if (input.source === 'product-image') {
+      const row = await this.db.query.productImages.findFirst({
+        where: and(
+          eq(productImages.companyId, companyId),
+          eq(productImages.id, input.id),
+        ),
+      });
+      storageKey = row?.storageKey ?? null;
+      url = row?.url ?? null;
+      fileName = row?.fileName ?? null;
+      mimeType = row?.mimeType ?? null;
+    } else {
+      const row = await this.db.query.media.findFirst({
+        where: and(eq(media.companyId, companyId), eq(media.id, input.id)),
+      });
+      storageKey = row?.storageKey ?? null;
+      url = row?.url ?? null;
+      fileName = row?.fileName ?? null;
+      mimeType = row?.mimeType ?? null;
+    }
+
+    // Many rows (product images especially) never stored a storageKey —
+    // derive it from the public URL, which always embeds the key.
+    if (!storageKey && url) {
+      storageKey = this.aws.extractKeyFromUrl(url);
+    }
+
+    if (!storageKey) {
+      console.warn(
+        `copy-to-product: no key resolvable for ${input.source} ${input.id} (url: ${url ?? 'none'})`,
+      );
+      throw new NotFoundException('File not found or has no storage key');
+    }
+
+    const cleanName = this.sanitizeFileName(fileName ?? 'image.jpg');
+    const toKey = `companies/${companyId}/products/tmp/${defaultId()}-${cleanName}`;
+    const copied = await this.aws.copyObject({ fromKey: storageKey, toKey });
+
+    return {
+      key: copied.key,
+      url: copied.url,
+      fileName: cleanName,
+      mimeType: mimeType ?? 'image/jpeg',
+    };
+  }
 
   async removeMedia(companyId: string, mediaId: string) {
     const row = await this.db.query.media.findFirst({

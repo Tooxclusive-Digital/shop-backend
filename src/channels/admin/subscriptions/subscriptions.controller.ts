@@ -1,5 +1,6 @@
 // src/channels/admin/subscriptions/subscriptions.controller.ts
 import {
+  SetMetadata,
   Body,
   Controller,
   Get,
@@ -58,6 +59,7 @@ export class SubscriptionsController extends BaseController {
 
   // ── Cancel subscription ───────────────────────────────────
   @Post('cancel')
+  @SetMetadata('permissions', ['credits.manage'])
   cancelSubscription(
     @CurrentUser() user: User,
     @Body() body: CancelSubscriptionDto,
@@ -67,6 +69,7 @@ export class SubscriptionsController extends BaseController {
 
   // ── Initiate plan subscription ────────────────────────────
   @Post('initiate')
+  @SetMetadata('permissions', ['credits.manage'])
   initiateSubscription(
     @CurrentUser() user: User,
     @Body() body: InitiateSubscriptionDto,
@@ -83,6 +86,7 @@ export class SubscriptionsController extends BaseController {
   // Returns the fresh billing summary so clients can update their cache
   // directly instead of firing a follow-up fetch.
   @Post('verify')
+  @SetMetadata('permissions', ['credits.manage'])
   async verifySubscription(
     @CurrentUser() user: User,
     @Body() body: VerifyTopupDto, // reuse same DTO — just needs reference
@@ -95,24 +99,28 @@ export class SubscriptionsController extends BaseController {
   }
 
   @Post('renew')
+  @SetMetadata('permissions', ['credits.manage'])
   renewSubscription(@CurrentUser() user: User) {
     return this.subscriptionPayment.initiateRenewal(user.companyId, user.email);
   }
 
   // ── Invoices ──────────────────────────────────────────────
   @Get('invoices')
+  @SetMetadata('permissions', ['credits.read'])
   getInvoices(@CurrentUser() user: User) {
     return this.invoices.getByCompany(user.companyId);
   }
 
   // ── Credit bundles ────────────────────────────────────────
   @Get('credits/bundles')
+  @SetMetadata('permissions', ['credits.read'])
   getBundles() {
     return this.topup.getBundles();
   }
 
   // ── Initiate credit topup ─────────────────────────────────
   @Post('credits/initiate')
+  @SetMetadata('permissions', ['credits.manage'])
   initiateTopup(@CurrentUser() user: User, @Body() body: InitiateTopupDto) {
     return this.topup.initiate(user.companyId, user.email, body.credits);
   }
@@ -121,6 +129,7 @@ export class SubscriptionsController extends BaseController {
   // Returns the fresh billing summary so clients can update their cache
   // directly instead of firing a follow-up fetch.
   @Post('credits/verify')
+  @SetMetadata('permissions', ['credits.manage'])
   async verifyTopup(@CurrentUser() user: User, @Body() body: VerifyTopupDto) {
     await this.topup.verifyAndConfirm(user.companyId, body.reference);
     return this.billingSummary.get(user.companyId);
@@ -128,11 +137,13 @@ export class SubscriptionsController extends BaseController {
 
   // ── Topup history ─────────────────────────────────────────
   @Get('credits/history')
+  @SetMetadata('permissions', ['credits.read'])
   getTopupHistory(@CurrentUser() user: User) {
     return this.topup.getHistory(user.companyId);
   }
 
   @Get('billing-summary')
+  @SetMetadata('permissions', ['credits.read'])
   getBillingSummary(@CurrentUser() user: User) {
     return this.billingSummary.get(user.companyId);
   }

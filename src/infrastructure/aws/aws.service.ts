@@ -248,6 +248,24 @@ export class AwsService {
    * ✅ move object from tmp -> final (copy+delete)
    * - Do NOT set ACL if ACLs are disabled.
    */
+  /** Copy object to a new key, keeping the original (used to duplicate a
+   *  library file into a product's own key so each owns its image). */
+  async copyObject(params: { fromKey: string; toKey: string }) {
+    const { fromKey, toKey } = params;
+    await this.s3Client.send(
+      new CopyObjectCommand({
+        Bucket: this.bucket(),
+        CopySource: `${this.bucket()}/${encodeURIComponent(fromKey).replace(/%2F/g, '/')}`,
+        Key: toKey,
+        ...(this.publicReadEnabled() ? { ACL: 'public-read' } : {}),
+      }),
+    );
+    return {
+      key: toKey,
+      url: this.publicUrlForKey(toKey),
+    };
+  }
+
   async moveObject(params: { fromKey: string; toKey: string }) {
     const { fromKey, toKey } = params;
 

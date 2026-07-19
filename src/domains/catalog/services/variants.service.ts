@@ -400,13 +400,19 @@ export class VariantsService {
       // use 0 as fallback so variants without inventory rows show available: 0
       const availableExpr = sql<number>`COALESCE(SUM(${inventoryItems.available}), 0)`;
 
+      const comboDefaultImages = aliasedTable(productImages, 'default_images');
+
       const rows = await this.db
         .select({
           id: productVariants.id,
           title: productVariants.title,
           sku: productVariants.sku,
           productName: products.name,
-          imageUrl: productImages.url,
+          // Fallback to the product's default image — default variants
+          // have no image of their own (same as the POS variant list).
+          imageUrl: sql<
+            string | null
+          >`COALESCE(${productImages.url}, ${comboDefaultImages.url})`,
           suggestedUnitPrice: suggestedUnitPriceExpr,
           available: availableExpr,
         })
@@ -434,6 +440,13 @@ export class VariantsService {
             eq(productImages.variantId, productVariants.id),
           ),
         )
+        .leftJoin(
+          comboDefaultImages,
+          and(
+            eq(comboDefaultImages.companyId, productVariants.companyId),
+            eq(comboDefaultImages.id, products.defaultImageId),
+          ),
+        )
         .where(and(...where))
         .groupBy(
           productVariants.id,
@@ -443,6 +456,7 @@ export class VariantsService {
           productVariants.salePrice, // ← add
           products.name,
           productImages.url,
+          comboDefaultImages.url,
         )
         .$dynamic()
         // only enforce stock filter when requireStock is true

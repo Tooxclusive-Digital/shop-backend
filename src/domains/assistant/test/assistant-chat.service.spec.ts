@@ -155,7 +155,7 @@ describe('AssistantChatService', () => {
         companyId: OTHER_COMPANY_ID,
         storeId: OTHER_STORE_ID,
       }),
-      { companyId: COMPANY_ID, storeId: STORE_ID },
+      { companyId: COMPANY_ID, storeId: STORE_ID, channel: 'web' },
     );
   });
 
@@ -548,7 +548,7 @@ describe('AssistantChatService', () => {
       expect(mockTools.runTool).toHaveBeenCalledWith(
         'get_sales_summary',
         { range: '7d' },
-        { companyId: COMPANY_ID, storeId: STORE_ID },
+        { companyId: COMPANY_ID, storeId: STORE_ID, channel: 'web' },
       );
     });
 

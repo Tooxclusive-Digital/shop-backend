@@ -15,6 +15,7 @@ import {
   sql,
   asc,
   inArray,
+  aliasedTable,
 } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
@@ -37,6 +38,9 @@ import {
   productVariants,
   stores,
 } from 'src/infrastructure/drizzle/schema';
+
+// Fallback image for default variants that have no image of their own.
+const defaultImages = aliasedTable(productImages, 'default_images');
 import { ManualOrdersService } from '../orders/manual-orders.service';
 import { QuoteNotificationService } from 'src/domains/notification/services/quote-notification.service';
 import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.service';
@@ -382,11 +386,14 @@ export class QuoteService {
           price: productVariants.regularPrice,
           salesPrice: productVariants.salePrice,
           currency: productVariants.currency,
-          imageUrl: productImages.url,
+          imageUrl: sql<
+            string | null
+          >`COALESCE(${productImages.url}, ${defaultImages.url})`,
         })
         .from(productVariants)
         .leftJoin(products, eq(products.id, productVariants.productId))
         .leftJoin(productImages, eq(productImages.id, productVariants.imageId))
+        .leftJoin(defaultImages, eq(defaultImages.id, products.defaultImageId))
         .where(inArray(productVariants.id, variantIds))
         .execute();
 

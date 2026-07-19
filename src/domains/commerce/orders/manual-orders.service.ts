@@ -1265,20 +1265,24 @@ export class ManualOrdersService {
   async syncInvoiceAfterItems(
     companyId: string,
     orderId: string,
-    ctx?: { tx?: TxOrDb },
+    ctx?: { tx?: TxOrDb; skipPlanGate?: boolean },
   ) {
-    const [sub] = await this.db
-      .select({ planName: subscriptionPlans.name })
-      .from(companySubscriptions)
-      .innerJoin(
-        subscriptionPlans,
-        eq(companySubscriptions.planId, subscriptionPlans.id),
-      )
-      .where(eq(companySubscriptions.companyId, companyId))
-      .limit(1)
-      .execute();
+    // POS checkout uses the invoice as its internal payment backbone on
+    // every plan — only customer-facing invoicing is Enterprise-gated.
+    if (!ctx?.skipPlanGate) {
+      const [sub] = await this.db
+        .select({ planName: subscriptionPlans.name })
+        .from(companySubscriptions)
+        .innerJoin(
+          subscriptionPlans,
+          eq(companySubscriptions.planId, subscriptionPlans.id),
+        )
+        .where(eq(companySubscriptions.companyId, companyId))
+        .limit(1)
+        .execute();
 
-    if (!isEnterprisePlan(sub?.planName)) return null;
+      if (!isEnterprisePlan(sub?.planName)) return null;
+    }
 
     const tx = ctx?.tx ?? this.db;
 

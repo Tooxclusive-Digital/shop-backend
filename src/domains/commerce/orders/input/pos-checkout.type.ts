@@ -31,5 +31,13 @@ export type POSCheckoutInput = {
     email?: string | null;
   } | null;
 
+  /** Existing customer picked at the counter — wins over the free-text
+   * customer fields when both are present. */
+  customerId?: string | null;
+
+  /** Loyalty points to redeem (requires customerId). The server computes
+   * the discount from loyalty settings — the client never sends a value. */
+  loyaltyPoints?: number;
+
   note?: string | null;
 };

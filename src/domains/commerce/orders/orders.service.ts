@@ -4,14 +4,16 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, ilike, or, sql } from 'drizzle-orm';
+import { aliasedTable, and, desc, eq, gte, ilike, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { User } from 'src/channels/admin/common/types/user.type';
 import {
   orderItems,
+  orderCustomItems,
   orders,
+  products,
   productImages,
   productVariants,
   orderEvents,
@@ -24,6 +26,9 @@ import {
   companySubscriptions,
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
+
+// Fallback image for default variants that have no image of their own.
+const defaultImages = aliasedTable(productImages, 'default_images');
 import { ListOrdersInput } from './input/list-orders.type';
 import {
   decodeCursor,
@@ -63,7 +68,7 @@ export class OrdersService {
     const rows = await this.db
       .select({
         item: orderItems,
-        imageUrl: productImages.url,
+        imageUrl: sql<string | null>`COALESCE(${productImages.url}, ${defaultImages.url})`,
       })
       .from(orderItems)
       .leftJoin(
@@ -80,6 +85,20 @@ export class OrdersService {
           eq(productImages.id, productVariants.imageId),
         ),
       )
+      .leftJoin(
+        products,
+        and(
+          eq(products.companyId, companyId),
+          eq(products.id, productVariants.productId),
+        ),
+      )
+      .leftJoin(
+        defaultImages,
+        and(
+          eq(defaultImages.companyId, companyId),
+          eq(defaultImages.id, products.defaultImageId),
+        ),
+      )
       .where(
         and(
           eq(orderItems.companyId, companyId),
@@ -91,6 +110,32 @@ export class OrdersService {
     const items = rows.map((r) => ({
       ...r.item,
       imageUrl: r.imageUrl ?? null,
+    }));
+
+    // POS custom items live in their own table — surface them in the same
+    // shape so order details show the full sale.
+    const customRows = await this.db
+      .select()
+      .from(orderCustomItems)
+      .where(
+        and(
+          eq(orderCustomItems.companyId, companyId),
+          eq(orderCustomItems.orderId, orderId),
+        ),
+      )
+      .execute();
+
+    const customItems = customRows.map((c) => ({
+      id: c.id,
+      variantId: null,
+      name: c.name,
+      sku: null,
+      quantity: c.quantity,
+      unitPrice: c.unitPrice,
+      lineTotal: c.lineTotal,
+      note: c.note ?? null,
+      imageUrl: null,
+      isCustom: true,
     }));
 
     const events = await this.db
@@ -105,7 +150,7 @@ export class OrdersService {
       .orderBy(desc(orderEvents.createdAt))
       .execute();
 
-    return { ...order[0], items, events };
+    return { ...order[0], items: [...items, ...customItems], events };
   }
 
   async getOrderStorefront(
@@ -131,7 +176,7 @@ export class OrdersService {
     const rows = await this.db
       .select({
         item: orderItems,
-        imageUrl: productImages.url,
+        imageUrl: sql<string | null>`COALESCE(${productImages.url}, ${defaultImages.url})`,
       })
       .from(orderItems)
       .leftJoin(
@@ -148,6 +193,20 @@ export class OrdersService {
           eq(productImages.id, productVariants.imageId),
         ),
       )
+      .leftJoin(
+        products,
+        and(
+          eq(products.companyId, companyId),
+          eq(products.id, productVariants.productId),
+        ),
+      )
+      .leftJoin(
+        defaultImages,
+        and(
+          eq(defaultImages.companyId, companyId),
+          eq(defaultImages.id, products.defaultImageId),
+        ),
+      )
       .where(
         and(
           eq(orderItems.companyId, companyId),
@@ -159,6 +218,32 @@ export class OrdersService {
     const items = rows.map((r) => ({
       ...r.item,
       imageUrl: r.imageUrl ?? null,
+    }));
+
+    // POS custom items live in their own table — surface them in the same
+    // shape so order details show the full sale.
+    const customRows = await this.db
+      .select()
+      .from(orderCustomItems)
+      .where(
+        and(
+          eq(orderCustomItems.companyId, companyId),
+          eq(orderCustomItems.orderId, orderId),
+        ),
+      )
+      .execute();
+
+    const customItems = customRows.map((c) => ({
+      id: c.id,
+      variantId: null,
+      name: c.name,
+      sku: null,
+      quantity: c.quantity,
+      unitPrice: c.unitPrice,
+      lineTotal: c.lineTotal,
+      note: c.note ?? null,
+      imageUrl: null,
+      isCustom: true,
     }));
 
     const events = await this.db
@@ -266,6 +351,7 @@ export class OrdersService {
       eq(orders.storeId, q.storeId),
       q.status ? eq(orders.status, q.status as any) : undefined,
       q.channel ? eq(orders.channel, q.channel as any) : undefined,
+      q.fromDate ? gte(orders.createdAt, new Date(q.fromDate)) : undefined,
       q.search
         ? or(
             ilike(orders.orderNumber, `%${q.search}%`),
@@ -314,6 +400,7 @@ export class OrdersService {
       eq(orders.storeId, q.storeId),
       q.status ? eq(orders.status, q.status as any) : undefined,
       q.channel ? eq(orders.channel, q.channel as any) : undefined,
+      q.fromDate ? gte(orders.createdAt, new Date(q.fromDate)) : undefined,
       q.search
         ? or(
             ilike(orders.orderNumber, `%${q.search}%`),
@@ -365,7 +452,7 @@ export class OrdersService {
           orderId: orderItems.orderId,
           name: orderItems.name,
           variantId: orderItems.variantId,
-          imageUrl: productImages.url,
+          imageUrl: sql<string | null>`COALESCE(${productImages.url}, ${defaultImages.url})`,
         })
         .from(orderItems)
         .leftJoin(
@@ -380,6 +467,20 @@ export class OrdersService {
           and(
             eq(productImages.companyId, companyId),
             eq(productImages.id, productVariants.imageId),
+          ),
+        )
+        .leftJoin(
+          products,
+          and(
+            eq(products.companyId, companyId),
+            eq(products.id, productVariants.productId),
+          ),
+        )
+        .leftJoin(
+          defaultImages,
+          and(
+            eq(defaultImages.companyId, companyId),
+            eq(defaultImages.id, products.defaultImageId),
           ),
         )
         .where(
@@ -406,6 +507,29 @@ export class OrdersService {
         }
       }
     }
+    // ── Enrich with customer display name ──
+    const customerIds = [
+      ...new Set(rows.map((o) => o.customerId).filter(Boolean)),
+    ] as string[];
+    const customerNameMap = new Map<string, string>();
+    if (customerIds.length > 0) {
+      const customerRows = await this.db
+        .select({ id: customers.id, displayName: customers.displayName })
+        .from(customers)
+        .where(
+          and(
+            eq(customers.companyId, companyId),
+            sql`${customers.id} = ANY(${sql.raw(
+              `ARRAY[${customerIds.map((id) => `'${id}'`).join(',')}]::uuid[]`,
+            )})`,
+          ),
+        )
+        .execute();
+      for (const c of customerRows) {
+        customerNameMap.set(c.id, c.displayName);
+      }
+    }
+
     return rows.map((order) => {
       const summary = itemSummaryMap.get(order.id);
       return {
@@ -413,6 +537,9 @@ export class OrdersService {
         itemCount: summary?.itemCount ?? 0,
         firstItemName: summary?.firstItemName ?? null,
         firstItemImageUrl: summary?.firstItemImageUrl ?? null, // ← add
+        customerName: order.customerId
+          ? (customerNameMap.get(order.customerId) ?? null)
+          : null,
       };
     });
   }

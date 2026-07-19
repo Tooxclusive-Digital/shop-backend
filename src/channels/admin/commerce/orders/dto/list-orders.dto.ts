@@ -1,4 +1,11 @@
-import { IsOptional, IsString, IsInt, Min, IsUUID } from 'class-validator';
+import {
+  IsOptional,
+  IsString,
+  IsInt,
+  Min,
+  IsUUID,
+  IsISO8601,
+} from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class ListOrdersDto {
@@ -16,6 +23,10 @@ export class ListOrdersDto {
   @IsOptional()
   @IsString()
   search?: string;
+
+  @IsOptional()
+  @IsISO8601()
+  fromDate?: string;
 
   @Type(() => Number)
   @IsOptional()

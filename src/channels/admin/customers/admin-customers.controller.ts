@@ -19,6 +19,7 @@ import {
 } from './dto';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { CreateCustomerDto } from './dto/register-customer.dto';
+import { CreateWalkInCustomerDto } from './dto/create-walkin-customer.dto';
 import { FileParseInterceptor } from 'src/infrastructure/interceptor/file-parse.interceptor';
 import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -30,6 +31,14 @@ import { Audit } from '../audit/audit.decorator';
 export class AdminCustomersController extends BaseController {
   constructor(private readonly adminCustomers: AdminCustomersService) {
     super();
+  }
+
+  @Post('walk-in')
+  async createWalkIn(
+    @CurrentUser() user: User,
+    @Body() dto: CreateWalkInCustomerDto,
+  ) {
+    return this.adminCustomers.createWalkInCustomer(user.companyId, dto);
   }
 
   @Post('register')

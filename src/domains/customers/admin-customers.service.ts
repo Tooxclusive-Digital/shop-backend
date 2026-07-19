@@ -20,6 +20,7 @@ import { CreateCustomerAddressAdminInput } from './input/create-customer-address
 import { ListCustomersInput } from './input/list-customers.type';
 import { UpdateCustomerAddressAdminInput } from './input/update-customer-address-admin.type';
 import { UpdateCustomerAdminInput } from './input/update-customer-admin.type';
+import { CreateWalkInCustomerInput } from './input/create-walkin-customer.type';
 import { CreateCustomerInput } from './input/register-customer.type';
 import { TokenGeneratorService } from '../auth/services';
 import { BulkCustomerRowDto } from './validators/bulk-customer-row.validator';
@@ -392,6 +393,71 @@ export class AdminCustomersService {
    * - customer record is the canonical invoicing entity
    * - credentials handle login/invite
    */
+  /**
+   * POS counter path: creates a plain customer record with no credentials
+   * or invite email — dedupes on phone/email first so repeat walk-ins
+   * don't multiply.
+   */
+  async createWalkInCustomer(
+    companyId: string,
+    dto: CreateWalkInCustomerInput,
+  ) {
+    const phone = dto.phone?.trim() || null;
+    const email = dto.email?.trim().toLowerCase() || null;
+
+    if (phone || email) {
+      const [existing] = await this.db
+        .select({
+          id: customers.id,
+          displayName: customers.displayName,
+          phone: customers.phone,
+          billingEmail: customers.billingEmail,
+        })
+        .from(customers)
+        .where(
+          and(
+            eq(customers.companyId, companyId),
+            phone
+              ? eq(customers.phone, phone)
+              : eq(customers.billingEmail, email!),
+          ),
+        )
+        .limit(1)
+        .execute();
+
+      if (existing) return { customer: existing, created: false };
+    }
+
+    const displayName = [dto.firstName.trim(), dto.lastName?.trim()]
+      .filter(Boolean)
+      .join(' ');
+
+    const [created] = await this.db
+      .insert(customers)
+      .values({
+        companyId,
+        storeId: dto.storeId,
+        displayName,
+        type: 'individual',
+        firstName: dto.firstName.trim(),
+        lastName: dto.lastName?.trim() || null,
+        billingEmail: email,
+        phone,
+        marketingOptIn: false,
+        isActive: true,
+      } as any)
+      .returning({
+        id: customers.id,
+        displayName: customers.displayName,
+        phone: customers.phone,
+        billingEmail: customers.billingEmail,
+      })
+      .execute();
+
+    await this.cache.bumpCompanyVersion(companyId);
+    return { customer: created, created: true };
+  }
+
   async adminCreateCustomer(
     companyId: string,
     dto: CreateCustomerInput,

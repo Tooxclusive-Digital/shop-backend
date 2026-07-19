@@ -362,6 +362,97 @@ export class LoyaltyService {
     return { pointsRedeemed: pointsToRedeem, discountMinor };
   }
 
+  // ── POS redemption (two-phase) ────────────────────────────────────────────
+  // POS applies the loyalty discount as part of the order's own discount
+  // step so the invoice/payment totals are right from the start — so these
+  // two methods deliberately do NOT touch order totals (unlike
+  // redeemPoints, which patches an existing order).
+
+  /** Validate a redemption and return its value without burning points. */
+  async quoteRedemption(
+    companyId: string,
+    customerId: string,
+    pointsToRedeem: number,
+  ): Promise<{ discountMinor: number }> {
+    const settings = await this.getSettings(companyId);
+    if (!settings?.enabled) {
+      throw new BadRequestException('Loyalty programme is not enabled');
+    }
+    if (pointsToRedeem < (settings.minRedemptionPoints ?? 0)) {
+      throw new BadRequestException(
+        `Minimum redemption is ${settings.minRedemptionPoints} points`,
+      );
+    }
+
+    const balance = await this.getBalance(companyId, customerId);
+    if ((balance?.points ?? 0) < pointsToRedeem) {
+      throw new BadRequestException(
+        `Insufficient points. Available: ${balance?.points ?? 0}`,
+      );
+    }
+
+    return {
+      discountMinor: calcRedemptionValueMinor(
+        settings.pointValueMinor,
+        pointsToRedeem,
+      ),
+    };
+  }
+
+  /** Burn points against an order — ledger + balance only. */
+  async burnPointsForOrder(
+    companyId: string,
+    customerId: string,
+    orderId: string,
+    pointsToRedeem: number,
+  ): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const [balRow] = await tx
+        .select({ points: loyaltyBalances.points })
+        .from(loyaltyBalances)
+        .where(
+          and(
+            eq(loyaltyBalances.companyId, companyId),
+            eq(loyaltyBalances.customerId, customerId),
+          ),
+        )
+        .for('update')
+        .limit(1);
+
+      const currentPoints = balRow?.points ?? 0;
+      if (currentPoints < pointsToRedeem) {
+        throw new BadRequestException(
+          `Insufficient points. Available: ${currentPoints}`,
+        );
+      }
+
+      await tx.insert(loyaltyLedger).values({
+        companyId,
+        customerId,
+        points: -pointsToRedeem,
+        type: 'redeem',
+        referenceId: orderId,
+        referenceType: 'order',
+        note: `Redeemed at POS`,
+      });
+
+      await tx
+        .update(loyaltyBalances)
+        .set({
+          points: sql`${loyaltyBalances.points} - ${pointsToRedeem}`,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(loyaltyBalances.companyId, companyId),
+            eq(loyaltyBalances.customerId, customerId),
+          ),
+        );
+    });
+
+    await this.cache.bumpCompanyVersion(companyId);
+  }
+
   // ── Manual adjustment ─────────────────────────────────────────────────────
 
   async adjustPoints(

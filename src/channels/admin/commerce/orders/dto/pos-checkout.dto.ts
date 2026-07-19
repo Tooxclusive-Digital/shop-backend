@@ -117,6 +117,15 @@ export class POSCheckoutDto {
 
   @IsOptional()
   @IsString()
+  customerId?: string | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  loyaltyPoints?: number;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(2000)
   note?: string | null;
 }

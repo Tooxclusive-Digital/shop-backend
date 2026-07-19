@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, gt, ilike, or, sql } from 'drizzle-orm';
+import { aliasedTable, and, eq, gt, ilike, or, sql } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
@@ -539,6 +539,10 @@ export class VariantsService {
       )
     `;
 
+      // Default variants usually have no image of their own — fall back to
+      // the product's default image so the POS grid isn't full of blanks.
+      const defaultImages = aliasedTable(productImages, 'default_images');
+
       const rows = await this.db
         .select({
           id: productVariants.id,
@@ -546,7 +550,9 @@ export class VariantsService {
           sku: productVariants.sku,
           barcode: productVariants.barcode,
           productName: products.name,
-          imageUrl: productImages.url,
+          imageUrl: sql<
+            string | null
+          >`COALESCE(MAX(${productImages.url}), MAX(${defaultImages.url}))`,
           suggestedUnitPrice: suggestedUnitPriceExpr,
           available: availableAtLocationExpr,
         })
@@ -574,6 +580,13 @@ export class VariantsService {
             eq(productImages.variantId, productVariants.id),
           ),
         )
+        .leftJoin(
+          defaultImages,
+          and(
+            eq(defaultImages.companyId, products.companyId),
+            eq(defaultImages.id, products.defaultImageId),
+          ),
+        )
         .where(and(...where))
         .groupBy(
           productVariants.id,
@@ -583,7 +596,6 @@ export class VariantsService {
           productVariants.regularPrice,
           productVariants.salePrice,
           products.name,
-          productImages.url,
         )
         .having(sql`1=1`) // show all — including 0 stock, UI will warn
         .limit(limit)

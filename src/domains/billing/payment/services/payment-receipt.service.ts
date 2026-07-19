@@ -38,6 +38,30 @@ export class PaymentReceiptService {
     private readonly aws: AwsService,
   ) {}
 
+  /** Latest successful payment for an order — lets POS re-print a receipt by order. */
+  async findLatestPaymentIdForOrder(
+    companyId: string,
+    orderId: string,
+  ): Promise<string> {
+    const [row] = await this.db
+      .select({ id: payments.id })
+      .from(payments)
+      .innerJoin(invoices, eq(payments.invoiceId, invoices.id))
+      .where(
+        and(
+          eq(invoices.companyId, companyId),
+          eq(invoices.orderId, orderId),
+          eq(payments.status, 'succeeded'),
+        ),
+      )
+      .orderBy(desc(payments.createdAt))
+      .limit(1)
+      .execute();
+
+    if (!row) throw new NotFoundException('No payment found for this order');
+    return row.id;
+  }
+
   private methodLabel(method: string) {
     const map: Record<string, string> = {
       bank_transfer: 'Bank Transfer',

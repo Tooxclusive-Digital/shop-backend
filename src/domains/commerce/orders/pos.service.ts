@@ -19,6 +19,7 @@ import { PaymentService } from 'src/domains/billing/payment/services/payment.ser
 import { sql } from 'drizzle-orm/sql/sql';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { POSCheckoutInput } from './input/pos-checkout.type';
+import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 
 @Injectable()
 export class POSService {
@@ -30,6 +31,7 @@ export class POSService {
     private readonly paymentService: PaymentService,
     private readonly notifications: NotificationsService,
     private readonly stock: InventoryStockService, // ← add
+    private readonly loyalty: LoyaltyService,
   ) {}
 
   async checkout(companyId: string, dto: POSCheckoutInput, actor: User) {
@@ -49,6 +51,51 @@ export class POSService {
       actor,
     );
 
+    const orderId = order.id;
+
+    // Link the picked customer immediately so the order carries them even if
+    // a later step fails, and so the invoice is drafted against them.
+    if (dto.customerId) {
+      await this.db
+        .update(orders)
+        .set({ customerId: dto.customerId, updatedAt: new Date() } as any)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .execute();
+    }
+
+    // Steps 2–9 can't share one DB transaction — applyDiscount and
+    // recordInvoicePayment open their own transactions internally, which
+    // would deadlock inside an outer tx. Instead, any failure before the
+    // payment is recorded deletes the half-built order so no orphan
+    // drafts pile up.
+    let paymentRecorded = false;
+    try {
+      return await this.completeCheckout(
+        companyId,
+        dto,
+        actor,
+        order,
+        currency,
+        () => {
+          paymentRecorded = true;
+        },
+      );
+    } catch (err) {
+      if (!paymentRecorded) {
+        await this.deleteAbortedOrder(companyId, orderId).catch(console.error);
+      }
+      throw err;
+    }
+  }
+
+  private async completeCheckout(
+    companyId: string,
+    dto: POSCheckoutInput,
+    actor: User,
+    order: { id: string; orderNumber: string },
+    currency: string,
+    onPaymentRecorded: () => void,
+  ) {
     const orderId = order.id;
 
     // ── 2. Add variant items ───────────────────────────────────────────────────
@@ -77,10 +124,30 @@ export class POSService {
       );
     }
 
-    // ── 4. Apply discounts ─────────────────────────────────────────────────────
-    if (dto.discounts.length > 0) {
-      const totalDiscount = dto.discounts.reduce((sum, d) => sum + d.amount, 0);
-      const discountNote = dto.discounts.map((d) => d.label).join(', ');
+    // ── 4. Apply discounts (incl. loyalty redemption) ──────────────────────────
+    // Loyalty is quoted server-side from settings/balance and folded into
+    // the order's own discount step, so invoice + payment totals are right
+    // from the start. Points are only burned after payment succeeds.
+    let loyaltyDiscountMajor = 0;
+    if (dto.customerId && (dto.loyaltyPoints ?? 0) > 0) {
+      const { discountMinor } = await this.loyalty.quoteRedemption(
+        companyId,
+        dto.customerId,
+        dto.loyaltyPoints!,
+      );
+      loyaltyDiscountMajor = discountMinor / 100;
+    }
+
+    const allDiscounts = [
+      ...dto.discounts,
+      ...(loyaltyDiscountMajor > 0
+        ? [{ label: 'Loyalty points', amount: loyaltyDiscountMajor }]
+        : []),
+    ];
+
+    if (allDiscounts.length > 0) {
+      const totalDiscount = allDiscounts.reduce((sum, d) => sum + d.amount, 0);
+      const discountNote = allDiscounts.map((d) => d.label).join(', ');
 
       await this.manualOrders.applyDiscount(
         companyId,
@@ -111,6 +178,7 @@ export class POSService {
     const invoice = await this.manualOrders.syncInvoiceAfterItems(
       companyId,
       orderId,
+      { skipPlanGate: true },
     );
 
     if (!invoice) {
@@ -153,6 +221,18 @@ export class POSService {
         companyId,
         actor.id,
       );
+
+    onPaymentRecorded();
+
+    // ── 9b. Burn loyalty points now that payment is recorded ──────────────────
+    if (dto.customerId && (dto.loyaltyPoints ?? 0) > 0) {
+      await this.loyalty.burnPointsForOrder(
+        companyId,
+        dto.customerId,
+        orderId,
+        dto.loyaltyPoints!,
+      );
+    }
 
     // ── 10. Reserve + fulfill inventory + mark fulfilled ───────────────────────
     await this.db.transaction(async (tx) => {
@@ -197,8 +277,13 @@ export class POSService {
       } as any);
     });
 
-    // ── 11. Find or create customer (non-blocking) ─────────────────────────────
-    if (dto.customer?.name || dto.customer?.phone || dto.customer?.email) {
+    // ── 11. Link customer ──────────────────────────────────────────────────────
+    // A picked customer was linked at order creation; fall back to
+    // find-or-create from the free-text fields (non-blocking).
+    if (
+      !dto.customerId &&
+      (dto.customer?.name || dto.customer?.phone || dto.customer?.email)
+    ) {
       this.findOrCreateCustomer(
         companyId,
         dto.storeId,
@@ -241,6 +326,43 @@ export class POSService {
   }
 
   // ── Private helpers ──────────────────────────────────────────────────────────
+
+  /**
+   * Removes an order that failed mid-checkout before any payment existed.
+   * Nothing external has happened at that point (no stock movement, no
+   * payment, no points burned), so a hard delete is safe.
+   */
+  private async deleteAbortedOrder(companyId: string, orderId: string) {
+    await this.db.transaction(async (tx) => {
+      await tx.execute(sql`
+        DELETE FROM invoice_lines
+        WHERE invoice_id IN (
+          SELECT id FROM invoices
+          WHERE company_id = ${companyId} AND order_id = ${orderId}
+        )
+      `);
+      await tx.execute(sql`
+        DELETE FROM invoices
+        WHERE company_id = ${companyId} AND order_id = ${orderId}
+      `);
+      await tx.execute(sql`
+        DELETE FROM order_events
+        WHERE company_id = ${companyId} AND order_id = ${orderId}
+      `);
+      await tx.execute(sql`
+        DELETE FROM order_custom_items
+        WHERE company_id = ${companyId} AND order_id = ${orderId}
+      `);
+      await tx.execute(sql`
+        DELETE FROM order_items
+        WHERE company_id = ${companyId} AND order_id = ${orderId}
+      `);
+      await tx.execute(sql`
+        DELETE FROM orders
+        WHERE company_id = ${companyId} AND id = ${orderId}
+      `);
+    });
+  }
 
   private async addCustomItems(
     companyId: string,

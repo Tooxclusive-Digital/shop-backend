@@ -56,4 +56,30 @@ export class PaymentReceiptController {
 
     return { data: generated };
   }
+
+  /** POS re-print: resolve the order's latest payment, then generate. */
+  @Post('admin/order/:orderId/receipt/pdf')
+  @SetMetadata('permissions', ['payments.read'])
+  async generateReceiptPdfForOrder(
+    @CurrentUser() user: User,
+    @Param('orderId') orderId: string,
+  ) {
+    const paymentId = await this.receipts.findLatestPaymentIdForOrder(
+      user.companyId,
+      orderId,
+    );
+
+    const generated = await this.receipts.generateReceiptPdfUrl(
+      user.companyId,
+      paymentId,
+    );
+    await this.receipts.attachPdfToReceiptByPaymentId(
+      user.companyId,
+      paymentId,
+      generated.pdfUrl,
+      generated.storageKey,
+    );
+
+    return { data: generated };
+  }
 }

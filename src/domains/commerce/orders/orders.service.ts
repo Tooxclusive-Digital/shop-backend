@@ -68,7 +68,9 @@ export class OrdersService {
     const rows = await this.db
       .select({
         item: orderItems,
-        imageUrl: sql<string | null>`COALESCE(${productImages.url}, ${defaultImages.url})`,
+        imageUrl: sql<
+          string | null
+        >`COALESCE(${productImages.url}, ${defaultImages.url})`,
       })
       .from(orderItems)
       .leftJoin(
@@ -176,7 +178,9 @@ export class OrdersService {
     const rows = await this.db
       .select({
         item: orderItems,
-        imageUrl: sql<string | null>`COALESCE(${productImages.url}, ${defaultImages.url})`,
+        imageUrl: sql<
+          string | null
+        >`COALESCE(${productImages.url}, ${defaultImages.url})`,
       })
       .from(orderItems)
       .leftJoin(
@@ -305,7 +309,7 @@ export class OrdersService {
 
     return {
       ...order,
-      items,
+      items: [...items, ...customItems],
       events,
       payment: payment ? { ...payment, evidenceCount, lastEvidenceUrl } : null,
     };
@@ -452,7 +456,9 @@ export class OrdersService {
           orderId: orderItems.orderId,
           name: orderItems.name,
           variantId: orderItems.variantId,
-          imageUrl: sql<string | null>`COALESCE(${productImages.url}, ${defaultImages.url})`,
+          imageUrl: sql<
+            string | null
+          >`COALESCE(${productImages.url}, ${defaultImages.url})`,
         })
         .from(orderItems)
         .leftJoin(

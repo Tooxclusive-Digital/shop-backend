@@ -341,7 +341,9 @@ export class VariantsService {
     const cacheKey = [
       'products',
       'variants',
-      'store-combobox',
+      // v2: shape change (default-image fallback) — old cached rows lack
+      // the fallback and would keep serving placeholder images.
+      'store-combobox-v2',
       'store',
       storeId,
       'requireStock',
@@ -360,6 +362,9 @@ export class VariantsService {
       const where: any[] = [
         eq(productVariants.companyId, companyId),
         eq(productVariants.storeId, storeId),
+        // Only active products are sellable — archived/draft must not
+        // surface in order or quote item search.
+        eq(products.status, 'active'),
       ];
 
       if (typeof isActive === 'boolean') {
@@ -490,7 +495,8 @@ export class VariantsService {
     const cacheKey = [
       'products',
       'variants',
-      'pos-search',
+      // v2: active-product filter added
+      'pos-search-v2',
       'store',
       storeId,
       'location',
@@ -508,6 +514,8 @@ export class VariantsService {
         eq(productVariants.companyId, companyId),
         eq(productVariants.storeId, storeId),
         eq(productVariants.isActive, true),
+        // Archived/draft products must not be sellable at the counter.
+        eq(products.status, 'active'),
       ];
 
       if (normalizedSearch) {

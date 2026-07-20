@@ -71,7 +71,10 @@ export class MarketingOptInService {
     }
 
     const rows = await this.db
-      .select({ logoUrl: invoiceBranding.logoUrl, storeId: invoiceBranding.storeId })
+      .select({
+        logoUrl: invoiceBranding.logoUrl,
+        storeId: invoiceBranding.storeId,
+      })
       .from(invoiceBranding)
       .where(
         and(

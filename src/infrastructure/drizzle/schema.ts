@@ -178,3 +178,6 @@ export * from './schema/loyalty/loyalty-balances.schema';
 
 // Assistant (Zuri)
 export * from './schema/assistant/assistant-logs.schema';
+
+// Nudges (proactive merchant insights)
+export * from './schema/nudges/nudges.schema';

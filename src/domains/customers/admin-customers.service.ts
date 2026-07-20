@@ -15,6 +15,7 @@ import {
   customerAddresses,
   customerCredentials,
   subscribers,
+  stores,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { CreateCustomerAddressAdminInput } from './input/create-customer-address-admin.type';
@@ -459,16 +460,25 @@ export class AdminCustomersService {
     const withEmail = inserted.filter((r) => r.customer.billingEmail);
     if (!withEmail.length) return;
 
-    const [company, logoUrl] = await Promise.all([
+    const [company, store, logoUrl] = await Promise.all([
       this.db
         .select({ name: companies.name })
         .from(companies)
         .where(eq(companies.id, companyId))
         .execute()
         .then((rows) => rows[0]),
+      storeId
+        ? this.db
+            .select({ name: stores.name })
+            .from(stores)
+            .where(eq(stores.id, storeId))
+            .execute()
+            .then((rows) => rows[0])
+        : Promise.resolve(undefined),
       this.marketingOptIn.getBrandingLogoUrl(companyId, storeId),
     ]);
-    const companyName = company?.name ?? 'us';
+    // Recipients know the store, not the parent company (e.g. Serene vs LSA Group).
+    const companyName = store?.name ?? company?.name ?? 'us';
 
     await this.mapLimit(withEmail, 5, async ({ customer }) => {
       const confirmLink = this.marketingOptIn.buildConfirmUrl(

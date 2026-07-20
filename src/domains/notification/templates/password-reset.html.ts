@@ -1,6 +1,8 @@
 export interface PasswordResetTemplateData {
   name: string;
   verifyLink: string;
+  /** salescenta://reset-password/:token — opens the mobile app directly when tapped from a phone. */
+  appLink?: string;
 }
 
 export const passwordResetHtml = (d: PasswordResetTemplateData): string => `
@@ -75,13 +77,20 @@ export const passwordResetHtml = (d: PasswordResetTemplateData): string => `
             <!-- CTA -->
             <tr>
               <td style="padding: 18px 26px 0 26px" align="center">
-                <a href="${d.verifyLink}" style="background-color: #00626F; color: #ffffff; padding: 12px 22px; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 14px; display: inline-block;">
+                <a href="${d.appLink ?? d.verifyLink}" style="background-color: #00626F; color: #ffffff; padding: 12px 22px; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 14px; display: inline-block;">
                   Reset Password
                 </a>
+                ${
+                  d.appLink
+                    ? `<div style="margin-top: 14px; font-size: 12px; color: #64748b; line-height: 1.6;">
+                  On a computer? <a href="${d.verifyLink}" style="color: #00626F;">Reset from your browser instead</a>.
+                </div>`
+                    : ''
+                }
                 <div style="margin-top: 10px; font-size: 12px; color: #64748b; line-height: 1.6;">
-                  This link will expire in <strong>1 hour</strong>.<br />
+                  This link will expire in <strong>24 hours</strong>.<br />
                   If the button doesn't work, copy and paste this link into your browser:<br />
-                  <span style="word-break: break-all; color: #00626F">${d.verifyLink}</span>
+                  <span style="word-break: break-all; color: #00626F">${d.appLink ?? d.verifyLink}</span>
                 </div>
               </td>
             </tr>

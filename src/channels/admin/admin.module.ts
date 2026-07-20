@@ -27,6 +27,7 @@ import { CampaignsAdminModule } from './campaigns/campaigns-admin.module';
 import { AdminSubscriptionsModule } from './subscriptions/subscriptions.module';
 import { LoyaltyAdminModule } from './loyalty/loyalty-admin.module';
 import { AssistantAdminModule } from './assistant/assistant-admin.module';
+import { NudgesAdminModule } from './nudges/nudges-admin.module';
 import { AdminSeoModule } from './seo/seo.module';
 
 @Module({
@@ -57,6 +58,7 @@ import { AdminSeoModule } from './seo/seo.module';
     AdminSubscriptionsModule,
     LoyaltyAdminModule,
     AssistantAdminModule,
+    NudgesAdminModule,
     AdminSeoModule,
   ],
   providers: [AwsService],

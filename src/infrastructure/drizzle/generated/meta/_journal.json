@@ -561,6 +561,13 @@
       "when": 1784548081602,
       "tag": "0079_flimsy_karma",
       "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1784570687146,
+      "tag": "0080_cuddly_iron_fist",
+      "breakpoints": true
     }
   ]
 }

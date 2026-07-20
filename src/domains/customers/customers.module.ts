@@ -4,8 +4,11 @@ import { CustomerAuthService } from './customer-auth.service';
 import { GoogleCustomerAuthService } from './google-customer-auth.service';
 import { JwtService } from '@nestjs/jwt';
 import { AdminCustomersService } from './admin-customers.service';
+import { MarketingOptInService } from './marketing-opt-in.service';
 import { StoresService } from '../commerce/stores/stores.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
+import { MarketingOptInNotificationService } from '../notification/services/marketing-opt-in-notification.service';
+import { ResendProvider } from '../notification/resend.provider';
 
 @Module({
   providers: [
@@ -14,6 +17,9 @@ import { AwsService } from 'src/infrastructure/aws/aws.service';
     GoogleCustomerAuthService,
     JwtService,
     AdminCustomersService,
+    MarketingOptInService,
+    MarketingOptInNotificationService,
+    ResendProvider,
     StoresService,
     AwsService,
   ],
@@ -22,6 +28,7 @@ import { AwsService } from 'src/infrastructure/aws/aws.service';
     CustomerAuthService,
     GoogleCustomerAuthService,
     AdminCustomersService,
+    MarketingOptInService,
   ],
 })
 export class CustomersModule {}

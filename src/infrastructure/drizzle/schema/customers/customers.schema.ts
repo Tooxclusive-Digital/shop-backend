@@ -57,6 +57,15 @@ export const customers = pgTable(
     emailBounced: boolean('email_bounced').notNull().default(false),
     emailBouncedAt: timestamp('email_bounced_at', { withTimezone: true }),
 
+    /**
+     * Set when the customer clicks the marketing opt-in confirmation link.
+     * Only rows imported/created without prior consent (e.g. bulk import)
+     * go through this flow — see MarketingOptInService.
+     */
+    marketingOptInConfirmedAt: timestamp('marketing_opt_in_confirmed_at', {
+      withTimezone: true,
+    }),
+
     notes: text('notes'),
 
     createdAt: timestamp('created_at', { withTimezone: true })

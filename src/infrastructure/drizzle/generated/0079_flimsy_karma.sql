@@ -1,0 +1,1 @@
+ALTER TABLE "customers" ADD COLUMN "marketing_opt_in_confirmed_at" timestamp with time zone;

@@ -10,6 +10,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   auditLogs,
+  companies,
   customers,
   customerAddresses,
   customerCredentials,
@@ -26,6 +27,8 @@ import { TokenGeneratorService } from '../auth/services';
 import { BulkCustomerRowDto } from './validators/bulk-customer-row.validator';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
+import { MarketingOptInService } from './marketing-opt-in.service';
+import { MarketingOptInNotificationService } from '../notification/services/marketing-opt-in-notification.service';
 
 type Derived = {
   canLogin: boolean;
@@ -42,6 +45,8 @@ export class AdminCustomersService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
     private readonly tokenGeneratorService: TokenGeneratorService,
+    private readonly marketingOptIn: MarketingOptInService,
+    private readonly marketingOptInNotification: MarketingOptInNotificationService,
   ) {}
 
   /**
@@ -73,6 +78,38 @@ export class AdminCustomersService {
 
   private normalizeEmail(email: string) {
     return email.trim().toLowerCase();
+  }
+
+  private readonly EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  // Common well-known domains and the typo TLDs/suffixes that show up when
+  // someone hand-types an address off a business card (dropped/mis-hit key).
+  private readonly KNOWN_DOMAIN_TYPOS: Record<string, string> = {
+    'gmail.om': 'gmail.com',
+    'gmail.con': 'gmail.com',
+    'gmail.cm': 'gmail.com',
+    'gmail.co': 'gmail.com',
+    'yahoo.om': 'yahoo.com',
+    'yahoo.con': 'yahoo.com',
+    'yahoo.cm': 'yahoo.com',
+    'hotmail.om': 'hotmail.com',
+    'hotmail.con': 'hotmail.com',
+    'outlook.om': 'outlook.com',
+    'outlook.con': 'outlook.com',
+  };
+
+  /**
+   * Bulk imports are hand-transcribed (conference contact lists etc.) and
+   * routinely contain typos that still pass a bare email regex — e.g.
+   * "name@company.om" (dropped the final "c"). Flags anything that looks
+   * like a mis-typed well-known domain so it's excluded rather than
+   * silently imported and bounced on the next send.
+   */
+  private isLikelyValidEmail(email: string): boolean {
+    if (!this.EMAIL_RE.test(email)) return false;
+    const domain = email.split('@')[1]?.toLowerCase();
+    if (!domain) return false;
+    return !this.KNOWN_DOMAIN_TYPOS[domain];
   }
 
   private buildDisplayName(dto: CreateCustomerInput) {
@@ -148,6 +185,7 @@ export class AdminCustomersService {
     const seenPhone = new Map<string, number>();
     const dupEmails: string[] = [];
     const dupPhones: string[] = [];
+    const skippedEmails: Array<{ row: number; email: string }> = [];
 
     // ─── 1) Validate + derive (parallel, capped) ──────────────────────────────
     await this.mapLimit(
@@ -171,7 +209,13 @@ export class AdminCustomersService {
           );
         }
 
-        const rawEmail = (dto.email ?? '').trim();
+        const rawEmailInput = (dto.email ?? '').trim();
+        const emailLooksValid =
+          !rawEmailInput || this.isLikelyValidEmail(rawEmailInput);
+        if (rawEmailInput && !emailLooksValid) {
+          skippedEmails.push({ row: idx + 1, email: rawEmailInput });
+        }
+        const rawEmail = emailLooksValid ? rawEmailInput : '';
         const rawPhone = (dto.phone ?? '').trim();
         const normalizedPhone = rawPhone ? this.normalizePhone(rawPhone) : null;
         const canLogin = Boolean(rawEmail || normalizedPhone);
@@ -289,7 +333,10 @@ export class AdminCustomersService {
             lastName: d.lastName ?? null,
             billingEmail: derived[i].rawEmail ?? null,
             phone: d.phone ?? null,
-            marketingOptIn: !!derived[i].rawEmail,
+            // Bulk imports (e.g. conference contact lists) are never
+            // pre-consented — opt-in only happens via the confirmation
+            // email sent below, never implicitly at import time.
+            marketingOptIn: false,
             isActive: true,
           })),
         )
@@ -382,10 +429,60 @@ export class AdminCustomersService {
 
     await this.cache.bumpCompanyVersion(companyId);
 
+    this.sendOptInConfirmations(companyId, storeId, inserted).catch((err) =>
+      console.error('Failed to send opt-in confirmation emails', err),
+    );
+
     return {
       insertedCount: inserted.length,
       items: inserted,
+      skippedEmails,
     };
+  }
+
+  /**
+   * Bulk-imported contacts (e.g. a conference sign-up sheet) never come
+   * pre-consented, so marketingOptIn starts false — this fires the
+   * one-time confirmation email that's the only path to true.
+   */
+  private async sendOptInConfirmations(
+    companyId: string,
+    storeId: string | null,
+    inserted: Array<{
+      customer: {
+        id: string;
+        displayName: string;
+        billingEmail: string | null;
+      };
+    }>,
+  ) {
+    const withEmail = inserted.filter((r) => r.customer.billingEmail);
+    if (!withEmail.length) return;
+
+    const [company, logoUrl] = await Promise.all([
+      this.db
+        .select({ name: companies.name })
+        .from(companies)
+        .where(eq(companies.id, companyId))
+        .execute()
+        .then((rows) => rows[0]),
+      this.marketingOptIn.getBrandingLogoUrl(companyId, storeId),
+    ]);
+    const companyName = company?.name ?? 'us';
+
+    await this.mapLimit(withEmail, 5, async ({ customer }) => {
+      const confirmLink = this.marketingOptIn.buildConfirmUrl(
+        customer.id,
+        companyId,
+      );
+      await this.marketingOptInNotification.sendConfirmOptIn(
+        customer.billingEmail!,
+        customer.displayName,
+        companyName,
+        confirmLink,
+        logoUrl,
+      );
+    });
   }
 
   /**

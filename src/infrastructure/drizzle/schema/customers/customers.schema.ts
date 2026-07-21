@@ -80,6 +80,11 @@ export const customers = pgTable(
     index('customers_company_active_idx').on(t.companyId, t.isActive),
     index('customers_company_display_name_idx').on(t.companyId, t.displayName),
 
+    // new-customer reporting cards filter by createdAt within a company —
+    // without this it's a full-table scan that grows with the requested
+    // date range
+    index('customers_company_created_idx').on(t.companyId, t.createdAt),
+
     /**
      * Optional uniqueness for billing email (only when present).
      * Enforce via SQL partial unique index:

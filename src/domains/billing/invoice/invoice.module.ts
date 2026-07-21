@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { InvoiceService } from './invoice.service';
+import { InvoiceReportService } from './invoice-report.service';
 import { InvoiceTemplatesModule } from './invoice-templates/invoice-templates.module';
 import { InvoicePdfService } from './invoice-templates/invoice-pdf.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
@@ -12,6 +13,7 @@ import { ZohoCommonHelper } from 'src/domains/integration/zoho/helpers/zoho-comm
 @Module({
   providers: [
     InvoiceService,
+    InvoiceReportService,
     InvoicePdfService,
     AwsService,
     InvoiceTotalsService,
@@ -23,7 +25,7 @@ import { ZohoCommonHelper } from 'src/domains/integration/zoho/helpers/zoho-comm
   imports: [InvoiceTemplatesModule],
   exports: [
     InvoiceService,
-    InvoiceService,
+    InvoiceReportService,
     InvoicePdfService,
     AwsService,
     InvoiceTotalsService,

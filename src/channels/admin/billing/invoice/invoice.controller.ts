@@ -25,6 +25,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PlanGuard } from '../../common/guards/plan.guard';
 import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
+import { InvoiceReportService } from 'src/domains/billing/invoice/invoice-report.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 
@@ -34,6 +35,7 @@ import { CurrentUser } from '../../common/decorator/current-user.decorator';
 export class AdminInvoiceController extends BaseController {
   constructor(
     private readonly invoiceService: InvoiceService,
+    private readonly invoiceReportService: InvoiceReportService,
     private readonly paymentService: PaymentService,
   ) {
     super();
@@ -72,6 +74,25 @@ export class AdminInvoiceController extends BaseController {
       dto,
       user.companyId,
     );
+  }
+
+  // NOTE: must be declared before the ':invoiceId' route below, otherwise
+  // Nest will try to match "reports/statement" as an invoiceId.
+  @Get('reports/statement')
+  @SetMetadata('permissions', ['billing.invoices.read'])
+  async exportMonthlyStatement(
+    @CurrentUser() user: User,
+    @Query('from') from: string,
+    @Query('to') to: string,
+    @Query('format') format?: 'csv' | 'excel' | 'pdf',
+    @Query('storeId') storeId?: string,
+  ) {
+    return this.invoiceReportService.exportMonthlyStatement(user.companyId, {
+      from: new Date(from),
+      to: new Date(to),
+      storeId,
+      format,
+    });
   }
 
   @Get(':invoiceId')

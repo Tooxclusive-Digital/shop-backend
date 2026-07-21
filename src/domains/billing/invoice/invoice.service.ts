@@ -5,7 +5,7 @@ import {
   Inject,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, sql, isNull, inArray } from 'drizzle-orm';
+import { and, eq, sql, isNull, isNotNull, inArray, lt } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -1128,6 +1128,11 @@ export class InvoiceService {
   // balance still owed by the customer; draft/void are never real
   // receivables) so the common case doesn't need the caller to add up
   // statuses itself.
+  //
+  // "overdue" is not a stored status — Postgres only has draft/issued/
+  // partially_paid/paid/void — so it's split out here as a computed
+  // sub-bucket of "issued"/"partially_paid" rows whose dueAt has passed,
+  // rather than a groupBy key.
   async getInvoiceStatusSummary(
     companyId: string,
     opts?: { storeId?: string },
@@ -1173,7 +1178,83 @@ export class InvoiceService {
       { count: 0, outstandingBalanceMinor: 0 },
     );
 
-    return { byStatus, unpaid };
+    // Mutually exclusive per-invoice buckets (an invoice counts in exactly
+    // one), so an "Outstanding" + "Partially paid" + "Overdue" trio of cards
+    // sums to "everything owed" without double-counting the same invoice
+    // in more than one card:
+    //   - overdue:     issued/partially_paid AND past (effective) due date
+    //   - outstanding: issued, NOT past due (pure "awaiting first payment")
+    //   - partiallyPaid: partially_paid, NOT past due
+    //
+    // Many invoices never get an explicit dueAt (see the raw data: 26 of
+    // 28 "outstanding" invoices had dueAt = null, some issued 30+ days
+    // ago) — treating null as "never overdue" parked real aging
+    // receivables in Outstanding forever. Instead fall back to this
+    // merchant's own printed terms (footerNote: "valid for 7 days"),
+    // generalized to a 14-day grace period from issuedAt when no explicit
+    // due date was set. An invoice with no issuedAt either (still a
+    // draft) can't be overdue at all.
+    const effectiveDueAt = sql`coalesce(${invoices.dueAt}, ${invoices.issuedAt} + interval '14 days')`;
+    const notOverdueClause = sql`(${effectiveDueAt} is null or ${effectiveDueAt} >= now())`;
+
+    const [overdueRow] = await this.db
+      .select({
+        count: sql<number>`cast(count(*) as int)`,
+        balanceMinor: sql<number>`cast(coalesce(sum(${invoices.balanceMinor}), 0) as bigint)`,
+      })
+      .from(invoices)
+      .where(
+        and(
+          ...whereClauses,
+          inArray(invoices.status, unpaidStatuses as any),
+          isNotNull(sql`(${effectiveDueAt})`),
+          lt(effectiveDueAt, sql`now()`),
+        ),
+      )
+      .execute();
+
+    const overdue = {
+      count: Number(overdueRow?.count ?? 0),
+      outstandingBalanceMinor: Number(overdueRow?.balanceMinor ?? 0),
+    };
+
+    const [outstandingRow] = await this.db
+      .select({
+        count: sql<number>`cast(count(*) as int)`,
+        balanceMinor: sql<number>`cast(coalesce(sum(${invoices.balanceMinor}), 0) as bigint)`,
+      })
+      .from(invoices)
+      .where(
+        and(...whereClauses, eq(invoices.status, 'issued'), notOverdueClause),
+      )
+      .execute();
+
+    const outstanding = {
+      count: Number(outstandingRow?.count ?? 0),
+      outstandingBalanceMinor: Number(outstandingRow?.balanceMinor ?? 0),
+    };
+
+    const [partiallyPaidRow] = await this.db
+      .select({
+        count: sql<number>`cast(count(*) as int)`,
+        balanceMinor: sql<number>`cast(coalesce(sum(${invoices.balanceMinor}), 0) as bigint)`,
+      })
+      .from(invoices)
+      .where(
+        and(
+          ...whereClauses,
+          eq(invoices.status, 'partially_paid'),
+          notOverdueClause,
+        ),
+      )
+      .execute();
+
+    const partiallyPaid = {
+      count: Number(partiallyPaidRow?.count ?? 0),
+      outstandingBalanceMinor: Number(partiallyPaidRow?.balanceMinor ?? 0),
+    };
+
+    return { byStatus, unpaid, overdue, outstanding, partiallyPaid };
   }
 
   async listInvoices(companyId: string, opts: ListInvoicesQueryInput) {

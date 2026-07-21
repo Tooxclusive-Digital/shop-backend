@@ -83,5 +83,10 @@ export const payments = pgTable(
       t.provider,
       t.providerEventId,
     ),
+
+    // latest-payments / reporting queries filter+sort by createdAt within
+    // a company — without this it's a full-table scan that grows with
+    // the requested date range
+    index('payments_company_created_idx').on(t.companyId, t.createdAt),
   ],
 );

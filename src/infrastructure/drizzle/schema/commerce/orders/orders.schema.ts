@@ -172,6 +172,16 @@ export const orders = pgTable(
       t.status,
       t.createdAt,
     ),
+
+    // reporting queries filter/sort by paidAt (revenue cards, recent
+    // orders, sales timeseries) — without this they fall back to a
+    // full company scan that grows with the requested date range
+    index('orders_company_paid_idx').on(t.companyId, t.paidAt),
+    index('orders_company_store_paid_idx').on(
+      t.companyId,
+      t.storeId,
+      t.paidAt,
+    ),
   ],
 );
 

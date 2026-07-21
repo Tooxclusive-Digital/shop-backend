@@ -177,11 +177,7 @@ export const orders = pgTable(
     // orders, sales timeseries) — without this they fall back to a
     // full company scan that grows with the requested date range
     index('orders_company_paid_idx').on(t.companyId, t.paidAt),
-    index('orders_company_store_paid_idx').on(
-      t.companyId,
-      t.storeId,
-      t.paidAt,
-    ),
+    index('orders_company_store_paid_idx').on(t.companyId, t.storeId, t.paidAt),
   ],
 );
 

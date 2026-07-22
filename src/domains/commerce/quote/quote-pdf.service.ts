@@ -132,7 +132,8 @@ export class QuotePdfService {
         primaryColor: normalizedBranding.primaryColor,
         bankDetails: normalizedBranding.bankDetails,
         altPaymentMethod: quoteOnlyBranding?.altPaymentMethod ?? null,
-        footerNote: normalizedBranding.footerNote,
+        footerNote:
+          quoteOnlyBranding?.footerNote ?? normalizedBranding.footerNote,
       },
       lines: lineItems,
       note: quote.customerNote ?? null,

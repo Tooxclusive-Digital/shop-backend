@@ -31,4 +31,8 @@ export class UpdateQuoteBrandingDto {
   @ValidateNested()
   @Type(() => AltPaymentMethodDto)
   altPaymentMethod?: AltPaymentMethodDto;
+
+  @IsOptional()
+  @IsString()
+  footerNote?: string;
 }

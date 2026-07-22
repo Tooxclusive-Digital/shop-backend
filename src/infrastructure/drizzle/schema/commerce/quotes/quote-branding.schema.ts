@@ -35,6 +35,12 @@ export const quoteBranding = pgTable(
       value?: string;
     }>(),
 
+    // Footer note shown at the bottom of the quote PDF (e.g. tax/terms
+    // disclaimer). Falls back to invoiceBranding.footerNote if unset, so
+    // existing companies keep their current quote footer until they set
+    // one explicitly — see quote-pdf.service.ts.
+    footerNote: text('footer_note'),
+
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),

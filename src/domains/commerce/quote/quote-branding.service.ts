@@ -61,6 +61,7 @@ export class QuoteBrandingService {
           storeId,
           bannerUrl: pickProvided(dto, 'bannerUrl', null),
           altPaymentMethod: pickProvided(dto, 'altPaymentMethod', null),
+          footerNote: pickProvided(dto, 'footerNote', null),
         })
         .returning()
         .execute();
@@ -77,6 +78,7 @@ export class QuoteBrandingService {
           'altPaymentMethod',
           existing.altPaymentMethod,
         ),
+        footerNote: pickProvided(dto, 'footerNote', existing.footerNote),
         updatedAt: new Date(),
       })
       .where(whereClause)

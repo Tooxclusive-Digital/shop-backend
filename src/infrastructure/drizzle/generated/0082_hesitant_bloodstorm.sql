@@ -1,0 +1,1 @@
+ALTER TABLE "quote_branding" ADD COLUMN "footer_note" text;

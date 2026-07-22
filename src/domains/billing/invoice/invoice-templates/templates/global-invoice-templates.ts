@@ -83,7 +83,7 @@ export const globalInvoiceTemplates = [
 
 {{#if branding.footerNote}}
   <hr />
-  <div style="font-size:12px; color:#666;">{{branding.footerNote}}</div>
+  <div style="font-size:13px; font-weight:700; color:#000;">{{branding.footerNote}}</div>
 {{/if}}
     `.trim(),
     css: `
@@ -188,7 +188,7 @@ table { font-size: 13px; }
 </div>
 
 {{#if branding.footerNote}}
-  <div style="margin-top:24px; font-size:12px; color:#666;">
+  <div style="margin-top:24px; font-size:13px; font-weight:700; color:#000;">
     {{branding.footerNote}}
   </div>
 {{/if}}

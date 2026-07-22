@@ -257,7 +257,7 @@ ${
 ${
   data.branding.footerNote
     ? `<hr style="border:none; border-top:1px solid #eee; margin-top:32px; margin-bottom:16px;" />
-       <div style="font-size:10px; color:#999; line-height:1.6;">${data.branding.footerNote}</div>`
+       <div style="font-size:11px; font-weight:700; color:#000; line-height:1.6;">${data.branding.footerNote}</div>`
     : ''
 }
 

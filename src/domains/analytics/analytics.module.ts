@@ -5,8 +5,10 @@ import { DashboardCommerceAnalyticsService } from './services/dashboard-commerce
 import { StoresService } from '../commerce/stores/stores.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { DashboardExtendedAnalyticsService } from './services/dashboard-extended-analytics.service';
+import { InvoiceModule } from '../billing/invoice/invoice.module';
 
 @Module({
+  imports: [InvoiceModule],
   providers: [
     StorefrontAnalyticsService,
     DashboardAnalyticsService,

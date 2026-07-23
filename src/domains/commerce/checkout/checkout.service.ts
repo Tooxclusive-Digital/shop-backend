@@ -716,6 +716,14 @@ export class CheckoutService {
           deliveryMethodType: 'shipping',
           pickupLocationId: null,
           shippingAddress: dto.shippingAddress,
+          // The guest's email is often only captured here (in the shipping
+          // form), not at checkout creation — persist it onto the
+          // dedicated column too, since that's what order-confirmation
+          // email lookups actually read (checkouts.email), not the
+          // shippingAddress JSON blob.
+          ...(dto.shippingAddress?.email
+            ? { email: dto.shippingAddress.email }
+            : {}),
           shippingZoneId: null,
           selectedShippingRateId: null,
           shippingMethodLabel: option.name,
@@ -815,6 +823,13 @@ export class CheckoutService {
 
         billingAddress:
           dto.billingAddress ?? (checkout as any).billingAddress ?? null,
+
+        // Same as setShipping — persist the contact email onto the
+        // dedicated column, since order-confirmation email lookups read
+        // checkouts.email directly, not the billingAddress JSON blob.
+        ...(dto.billingAddress?.email
+          ? { email: dto.billingAddress.email }
+          : {}),
 
         shippingTotal,
         total,

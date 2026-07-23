@@ -1,5 +1,6 @@
 export type SendOrderPaymentConfirmedEmailInput = {
   toEmail: string;
+  orderId: string;
   orderNumber: string;
   amount: number | null;
   currency: string;

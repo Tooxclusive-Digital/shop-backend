@@ -123,6 +123,7 @@ export class PaymentService {
   private async sendPaymentConfirmedCustomerEmail(
     companyId: string,
     input: {
+      orderId: string | null;
       orderNumber: string | null;
       checkoutId?: string | null;
       customerId?: string | null;
@@ -131,21 +132,46 @@ export class PaymentService {
       currency: string;
       method: 'bank_transfer' | 'gateway' | 'cash' | 'card_manual' | 'other';
       paidAt: string | null;
+      /** Fallback recipient — e.g. Paystack's own verified customer email
+       * — used only when checkouts.email/customers.billingEmail don't
+       * resolve (e.g. pickup checkouts that never captured an email). */
+      fallbackEmail?: string | null;
     },
   ) {
     try {
-      if (!input.orderNumber) return;
+      if (!input.orderNumber || !input.orderId) {
+        console.warn(
+          'Skipped order payment confirmed email: missing orderId/orderNumber',
+          { companyId, ...input },
+        );
+        return;
+      }
 
-      const email = await this.resolveOrderCustomerEmail(companyId, {
-        checkout_id: input.checkoutId ?? null,
-        customer_id: input.customerId ?? null,
-      });
-      if (!email) return;
+      const email =
+        (await this.resolveOrderCustomerEmail(companyId, {
+          checkout_id: input.checkoutId ?? null,
+          customer_id: input.customerId ?? null,
+        })) ??
+        input.fallbackEmail ??
+        null;
+      if (!email) {
+        console.warn(
+          'Skipped order payment confirmed email: no resolvable customer email',
+          {
+            companyId,
+            orderNumber: input.orderNumber,
+            checkoutId: input.checkoutId ?? null,
+            customerId: input.customerId ?? null,
+          },
+        );
+        return;
+      }
 
       const store = await this.getStore(companyId, input.storeId);
 
       await this.paymentConfirmedEmail.sendOrderPaymentConfirmedEmail({
         toEmail: email,
+        orderId: input.orderId,
         orderNumber: input.orderNumber,
         amount: input.amountMinor / 100,
         currency: input.currency,
@@ -1247,6 +1273,7 @@ export class PaymentService {
         .catch(console.error);
 
       void this.sendPaymentConfirmedCustomerEmail(companyId, {
+        orderId: result.orderId ?? result.receipt?.orderId ?? null,
         orderNumber: result.receipt?.orderNumber ?? null,
         checkoutId: (result as any).checkoutId ?? null,
         customerId: (result as any).customerId ?? null,
@@ -1313,6 +1340,18 @@ export class PaymentService {
       const order = (orderRes as any)?.rows?.[0] ?? null;
 
       if (!order) throw new NotFoundException('Order not found');
+
+      // Guard against a caller-supplied amountMinor (e.g. taken from a
+      // gateway metadata field an attacker could shape at initialize time)
+      // being trusted for an order it doesn't actually belong to — the
+      // amount that was verified as paid must match what this order
+      // actually costs, or we silently mark underpaid orders as paid.
+      const orderTotalMinor = Number(order.total_minor ?? 0);
+      if (orderTotalMinor > 0 && normalizedAmountMinor !== orderTotalMinor) {
+        throw new BadRequestException(
+          `Paid amount (${normalizedAmountMinor}) does not match order total (${orderTotalMinor})`,
+        );
+      }
 
       // 2) lock/find payment row for this order
       const paymentRes = await tx.execute(
@@ -1440,6 +1479,7 @@ export class PaymentService {
 
       return {
         paymentId: payment.id,
+        orderId: order.id,
         receipt,
         receiptId: receipt.id,
         alreadyProcessed: false,
@@ -1454,6 +1494,7 @@ export class PaymentService {
     // ✅ After transaction commits
     if (!result.alreadyProcessed) {
       void this.sendPaymentConfirmedCustomerEmail(companyId, {
+        orderId: result.orderId ?? result.receipt?.orderId ?? null,
         orderNumber: result.receipt?.orderNumber ?? null,
         checkoutId: (result as any).checkoutId ?? null,
         customerId: (result as any).customerId ?? null,
@@ -1462,7 +1503,12 @@ export class PaymentService {
         currency: (result as any).currency ?? 'NGN',
         method: 'gateway',
         paidAt: new Date().toISOString(),
+        fallbackEmail: meta?.customer?.email ?? null,
       });
+    } else {
+      console.warn(
+        'finalizeGatewayPaymentForOrder: alreadyProcessed=true — customer email skipped (idempotency short-circuit)',
+      );
     }
 
     return result;

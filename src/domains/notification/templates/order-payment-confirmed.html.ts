@@ -5,6 +5,7 @@ export interface OrderPaymentConfirmedTemplateData {
   method: 'bank_transfer' | 'gateway' | 'cash' | 'card_manual' | 'other';
   paidAt: string | null;
   storeName?: string;
+  orderUrl: string;
 }
 
 const METHOD_LABEL: Record<string, string> = {
@@ -101,6 +102,15 @@ export const orderPaymentConfirmedHtml = (
                   </tr>
 
                 </table>
+              </td>
+            </tr>
+
+            <!-- CTA -->
+            <tr>
+              <td style="padding: 22px 26px 0 26px;" align="center">
+                <a href="${d.orderUrl}" style="display: inline-block; padding: 12px 28px; background-color: #00626F; color: #ffffff; font-size: 13px; font-weight: 600; text-decoration: none; border-radius: 8px;">
+                  View your order
+                </a>
               </td>
             </tr>
 

@@ -40,12 +40,14 @@ import {
   OverviewArgs,
   resolvePreset,
 } from 'src/common/utils/resolve-preset';
+import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 
 @Injectable()
 export class DashboardCommerceAnalyticsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DbType,
     private readonly cache: CacheService,
+    private readonly invoiceService: InvoiceService,
   ) {}
 
   // ✅ Adjust these when your order statuses are finalized
@@ -1012,23 +1014,34 @@ export class DashboardCommerceAnalyticsService {
         return days <= 1.05 ? '15m' : days >= 330 ? 'month' : 'day';
       })();
 
-    const [grossCards, salesTs, latestPayments, recentOrders, topProducts] =
-      await Promise.all([
-        this.grossSalesCards(base),
-        this.salesTimeseries({ ...salesBase, bucket: salesBucket }),
-        this.latestPayments({ ...base, limit: paymentsLimit }),
-        this.recentOrders({
-          ...base,
-          limit: recentOrdersLimit,
-          orderBy: 'paidAt',
-          itemsPerOrder: 3,
-        }),
-        this.topSellingProducts({
-          ...base,
-          limit: topProductsLimit,
-          by: topProductsBy,
-        }),
-      ]);
+    const [
+      grossCards,
+      salesTs,
+      latestPayments,
+      recentOrders,
+      topProducts,
+      invoiceSummary,
+    ] = await Promise.all([
+      this.grossSalesCards(base),
+      this.salesTimeseries({ ...salesBase, bucket: salesBucket }),
+      this.latestPayments({ ...base, limit: paymentsLimit }),
+      this.recentOrders({
+        ...base,
+        limit: recentOrdersLimit,
+        orderBy: 'paidAt',
+        itemsPerOrder: 3,
+      }),
+      this.topSellingProducts({
+        ...base,
+        limit: topProductsLimit,
+        by: topProductsBy,
+      }),
+      // ✅ current-state snapshot, not period-scoped (no from/to — "owed to
+      // you right now" is more useful than "owed within this date range")
+      this.invoiceService.getInvoiceStatusSummary(args.companyId, {
+        storeId: args.storeId ?? undefined,
+      }),
+    ]);
 
     return {
       grossCards,
@@ -1036,6 +1049,13 @@ export class DashboardCommerceAnalyticsService {
       latestPayments,
       recentOrders,
       topProducts,
+      invoiceSummary: {
+        unpaid: invoiceSummary.unpaid,
+        overdue: invoiceSummary.overdue,
+        outstanding: invoiceSummary.outstanding,
+        partiallyPaid: invoiceSummary.partiallyPaid,
+        byStatus: invoiceSummary.byStatus,
+      },
 
       // ✅ return both ranges so UI can show what happened
       range: { from: base.from.toISOString(), to: base.to.toISOString() },

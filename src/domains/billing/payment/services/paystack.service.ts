@@ -273,18 +273,32 @@ export class PaystackService {
         // store?.notificationEmails ?? [],  ← add this column later
       ].filter(Boolean) as string[];
 
+      if (adminEmails.length === 0) {
+        console.warn(
+          'verifyAndSyncOrder: no admin email to send to — store.storeEmail is empty',
+          { companyId, storeId },
+        );
+      }
+
       await Promise.all(
         adminEmails.map((toEmail) =>
-          this.orderPaidAdmin.sendOrderPaidAdminEmail({
-            toEmail,
-            orderId: order.id as string,
-            reference: result.reference,
-            amount: result.amount,
-            currency: result.currency ?? 'NGN',
-            channel: result.channel ?? null,
-            paidAt: result.paidAt ?? null,
-            storeName: store?.name ?? undefined,
-          }),
+          this.orderPaidAdmin
+            .sendOrderPaidAdminEmail({
+              toEmail,
+              orderId: order.id as string,
+              reference: result.reference,
+              amount: result.amount,
+              currency: result.currency ?? 'NGN',
+              channel: result.channel ?? null,
+              paidAt: result.paidAt ?? null,
+              storeName: store?.name ?? undefined,
+            })
+            .catch((err) =>
+              console.error(
+                `Failed to send admin order-paid email to ${toEmail}:`,
+                err,
+              ),
+            ),
         ),
       );
     }

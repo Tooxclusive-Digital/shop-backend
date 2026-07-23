@@ -1186,15 +1186,11 @@ export class InvoiceService {
     //   - outstanding: issued, NOT past due (pure "awaiting first payment")
     //   - partiallyPaid: partially_paid, NOT past due
     //
-    // Many invoices never get an explicit dueAt (see the raw data: 26 of
-    // 28 "outstanding" invoices had dueAt = null, some issued 30+ days
-    // ago) — treating null as "never overdue" parked real aging
-    // receivables in Outstanding forever. Instead fall back to this
-    // merchant's own printed terms (footerNote: "valid for 7 days"),
-    // generalized to a 14-day grace period from issuedAt when no explicit
-    // due date was set. An invoice with no issuedAt either (still a
-    // draft) can't be overdue at all.
-    const effectiveDueAt = sql`coalesce(${invoices.dueAt}, ${invoices.issuedAt} + interval '14 days')`;
+    // Many invoices never get an explicit dueAt. When no due date was set,
+    // the invoice is treated as due immediately on issue (net-0) rather
+    // than getting a grace period — an invoice with no issuedAt either
+    // (still a draft) can't be overdue at all.
+    const effectiveDueAt = sql`coalesce(${invoices.dueAt}, ${invoices.issuedAt})`;
     const notOverdueClause = sql`(${effectiveDueAt} is null or ${effectiveDueAt} >= now())`;
 
     const [overdueRow] = await this.db

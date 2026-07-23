@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ResendProvider } from '../resend.provider';
+import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { orderPaymentConfirmedHtml } from '../templates/order-payment-confirmed.html';
 import { SendOrderPaymentConfirmedEmailInput } from '../input/order-payment-confirmed.type';
 
@@ -9,14 +10,23 @@ export class OrderPaymentConfirmedNotificationService {
   constructor(
     private readonly resend: ResendProvider,
     private readonly config: ConfigService,
+    private readonly stores: StoresService,
   ) {}
 
   async sendOrderPaymentConfirmedEmail(
     input: SendOrderPaymentConfirmedEmailInput,
   ) {
     try {
+      // Each store has its own storefront domain (custom domain or
+      // subdomain) — never a single shared URL for the whole platform.
+      const storeUrl = input.storeId
+        ? await this.stores.getPrimaryStoreUrl(input.companyId, input.storeId)
+        : { url: null };
+
       const storefrontUrl =
-        this.config.get<string>('NEXT_STOREFRONT_URL') ?? 'https://lsahome.co';
+        storeUrl.url ??
+        this.config.get<string>('NEXT_STOREFRONT_URL') ??
+        'https://lsahome.co';
       const orderUrl = `${storefrontUrl}/order/${input.orderId}`;
 
       await this.resend.client.emails.send({

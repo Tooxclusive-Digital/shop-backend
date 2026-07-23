@@ -171,6 +171,8 @@ export class PaymentService {
 
       await this.paymentConfirmedEmail.sendOrderPaymentConfirmedEmail({
         toEmail: email,
+        companyId,
+        storeId: input.storeId ?? null,
         orderId: input.orderId,
         orderNumber: input.orderNumber,
         amount: input.amountMinor / 100,

@@ -18,12 +18,14 @@ import { OrderPaymentConfirmedNotificationService } from './services/order-payme
 import { BankTransferEvidenceUploadedNotificationService } from './services/bank-transfer-evidence-uploaded.service';
 import { CreditNotificationService } from './services/credit-notification.service';
 import { OnboardingDripService } from './services/onboarding-drip.service';
+import { StoresModule } from 'src/domains/commerce/stores/stores.module';
 
 @Module({
   imports: [
     BullModule.registerQueue({
       name: 'emailQueue',
     }),
+    StoresModule,
   ],
   providers: [
     ResendProvider,

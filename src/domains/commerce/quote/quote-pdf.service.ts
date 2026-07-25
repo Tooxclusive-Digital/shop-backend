@@ -159,7 +159,7 @@ export class QuotePdfService {
 
     return {
       pdfUrl: uploaded.url,
-      fileName: `quote__${safeQuoteNo}.pdf`,
+      fileName: `${safeQuoteNo}.pdf`,
     };
   }
 

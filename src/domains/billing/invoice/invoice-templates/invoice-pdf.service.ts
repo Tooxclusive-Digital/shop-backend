@@ -241,7 +241,7 @@ export class InvoicePdfService {
         templateId: template.id,
         kind: 'pdf',
         storageKey: key,
-        fileName: `invoice__${safeInvoiceNo}.pdf`,
+        fileName: `${safeInvoiceNo}.pdf`,
         fileUrl: uploaded.url,
         status: 'generated',
         meta: {
@@ -278,7 +278,7 @@ export class InvoicePdfService {
 
     return {
       pdfUrl: uploaded.url,
-      fileName: `invoice__${safeInvoiceNo}.pdf`,
+      fileName: `${safeInvoiceNo}.pdf`,
       generatedInvoiceId: created.id,
     };
   }

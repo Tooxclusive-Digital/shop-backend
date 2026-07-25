@@ -18,7 +18,6 @@ import { BarcodeService } from './services/barcode.service';
 import { BundleAvailabilityService } from './services/bundle-availability.service';
 import { BundleComponentsService } from './services/bundle-components.service';
 import { InventoryAvailabilityService } from '../commerce/inventory/services/inventory-availability.service';
-import { ProductContentGenerationService } from './services/product-content-generation.service';
 
 @Module({
   providers: [
@@ -41,7 +40,6 @@ import { ProductContentGenerationService } from './services/product-content-gene
     ProductsReportService,
     BundleAvailabilityService,
     BundleComponentsService,
-    ProductContentGenerationService,
   ],
   exports: [
     ProductsService,
@@ -55,7 +53,6 @@ import { ProductContentGenerationService } from './services/product-content-gene
     ProductsReportService,
     BundleAvailabilityService,
     BundleComponentsService,
-    ProductContentGenerationService,
   ],
 })
 export class CatalogModule {}

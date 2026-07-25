@@ -12,6 +12,8 @@ import { AssistantToolsService } from './services/assistant-tools.service';
 import { AssistantChatService } from './services/assistant-chat.service';
 import { AssistantHistoryService } from './services/assistant-history.service';
 import { AssistantLogService } from './services/assistant-log.service';
+import { SeoGenerationService } from './services/seo-generation.service';
+import { ProductContentGenerationService } from './services/product-content-generation.service';
 
 @Module({
   imports: [
@@ -30,7 +32,13 @@ import { AssistantLogService } from './services/assistant-log.service';
     AssistantChatService,
     AssistantHistoryService,
     AssistantLogService,
+    SeoGenerationService,
+    ProductContentGenerationService,
   ],
-  exports: [AssistantChatService],
+  exports: [
+    AssistantChatService,
+    SeoGenerationService,
+    ProductContentGenerationService,
+  ],
 })
 export class AssistantModule {}

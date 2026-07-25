@@ -24,7 +24,7 @@ import { ProductsReportService } from 'src/domains/catalog/reports/products-repo
 import { BundleComponentsService } from 'src/domains/catalog/services/bundle-components.service';
 import { UpdateBundleComponentsDto } from './dto/update-bundle-components.dto';
 import { PlanGuard } from '../../common/guards/plan.guard';
-import { ProductContentGenerationService } from 'src/domains/catalog/services/product-content-generation.service';
+import { ProductContentGenerationService } from 'src/domains/assistant/services/product-content-generation.service';
 import { GenerateProductContentDto } from './dto/generate-product-content.dto';
 
 @Controller('catalog/products')

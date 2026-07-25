@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
-import { GenerateProductContentInput } from '../input/products/generate-product-content.type';
+import { GenerateProductContentInput } from '../input/generate-product-content.type';
 import { GeneratedProductContent } from '../input/generated-product-content.type';
 
 const SYSTEM_PROMPT = `You are a product copywriter for an e-commerce platform used by small and medium merchants in Nigeria. Given a product's name, existing description, and categories, write on-page marketing copy for the product detail page.

@@ -35,7 +35,6 @@ import { SubscriptionsModule } from './subscriptions/subscriptions.module';
 import { LoyaltyModule } from './loyalty/loyalty.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { DiscountsModule } from './commerce/discounts/discounts.module';
-import { SeoGenerationModule } from './seo-generation/seo-generation.module';
 
 @Global()
 @Module({
@@ -76,7 +75,6 @@ import { SeoGenerationModule } from './seo-generation/seo-generation.module';
     LoyaltyModule,
     AssistantModule,
     DiscountsModule,
-    SeoGenerationModule,
   ],
   exports: [
     AuditModule,
@@ -114,7 +112,6 @@ import { SeoGenerationModule } from './seo-generation/seo-generation.module';
     LoyaltyModule,
     AssistantModule,
     DiscountsModule,
-    SeoGenerationModule,
   ],
 })
 export class DomainsModule {}

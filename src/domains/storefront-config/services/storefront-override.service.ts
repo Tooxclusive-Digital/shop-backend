@@ -24,6 +24,27 @@ export class StorefrontOverrideService {
     private readonly companySettings: CompanySettingsService,
   ) {}
 
+  /**
+   * Deep-merges b into a. Arrays and non-plain-object values are replaced
+   * wholesale (matches admin editors that always send a section's full
+   * array, e.g. pages.home.sections) — only plain objects merge key by
+   * key, so a partial payload (e.g. { home: { hero } }) can't blow away
+   * sibling keys (home.sections, pages.about, pages.contact, ...) that
+   * weren't part of this particular save.
+   */
+  private static deepMerge(a: unknown, b: unknown): unknown {
+    const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+      !!v && typeof v === 'object' && !Array.isArray(v);
+
+    if (!isPlainObject(a) || !isPlainObject(b)) return b ?? a;
+
+    const out: Record<string, unknown> = { ...a };
+    for (const key of Object.keys(b)) {
+      out[key] = StorefrontOverrideService.deepMerge(a[key], b[key]);
+    }
+    return out;
+  }
+
   private async assertStore(storeId: string) {
     const store = await this.db.query.stores.findFirst({
       where: eq(stores.id, storeId),
@@ -102,18 +123,42 @@ export class StorefrontOverrideService {
       ...(dto.pages !== undefined ? { pages: dto.pages } : {}),
     });
 
+    // Fetch the existing row so partial payloads (e.g. just pages.home.hero)
+    // deep-merge into what's already saved instead of blowing away sibling
+    // keys (pages.home.sections, pages.about, theme.colors, ...) that
+    // weren't part of this particular request.
+    const existing = await this.db.query.storefrontOverrides.findFirst({
+      where: and(
+        eq(storefrontOverrides.companyId, store.companyId),
+        eq(storefrontOverrides.storeId, storeId),
+        eq(storefrontOverrides.status, status as any),
+      ),
+    });
+
+    const merge = StorefrontOverrideService.deepMerge;
+
     // update if exists
     const [updated] = await this.db
       .update(storefrontOverrides)
       .set({
         ...(dto.baseId !== undefined ? { baseId: dto.baseId } : {}),
         ...(dto.themeId !== undefined ? { themeId: dto.themeId } : {}),
-        ...(dto.theme !== undefined ? { theme: dto.theme } : {}),
-        ...(dto.ui !== undefined ? { ui: dto.ui } : {}),
-        ...(dto.seo !== undefined ? { seo: dto.seo } : {}),
-        ...(dto.header !== undefined ? { header: dto.header } : {}),
-        ...(dto.footer !== undefined ? { footer: dto.footer } : {}),
-        ...(dto.pages !== undefined ? { pages: dto.pages } : {}),
+        ...(dto.theme !== undefined
+          ? { theme: merge(existing?.theme, dto.theme) }
+          : {}),
+        ...(dto.ui !== undefined ? { ui: merge(existing?.ui, dto.ui) } : {}),
+        ...(dto.seo !== undefined
+          ? { seo: merge(existing?.seo, dto.seo) }
+          : {}),
+        ...(dto.header !== undefined
+          ? { header: merge(existing?.header, dto.header) }
+          : {}),
+        ...(dto.footer !== undefined
+          ? { footer: merge(existing?.footer, dto.footer) }
+          : {}),
+        ...(dto.pages !== undefined
+          ? { pages: merge(existing?.pages, dto.pages) }
+          : {}),
         ...(status === 'published' ? { publishedAt: new Date() } : {}),
         updatedAt: new Date(),
       } as any)

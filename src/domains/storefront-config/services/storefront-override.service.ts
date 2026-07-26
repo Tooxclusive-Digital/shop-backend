@@ -340,10 +340,10 @@ export class StorefrontOverrideService {
       isLive: !!published?.themeId, // “we have a published theme”
       // Pending changes worth previewing: no publish yet, or the draft was
       // saved more recently than the last publish.
-      hasDraftChanges: !!draft && (
-        !published?.updatedAt ||
-        (draft.updatedAt?.getTime() ?? 0) > published.updatedAt.getTime()
-      ),
+      hasDraftChanges:
+        !!draft &&
+        (!published?.updatedAt ||
+          (draft.updatedAt?.getTime() ?? 0) > published.updatedAt.getTime()),
       publishedThemeId: published?.themeId ?? null,
       draftThemeId: draft?.themeId ?? null,
     };

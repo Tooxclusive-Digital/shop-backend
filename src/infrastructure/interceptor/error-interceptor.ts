@@ -9,6 +9,7 @@ import {
   BadRequestException,
   NotFoundException,
   ForbiddenException,
+  ConflictException,
 } from '@nestjs/common';
 import { Observable, throwError } from 'rxjs';
 import { map, catchError } from 'rxjs/operators';
@@ -35,20 +36,20 @@ export class ResponseInterceptor implements NestInterceptor {
         if (
           err instanceof BadRequestException ||
           err instanceof NotFoundException ||
-          err instanceof ForbiddenException
+          err instanceof ForbiddenException ||
+          err instanceof ConflictException
         ) {
           const errorMessage = err.getResponse();
-          const statusCode =
-            err instanceof BadRequestException
-              ? HttpStatus.BAD_REQUEST
-              : err instanceof NotFoundException
-                ? HttpStatus.NOT_FOUND
-                : HttpStatus.FORBIDDEN;
+          const statusCode = err.getStatus();
 
           const message =
             typeof errorMessage === 'string'
               ? errorMessage
               : ((errorMessage as any)?.message ?? err.message);
+          const code =
+            typeof errorMessage === 'object'
+              ? (errorMessage as any)?.code
+              : undefined;
 
           // log as warn for 4xx
           this.logWithPino('warn', request, statusCode, message, err);
@@ -56,18 +57,26 @@ export class ResponseInterceptor implements NestInterceptor {
           return throwError(
             () =>
               new HttpException(
-                this.getErrorResponse(statusCode, message),
+                this.getErrorResponse(statusCode, message, code),
                 statusCode,
               ),
           );
         }
 
-        // everything else -> 5xx (or provided statusCode)
+        // everything else -> 5xx (or the exception's own HTTP status, if any)
         const status =
-          Number((err as any)?.statusCode) || HttpStatus.INTERNAL_SERVER_ERROR;
+          err instanceof HttpException
+            ? err.getStatus()
+            : HttpStatus.INTERNAL_SERVER_ERROR;
         const message = err?.message || 'Internal server error';
+        const responseBody =
+          err instanceof HttpException ? err.getResponse() : undefined;
+        const code =
+          typeof responseBody === 'object'
+            ? (responseBody as any)?.code
+            : undefined;
 
-        const errorResponse = this.getErrorResponse(status, message);
+        const errorResponse = this.getErrorResponse(status, message, code);
 
         // structured log with correlation id
         this.logWithPino(
@@ -86,9 +95,10 @@ export class ResponseInterceptor implements NestInterceptor {
   private getErrorResponse = (
     status: HttpStatus,
     errorMessage: string,
+    code?: string,
   ): CustomHttpExceptionResponse => ({
     status: 'error',
-    error: { message: errorMessage },
+    error: { message: errorMessage, ...(code ? { code } : {}) },
   });
 
   private logWithPino(

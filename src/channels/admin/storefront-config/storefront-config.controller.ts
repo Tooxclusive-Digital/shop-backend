@@ -21,6 +21,7 @@ import { UpsertStorefrontOverrideDto } from './dto/upsert-storefront-override.dt
 import { StorefrontConfigService } from 'src/domains/storefront-config/services/storefront-config.service';
 import { BaseThemeAdminService } from 'src/domains/storefront-config/services/base-theme-admin.service';
 import { StorefrontOverrideService } from 'src/domains/storefront-config/services/storefront-override.service';
+import { StorefrontPreviewTokenService } from 'src/domains/storefront-config/services/storefront-preview-token.service';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 
@@ -31,6 +32,7 @@ export class StorefrontConfigController extends BaseController {
     private readonly runtime: StorefrontConfigService,
     private readonly overrides: StorefrontOverrideService,
     private readonly admin: BaseThemeAdminService,
+    private readonly previewTokens: StorefrontPreviewTokenService,
   ) {
     super();
   }
@@ -45,6 +47,15 @@ export class StorefrontConfigController extends BaseController {
     return this.runtime.getResolvedByStoreId(storeId, {
       overrideStatus: mode === 'draft' ? 'draft' : 'published',
     });
+  }
+
+  @Get('admin/stores/:storeId/preview-token')
+  @SetMetadata('permissions', ['stores.read'])
+  async getDraftPreviewToken(
+    @CurrentUser() user: User,
+    @Param('storeId') storeId: string,
+  ) {
+    return { token: this.previewTokens.sign(storeId) };
   }
 
   /* ===================================================================== */

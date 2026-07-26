@@ -1,5 +1,6 @@
 interface error {
   message: string;
+  code?: string;
 }
 
 export interface HttpExceptionResponse {

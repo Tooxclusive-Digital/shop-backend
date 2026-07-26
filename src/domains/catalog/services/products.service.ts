@@ -2561,7 +2561,7 @@ export class ProductsService {
       'collections',
       'products',
       'byCategorySlug',
-      'v2', // bump when the row shape/formula changes (v2: sellable stock formula)
+      'v3', // bump when the row shape/formula changes (v3: added stock fields)
       storeId,
       categorySlug,
       JSON.stringify({
@@ -2797,6 +2797,54 @@ export class ProductsService {
         .groupBy(productVariants.productId)
         .execute();
 
+      /* ================= STOCK ================= */
+      // Sellable stock per variant is available minus reserved minus the
+      // safety-stock buffer, floored at 0 — same formula the admin
+      // inventory page and cart hard-check use.
+      const onlineLocationId = await this.resolveOnlineLocationId(
+        companyId,
+        storeId,
+      );
+
+      const stockRows = await this.db
+        .select({
+          productId: productVariants.productId,
+          stock: sql<number>`COALESCE(SUM(
+            GREATEST(
+              COALESCE(${inventoryItems.available}, 0)
+                - COALESCE(${inventoryItems.reserved}, 0)
+                - COALESCE(${inventoryItems.safetyStock}, 0),
+              0
+            )
+          ), 0)`,
+        })
+        .from(productVariants)
+        .leftJoin(
+          inventoryItems,
+          and(
+            eq(inventoryItems.companyId, companyId),
+            eq(inventoryItems.productVariantId, productVariants.id),
+            onlineLocationId
+              ? eq(inventoryItems.locationId, onlineLocationId)
+              : undefined,
+          ),
+        )
+        .where(
+          and(
+            eq(productVariants.companyId, companyId),
+            inArray(productVariants.productId, productIds),
+            sql`${productVariants.deletedAt} IS NULL`,
+            eq(productVariants.isActive, true),
+          ),
+        )
+        .groupBy(productVariants.productId)
+        .execute();
+
+      const stockByProduct = new Map<string, number>();
+      for (const r of stockRows) {
+        stockByProduct.set(r.productId, Number(r.stock ?? 0));
+      }
+
       const priceByProduct = new Map<
         string,
         {
@@ -2834,6 +2882,7 @@ export class ProductsService {
           ...p,
           rating_count: ratings.rating_count,
           average_rating: ratings.average_rating,
+          stock: stockByProduct.get(p.id) ?? 0,
           ...price,
         } as any);
       });

@@ -655,6 +655,9 @@ export function mapProductToCollectionListResponse(
     maxRegular?: number | null;
     minSale?: number | null;
     onSale?: boolean | number;
+
+    // sellable stock injected from query
+    stock?: number;
   },
 ) {
   /* ================= HERO IMAGE ================= */
@@ -689,6 +692,8 @@ export function mapProductToCollectionListResponse(
   const minEffective = onSale && minSale > 0 ? minSale : minRegular;
   const maxEffective = maxRegular || minEffective;
 
+  const stockQuantity = product.stock ?? 0;
+
   /* ================= RESPONSE ================= */
   return {
     id: product.id,
@@ -714,5 +719,9 @@ export function mapProductToCollectionListResponse(
     attributes,
 
     price_html: buildPriceHtmlRange(minEffective, maxEffective),
+
+    manage_stock: true,
+    stock_quantity: stockQuantity,
+    stock_status: stockQuantity > 0 ? 'instock' : 'outofstock',
   };
 }

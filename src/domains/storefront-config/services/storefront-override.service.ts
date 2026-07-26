@@ -338,7 +338,12 @@ export class StorefrontOverrideService {
 
       // handy computed flags for UI
       isLive: !!published?.themeId, // “we have a published theme”
-      hasDraftChanges: !!draft, // “draft override exists”
+      // Pending changes worth previewing: no publish yet, or the draft was
+      // saved more recently than the last publish.
+      hasDraftChanges: !!draft && (
+        !published?.updatedAt ||
+        (draft.updatedAt?.getTime() ?? 0) > published.updatedAt.getTime()
+      ),
       publishedThemeId: published?.themeId ?? null,
       draftThemeId: draft?.themeId ?? null,
     };

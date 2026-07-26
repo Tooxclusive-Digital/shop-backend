@@ -16,4 +16,7 @@ export type ProductListRowStoreFront = {
   averageRating: number;
 
   categories?: { id: string; name: string }[];
+
+  /** Total sellable units across active variants. */
+  stock?: number;
 };

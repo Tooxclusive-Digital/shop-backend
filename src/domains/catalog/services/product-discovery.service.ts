@@ -11,10 +11,12 @@ import {
   productReviews,
   productCategories,
   categories,
+  inventoryItems,
 } from 'src/infrastructure/drizzle/schema';
 import { orders } from 'src/infrastructure/drizzle/schema'; // or wherever you export it
 import { orderItems } from 'src/infrastructure/drizzle/schema'; // or wherever you export it
 import { ProductListRowStoreFront } from '../input/product-list-row-storefront.type';
+import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
 
 type DiscoveryOpts = {
   limit?: number;
@@ -27,7 +29,22 @@ export class ProductDiscoveryService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
+    private readonly inventoryAvailability: InventoryAvailabilityService,
   ) {}
+
+  private async resolveOnlineLocationId(
+    companyId: string,
+    storeId: string,
+  ): Promise<string | null> {
+    try {
+      return await this.inventoryAvailability.getWarehouseLocationId(
+        companyId,
+        storeId,
+      );
+    } catch {
+      return null;
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // LATEST
@@ -45,6 +62,7 @@ export class ProductDiscoveryService {
       'catalog',
       'discovery',
       'latest',
+      'v2', // bump when the row shape changes (v2: added stock)
       storeId,
       JSON.stringify({ limit, offset, search }),
     ];
@@ -92,6 +110,7 @@ export class ProductDiscoveryService {
       'catalog',
       'discovery',
       'onSale',
+      'v2', // bump when the row shape changes (v2: added stock)
       storeId,
       JSON.stringify({ limit, offset, search }),
     ];
@@ -161,6 +180,7 @@ export class ProductDiscoveryService {
       'catalog',
       'discovery',
       'bestSellers',
+      'v2', // bump when the row shape changes (v2: added stock)
       storeId,
       JSON.stringify({ limit, offset, windowDays }),
     ];
@@ -309,6 +329,59 @@ export class ProductDiscoveryService {
       .groupBy(productVariants.productId)
       .execute();
 
+    // 2b) Stock aggregate (sellable units at the online-fulfilling
+    // location) — same scoping as products.service.ts's listProducts, so
+    // the "in stock" signal is consistent across list endpoints.
+    const onlineLocationId = await this.resolveOnlineLocationId(
+      companyId,
+      storeId,
+    );
+
+    // Sellable stock per variant is available minus reserved minus the
+    // safety-stock buffer, floored at 0 — same formula the admin inventory
+    // page and the cart's hard-check use (InventoryStockService,
+    // InventoryAvailabilityService.assertAvailable). Summing raw
+    // `available` alone (without subtracting reservations) overstates
+    // stock for anything with pending unfulfilled orders.
+    const stockRows = await this.db
+      .select({
+        productId: productVariants.productId,
+        stock: sql<number>`COALESCE(SUM(
+          GREATEST(
+            COALESCE(${inventoryItems.available}, 0)
+              - COALESCE(${inventoryItems.reserved}, 0)
+              - COALESCE(${inventoryItems.safetyStock}, 0),
+            0
+          )
+        ), 0)`,
+      })
+      .from(productVariants)
+      .leftJoin(
+        inventoryItems,
+        and(
+          eq(inventoryItems.companyId, companyId),
+          eq(inventoryItems.productVariantId, productVariants.id),
+          onlineLocationId
+            ? eq(inventoryItems.locationId, onlineLocationId)
+            : undefined,
+        ),
+      )
+      .where(
+        and(
+          eq(productVariants.companyId, companyId),
+          inArray(productVariants.productId, productIds),
+          isNull(productVariants.deletedAt),
+          eq(productVariants.isActive, true),
+        ),
+      )
+      .groupBy(productVariants.productId)
+      .execute();
+
+    const stockByProductId = new Map<string, number>();
+    for (const r of stockRows) {
+      stockByProductId.set(r.productId, Number(r.stock ?? 0));
+    }
+
     const priceByProductId = new Map<
       string,
       {
@@ -424,6 +497,8 @@ export class ProductDiscoveryService {
         averageRating: rating.averageRating,
 
         categories: catsByProductId.get(id) ?? [],
+
+        stock: stockByProductId.get(id) ?? 0,
       });
     }
 

@@ -17,4 +17,8 @@ export type StorefrontProduct = {
 
   images: { src: string; alt?: string | null }[];
   tags: { name: string; slug?: string }[];
+
+  manage_stock: boolean;
+  stock_quantity: number | null;
+  stock_status: 'instock' | 'outofstock' | 'onbackorder';
 };

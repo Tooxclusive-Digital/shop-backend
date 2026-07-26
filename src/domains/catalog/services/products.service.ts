@@ -864,6 +864,7 @@ export class ProductsService {
       [
         'catalog',
         'products',
+        'v2', // bump when the row shape/formula changes (v2: sellable stock formula)
         JSON.stringify({
           storeId: storeId ?? null,
           search: search ?? null,
@@ -1012,11 +1013,22 @@ export class ProductsService {
           storeId,
         );
 
-        // 2) Stock + price aggregates per product (includes sale range)
+        // 2) Stock + price aggregates per product (includes sale range).
+        // Sellable stock per variant is available minus reserved minus the
+        // safety-stock buffer, floored at 0 — same formula the admin
+        // inventory page and the cart's hard-check use (see
+        // InventoryStockService.getInventoryOverview).
         const stockPriceRows = await this.db
           .select({
             productId: productVariants.productId,
-            stock: sql<number>`COALESCE(SUM(${inventoryItems.available}), 0)`,
+            stock: sql<number>`COALESCE(SUM(
+              GREATEST(
+                COALESCE(${inventoryItems.available}, 0)
+                  - COALESCE(${inventoryItems.reserved}, 0)
+                  - COALESCE(${inventoryItems.safetyStock}, 0),
+                0
+              )
+            ), 0)`,
 
             minPrice: sql<
               string | null
@@ -2549,6 +2561,7 @@ export class ProductsService {
       'collections',
       'products',
       'byCategorySlug',
+      'v2', // bump when the row shape/formula changes (v2: sellable stock formula)
       storeId,
       categorySlug,
       JSON.stringify({
@@ -3044,11 +3057,20 @@ export class ProductsService {
       storeId,
     );
 
-    // 4) aggregates (stock/price)
+    // 4) aggregates (stock/price) — sellable stock per variant is
+    // available minus reserved minus the safety-stock buffer, floored at
+    // 0 (same formula as the admin inventory page / cart hard-check).
     const stockPriceRows = await this.db
       .select({
         productId: productVariants.productId,
-        stock: sql<number>`COALESCE(SUM(${inventoryItems.available}), 0)`,
+        stock: sql<number>`COALESCE(SUM(
+          GREATEST(
+            COALESCE(${inventoryItems.available}, 0)
+              - COALESCE(${inventoryItems.reserved}, 0)
+              - COALESCE(${inventoryItems.safetyStock}, 0),
+            0
+          )
+        ), 0)`,
         minPrice: sql<
           string | null
         >`MIN(NULLIF(${productVariants.regularPrice}, 0))`,

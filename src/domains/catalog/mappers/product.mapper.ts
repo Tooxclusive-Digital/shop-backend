@@ -153,6 +153,9 @@ type ProductListRowStoreFront = {
   saleLabel: string | null;
   minSalePrice: number | null;
   maxSalePrice: number | null;
+
+  /** Total sellable units across active variants. */
+  stock?: number;
 };
 
 // -----------------------------------------------------------------------------
@@ -611,6 +614,8 @@ export function mapProductsListToStorefront(
 
     const current = onSale ? saleMin! : regularMin;
 
+    const stockQuantity = p.stock ?? 0;
+
     return {
       id: p.id,
       name: p.name,
@@ -630,6 +635,10 @@ export function mapProductsListToStorefront(
       tags: (p.categories ?? [])
         .slice(0, 1)
         .map((c) => ({ name: c.name, slug: c.id })),
+
+      manage_stock: true,
+      stock_quantity: stockQuantity,
+      stock_status: stockQuantity > 0 ? 'instock' : 'outofstock',
     };
   });
 }

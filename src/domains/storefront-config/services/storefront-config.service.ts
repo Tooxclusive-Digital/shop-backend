@@ -415,6 +415,11 @@ export class StorefrontConfigService {
       header: resolvedHeader,
       footer: resolvedFooter,
       pages: resolvedPages,
+      // Which theme preset produced this config — the storefront client's
+      // theme registry uses this key to pick the component set to render.
+      meta: {
+        themeKey: themePreset?.key ?? null,
+      },
     };
 
     return resolved;

@@ -34,6 +34,10 @@ export const StorefrontConfigV1Schema = z.object({
       collections: z.unknown().optional(),
     })
     .optional(),
+
+  // Resolution metadata attached by the server (theme key, store id,
+  // primary domain) — never stored, always derived.
+  meta: z.unknown().optional(),
 });
 
 export const storefrontBaseSchemaV1 = z.object({

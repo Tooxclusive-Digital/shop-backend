@@ -119,12 +119,15 @@ export class SetupService {
   }
 
   private async getDefaultThemeId(tx: db) {
+    // 'modave' is the default theme's key (matches the storefront client's
+    // theme registry); 'theme-v1' is its pre-rename key, kept as a
+    // fallback so this works regardless of deploy/migration order.
     const [theme] = await tx
       .select({ id: storefrontThemes.id })
       .from(storefrontThemes)
       .where(
         and(
-          eq(storefrontThemes.key, 'theme-v1'),
+          inArray(storefrontThemes.key, ['modave', 'theme-v1']),
           eq(storefrontThemes.isActive, true),
         ),
       )

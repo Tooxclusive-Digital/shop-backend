@@ -155,11 +155,13 @@ export class StorefrontConfigController extends BaseController {
     @Query('storeId') storeId?: string,
     @Query('activeOnly') activeOnly?: string,
     @Query('scope') scope?: 'global' | 'company',
+    @Query('galleryOnly') galleryOnly?: string,
   ) {
     return this.admin.listThemes(user.companyId, {
       key,
       activeOnly: activeOnly === 'true',
       scope,
+      galleryOnly: galleryOnly === 'true',
     });
   }
 

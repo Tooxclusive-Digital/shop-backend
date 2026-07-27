@@ -8,6 +8,10 @@ export type CreateThemeInput = {
   footer?: Record<string, any>;
   pages?: Record<string, any>;
   isActive?: boolean;
+  displayName?: string;
+  description?: string;
+  previewImageUrl?: string;
+  isPremium?: boolean;
 };
 
 export type UpdateThemeInput = {
@@ -20,4 +24,8 @@ export type UpdateThemeInput = {
   footer?: Record<string, any>;
   pages?: Record<string, any>;
   isActive?: boolean;
+  displayName?: string;
+  description?: string;
+  previewImageUrl?: string;
+  isPremium?: boolean;
 };

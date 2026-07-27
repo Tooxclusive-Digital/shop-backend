@@ -269,12 +269,19 @@ export class BaseThemeAdminService {
       key?: string;
       activeOnly?: boolean;
       scope?: 'global' | 'company'; // ✅ removed 'store'
+      // Gallery-only view: excludes one-off custom builds (showInGallery
+      // false) made for a specific merchant — those keep resolving
+      // normally for the store(s) already on them, they just aren't a
+      // pickable option for anyone else.
+      galleryOnly?: boolean;
     },
   ) {
     const where: any[] = [];
     const activeOnly = params?.activeOnly ?? false;
 
     if (activeOnly) where.push(eq(storefrontThemes.isActive, true));
+    if (params?.galleryOnly)
+      where.push(eq(storefrontThemes.showInGallery, true));
     if (params?.key) where.push(eq(storefrontThemes.key, params.key));
 
     if (params?.scope === 'global') {
@@ -361,6 +368,16 @@ export class BaseThemeAdminService {
         ...(dto.footer !== undefined ? { footer: dto.footer } : {}),
         ...(dto.pages !== undefined ? { pages: dto.pages } : {}),
         ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        ...(dto.displayName !== undefined
+          ? { displayName: dto.displayName }
+          : {}),
+        ...(dto.description !== undefined
+          ? { description: dto.description }
+          : {}),
+        ...(dto.previewImageUrl !== undefined
+          ? { previewImageUrl: dto.previewImageUrl }
+          : {}),
+        ...(dto.isPremium !== undefined ? { isPremium: dto.isPremium } : {}),
         updatedAt: new Date(),
       } as any)
       .where(and(eq(storefrontThemes.id, themeId)))

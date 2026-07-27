@@ -45,6 +45,22 @@ export class CreateThemeDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @IsOptional()
+  @IsString()
+  displayName?: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsOptional()
+  @IsString()
+  previewImageUrl?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isPremium?: boolean;
 }
 
 export class UpdateThemeDto {
@@ -84,4 +100,20 @@ export class UpdateThemeDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @IsOptional()
+  @IsString()
+  displayName?: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsOptional()
+  @IsString()
+  previewImageUrl?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isPremium?: boolean;
 }

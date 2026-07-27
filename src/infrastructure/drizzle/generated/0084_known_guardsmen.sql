@@ -1,0 +1,1 @@
+ALTER TABLE "storefront_themes" ADD COLUMN "show_in_gallery" boolean DEFAULT true NOT NULL;

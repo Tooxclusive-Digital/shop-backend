@@ -87,6 +87,21 @@ export const storefrontThemes = pgTable(
     footer: jsonb('footer').notNull().default({}),
     pages: jsonb('pages').notNull().default({}),
 
+    // Gallery display metadata — separate from the config JSONB above
+    // since these are admin-facing labels, not resolved storefront config.
+    displayName: text('display_name'), // e.g. "Modave" — falls back to `key` if unset
+    description: text('description'), // short blurb shown on the theme card
+    previewImageUrl: text('preview_image_url'),
+    isPremium: boolean('is_premium').notNull().default(false),
+
+    // false for one-off custom builds (e.g. a bespoke theme built for one
+    // merchant) that should keep resolving normally for the store(s)
+    // already on them, but never appear as a pickable option for anyone
+    // else. General-purpose themes (modave, venam, ...) stay true.
+    showInGallery: boolean('show_in_gallery').notNull().default(true),
+
+    // Deactivating a theme (isActive=false) removes it from the gallery
+    // entirely via listThemes' activeOnly filter — no code change needed.
     isActive: boolean('is_active').notNull().default(true),
 
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),

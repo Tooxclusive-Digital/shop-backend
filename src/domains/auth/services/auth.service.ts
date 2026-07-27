@@ -18,6 +18,7 @@ import {
   companyRoles,
   users,
 } from 'src/infrastructure/drizzle/schema';
+import { count } from 'drizzle-orm';
 import { UserService } from './user.service';
 import { TokenGeneratorService } from './token-generator.service';
 import { AuditService } from 'src/domains/audit/audit.service';
@@ -352,6 +353,76 @@ export class AuthService {
       ticket,
       profile,
     };
+  }
+
+  // -----------------------------
+  // Account deletion
+  // -----------------------------
+  /**
+   * Deletes the requesting user's own account after re-verifying their
+   * password. An owner may only delete their account this way while they
+   * are the sole remaining user in the company (which deletes the whole
+   * company via cascade); otherwise they must transfer ownership or remove
+   * their teammates first, since deleting the owner's `users` row alone
+   * would orphan a company that other people still depend on.
+   */
+  async deleteAccount(user: User, password: string): Promise<void> {
+    const [existing] = await this.db
+      .select({ id: users.id, password: users.password })
+      .from(users)
+      .where(eq(users.id, user.id))
+      .execute();
+
+    if (!existing) {
+      throw new NotFoundException('User not found');
+    }
+
+    const passwordIsValid = await bcrypt.compare(password, existing.password);
+    if (!passwordIsValid) {
+      throw new BadRequestException('Incorrect password');
+    }
+
+    if (user.role === 'owner') {
+      const [{ value: teammateCount }] = await this.db
+        .select({ value: count() })
+        .from(users)
+        .where(eq(users.companyId, user.companyId))
+        .execute();
+
+      if (teammateCount > 1) {
+        throw new BadRequestException(
+          'Transfer ownership or remove your teammates before deleting your account, since other people still depend on this company.',
+        );
+      }
+
+      // The audit row's userId FK cascades on user deletion, so it must be
+      // written before the delete, not after — otherwise deleting the
+      // company (and its users) would wipe the very record we're writing,
+      // or worse, insert against an already-deleted user.
+      await this.auditService.logAction({
+        action: 'DeleteAccount',
+        entity: 'Authentication',
+        userId: user.id,
+        details: `Account deleted (role: ${user.role})`,
+      });
+
+      // Sole remaining user — deleting the company cascades to this user
+      // row, sessions, and everything else scoped to companyId.
+      await this.db
+        .delete(companies)
+        .where(eq(companies.id, user.companyId))
+        .execute();
+    } else {
+      await this.auditService.logAction({
+        action: 'DeleteAccount',
+        entity: 'Authentication',
+        userId: user.id,
+        details: `Account deleted (role: ${user.role})`,
+      });
+
+      await this.session.revokeAllForUser(user.id);
+      await this.db.delete(users).where(eq(users.id, user.id)).execute();
+    }
   }
 
   /** Redeemed by company registration to skip the password step. */

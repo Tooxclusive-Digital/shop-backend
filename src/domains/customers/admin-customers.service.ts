@@ -29,7 +29,7 @@ import { BulkCustomerRowDto } from './validators/bulk-customer-row.validator';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { MarketingOptInService } from './marketing-opt-in.service';
-import { MarketingOptInNotificationService } from '../notification/services/marketing-opt-in-notification.service';
+import { MarketingOptInNotificationService } from '../notification/email/services/marketing-opt-in-notification.service';
 
 type Derived = {
   canLogin: boolean;

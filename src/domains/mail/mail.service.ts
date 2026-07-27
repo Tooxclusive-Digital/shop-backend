@@ -10,7 +10,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
-import { ContactNotificationService } from '../notification/services/contact-notification.service';
+import { ContactNotificationService } from '../notification/email/services/contact-notification.service';
 import { AkismetClient } from 'akismet-api';
 import { CreateSubscriberInput } from './input/create-subscriber.type';
 import { CreateContactMessageInput } from './input/create-contact-message.type';

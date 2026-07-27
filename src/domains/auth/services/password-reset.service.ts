@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm';
 import * as bcrypt from 'bcryptjs';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
-import { PasswordResetEmailService } from 'src/domains/notification/services/password-reset.service';
+import { PasswordResetEmailService } from 'src/domains/notification/email/services/password-reset.service';
 import { AuditService } from 'src/domains/audit/audit.service';
 import {
   companyRoles,

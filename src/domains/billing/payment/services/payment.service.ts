@@ -29,10 +29,10 @@ import {
   ListPaymentsQueryInput,
   PaystackSuccessInput,
 } from '../inputs';
-import { NotificationsService } from 'src/domains/notification/services/notifications.service';
+import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
-import { OrderPaymentConfirmedNotificationService } from 'src/domains/notification/services/order-payment-confirmed.service';
-import { BankTransferEvidenceUploadedNotificationService } from 'src/domains/notification/services/bank-transfer-evidence-uploaded.service';
+import { OrderPaymentConfirmedNotificationService } from 'src/domains/notification/email/services/order-payment-confirmed.service';
+import { BankTransferEvidenceUploadedNotificationService } from 'src/domains/notification/email/services/bank-transfer-evidence-uploaded.service';
 import { RecordInvoicePaymentInput } from '../inputs/record-invoice-payment.type';
 import { FinalizePendingOrderBankTransferPaymentInput } from '../inputs/finalize-bank-transfer.type';
 import { RecordOrderPaymentInput } from '../inputs/record-order-payment.type';
@@ -473,7 +473,7 @@ export class PaymentService {
           orderNumber: result.receipt?.orderNumber ?? null,
           invoiceNumber: result.receipt?.invoiceNumber ?? null,
         },
-        channel: 'in_app',
+        channel: 'both',
       })
       .catch(console.error);
 
@@ -1109,7 +1109,7 @@ export class PaymentService {
             orderNumber: result.receipt?.orderNumber ?? null,
             invoiceNumber: result.receipt?.invoiceNumber ?? null,
           },
-          channel: 'in_app',
+          channel: 'both',
         })
         .catch(console.error);
     }
@@ -1270,7 +1270,7 @@ export class PaymentService {
             orderId: result.receipt?.orderId ?? null,
             orderNumber: result.receipt?.orderNumber ?? null,
           },
-          channel: 'in_app',
+          channel: 'both',
         })
         .catch(console.error);
 
@@ -1959,7 +1959,7 @@ export class PaymentService {
           title: fullyPaid ? 'Order fully paid' : 'Payment recorded',
           body: `${(requestedMinor / 100).toFixed(2)} ${currency} recorded for order #${(order as any).orderNumber ?? dto.orderId}`,
           data: { orderId: dto.orderId },
-          channel: 'in_app',
+          channel: 'both',
         })
         .catch(() => null);
 

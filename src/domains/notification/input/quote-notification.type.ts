@@ -1,4 +1,4 @@
-import { QuoteNotificationItem } from '../templates/quote-notification.html';
+import { QuoteNotificationItem } from '../email/templates/quote-notification.html';
 
 export interface QuoteNotificationPayload {
   to: string | string[];

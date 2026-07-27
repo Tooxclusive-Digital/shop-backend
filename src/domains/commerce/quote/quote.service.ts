@@ -42,10 +42,10 @@ import {
 // Fallback image for default variants that have no image of their own.
 const defaultImages = aliasedTable(productImages, 'default_images');
 import { ManualOrdersService } from '../orders/manual-orders.service';
-import { QuoteNotificationService } from 'src/domains/notification/services/quote-notification.service';
+import { QuoteNotificationService } from 'src/domains/notification/email/services/quote-notification.service';
 import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.service';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
-import { NotificationsService } from 'src/domains/notification/services/notifications.service';
+import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { SalesChannel } from './input/sales-channel.type';
 
 @Injectable()
@@ -279,7 +279,7 @@ export class QuoteService {
           customerName: created.customerName ?? null,
           itemsCount: items.length,
         },
-        channel: 'in_app',
+        channel: 'both',
       })
       .catch(console.error);
 
@@ -1251,7 +1251,7 @@ export class QuoteService {
           orderId: result.orderId,
           quoteNumber: (result.quote as any).quoteNumber ?? null,
         },
-        channel: 'in_app',
+        channel: 'both',
       })
       .catch(console.error);
 

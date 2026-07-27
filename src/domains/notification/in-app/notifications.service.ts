@@ -6,12 +6,14 @@ import { notifications } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { CreateNotificationInput } from '../input/create-notification.type';
+import { PushSenderService } from '../push/push-sender.service';
 
 @Injectable()
 export class NotificationsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
+    private readonly push: PushSenderService,
   ) {}
 
   // ── Create ──────────────────────────────────────────────────────────────
@@ -33,6 +35,23 @@ export class NotificationsService {
 
     // bump so list + unread count refetch on next request
     await this.cache.bumpCompanyVersion(input.companyId);
+
+    // Push rides along the same call every notification already goes
+    // through. Deliberately not awaited: the in-app row above is the
+    // source of truth, and a slow or failing Expo call must not delay
+    // (or fail) the business operation that triggered this.
+    const channel = input.channel ?? 'in_app';
+    if (channel === 'push' || channel === 'both') {
+      void this.push.send({
+        companyId: input.companyId,
+        userId: input.userId ?? null,
+        title: input.title,
+        body: input.body ?? null,
+        // Carries the entity ids through to the app so tapping the
+        // notification can deep-link straight to the order/quote.
+        data: { ...(input.data ?? {}), type: input.type },
+      });
+    }
 
     return created;
   }

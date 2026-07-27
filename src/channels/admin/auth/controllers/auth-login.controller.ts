@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   HttpCode,
   HttpStatus,
   Ip,
@@ -13,6 +14,7 @@ import { FastifyReply } from 'fastify';
 import { LoginDto } from '../dto/login.dto';
 import { GoogleLoginDto } from '../dto/google-login.dto';
 import { VerifyLoginDto } from '../dto/token.dto';
+import { DeleteAccountDto } from '../dto/delete-account.dto';
 import { JwtType, User } from 'src/channels/admin/common/types/user.type';
 import { AuthService } from 'src/domains/auth/services';
 import { RefreshJwtGuard } from '../../common/guards/refresh.guard';
@@ -145,5 +147,20 @@ export class AuthLoginController {
     reply.clearCookie('Authentication', { path: '/' });
 
     return result;
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @Delete('account')
+  async deleteAccount(
+    @CurrentUser() user: User,
+    @Body() dto: DeleteAccountDto,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    await this.auth.deleteAccount(user, dto.password);
+
+    reply.clearCookie('Authentication', { path: '/' });
+
+    return { message: 'Account deleted successfully' };
   }
 }

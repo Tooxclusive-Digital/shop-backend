@@ -6,7 +6,7 @@ import { confirmDispatchHtml } from '../templates/confirm-dispatch.html';
 import {
   RequestDispatchEmailInput,
   ConfirmDispatchEmailInput,
-} from '../input/dispatch-notification.type';
+} from '../../input/dispatch-notification.type';
 
 @Injectable()
 export class DispatchNotificationService {

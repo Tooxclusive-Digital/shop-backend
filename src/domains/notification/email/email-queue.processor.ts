@@ -1,8 +1,8 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
-import { EmployeeInvitationService } from './employee-invitation.service';
-import { ContactNotificationService } from './contact-notification.service';
-import { OnboardingDripService } from './onboarding-drip.service';
+import { EmployeeInvitationService } from './services/employee-invitation.service';
+import { ContactNotificationService } from './services/contact-notification.service';
+import { OnboardingDripService } from './services/onboarding-drip.service';
 import { OnboardingDripPayload } from '../input/onboarding-drip.type';
 
 @Processor('emailQueue')

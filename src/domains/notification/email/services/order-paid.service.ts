@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { orderPaidAdminHtml } from '../templates/order-paid-notification.html';
-import { SendOrderPaidAdminEmailInput } from '../input/order-paid.type';
+import { SendOrderPaidAdminEmailInput } from '../../input/order-paid.type';
 
 @Injectable()
 export class OrderPaidAdminNotificationService {

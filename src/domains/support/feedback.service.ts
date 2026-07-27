@@ -3,7 +3,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { supportFeedback, companies } from 'src/infrastructure/drizzle/schema';
 import { eq } from 'drizzle-orm';
-import { FeedbackNotificationService } from '../notification/services/feedback-notification.service';
+import { FeedbackNotificationService } from '../notification/email/services/feedback-notification.service';
 import { CreateFeedbackInput } from './input/feedback.input';
 
 @Injectable()

@@ -1,4 +1,4 @@
-// src/domains/notification/services/subscription-notification.service.ts
+// src/domains/notification/email/services/subscription-notification.service.ts
 import { Injectable, Logger } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { subscriptionTrialEndingHtml } from '../templates/subscription-trial-ending.html';
@@ -6,7 +6,7 @@ import { subscriptionPastDueHtml } from '../templates/subscription-past-due.html
 import { subscriptionInvoiceHtml } from '../templates/subscription-invoice.html';
 import { format } from 'date-fns';
 
-const FROM = 'MyCenta <billing@salescenta.com>';
+const FROM = 'SalesCenta <billing@salescenta.com>';
 
 const BILLING_URL = process.env.CLIENT_DASHBOARD_URL
   ? `${process.env.CLIENT_DASHBOARD_URL}/billing`
@@ -32,8 +32,8 @@ export class SubscriptionNotificationService {
   }): Promise<void> {
     const subject =
       input.daysLeft <= 1
-        ? 'Your MyCenta trial ends today'
-        : `Your MyCenta trial ends in ${input.daysLeft} days`;
+        ? 'Your SalesCenta trial ends today'
+        : `Your SalesCenta trial ends in ${input.daysLeft} days`;
 
     try {
       await this.resend.client.emails.send({
@@ -101,7 +101,7 @@ export class SubscriptionNotificationService {
       await this.resend.client.emails.send({
         to: input.email,
         from: FROM,
-        subject: 'Your MyCenta subscription needs attention',
+        subject: 'Your SalesCenta subscription needs attention',
         html: subscriptionPastDueHtml({
           companyName: input.companyName,
           ownerName: input.ownerName,

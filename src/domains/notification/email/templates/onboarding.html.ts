@@ -72,7 +72,7 @@ const wrap = (s: Shell): string => `
             <tr>
               <td class="px" align="center" style="padding: 0 24px;">
                 <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:12px; color:#9ca3af; line-height:1.6;">
-                  You're receiving this because you created a MyCenta account.
+                  You're receiving this because you created a SalesCenta account.
                 </div>
               </td>
             </tr>
@@ -89,17 +89,17 @@ export const onboardingWelcomeHtml = (d: {
   dashboardUrl: string;
 }) =>
   wrap({
-    preview: `Welcome to MyCenta, ${d.firstName} — your store is a few steps away.`,
-    heading: `Welcome to MyCenta, ${d.firstName}!`,
+    preview: `Welcome to SalesCenta, ${d.firstName} — your store is a few steps away.`,
+    heading: `Welcome to SalesCenta, ${d.firstName}!`,
     bodyHtml: `
-      <p style="margin:0 0 14px 0;">I'm Tyler, and I lead the team building MyCenta.</p>
-      <p style="margin:0 0 14px 0;">We built MyCenta for retail businesses like yours — your products, orders,
+      <p style="margin:0 0 14px 0;">I'm Tyler, and I lead the team building SalesCenta.</p>
+      <p style="margin:0 0 14px 0;">We built SalesCenta for retail businesses like yours — your products, orders,
       customers, deliveries, and marketing in one place, made for how business is actually done here.</p>
       <p style="margin:0 0 14px 0;">You're a few steps from a store you can share with customers. Over the next
       few days I'll send you short, practical tips to get the most out of it — no spam, just the useful stuff.</p>
       <p style="margin:0;">Welcome to the family. If you ever need anything, just reply to this email — a real
       person reads it.</p>
-      <p style="margin:14px 0 0 0;">— Tyler, MyCenta</p>
+      <p style="margin:14px 0 0 0;">— Tyler, SalesCenta</p>
     `,
     ctaLabel: 'Set up your store',
     ctaUrl: d.dashboardUrl,
@@ -110,7 +110,7 @@ export const onboardingGettingStartedHtml = (d: {
   dashboardUrl: string;
 }) =>
   wrap({
-    preview: 'Five quick wins to get your MyCenta store selling.',
+    preview: 'Five quick wins to get your SalesCenta store selling.',
     heading: 'Five quick wins for your first week',
     bodyHtml: `
       <p style="margin:0 0 14px 0;">${d.firstName}, here's where merchants get value fastest:</p>
@@ -124,7 +124,7 @@ export const onboardingGettingStartedHtml = (d: {
       sales belong in your books — invoices and receipts generate themselves.</p>
       <p style="margin:0 0 14px 0;"><strong>5. Share your store link.</strong> Drop it in your Instagram bio and
       WhatsApp status — orders come to you with payment built in.</p>
-      <p style="margin:0;">Each one takes minutes, and together they turn MyCenta from an app into your business's
+      <p style="margin:0;">Each one takes minutes, and together they turn SalesCenta from an app into your business's
       engine room.</p>
     `,
     ctaLabel: 'Open your dashboard',
@@ -143,12 +143,12 @@ export const onboardingTipsSupportHtml = (d: {
       <p style="margin:0 0 10px 0;"><strong>Run a promo.</strong> Discount codes with expiry dates and usage limits —
       share the code on your socials and watch it convert.</p>
       <p style="margin:0 0 10px 0;"><strong>Talk to your customers.</strong> Email and SMS campaigns from right inside
-      MyCenta — restock alerts and offers to the people who already buy from you.</p>
+      SalesCenta — restock alerts and offers to the people who already buy from you.</p>
       <p style="margin:0 0 14px 0;"><strong>Watch your numbers.</strong> Sales, best sellers, and where your visitors
       come from — it's all on your dashboard, updated live.</p>
       <p style="margin:0 0 14px 0;">And when you need help: reply to any of our emails, or use Help &amp; Support in
       the app — real people, ready to help.</p>
-      <p style="margin:0;">— The MyCenta Team</p>
+      <p style="margin:0;">— The SalesCenta Team</p>
     `,
     ctaLabel: 'Explore your dashboard',
     ctaUrl: d.dashboardUrl,

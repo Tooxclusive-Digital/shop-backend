@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { ResendProvider } from '../resend.provider';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { orderPaymentConfirmedHtml } from '../templates/order-payment-confirmed.html';
-import { SendOrderPaymentConfirmedEmailInput } from '../input/order-payment-confirmed.type';
+import { SendOrderPaymentConfirmedEmailInput } from '../../input/order-payment-confirmed.type';
 
 @Injectable()
 export class OrderPaymentConfirmedNotificationService {

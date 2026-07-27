@@ -1,14 +1,10 @@
-export interface SubscriptionInvoiceTemplateData {
+// src/domains/notification/templates/subscription-past-due.html.ts
+export interface SubscriptionPastDueTemplateData {
   companyName: string;
   ownerName: string;
   planName: string;
-  amountNGN: number;
-  period: string; // e.g. "July 2026"
+  fixPaymentUrl: string;
   daysUntilExpiry: number;
-}
-
-function formatNGN(amount: number): string {
-  return `₦${amount.toLocaleString('en-NG')}`;
 }
 
 const BANK = {
@@ -19,15 +15,15 @@ const BANK = {
   tin: '17811613-0',
 };
 
-export const subscriptionInvoiceHtml = (
-  d: SubscriptionInvoiceTemplateData,
+export const subscriptionPastDueHtml = (
+  d: SubscriptionPastDueTemplateData,
 ): string => `
 <!doctype html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Subscription Invoice — MyCenta</title>
+    <title>Payment failed — action required</title>
     <style>
       html, body { margin: 0 !important; padding: 0 !important; }
       table { border-spacing: 0 !important; border-collapse: collapse !important; margin: 0 auto !important; }
@@ -35,12 +31,13 @@ export const subscriptionInvoiceHtml = (
       @media screen and (max-width: 600px) {
         .container { width: 100% !important; }
         .px { padding-left: 16px !important; padding-right: 16px !important; }
+        .btn { width: 100% !important; text-align: center !important; }
       }
     </style>
   </head>
   <body style="background:#f6f7f9;">
     <div style="display:none;font-size:1px;color:#f6f7f9;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">
-      Invoice for your MyCenta ${d.planName} subscription — ${formatNGN(d.amountNGN)} due for ${d.period}.
+      Payment failed. Your account will be suspended in ${d.daysUntilExpiry} day${d.daysUntilExpiry === 1 ? '' : 's'} unless this is resolved.
     </div>
 
     <table role="presentation" width="100%" style="background:#f6f7f9;">
@@ -53,7 +50,9 @@ export const subscriptionInvoiceHtml = (
               <td class="px" style="padding: 8px 24px 14px 24px;">
                 <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; color:#111827;">
                   <img src="https://centa-hr.s3.eu-west-3.amazonaws.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png" alt="SalesCenta" style="height:24px; width:auto; display:block;" />
-                  <div style="font-size:18px; font-weight:700; margin-top:4px;">Subscription Invoice</div>
+                  <div style="font-size:18px; font-weight:700; margin-top:4px;">
+                    Payment failed
+                  </div>
                 </div>
               </td>
             </tr>
@@ -65,59 +64,53 @@ export const subscriptionInvoiceHtml = (
 
                   <!-- Banner -->
                   <tr>
-                    <td style="background:#111827; padding: 20px 24px; border-radius:16px 16px 0 0;">
+                    <td style="background:#dc2626; padding: 20px 24px; border-radius:16px 16px 0 0;">
                       <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; color:#ffffff;">
-                        <div style="font-size:13px; opacity:0.6; text-transform:uppercase; letter-spacing:0.05em;">${d.planName} Plan — ${d.period}</div>
-                        <div style="font-size:32px; font-weight:800; margin-top:6px;">${formatNGN(d.amountNGN)}</div>
-                        <div style="font-size:13px; margin-top:4px; opacity:0.6;">Due within ${d.daysUntilExpiry} day${d.daysUntilExpiry === 1 ? '' : 's'}</div>
+                        <div style="font-size:22px; font-weight:800; line-height:1.2;">
+                          Action required
+                        </div>
+                        <div style="font-size:14px; margin-top:6px; opacity:0.85;">
+                          Your account will be suspended in ${d.daysUntilExpiry} day${d.daysUntilExpiry === 1 ? '' : 's'} if this is not resolved
+                        </div>
                       </div>
                     </td>
                   </tr>
 
-                  <!-- Greeting -->
+                  <!-- Body -->
                   <tr>
                     <td class="px" style="padding: 24px 24px 8px 24px;">
-                      <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; color:#111827; font-size:15px; line-height:1.6;">
-                        Hi ${d.ownerName},
-                      </div>
-                      <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; color:#374151; font-size:15px; line-height:1.6; margin-top:12px;">
-                        Your <strong>${d.planName}</strong> subscription for <strong>${d.companyName}</strong>
-                        is due for renewal. Please make a bank transfer using the details below and reply to this email
-                        with your payment receipt to confirm your account.
+                      <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; color:#111827;">
+                        <div style="font-size:15px; line-height:1.6;">
+                          ${d.ownerName},
+                        </div>
+                        <div style="font-size:15px; line-height:1.6; margin-top:12px;">
+                          Your payment for the <strong>${d.planName}</strong> plan on <strong>${d.companyName}</strong> failed.
+                        </div>
+                        <div style="font-size:15px; line-height:1.6; margin-top:12px;">
+                          Update your billing details now. You have <strong>${d.daysUntilExpiry} day${d.daysUntilExpiry === 1 ? '' : 's'}</strong> before access is suspended.
+                        </div>
                       </div>
                     </td>
                   </tr>
 
-                  <!-- Invoice line items -->
+                  <!-- CTA -->
                   <tr>
-                    <td class="px" style="padding: 20px 24px 16px 24px;">
-                      <table role="presentation" width="100%" style="border:1px solid #e5e7eb; border-radius:10px; overflow:hidden;">
-                        <tr style="background:#f9fafb;">
-                          <td style="padding:10px 16px; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:11px; font-weight:600; color:#6b7280; text-transform:uppercase; letter-spacing:0.05em;">Description</td>
-                          <td style="padding:10px 16px; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:11px; font-weight:600; color:#6b7280; text-transform:uppercase; letter-spacing:0.05em; text-align:right;">Amount</td>
-                        </tr>
-                        <tr style="border-top:1px solid #e5e7eb;">
-                          <td style="padding:14px 16px; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:14px; color:#111827;">
-                            ${d.planName} Plan — ${d.period}
-                          </td>
-                          <td style="padding:14px 16px; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:14px; color:#111827; text-align:right; font-weight:600;">
-                            ${formatNGN(d.amountNGN)}
-                          </td>
-                        </tr>
-                        <tr style="border-top:1px solid #e5e7eb; background:#f9fafb;">
-                          <td style="padding:12px 16px; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:14px; font-weight:700; color:#111827;">Total due</td>
-                          <td style="padding:12px 16px; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:14px; font-weight:700; color:#111827; text-align:right;">${formatNGN(d.amountNGN)}</td>
-                        </tr>
-                      </table>
+                    <td class="px" style="padding: 20px 24px 8px 24px;">
+                      <a href="${d.fixPaymentUrl}" class="btn"
+                        style="display:inline-block; background:#dc2626; color:#ffffff; border-radius:12px;
+                        padding:14px 24px; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI,
+                        Roboto, Helvetica, Arial; font-size:15px; font-weight:700;">
+                        Pay now
+                      </a>
                     </td>
                   </tr>
 
-                  <!-- Payment details -->
+                  <!-- Payment details (bank transfer) -->
                   <tr>
-                    <td class="px" style="padding: 0 24px 24px 24px;">
+                    <td class="px" style="padding: 16px 24px 24px 24px;">
                       <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:10px; padding:18px 20px;">
                         <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:12px; font-weight:700; color:#15803d; text-transform:uppercase; letter-spacing:0.06em; margin-bottom:12px;">
-                          Payment Details
+                          Or pay by bank transfer
                         </div>
                         <table role="presentation" width="100%">
                           <tr>
@@ -141,19 +134,9 @@ export const subscriptionInvoiceHtml = (
                             <td style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; color:#111827; font-weight:600;">${BANK.tin}</td>
                           </tr>
                         </table>
-                      </div>
-                    </td>
-                  </tr>
-
-                  <!-- Terms -->
-                  <tr>
-                    <td class="px" style="padding: 0 24px 28px 24px;">
-                      <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:12px; color:#6b7280; line-height:1.6; border-top:1px solid #f3f4f6; padding-top:16px;">
-                        <strong style="color:#374151;">Terms &amp; Conditions</strong><br/>
-                        Payment must be received within ${d.daysUntilExpiry} days to avoid suspension of your account.
-                        Use your company name as the payment narration. After payment, reply to this email with your
-                        transaction receipt or reference number for confirmation. Payments are non-refundable once the
-                        billing period has commenced. MyCenta reserves the right to suspend access for non-payment.
+                        <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:12px; color:#166534; line-height:1.5; margin-top:14px;">
+                          Use <strong>${d.companyName}</strong> as the payment narration and reply to this email with your receipt to confirm.
+                        </div>
                       </div>
                     </td>
                   </tr>
@@ -168,8 +151,7 @@ export const subscriptionInvoiceHtml = (
             <tr>
               <td class="px" style="padding: 0 24px;">
                 <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:11px; color:#9ca3af; line-height:1.5;">
-                  You're receiving this because your MyCenta subscription requires renewal.
-                  If you've already paid, please ignore this email and send your receipt to billing@salescenta.com.
+                  This is an automated notice regarding your SalesCenta subscription. Payment must be resolved before the deadline above to keep your account active.
                 </div>
               </td>
             </tr>

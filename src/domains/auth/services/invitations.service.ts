@@ -16,7 +16,7 @@ import {
   users,
   companyRoles,
 } from 'src/infrastructure/drizzle/schema';
-import { InvitationService } from 'src/domains/notification/services/invitation.service';
+import { InvitationService } from 'src/domains/notification/email/services/invitation.service';
 import { PermissionsService } from 'src/domains/iam/permissions/permissions.service';
 import { InviteUserInput } from '../inputs';
 import { User } from 'src/channels/admin/common/types/user.type';

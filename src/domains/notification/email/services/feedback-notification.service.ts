@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { feedbackHtml, FeedbackTemplateData } from '../templates/feedback.html';
-import { FeedbackNotificationPayload } from '../input/feedback-notification.type';
+import { FeedbackNotificationPayload } from '../../input/feedback-notification.type';
 
 @Injectable()
 export class FeedbackNotificationService {
@@ -20,7 +20,7 @@ export class FeedbackNotificationService {
     try {
       await this.resend.client.emails.send({
         to: ['tylertooxclusive@gmail.com'],
-        from: 'MyCenta Feedback <noreply@salescenta.com>',
+        from: 'SalesCenta Feedback <noreply@salescenta.com>',
         subject: `[Feedback] ${payload.category} — ${payload.platform}`,
         html: feedbackHtml(templateData),
       });

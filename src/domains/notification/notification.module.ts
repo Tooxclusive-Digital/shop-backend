@@ -1,24 +1,56 @@
 import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
-import { PasswordResetEmailService } from './services/password-reset.service';
-import { InvitationService } from './services/invitation.service';
-import { EmailVerificationService } from './services/email-verification.service';
-import { EmployeeInvitationService } from './services/employee-invitation.service';
-import { EmailQueueProcessor } from './services/email-queue.processor';
-import { ContactNotificationService } from './services/contact-notification.service';
-import { QuoteNotificationService } from './services/quote-notification.service';
-import { ResendProvider } from './resend.provider';
-import { OrderPaidAdminNotificationService } from './services/order-paid.service';
-import { DispatchNotificationService } from './services/dispatch-notification.service';
-import { FeedbackNotificationService } from './services/feedback-notification.service';
-import { NotificationsService } from './services/notifications.service';
-import { SubscriptionNotificationService } from './services/subscription-notification.service';
-import { AbandonedCartNotificationService } from './services/abandoned-cart-notification.service';
-import { OrderPaymentConfirmedNotificationService } from './services/order-payment-confirmed.service';
-import { BankTransferEvidenceUploadedNotificationService } from './services/bank-transfer-evidence-uploaded.service';
-import { CreditNotificationService } from './services/credit-notification.service';
-import { OnboardingDripService } from './services/onboarding-drip.service';
 import { StoresModule } from 'src/domains/commerce/stores/stores.module';
+
+// Grouped by delivery channel — email/ (Resend + BullMQ queue + HTML
+// templates), in-app/ (the notifications table), push/ (Expo transport
+// and device tokens). See each folder's index.ts for its exports.
+import { ResendProvider } from './email/resend.provider';
+import { EmailQueueProcessor } from './email/email-queue.processor';
+import { PasswordResetEmailService } from './email/services/password-reset.service';
+import { InvitationService } from './email/services/invitation.service';
+import { EmailVerificationService } from './email/services/email-verification.service';
+import { EmployeeInvitationService } from './email/services/employee-invitation.service';
+import { ContactNotificationService } from './email/services/contact-notification.service';
+import { QuoteNotificationService } from './email/services/quote-notification.service';
+import { OrderPaidAdminNotificationService } from './email/services/order-paid.service';
+import { DispatchNotificationService } from './email/services/dispatch-notification.service';
+import { FeedbackNotificationService } from './email/services/feedback-notification.service';
+import { SubscriptionNotificationService } from './email/services/subscription-notification.service';
+import { AbandonedCartNotificationService } from './email/services/abandoned-cart-notification.service';
+import { OrderPaymentConfirmedNotificationService } from './email/services/order-payment-confirmed.service';
+import { BankTransferEvidenceUploadedNotificationService } from './email/services/bank-transfer-evidence-uploaded.service';
+import { CreditNotificationService } from './email/services/credit-notification.service';
+import { OnboardingDripService } from './email/services/onboarding-drip.service';
+
+import { NotificationsService } from './in-app/notifications.service';
+
+import { PushSenderService } from './push/push-sender.service';
+import { DeviceTokensService } from './push/device-tokens.service';
+
+const emailServices = [
+  ResendProvider,
+  EmailQueueProcessor,
+  PasswordResetEmailService,
+  InvitationService,
+  EmailVerificationService,
+  EmployeeInvitationService,
+  ContactNotificationService,
+  QuoteNotificationService,
+  OrderPaidAdminNotificationService,
+  DispatchNotificationService,
+  FeedbackNotificationService,
+  SubscriptionNotificationService,
+  AbandonedCartNotificationService,
+  OrderPaymentConfirmedNotificationService,
+  BankTransferEvidenceUploadedNotificationService,
+  CreditNotificationService,
+  OnboardingDripService,
+];
+
+const inAppServices = [NotificationsService];
+
+const pushServices = [PushSenderService, DeviceTokensService];
 
 @Module({
   imports: [
@@ -27,43 +59,15 @@ import { StoresModule } from 'src/domains/commerce/stores/stores.module';
     }),
     StoresModule,
   ],
-  providers: [
-    ResendProvider,
-    EmailQueueProcessor,
-    NotificationsService,
-    PasswordResetEmailService,
-    InvitationService,
-    EmailVerificationService,
-    EmployeeInvitationService,
-    EmailQueueProcessor,
-    ContactNotificationService,
-    QuoteNotificationService,
-    OrderPaidAdminNotificationService,
-    DispatchNotificationService,
-    FeedbackNotificationService,
-    SubscriptionNotificationService,
-    AbandonedCartNotificationService,
-    OrderPaymentConfirmedNotificationService,
-    BankTransferEvidenceUploadedNotificationService,
-    CreditNotificationService,
-    OnboardingDripService,
-  ],
+  providers: [...emailServices, ...inAppServices, ...pushServices],
+  // ResendProvider and EmailQueueProcessor stay internal — consumers
+  // send mail through the individual services, not the transport.
   exports: [
-    NotificationsService,
-    PasswordResetEmailService,
-    InvitationService,
-    EmailVerificationService,
-    EmployeeInvitationService,
-    QuoteNotificationService,
-    OrderPaidAdminNotificationService,
-    DispatchNotificationService,
-    FeedbackNotificationService,
-    SubscriptionNotificationService,
-    AbandonedCartNotificationService,
-    OrderPaymentConfirmedNotificationService,
-    BankTransferEvidenceUploadedNotificationService,
-    CreditNotificationService,
-    OnboardingDripService,
+    ...emailServices.filter(
+      (s) => s !== ResendProvider && s !== EmailQueueProcessor,
+    ),
+    ...inAppServices,
+    ...pushServices,
   ],
 })
 export class NotificationModule {}

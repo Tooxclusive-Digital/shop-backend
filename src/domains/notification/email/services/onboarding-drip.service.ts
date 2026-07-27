@@ -1,4 +1,4 @@
-// src/domains/notification/services/onboarding-drip.service.ts
+// src/domains/notification/email/services/onboarding-drip.service.ts
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
@@ -8,9 +8,9 @@ import {
   onboardingGettingStartedHtml,
   onboardingTipsSupportHtml,
 } from '../templates/onboarding.html';
-import { OnboardingDripPayload } from '../input/onboarding-drip.type';
+import { OnboardingDripPayload } from '../../input/onboarding-drip.type';
 
-const FROM = 'Tyler from MyCenta <hello@salescenta.com>';
+const FROM = 'Tyler from SalesCenta <hello@salescenta.com>';
 
 // CLIENT_DASHBOARD_URL is the admin origin only (no path)
 const DASHBOARD_URL = `${process.env.CLIENT_DASHBOARD_URL ?? 'https://app.salescenta.com'}/setup`;
@@ -62,15 +62,15 @@ export class OnboardingDripService {
 
     const content = {
       welcome: {
-        subject: `Welcome to MyCenta, ${payload.firstName}!`,
+        subject: `Welcome to SalesCenta, ${payload.firstName}!`,
         html: onboardingWelcomeHtml(d),
       },
       'getting-started': {
-        subject: 'Five quick wins for your first week on MyCenta',
+        subject: 'Five quick wins for your first week on SalesCenta',
         html: onboardingGettingStartedHtml(d),
       },
       'tips-support': {
-        subject: 'Selling more with MyCenta (and where to get help)',
+        subject: 'Selling more with SalesCenta (and where to get help)',
         html: onboardingTipsSupportHtml(d),
       },
     }[payload.step];

@@ -18,7 +18,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { OrdersService } from 'src/domains/commerce/orders/orders.service';
 import { PaymentService } from './payment.service';
-import { OrderPaidAdminNotificationService } from 'src/domains/notification/services/order-paid.service';
+import { OrderPaidAdminNotificationService } from 'src/domains/notification/email/services/order-paid.service';
 
 type PaystackConfig = {
   publicKey?: string | null;

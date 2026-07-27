@@ -4,7 +4,7 @@ import { Inject } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { EmailVerificationService } from 'src/domains/notification/services/email-verification.service';
+import { EmailVerificationService } from 'src/domains/notification/email/services/email-verification.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { users } from 'src/infrastructure/drizzle/schema';

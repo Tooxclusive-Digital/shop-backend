@@ -155,6 +155,7 @@ export * from './schema/support/feedback.schema';
 
 // Notifications
 export * from './schema/notifications/notifications.schema';
+export * from './schema/notifications/device-tokens.schema';
 
 // Credits
 export * from './schema/credits/credit-balance.schema';

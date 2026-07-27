@@ -7,8 +7,8 @@ import { AdminCustomersService } from './admin-customers.service';
 import { MarketingOptInService } from './marketing-opt-in.service';
 import { StoresService } from '../commerce/stores/stores.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
-import { MarketingOptInNotificationService } from '../notification/services/marketing-opt-in-notification.service';
-import { ResendProvider } from '../notification/resend.provider';
+import { MarketingOptInNotificationService } from '../notification/email/services/marketing-opt-in-notification.service';
+import { ResendProvider } from '../notification/email/resend.provider';
 
 @Module({
   providers: [

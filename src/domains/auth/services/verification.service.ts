@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { users, verificationTokens } from 'src/infrastructure/drizzle/schema';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { EmailVerificationService } from 'src/domains/notification/services/email-verification.service';
+import { EmailVerificationService } from 'src/domains/notification/email/services/email-verification.service';
 import { VerifyEmailInput } from '../inputs';
 
 @Injectable()

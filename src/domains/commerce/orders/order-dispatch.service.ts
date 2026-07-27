@@ -19,8 +19,8 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { DispatchNotificationService } from 'src/domains/notification/services/dispatch-notification.service';
-import { NotificationsService } from 'src/domains/notification/services/notifications.service';
+import { DispatchNotificationService } from 'src/domains/notification/email/services/dispatch-notification.service';
+import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 
 type Actor = {
   id: string;
@@ -197,7 +197,7 @@ export class OrderDispatchService {
             dispatchId: dispatch.id,
             itemCount: itemCountRow,
           },
-          channel: 'in_app',
+          channel: 'both',
         })
         .catch(console.error);
     } catch (err) {
@@ -413,7 +413,7 @@ export class OrderDispatchService {
             dispatchedAt: result.dispatch.dispatchedAt?.toISOString() ?? null,
             itemCount: itemCountRow,
           },
-          channel: 'in_app',
+          channel: 'both',
         })
         .catch(console.error);
     } catch (err) {

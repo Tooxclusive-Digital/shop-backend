@@ -19,7 +19,7 @@ import { UpdateCompanyInput } from './input/update-company.type';
 import { InvoiceService } from '../billing/invoice/invoice.service';
 import { ManualOrdersService } from '../commerce/orders/manual-orders.service';
 import { CompanySubscriptionsService } from '../subscriptions/services/company-subscriptions.service';
-import { OnboardingDripService } from 'src/domains/notification/services/onboarding-drip.service';
+import { OnboardingDripService } from 'src/domains/notification/email/services/onboarding-drip.service';
 
 @Injectable()
 export class CompaniesService {

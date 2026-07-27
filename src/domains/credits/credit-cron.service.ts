@@ -12,7 +12,7 @@ import {
   subscriptionPlans,
   users,
 } from 'src/infrastructure/drizzle/schema';
-import { CreditNotificationService } from 'src/domains/notification/services/credit-notification.service';
+import { CreditNotificationService } from 'src/domains/notification/email/services/credit-notification.service';
 
 // Warn when balance falls to 20% of the plan's monthly credit allowance,
 // but never lower than this floor (plans with tiny/zero allowances)

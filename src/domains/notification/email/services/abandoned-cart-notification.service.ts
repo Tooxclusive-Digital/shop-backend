@@ -4,7 +4,7 @@ import {
   abandonedCartHtml,
   AbandonedCartTemplateData,
 } from '../templates/abandoned-cart.html';
-import { AbandonedCartEmailPayload } from '../input/abandoned-cart-email.type';
+import { AbandonedCartEmailPayload } from '../../input/abandoned-cart-email.type';
 
 @Injectable()
 export class AbandonedCartNotificationService {

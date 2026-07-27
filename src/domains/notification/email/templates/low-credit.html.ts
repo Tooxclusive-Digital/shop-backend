@@ -1,21 +1,19 @@
-// src/domains/notification/templates/subscription-trial-ending.html.ts
-export interface SubscriptionTrialEndingTemplateData {
+// src/domains/notification/templates/low-credit.html.ts
+export interface LowCreditTemplateData {
   companyName: string;
   ownerName: string;
-  daysLeft: number;
-  trialEndsAt: string;
-  upgradePlanUrl: string;
+  balance: number;
+  depleted: boolean;
+  topUpUrl: string;
 }
 
-export const subscriptionTrialEndingHtml = (
-  d: SubscriptionTrialEndingTemplateData,
-): string => `
+export const lowCreditHtml = (d: LowCreditTemplateData): string => `
 <!doctype html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Your MyCenta trial ends in ${d.daysLeft} day${d.daysLeft === 1 ? '' : 's'}</title>
+    <title>${d.depleted ? 'You are out of credits' : 'Your credit balance is running low'}</title>
     <style>
       html, body { margin: 0 !important; padding: 0 !important; }
       table { border-spacing: 0 !important; border-collapse: collapse !important; margin: 0 auto !important; }
@@ -29,7 +27,11 @@ export const subscriptionTrialEndingHtml = (
   </head>
   <body style="background:#f6f7f9;">
     <div style="display:none;font-size:1px;color:#f6f7f9;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">
-      Your MyCenta trial ends in ${d.daysLeft} day${d.daysLeft === 1 ? '' : 's'} — upgrade to keep access.
+      ${
+        d.depleted
+          ? `${d.companyName} has run out of credits — emails, SMS, and API calls are paused until you top up.`
+          : `${d.companyName} has ${d.balance} credit${d.balance === 1 ? '' : 's'} left. Top up before sends and API calls stop.`
+      }
     </div>
 
     <table role="presentation" width="100%" style="background:#f6f7f9;">
@@ -43,7 +45,7 @@ export const subscriptionTrialEndingHtml = (
                 <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; color:#111827;">
                   <img src="https://centa-hr.s3.eu-west-3.amazonaws.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png" alt="SalesCenta" style="height:24px; width:auto; display:block;" />
                   <div style="font-size:18px; font-weight:700; margin-top:4px;">
-                    ${d.daysLeft <= 1 ? '⚠️ Last day of your trial' : `⏳ Your trial ends in ${d.daysLeft} days`}
+                    ${d.depleted ? 'You are out of credits' : 'Credit balance running low'}
                   </div>
                 </div>
               </td>
@@ -56,13 +58,17 @@ export const subscriptionTrialEndingHtml = (
 
                   <!-- Banner -->
                   <tr>
-                    <td style="background:${d.daysLeft <= 3 ? '#f59e0b' : '#111827'}; padding: 20px 24px; border-radius:16px 16px 0 0;">
+                    <td style="background:${d.depleted ? '#dc2626' : '#d97706'}; padding: 20px 24px; border-radius:16px 16px 0 0;">
                       <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; color:#ffffff;">
-                        <div style="font-size:28px; font-weight:800; line-height:1.2;">
-                          ${d.daysLeft} day${d.daysLeft === 1 ? '' : 's'} left
+                        <div style="font-size:22px; font-weight:800; line-height:1.2;">
+                          ${d.depleted ? '0 credits remaining' : `${d.balance} credit${d.balance === 1 ? '' : 's'} remaining`}
                         </div>
                         <div style="font-size:14px; margin-top:6px; opacity:0.85;">
-                          Trial ends ${d.trialEndsAt}
+                          ${
+                            d.depleted
+                              ? 'Email, SMS, and API integrations are paused until you top up'
+                              : 'Top up soon to keep email, SMS, and API integrations running'
+                          }
                         </div>
                       </div>
                     </td>
@@ -73,16 +79,14 @@ export const subscriptionTrialEndingHtml = (
                     <td class="px" style="padding: 24px 24px 8px 24px;">
                       <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; color:#111827;">
                         <div style="font-size:15px; line-height:1.6;">
-                          Hi ${d.ownerName},
+                          ${d.ownerName},
                         </div>
                         <div style="font-size:15px; line-height:1.6; margin-top:12px;">
-                          Your free trial for <strong>${d.companyName}</strong> on MyCenta ends in
-                          <strong>${d.daysLeft} day${d.daysLeft === 1 ? '' : 's'}</strong>.
-                          After that, your account will be locked and you won't be able to process
-                          orders, send campaigns, or access your data.
-                        </div>
-                        <div style="font-size:15px; line-height:1.6; margin-top:12px;">
-                          Upgrade now to keep everything running smoothly.
+                          ${
+                            d.depleted
+                              ? `<strong>${d.companyName}</strong> has used up its credit balance. Campaign emails, SMS, and connected API integrations (like chat assistants) will fail until credits are added.`
+                              : `<strong>${d.companyName}</strong> is down to <strong>${d.balance} credit${d.balance === 1 ? '' : 's'}</strong>. Credits power your campaign emails, SMS, and connected API integrations — when they run out, those stop working.`
+                          }
                         </div>
                       </div>
                     </td>
@@ -91,11 +95,11 @@ export const subscriptionTrialEndingHtml = (
                   <!-- CTA -->
                   <tr>
                     <td class="px" style="padding: 20px 24px 24px 24px;">
-                      <a href="${d.upgradePlanUrl}" class="btn"
-                        style="display:inline-block; background:#111827; color:#ffffff; border-radius:12px;
+                      <a href="${d.topUpUrl}" class="btn"
+                        style="display:inline-block; background:${d.depleted ? '#dc2626' : '#d97706'}; color:#ffffff; border-radius:12px;
                         padding:14px 24px; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI,
                         Roboto, Helvetica, Arial; font-size:15px; font-weight:700;">
-                        Choose a plan →
+                        Top up credits
                       </a>
                     </td>
                   </tr>
@@ -108,14 +112,13 @@ export const subscriptionTrialEndingHtml = (
 
             <!-- Footer -->
             <tr>
-              <td class="px" style="padding: 0 24px;">
-                <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:11px; color:#9ca3af; line-height:1.5;">
-                  You're receiving this because you have an active trial on MyCenta.
-                  If you've already upgraded, please ignore this email.
+              <td class="px" align="center" style="padding: 0 24px;">
+                <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:12px; color:#9ca3af; line-height:1.6;">
+                  You're receiving this because you manage billing for ${d.companyName} on SalesCenta.
                 </div>
               </td>
             </tr>
-            <tr><td style="height: 24px;"></td></tr>
+
           </table>
         </td>
       </tr>

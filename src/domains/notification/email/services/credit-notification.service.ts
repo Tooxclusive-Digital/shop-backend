@@ -1,9 +1,9 @@
-// src/domains/notification/services/credit-notification.service.ts
+// src/domains/notification/email/services/credit-notification.service.ts
 import { Injectable, Logger } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { lowCreditHtml } from '../templates/low-credit.html';
 
-const FROM = 'MyCenta <billing@salescenta.com>';
+const FROM = 'SalesCenta <billing@salescenta.com>';
 
 const TOPUP_URL = process.env.CLIENT_DASHBOARD_URL
   ? `${process.env.CLIENT_DASHBOARD_URL}/billing`

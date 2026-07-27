@@ -4,7 +4,7 @@ import {
   contactNotificationHtml,
   ContactNotificationTemplateData,
 } from '../templates/contact-notification.html';
-import { ContactNotificationPayload } from '../input/contact-notification.type';
+import { ContactNotificationPayload } from '../../input/contact-notification.type';
 
 @Injectable()
 export class ContactNotificationService {

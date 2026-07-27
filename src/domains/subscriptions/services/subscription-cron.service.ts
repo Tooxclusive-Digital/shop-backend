@@ -13,7 +13,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { and, eq, inArray, lte, gte, ne, sql } from 'drizzle-orm';
 import { CompanySubscriptionsService } from './company-subscriptions.service';
-import { SubscriptionNotificationService } from 'src/domains/notification/services/subscription-notification.service';
+import { SubscriptionNotificationService } from 'src/domains/notification/email/services/subscription-notification.service';
 import { format } from 'date-fns';
 
 @Injectable()

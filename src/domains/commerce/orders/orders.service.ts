@@ -36,7 +36,7 @@ import {
 } from 'src/infrastructure/pagination/cursor';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.service';
-import { NotificationsService } from 'src/domains/notification/services/notifications.service';
+import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { RecordOrderPaymentInput } from './input/record-order-payment.type';
@@ -613,7 +613,7 @@ export class OrdersService {
           orderId,
           orderNumber: (result as any).orderNumber ?? null,
         },
-        channel: 'in_app',
+        channel: 'both',
       })
       .catch(console.error);
 
@@ -801,7 +801,7 @@ export class OrdersService {
         title: 'Order fulfilled',
         body: `Order #${(result as any).orderNumber ?? orderId} has been fulfilled`,
         data: { orderId, orderNumber: (result as any).orderNumber ?? null },
-        channel: 'in_app',
+        channel: 'both',
       })
       .catch(console.error);
 
@@ -986,7 +986,7 @@ export class OrdersService {
           orderNumber: (result as any).orderNumber ?? null,
           status: result.status,
         },
-        channel: 'in_app',
+        channel: 'both',
       })
       .catch(console.error);
 

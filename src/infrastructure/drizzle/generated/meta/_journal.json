@@ -596,6 +596,13 @@
       "when": 1785137548640,
       "tag": "0084_known_guardsmen",
       "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1785149325628,
+      "tag": "0085_long_toro",
+      "breakpoints": true
     }
   ]
 }

@@ -10,7 +10,7 @@ import { CampaignBounceSuppressionCronService } from './services/campaign-bounce
 import { CampaignUnsubscribeService } from './services/campaign-unsubscribe.service';
 import { CampaignReportPdfService } from './services/campaign-report-pdf.service';
 import { CampaignReportCsvService } from './services/campaign-report-csv.service';
-import { ResendProvider } from '../notification/resend.provider';
+import { ResendProvider } from '../notification/email/resend.provider';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 
 @Module({

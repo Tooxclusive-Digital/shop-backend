@@ -12,7 +12,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
-import { NotificationsService } from 'src/domains/notification/services/notifications.service';
+import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { User } from 'src/channels/admin/common/types/user.type';
 import { ManualOrdersService } from './manual-orders.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
@@ -306,7 +306,7 @@ export class POSService {
           receiptId,
           fulfilled: true,
         },
-        channel: 'in_app',
+        channel: 'both',
       })
       .catch(console.error);
 

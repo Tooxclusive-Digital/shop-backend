@@ -23,6 +23,7 @@ import {
   productCategories,
   productImages,
   invoices,
+  invoiceLines,
   payments,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -34,6 +35,8 @@ import {
   LatestPaymentRow,
   RecentOrderItemPreview,
   RecentOrderRow,
+  VatSummaryResult,
+  AccountsReceivableResult,
 } from '../inputs/analytics.input';
 import {
   Bucket,
@@ -49,6 +52,23 @@ export class DashboardCommerceAnalyticsService {
     private readonly cache: CacheService,
     private readonly invoiceService: InvoiceService,
   ) {}
+
+  /**
+   * Invoice statuses that represent a VAT liability: tax becomes due when the
+   * invoice is issued, whether or not it has been paid yet.
+   */
+  private readonly VAT_INVOICE_STATUSES = [
+    'issued',
+    'partially_paid',
+    'paid',
+  ] as const;
+
+  /**
+   * Unpaid invoice statuses for receivables. Mirrors the `unpaidStatuses` in
+   * InvoiceService.getInvoiceStatusSummary so the AR report reconciles with
+   * the dashboard's Outstanding Invoices card.
+   */
+  private readonly AR_INVOICE_STATUSES = ['issued', 'partially_paid'] as const;
 
   // ✅ Adjust these when your order statuses are finalized
   private readonly SALE_STATUSES = ['fulfilled'] as const;
@@ -146,9 +166,39 @@ export class DashboardCommerceAnalyticsService {
     };
   }
 
+  /**
+   * Scope for VAT reporting: issued (non-void) invoices whose tax point falls
+   * in range. Credit notes are excluded — see VatSummaryResult for why.
+   */
+  private vatScope(args: DashboardRangeArgs) {
+    return and(
+      eq(invoices.companyId, args.companyId),
+      eq(invoices.type, 'invoice'),
+      inArray(invoices.status, [...this.VAT_INVOICE_STATUSES]),
+      sql`${invoices.voidedAt} is null`,
+      // Tax point is issuance, not creation: a draft raised in June but
+      // issued in July belongs to July.
+      gte(invoices.issuedAt, args.from),
+      lt(invoices.issuedAt, args.to),
+      args.storeId ? eq(invoices.storeId, args.storeId) : undefined,
+    );
+  }
+
+  private async computeVatAmountMinor(args: DashboardRangeArgs) {
+    const [row] = await this.db
+      .select({
+        vatAmountMinor: sql<number>`coalesce(sum(${invoices.taxMinor}), 0)`,
+      })
+      .from(invoices)
+      .where(this.vatScope(args))
+      .execute();
+
+    return Number(row?.vatAmountMinor ?? 0);
+  }
+
   private async computeGrossSalesCards(args: DashboardRangeArgs) {
-    // Gross-sales sum and order-status counts are independent — parallel.
-    const [[gross], [counts]] = await Promise.all([
+    // Gross-sales sum, order-status counts and VAT are independent — parallel.
+    const [[gross], [counts], vatAmountMinor] = await Promise.all([
       this.db
         .select({
           grossSalesMinor: sql<number>`
@@ -189,6 +239,7 @@ export class DashboardCommerceAnalyticsService {
           ),
         )
         .execute(),
+      this.computeVatAmountMinor(args),
     ]);
 
     return {
@@ -196,6 +247,7 @@ export class DashboardCommerceAnalyticsService {
       totalOrders: Number(counts?.totalOrders ?? 0),
       fulfilledOrders: Number(counts?.fulfilledOrders ?? 0),
       onHoldOrders: Number(counts?.onHoldOrders ?? 0),
+      vatAmountMinor,
     };
   }
 
@@ -244,10 +296,254 @@ export class DashboardCommerceAnalyticsService {
               current.totalOrders,
               previous.totalOrders,
             ),
+            vatAmountMinor: this.makeDelta(
+              current.vatAmountMinor,
+              previous.vatAmountMinor,
+            ),
           },
           previousRange: {
             from: prevFrom.toISOString(),
             to: prevTo.toISOString(),
+          },
+        };
+      },
+    );
+  }
+
+  /**
+   * VAT on issued invoices, with a per-rate breakdown for VAT-return work.
+   *
+   * The rate breakdown reads `invoice_lines` rather than `invoice_tax_summary`
+   * — the latter is declared in the Drizzle schema but has never been
+   * migrated, and `invoice_line_taxes` is empty. `invoice_lines` carries
+   * tax_name / tax_rate_bps / line_net_minor / tax_minor and is populated.
+   */
+  async vatSummary(args: DashboardRangeArgs): Promise<VatSummaryResult> {
+    const cacheKeyParts = [
+      'analytics',
+      'commerce',
+      'vat-summary',
+      this.keySuffix(args),
+    ];
+
+    return this.cache.getOrSetVersioned(
+      args.companyId,
+      cacheKeyParts,
+      async () => {
+        const { prevFrom, prevTo } = this.previousRange(args);
+        const prevArgs = {
+          companyId: args.companyId,
+          storeId: args.storeId ?? null,
+          from: prevFrom,
+          to: prevTo,
+        };
+
+        const [[totals], byRateRows, previousVat] = await Promise.all([
+          this.db
+            .select({
+              vatAmountMinor: sql<number>`coalesce(sum(${invoices.taxMinor}), 0)`,
+              // Net of VAT. Tax is exclusive in this system (verified: all
+              // invoice_lines rows have tax_inclusive = false), so subtotal is
+              // already the taxable base and total = subtotal + tax.
+              netAmountMinor: sql<number>`coalesce(sum(${invoices.subtotalMinor} - ${invoices.discountMinor}), 0)`,
+              grossAmountMinor: sql<number>`coalesce(sum(${invoices.totalMinor}), 0)`,
+              invoiceCount: sql<number>`cast(count(*) as int)`,
+            })
+            .from(invoices)
+            .where(this.vatScope(args))
+            .execute(),
+          this.db
+            .select({
+              taxName: sql<string>`coalesce(nullif(${invoiceLines.taxName}, ''), 'Zero-rated')`,
+              rateBps: sql<number>`cast(coalesce(${invoiceLines.taxRateBps}, 0) as int)`,
+              taxableBaseMinor: sql<number>`coalesce(sum(${invoiceLines.lineNetMinor}), 0)`,
+              taxMinor: sql<number>`coalesce(sum(${invoiceLines.taxMinor}), 0)`,
+            })
+            .from(invoiceLines)
+            .innerJoin(invoices, eq(invoiceLines.invoiceId, invoices.id))
+            .where(this.vatScope(args))
+            .groupBy(
+              sql`coalesce(nullif(${invoiceLines.taxName}, ''), 'Zero-rated')`,
+              sql`cast(coalesce(${invoiceLines.taxRateBps}, 0) as int)`,
+            )
+            .orderBy(desc(sql`coalesce(sum(${invoiceLines.taxMinor}), 0)`))
+            .execute(),
+          this.computeVatAmountMinor(prevArgs),
+        ]);
+
+        const vatAmountMinor = Number(totals?.vatAmountMinor ?? 0);
+
+        return {
+          vatAmountMinor,
+          netAmountMinor: Number(totals?.netAmountMinor ?? 0),
+          grossAmountMinor: Number(totals?.grossAmountMinor ?? 0),
+          invoiceCount: Number(totals?.invoiceCount ?? 0),
+          byRate: byRateRows.map((r) => ({
+            taxName: r.taxName,
+            rateBps: Number(r.rateBps ?? 0),
+            taxableBaseMinor: Number(r.taxableBaseMinor ?? 0),
+            taxMinor: Number(r.taxMinor ?? 0),
+          })),
+          deltas: {
+            vatAmountMinor: this.makeDelta(vatAmountMinor, previousVat),
+          },
+          previousRange: {
+            from: prevFrom.toISOString(),
+            to: prevTo.toISOString(),
+          },
+        };
+      },
+    );
+  }
+
+  /**
+   * Accounts receivable: outstanding balance per customer, with aging.
+   *
+   * Current-state snapshot, deliberately not date-scoped — "who owes us right
+   * now" is the useful question for credit control.
+   */
+  async accountsReceivable(args: {
+    companyId: string;
+    storeId?: string | null;
+    limit?: number;
+  }): Promise<AccountsReceivableResult> {
+    const limit = Math.min(Math.max(args.limit ?? 100, 1), 500);
+    const cacheKeyParts = [
+      'analytics',
+      'commerce',
+      'accounts-receivable',
+      args.storeId ? `store:${args.storeId}` : 'store:all',
+      `limit:${limit}`,
+    ];
+
+    return this.cache.getOrSetVersioned(
+      args.companyId,
+      cacheKeyParts,
+      async () => {
+        // Days overdue, from the invoice due date. `due_at` is nullable, so
+        // null-due invoices fall to the "current" bucket via the else branch.
+        // Null for invoices with no due date: `between` and `>=` are both
+        // false against null, so such rows fall into noDueDateMinor only and
+        // never silently age into another bucket.
+        const overdueDays = sql<number>`
+          case
+            when ${invoices.dueAt} is null then null
+            else floor(extract(epoch from (now() - ${invoices.dueAt})) / 86400)
+          end
+        `;
+
+        const bucket = (min: number, max: number | null) =>
+          max === null
+            ? sql<number>`coalesce(sum(case when ${overdueDays} >= ${min} then ${invoices.balanceMinor} else 0 end), 0)`
+            : sql<number>`coalesce(sum(case when ${overdueDays} between ${min} and ${max} then ${invoices.balanceMinor} else 0 end), 0)`;
+
+        const where = and(
+          eq(invoices.companyId, args.companyId),
+          eq(invoices.type, 'invoice'),
+          inArray(invoices.status, [...this.AR_INVOICE_STATUSES]),
+          sql`${invoices.voidedAt} is null`,
+          sql`${invoices.balanceMinor} > 0`,
+          args.storeId ? eq(invoices.storeId, args.storeId) : undefined,
+        );
+
+        const rows = await this.db
+          .select({
+            customerId: invoices.customerId,
+            // Fall back to the issuance-time snapshot, then the invoice's own
+            // label, so walk-in/deleted customers still show a usable name.
+            // Snapshot name first, then the live customer record. Invoices
+            // are frequently written with customer_id null (all 49 unpaid
+            // rows in production at time of writing) while the issuance-time
+            // customerSnapshot is always populated, so joining first would
+            // label every row "Unknown customer".
+            customerName: sql<string>`
+              coalesce(
+                nullif(trim(${invoices.customerSnapshot} ->> 'name'), ''),
+                nullif(trim(${customers.displayName}), ''),
+                'Unknown customer'
+              )
+            `,
+            outstandingMinor: sql<number>`coalesce(sum(${invoices.balanceMinor}), 0)`,
+            invoiceCount: sql<number>`cast(count(*) as int)`,
+            oldestDueAt: sql<string | null>`min(${invoices.dueAt})`,
+            currency: sql<string>`min(${invoices.currency})`,
+            currentMinor: sql<number>`coalesce(sum(case when ${invoices.dueAt} is not null and ${overdueDays} <= 0 then ${invoices.balanceMinor} else 0 end), 0)`,
+            d1to30Minor: bucket(1, 30),
+            d31to60Minor: bucket(31, 60),
+            d61to90Minor: bucket(61, 90),
+            d90PlusMinor: bucket(91, null),
+            noDueDateMinor: sql<number>`coalesce(sum(case when ${invoices.dueAt} is null then ${invoices.balanceMinor} else 0 end), 0)`,
+          })
+          .from(invoices)
+          .leftJoin(customers, eq(invoices.customerId, customers.id))
+          .where(where)
+          .groupBy(
+            invoices.customerId,
+            sql`
+              coalesce(
+                nullif(trim(${invoices.customerSnapshot} ->> 'name'), ''),
+                nullif(trim(${customers.displayName}), ''),
+                'Unknown customer'
+              )
+            `,
+          )
+          .orderBy(desc(sql`coalesce(sum(${invoices.balanceMinor}), 0)`))
+          .limit(limit)
+          .execute();
+
+        const mapped = rows.map((r) => ({
+          customerId: r.customerId ?? null,
+          customerName: r.customerName,
+          outstandingMinor: Number(r.outstandingMinor ?? 0),
+          invoiceCount: Number(r.invoiceCount ?? 0),
+          oldestDueAt: r.oldestDueAt
+            ? new Date(r.oldestDueAt).toISOString()
+            : null,
+          currency: r.currency ?? 'NGN',
+          currentMinor: Number(r.currentMinor ?? 0),
+          d1to30Minor: Number(r.d1to30Minor ?? 0),
+          d31to60Minor: Number(r.d31to60Minor ?? 0),
+          d61to90Minor: Number(r.d61to90Minor ?? 0),
+          d90PlusMinor: Number(r.d90PlusMinor ?? 0),
+          noDueDateMinor: Number(r.noDueDateMinor ?? 0),
+        }));
+
+        // Company-wide totals, computed separately so they are not truncated
+        // by `limit` the way a sum over `mapped` would be.
+        const [grand] = await this.db
+          .select({
+            outstandingMinor: sql<number>`coalesce(sum(${invoices.balanceMinor}), 0)`,
+            invoiceCount: sql<number>`cast(count(*) as int)`,
+            // Count distinct *names*, not customer_id — the latter is null on
+            // most invoices, which would report zero customers.
+            customerCount: sql<number>`cast(count(distinct coalesce(
+              nullif(trim(${invoices.customerSnapshot} ->> 'name'), ''),
+              ${invoices.customerId}::text,
+              'Unknown customer'
+            )) as int)`,
+            currentMinor: sql<number>`coalesce(sum(case when ${invoices.dueAt} is not null and ${overdueDays} <= 0 then ${invoices.balanceMinor} else 0 end), 0)`,
+            d1to30Minor: bucket(1, 30),
+            d31to60Minor: bucket(31, 60),
+            d61to90Minor: bucket(61, 90),
+            d90PlusMinor: bucket(91, null),
+            noDueDateMinor: sql<number>`coalesce(sum(case when ${invoices.dueAt} is null then ${invoices.balanceMinor} else 0 end), 0)`,
+          })
+          .from(invoices)
+          .where(where)
+          .execute();
+
+        return {
+          rows: mapped,
+          totals: {
+            outstandingMinor: Number(grand?.outstandingMinor ?? 0),
+            customerCount: Number(grand?.customerCount ?? 0),
+            invoiceCount: Number(grand?.invoiceCount ?? 0),
+            currentMinor: Number(grand?.currentMinor ?? 0),
+            d1to30Minor: Number(grand?.d1to30Minor ?? 0),
+            d31to60Minor: Number(grand?.d31to60Minor ?? 0),
+            d61to90Minor: Number(grand?.d61to90Minor ?? 0),
+            d90PlusMinor: Number(grand?.d90PlusMinor ?? 0),
+            noDueDateMinor: Number(grand?.noDueDateMinor ?? 0),
           },
         };
       },

@@ -82,6 +82,51 @@ export class DashboardCommerceAnalyticsController extends BaseController {
       to: new Date(to),
     });
   }
+
+  /**
+   * VAT on issued invoices, with a per-rate breakdown.
+   *
+   * Gated on `billing.invoices.read` in addition to `analytics.read`: this is
+   * invoice-derived financial data, not general store analytics.
+   *
+   * GET /api/analytics/commerce/admin/vat-summary?from=...&to=...&storeId=...
+   */
+  @Get('admin/vat-summary')
+  @SetMetadata('permissions', ['analytics.read', 'billing.invoices.read'])
+  async vatSummary(
+    @CurrentUser() user: User,
+    @Query('from') from: string,
+    @Query('to') to: string,
+    @Query('storeId') storeId?: string,
+  ) {
+    return this.commerce.vatSummary({
+      companyId: user.companyId,
+      storeId: storeId ?? null,
+      from: new Date(from),
+      to: new Date(to),
+    });
+  }
+
+  /**
+   * Accounts receivable: outstanding balance per customer, with aging.
+   * Current-state snapshot — no date range.
+   *
+   * GET /api/analytics/commerce/admin/accounts-receivable?storeId=...&limit=100
+   */
+  @Get('admin/accounts-receivable')
+  @SetMetadata('permissions', ['analytics.read', 'billing.invoices.read'])
+  async accountsReceivable(
+    @CurrentUser() user: User,
+    @Query('storeId') storeId?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.commerce.accountsReceivable({
+      companyId: user.companyId,
+      storeId: storeId ?? null,
+      limit: limit ? Number(limit) : undefined,
+    });
+  }
+
   /**
    * ✅ NEW: Latest payments table/card
    * GET /api/analytics/commerce/latest-payments?from=...&to=...&limit=10

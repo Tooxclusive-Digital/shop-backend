@@ -113,7 +113,10 @@ export class QuoteController extends BaseController {
   }
 
   /**
-   * Update quantities of quote items
+   * Update quantities and/or unit prices of quote items.
+   *
+   * Both fields are optional per item, so a caller can reprice without
+   * touching quantity and vice versa.
    */
   @Patch(':quoteId/items')
   @SetMetadata('permissions', ['quotes.update'])
@@ -124,7 +127,8 @@ export class QuoteController extends BaseController {
     dto: {
       items: {
         itemId: string;
-        quantity: number;
+        quantity?: number;
+        unitPriceMinor?: number;
       }[];
     },
     @Ip() ip: string,

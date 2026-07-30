@@ -217,7 +217,7 @@ ${
     <tr style="border-bottom:1px solid #f5f5f5;">
       <td style="padding:12px 16px; color:#333;">${i + 1}</td>
       <td style="padding:12px 16px; color:#333;">${l.description}</td>
-      <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice === null ? '' : l.quantity.toFixed(2)}</td>
+      <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice === null ? '' : l.quantity}</td>
       <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice ?? ''}</td>
       <td style="padding:12px 16px; text-align:right; font-weight:600; color:#222;">${l.lineTotal ?? ''}</td>
     </tr>`,

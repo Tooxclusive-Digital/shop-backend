@@ -567,7 +567,8 @@ export class QuoteService {
     quoteId: string,
     items: {
       itemId: string;
-      quantity: number;
+      quantity?: number;
+      unitPriceMinor?: number;
     }[],
     user?: User,
     ip?: string,
@@ -622,21 +623,51 @@ export class QuoteService {
           throw new NotFoundException(`Quote item not found: ${item.itemId}`);
         }
 
-        const quantity = Number(item.quantity);
-        if (!Number.isFinite(quantity) || quantity <= 0) {
+        if (item.quantity === undefined && item.unitPriceMinor === undefined) {
           throw new BadRequestException(
-            `Invalid quantity for item: ${item.itemId}`,
+            `Nothing to update for item: ${item.itemId}`,
           );
+        }
+
+        if (item.quantity !== undefined) {
+          const quantity = Number(item.quantity);
+          if (!Number.isFinite(quantity) || quantity <= 0) {
+            throw new BadRequestException(
+              `Invalid quantity for item: ${item.itemId}`,
+            );
+          }
+        }
+
+        if (item.unitPriceMinor !== undefined) {
+          const price = Number(item.unitPriceMinor);
+          // Despite the column name, this stores MAJOR units (naira) — see
+          // the values in production. It is an `integer` column, so whole
+          // naira only; reject fractions rather than letting PG truncate.
+          if (!Number.isFinite(price) || price < 0) {
+            throw new BadRequestException(
+              `Invalid price for item: ${item.itemId}`,
+            );
+          }
+          if (!Number.isInteger(price)) {
+            throw new BadRequestException(
+              `Price must be a whole number for item: ${item.itemId}`,
+            );
+          }
         }
       }
 
       for (const item of items) {
+        const patch: Record<string, unknown> = { updatedAt: new Date() };
+        if (item.quantity !== undefined) {
+          patch.quantity = Number(item.quantity);
+        }
+        if (item.unitPriceMinor !== undefined) {
+          patch.unitPriceMinor = Number(item.unitPriceMinor);
+        }
+
         await tx
           .update(quoteRequestItems)
-          .set({
-            quantity: Number(item.quantity),
-            updatedAt: new Date(),
-          } as any)
+          .set(patch as any)
           .where(
             and(
               eq(quoteRequestItems.id, item.itemId),
@@ -659,7 +690,7 @@ export class QuoteService {
         entityId: quoteId,
         userId: user.id,
         ipAddress: ip,
-        details: 'Updated quote request item quantities',
+        details: 'Updated quote request items',
         changes: {
           companyId,
           quoteId,
@@ -667,6 +698,7 @@ export class QuoteService {
           items: items.map((i) => ({
             itemId: i.itemId,
             quantity: i.quantity,
+            unitPriceMinor: i.unitPriceMinor,
           })),
         },
       });
@@ -1122,6 +1154,17 @@ export class QuoteService {
     for (const it of items) {
       if (!it.variantId) continue;
 
+      // Carry the quoted price across. Without this, addItem falls back to the
+      // variant's current catalogue price and any negotiated price on the
+      // quote is silently lost on conversion.
+      //
+      // Note: despite the column name, unitPriceMinor holds MAJOR units
+      // (naira), which is what addItem's unitPrice expects.
+      const quotedUnitPrice =
+        it.unitPriceMinor != null && Number(it.unitPriceMinor) > 0
+          ? Number(it.unitPriceMinor)
+          : undefined;
+
       await this.manualOrdersService.addItem(
         companyId,
         {
@@ -1130,6 +1173,7 @@ export class QuoteService {
           quantity: it.quantity,
           name: it.nameSnapshot?.trim() ?? undefined,
           attributes: it.attributes ?? undefined,
+          unitPrice: quotedUnitPrice,
         } as any,
         true,
         actor,

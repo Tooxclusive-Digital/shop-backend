@@ -302,6 +302,7 @@ export class PaymentLinksService {
     linkId: string;
     companyId: string;
     storeId: string;
+    provider?: string;
     providerRef: string;
     providerEventId?: string | null;
     amountMinor: number;
@@ -330,7 +331,7 @@ export class PaymentLinksService {
         storeId: params.storeId,
         method: 'gateway',
         status: 'succeeded',
-        provider: 'paystack',
+        provider: params.provider ?? 'paystack',
         providerRef: params.providerRef,
         providerEventId: params.providerEventId ?? null,
         currency: params.currency,

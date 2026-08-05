@@ -8,6 +8,7 @@ import { ApiKeysService } from 'src/domains/iam/api-keys/api-keys.service';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { PaymentMethodsService } from './services/payment-methods.service';
 import { PaystackService } from './services/paystack.service';
+import { StripeService } from './services/stripe.service';
 import { HttpModule } from '@nestjs/axios';
 import { NotificationModule } from 'src/domains/notification/notification.module';
 import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
@@ -24,6 +25,7 @@ import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
     StoresService,
     PaymentMethodsService,
     PaystackService,
+    StripeService,
     NotificationModule,
   ],
   exports: [
@@ -31,6 +33,7 @@ import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
     PaymentMethodsService,
     PaymentReceiptService,
     PaystackService,
+    StripeService,
   ],
 })
 export class PaymentModule {}

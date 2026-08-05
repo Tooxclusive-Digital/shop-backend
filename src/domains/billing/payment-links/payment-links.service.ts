@@ -12,10 +12,32 @@ import { paymentLinks, payments } from 'src/infrastructure/drizzle/schema';
 import { nanoid } from 'nanoid';
 import { CreatePaymentLinkInput } from './input/create-payment-link.type';
 import { UpdatePaymentLinkInput } from './input/update-payment-link.type';
+import { StoresService } from 'src/domains/commerce/stores/stores.service';
 
 @Injectable()
 export class PaymentLinksService {
-  constructor(@Inject(DRIZZLE) private readonly db: DbType) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DbType,
+    private readonly stores: StoresService,
+  ) {}
+
+  // Every merchant has their own storefront domain — a payment link must
+  // resolve against *that* store's domain, never a single hardcoded/env
+  // base URL (same class of bug fixed earlier for order-confirmation
+  // emails: NEXT_STOREFRONT_URL was a single global var that couldn't be
+  // correct for more than one store).
+  private async withPayUrl<T extends { companyId: string; storeId: string }>(
+    link: T,
+  ): Promise<T & { payUrl: string | null }> {
+    const { url } = await this.stores.getPrimaryStoreUrl(
+      link.companyId,
+      link.storeId,
+    );
+    return {
+      ...link,
+      payUrl: url ? `${url}/pay/${(link as any).token}` : null,
+    };
+  }
 
   async create(companyId: string, userId: string, dto: CreatePaymentLinkInput) {
     if (!dto.storeId) throw new BadRequestException('storeId is required');
@@ -42,7 +64,7 @@ export class PaymentLinksService {
   }
 
   async list(companyId: string, storeId?: string) {
-    return this.db
+    const rows = await this.db
       .select()
       .from(paymentLinks)
       .where(
@@ -54,6 +76,8 @@ export class PaymentLinksService {
           : eq(paymentLinks.companyId, companyId),
       )
       .orderBy(desc(paymentLinks.createdAt));
+
+    return Promise.all(rows.map((row) => this.withPayUrl(row)));
   }
 
   async getById(companyId: string, id: string) {
@@ -65,7 +89,7 @@ export class PaymentLinksService {
       );
 
     if (!link) throw new NotFoundException('Payment link not found');
-    return link;
+    return this.withPayUrl(link);
   }
 
   async getByToken(token: string) {

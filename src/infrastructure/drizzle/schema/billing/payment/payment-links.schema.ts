@@ -28,6 +28,12 @@ export const paymentLinks = pgTable(
 
     token: varchar('token', { length: 32 }).notNull(),
 
+    // Human-quotable reference for support conversations, receipts, and the
+    // pending-bank-transfer flow — same "SUB-XXXX_XXXXXXX" style already
+    // used for subscription/topup billing references, not the internal
+    // token/uuid (unfit to read out over WhatsApp/phone).
+    reference: varchar('reference', { length: 32 }).notNull(),
+
     title: text('title').notNull(),
     description: text('description'),
 
@@ -55,6 +61,7 @@ export const paymentLinks = pgTable(
   },
   (t) => [
     uniqueIndex('payment_links_token_uq').on(t.token),
+    uniqueIndex('payment_links_reference_uq').on(t.reference),
     index('payment_links_company_idx').on(t.companyId),
     index('payment_links_store_idx').on(t.storeId),
   ],

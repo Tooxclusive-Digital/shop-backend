@@ -8,17 +8,23 @@ import {
 import { and, eq, desc, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
-import { paymentLinks, payments } from 'src/infrastructure/drizzle/schema';
+import {
+  paymentLinks,
+  payments,
+  invoiceBranding,
+} from 'src/infrastructure/drizzle/schema';
 import { nanoid } from 'nanoid';
 import { CreatePaymentLinkInput } from './input/create-payment-link.type';
 import { UpdatePaymentLinkInput } from './input/update-payment-link.type';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
+import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
 
 @Injectable()
 export class PaymentLinksService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DbType,
     private readonly stores: StoresService,
+    private readonly paymentMethods: PaymentMethodsService,
   ) {}
 
   // Every merchant has their own storefront domain — a payment link must
@@ -43,6 +49,9 @@ export class PaymentLinksService {
     if (!dto.storeId) throw new BadRequestException('storeId is required');
 
     const token = nanoid(12);
+    // Human-quotable reference (support calls, receipts) — same style as
+    // subscription/topup billing references, not the internal token.
+    const reference = `PL-${nanoid(12).toUpperCase()}`;
 
     const [link] = await this.db
       .insert(paymentLinks)
@@ -50,6 +59,7 @@ export class PaymentLinksService {
         companyId,
         storeId: dto.storeId,
         token,
+        reference,
         title: dto.title,
         description: dto.description,
         currency: dto.currency,
@@ -173,6 +183,101 @@ export class PaymentLinksService {
       .where(eq(paymentLinks.id, id));
   }
 
+  /** Which payment methods a payment link's store actually has enabled —
+   * storefront needs this to decide whether to show a method selector, and
+   * whether Paystack/bank transfer are even offered at all. */
+  async getEnabledMethods(companyId: string, storeId: string) {
+    return this.paymentMethods.getCheckoutMethods(companyId, storeId);
+  }
+
+  /** Standalone bank-transfer init for a payment link — no order/invoice
+   * involved (payment links have neither), unlike checkout's
+   * initBankTransferForCheckout which is coupled to both. Creates one
+   * pending `payments` row linked only via meta.paymentLinkId, mirroring
+   * how recordPayment links a succeeded Paystack payment. */
+  async initBankTransfer(token: string) {
+    const link = await this.getByToken(token);
+
+    return this.db.transaction(async (tx) => {
+      // Idempotent: reuse an existing pending bank-transfer payment for
+      // this link rather than creating a duplicate on repeat visits.
+      const [existing] = await tx
+        .select()
+        .from(payments)
+        .where(
+          and(
+            eq(payments.companyId, link.companyId),
+            eq(payments.storeId, link.storeId),
+            eq(payments.method, 'bank_transfer' as any),
+            eq(payments.status, 'pending' as any),
+            sql`${payments.meta} ->> 'paymentLinkId' = ${link.id}` as any,
+          ),
+        )
+        .limit(1)
+        .execute();
+
+      let payment = existing ?? null;
+
+      if (!payment) {
+        const [created] = await tx
+          .insert(payments)
+          .values({
+            companyId: link.companyId,
+            storeId: link.storeId,
+            method: 'bank_transfer',
+            status: 'pending',
+            currency: link.currency,
+            amountMinor: link.amountMinor,
+            reference: null,
+            meta: {
+              paymentLinkId: link.id,
+              source: 'payment_link',
+              createdAt: new Date().toISOString(),
+            },
+            createdAt: new Date(),
+          } as any)
+          .returning()
+          .execute();
+
+        payment = created;
+      }
+
+      // Bank details — same source checkout reads: invoiceBranding,
+      // store-level winning over company-level.
+      const brandingRows = await tx
+        .select()
+        .from(invoiceBranding)
+        .where(
+          and(
+            eq(invoiceBranding.companyId, link.companyId),
+            sql`(${invoiceBranding.storeId} IS NULL OR ${invoiceBranding.storeId} = ${link.storeId})` as any,
+          ),
+        )
+        .orderBy(sql`${invoiceBranding.storeId} DESC NULLS LAST` as any)
+        .limit(1)
+        .execute();
+
+      const bankDetails = (brandingRows?.[0] as any)?.bankDetails ?? null;
+
+      if (!bankDetails) {
+        throw new BadRequestException(
+          'Bank details not configured for this store.',
+        );
+      }
+
+      return {
+        payment: {
+          id: payment.id,
+          status: payment.status,
+          method: payment.method,
+          currency: payment.currency,
+          amountMinor: Number(payment.amountMinor),
+        },
+        bankDetails,
+      };
+    });
+  }
+
   async recordPayment(params: {
     linkId: string;
     companyId: string;
@@ -223,6 +328,72 @@ export class PaymentLinksService {
         .update(paymentLinks)
         .set({ usedCount: sql`${paymentLinks.usedCount} + 1` })
         .where(eq(paymentLinks.id, params.linkId));
+    });
+  }
+
+  /** Admin-manual confirmation for a pending bank-transfer payment created
+   * by initBankTransfer — mirrors PaymentService.finalizePendingBankTransferPayment,
+   * but standalone: that method requires an invoiceId (allocates against
+   * one), which payment-link payments never have. Same idempotent-on-
+   * already-succeeded behavior. */
+  async finalizeBankTransfer(
+    companyId: string,
+    userId: string,
+    dto: { paymentId: string; reference?: string | null },
+  ) {
+    return this.db.transaction(async (tx) => {
+      const [p] = await tx
+        .select()
+        .from(payments)
+        .where(
+          and(
+            eq(payments.id, dto.paymentId),
+            eq(payments.companyId, companyId),
+          ),
+        )
+        .limit(1)
+        .execute();
+
+      if (!p) throw new NotFoundException('Payment not found');
+
+      if (p.status === 'succeeded') {
+        return { paymentId: p.id, alreadyConfirmed: true };
+      }
+
+      if (p.method !== 'bank_transfer') {
+        throw new BadRequestException('Payment is not a bank transfer');
+      }
+      if (p.status !== 'pending') {
+        throw new BadRequestException(
+          `Payment must be pending (got ${p.status})`,
+        );
+      }
+
+      const linkId = (p.meta as any)?.paymentLinkId;
+      if (!linkId) {
+        throw new BadRequestException(
+          'Payment is not linked to a payment link',
+        );
+      }
+
+      await tx
+        .update(payments)
+        .set({
+          status: 'succeeded',
+          reference: dto.reference ?? p.reference ?? null,
+          receivedAt: new Date(),
+          confirmedAt: new Date(),
+          confirmedByUserId: userId,
+        } as any)
+        .where(eq(payments.id, p.id))
+        .execute();
+
+      await tx
+        .update(paymentLinks)
+        .set({ usedCount: sql`${paymentLinks.usedCount} + 1` })
+        .where(eq(paymentLinks.id, linkId));
+
+      return { paymentId: p.id, alreadyConfirmed: false };
     });
   }
 }

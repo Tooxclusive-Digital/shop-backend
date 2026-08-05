@@ -28,6 +28,17 @@ export class StorefrontPaymentLinksController extends BaseController {
     return this.paymentLinks.getByToken(token);
   }
 
+  @Get(':token/methods')
+  async getMethods(@Param('token') token: string) {
+    const link = await this.paymentLinks.getByToken(token);
+    return this.paymentLinks.getEnabledMethods(link.companyId, link.storeId);
+  }
+
+  @Post(':token/bank-transfer')
+  async initBankTransfer(@Param('token') token: string) {
+    return this.paymentLinks.initBankTransfer(token);
+  }
+
   @Post(':token/pay')
   async initiatePayment(
     @Param('token') token: string,

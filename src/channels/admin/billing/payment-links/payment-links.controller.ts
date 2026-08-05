@@ -63,4 +63,13 @@ export class PaymentLinksController extends BaseController {
   remove(@CurrentUser() user: User, @Param('id') id: string) {
     return this.paymentLinks.delete(user.companyId, id);
   }
+
+  @Post('bank-transfer/finalize')
+  @SetMetadata('permissions', ['payments.write'])
+  finalizeBankTransfer(
+    @CurrentUser() user: User,
+    @Body() dto: { paymentId: string; reference?: string | null },
+  ) {
+    return this.paymentLinks.finalizeBankTransfer(user.companyId, user.id, dto);
+  }
 }

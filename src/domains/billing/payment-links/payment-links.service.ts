@@ -102,6 +102,26 @@ export class PaymentLinksService {
     return this.withPayUrl(link);
   }
 
+  /** Payments recorded against a link — payment-link payments have neither
+   * orderId nor invoiceId, so the generic admin payments list (filtered by
+   * those) can never surface them; this is the only way to see what a
+   * link has actually collected. */
+  async getPayments(companyId: string, id: string) {
+    // ensure link belongs to company (throws if not)
+    await this.getById(companyId, id);
+
+    return this.db
+      .select()
+      .from(payments)
+      .where(
+        and(
+          eq(payments.companyId, companyId),
+          sql`${payments.meta} ->> 'paymentLinkId' = ${id}` as any,
+        ),
+      )
+      .orderBy(desc(payments.createdAt));
+  }
+
   async getByToken(token: string) {
     const [link] = await this.db
       .select()

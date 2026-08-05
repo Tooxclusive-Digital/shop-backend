@@ -48,6 +48,12 @@ export class PaymentLinksController extends BaseController {
     return this.paymentLinks.getById(user.companyId, id);
   }
 
+  @Get(':id/payments')
+  @SetMetadata('permissions', ['orders.read'])
+  getPayments(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.paymentLinks.getPayments(user.companyId, id);
+  }
+
   @Patch(':id')
   @SetMetadata('permissions', ['orders.update'])
   update(

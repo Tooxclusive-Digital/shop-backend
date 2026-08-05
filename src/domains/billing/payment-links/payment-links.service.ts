@@ -125,6 +125,21 @@ export class PaymentLinksService {
     return link ?? null;
   }
 
+  /** Like getByToken, but skips the active/expired/maxUses guards — for
+   * post-payment paths (verify, webhook) where the payment that just
+   * succeeded may be exactly what pushed the link to its usage limit. A
+   * link that's now "used up" must still resolve here so the payment
+   * that used it up can be recorded. */
+  async getByIdFromToken(token: string) {
+    const [link] = await this.db
+      .select()
+      .from(paymentLinks)
+      .where(eq(paymentLinks.token, token));
+
+    if (!link) throw new NotFoundException('Payment link not found');
+    return link;
+  }
+
   async update(companyId: string, id: string, dto: UpdatePaymentLinkInput) {
     const link = await this.getById(companyId, id);
 

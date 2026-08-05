@@ -60,12 +60,46 @@ export class StorefrontPaymentLinksController extends BaseController {
     @Param('token') token: string,
     @Query('reference') reference: string,
   ) {
-    const link = await this.paymentLinks.getByToken(token);
+    // getByToken (not getByIdRaw) here would 403 once maxUses is hit —
+    // but the payment that just succeeded is exactly what pushes usedCount
+    // to that limit, so this must tolerate a link that's now "used up".
+    const link = await this.paymentLinks.getByIdFromToken(token);
     const result = await this.paystack.verifyTransaction(
       link.companyId,
       link.storeId,
       reference,
     );
+
+    // The webhook is the primary path for this (works in production), but
+    // it can't reach localhost in dev and isn't guaranteed to arrive
+    // promptly even in production — so the verify call that the frontend
+    // already relies on to confirm success must also perform the
+    // side effect directly, same pattern as verifyAndSyncOrder() for
+    // regular checkout. recordPayment is idempotent on providerRef, so a
+    // webhook arriving later (or this being called twice) is harmless.
+    if (result.verified) {
+      await this.paymentLinks.recordPayment({
+        linkId: link.id,
+        companyId: link.companyId,
+        storeId: link.storeId,
+        providerRef: result.reference,
+        amountMinor:
+          typeof result.amount === 'number'
+            ? Math.round(result.amount * 100)
+            : 0,
+        currency: result.currency ?? link.currency,
+        paidAt: result.paidAt,
+        email: result.customer?.email ?? null,
+        meta: {
+          channel: result.channel ?? null,
+          gatewayResponse: result.gatewayResponse ?? null,
+          authorization: result.authorization ?? null,
+          customer: result.customer ?? null,
+          source: 'verify',
+        },
+      });
+    }
+
     return result;
   }
 }

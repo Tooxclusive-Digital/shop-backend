@@ -22,6 +22,7 @@ import { OrderPaymentConfirmedNotificationService } from './email/services/order
 import { BankTransferEvidenceUploadedNotificationService } from './email/services/bank-transfer-evidence-uploaded.service';
 import { CreditNotificationService } from './email/services/credit-notification.service';
 import { OnboardingDripService } from './email/services/onboarding-drip.service';
+import { NewSignupAdminNotificationService } from './email/services/new-signup.service';
 
 import { NotificationsService } from './in-app/notifications.service';
 
@@ -46,6 +47,7 @@ const emailServices = [
   BankTransferEvidenceUploadedNotificationService,
   CreditNotificationService,
   OnboardingDripService,
+  NewSignupAdminNotificationService,
 ];
 
 const inAppServices = [NotificationsService];

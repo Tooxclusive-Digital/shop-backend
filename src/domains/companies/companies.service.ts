@@ -20,6 +20,7 @@ import { InvoiceService } from '../billing/invoice/invoice.service';
 import { ManualOrdersService } from '../commerce/orders/manual-orders.service';
 import { CompanySubscriptionsService } from '../subscriptions/services/company-subscriptions.service';
 import { OnboardingDripService } from 'src/domains/notification/email/services/onboarding-drip.service';
+import { NewSignupAdminNotificationService } from 'src/domains/notification/email/services/new-signup.service';
 
 @Injectable()
 export class CompaniesService {
@@ -34,6 +35,7 @@ export class CompaniesService {
     private readonly manualOrdersService: ManualOrdersService,
     private readonly subscriptions: CompanySubscriptionsService, // ← add
     private readonly onboardingDrip: OnboardingDripService,
+    private readonly newSignupAdmin: NewSignupAdminNotificationService,
   ) {}
 
   // ── Helpers ───────────────────────────────────────────────
@@ -173,6 +175,18 @@ export class CompaniesService {
         .scheduleForNewMerchant({
           email: owner.email,
           firstName: owner.firstName ?? 'there',
+        })
+        .catch(() => undefined);
+
+      // 6) let the platform team know — fire-and-forget, never blocks
+      //    signup on an internal notification failing
+      await this.newSignupAdmin
+        .sendNewSignupAdminEmail({
+          companyId: company.id,
+          companyName: company.name,
+          ownerName: owner.firstName ?? 'there',
+          ownerEmail: owner.email,
+          signedUpAt: new Date().toISOString(),
         })
         .catch(() => undefined);
     }

@@ -2733,6 +2733,11 @@ export class ProductsService {
             sql`, `,
           )})
       )`,
+        sql`EXISTS (
+        SELECT 1 FROM ${productChannels} pcx
+        WHERE pcx.product_id = ${products.id}
+          AND pcx.channel = 'storefront'
+      )`,
       ];
 
       if (search) whereSql.push(sql`${products.name} ILIKE ${`%${search}%`}`);
@@ -3124,6 +3129,11 @@ export class ProductsService {
         AND p.store_id = ${storeId}
         AND p.status = ${effectiveStatus}
         AND p.deleted_at IS NULL
+        AND EXISTS (
+          SELECT 1 FROM ${productChannels} pcx
+          WHERE pcx.product_id = p.id
+            AND pcx.channel = 'storefront'
+        )
         ${search ? sql`AND p.name ILIKE ${`%${search}%`}` : sql``}
     )
     SELECT category_id, product_id

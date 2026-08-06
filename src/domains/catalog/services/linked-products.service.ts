@@ -14,6 +14,7 @@ import {
   ProductLinkType,
   productImages,
   productVariants,
+  productChannels,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
@@ -106,6 +107,11 @@ export class LinkedProductsService {
           inArray(products.id, productIds),
           eq(products.status, 'active'),
           sql`${products.deletedAt} IS NULL`,
+          sql`EXISTS (
+            SELECT 1 FROM ${productChannels} pc
+            WHERE pc.product_id = ${products.id}
+              AND pc.channel = 'storefront'
+          )`,
         ),
       )
       .execute();

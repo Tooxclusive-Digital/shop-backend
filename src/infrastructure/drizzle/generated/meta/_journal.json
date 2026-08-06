@@ -610,6 +610,13 @@
       "when": 1785939383276,
       "tag": "0086_handy_korg",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1786048064868,
+      "tag": "0087_previous_betty_ross",
+      "breakpoints": true
     }
   ]
 }

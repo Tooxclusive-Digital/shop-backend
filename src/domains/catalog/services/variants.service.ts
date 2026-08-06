@@ -13,6 +13,7 @@ import {
   productImages,
   products,
   productVariants,
+  productChannels,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
@@ -495,8 +496,8 @@ export class VariantsService {
     const cacheKey = [
       'products',
       'variants',
-      // v2: active-product filter added
-      'pos-search-v2',
+      // v3: sales-channel (pos) filter added
+      'pos-search-v3',
       'store',
       storeId,
       'location',
@@ -516,6 +517,13 @@ export class VariantsService {
         eq(productVariants.isActive, true),
         // Archived/draft products must not be sellable at the counter.
         eq(products.status, 'active'),
+        // Product must be explicitly enabled for the POS channel — a
+        // product hidden from POS is still fine on the storefront.
+        sql`EXISTS (
+          SELECT 1 FROM ${productChannels} pc
+          WHERE pc.product_id = ${products.id}
+            AND pc.channel = 'pos'
+        )`,
       ];
 
       if (normalizedSearch) {

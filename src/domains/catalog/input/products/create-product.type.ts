@@ -3,6 +3,7 @@ import {
   productTypeEnum,
   ProductLinkType,
 } from 'src/infrastructure/drizzle/schema';
+import { salesChannelEnum } from 'src/infrastructure/drizzle/schema/enum.schema';
 
 export type CreateProductImageInput = {
   // preferred: server-issued S3 key (safe + validates ownership).
@@ -29,6 +30,10 @@ export type CreateProductInput = {
 
   // Categories
   categoryIds?: string[];
+
+  // Sales channels — which surfaces this product is sellable/visible on
+  // (storefront, POS, ...). Omit to default to every channel.
+  channels?: (typeof salesChannelEnum.enumValues)[number][];
 
   // Linked products
   links?: Partial<Record<ProductLinkType, string[]>>;

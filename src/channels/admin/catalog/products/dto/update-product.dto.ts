@@ -14,6 +14,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { salesChannelEnum } from 'src/infrastructure/drizzle/schema/enum.schema';
 import {
   productStatusEnum,
   productTypeEnum,
@@ -103,6 +104,14 @@ export class UpdateProductDto {
   @IsArray()
   @IsUUID('7', { each: true })
   categoryIds?: string[];
+
+  // -----------------------------
+  // Sales channels — omit to leave existing channels unchanged
+  // -----------------------------
+  @IsOptional()
+  @IsArray()
+  @IsEnum(salesChannelEnum.enumValues, { each: true })
+  channels?: (typeof salesChannelEnum.enumValues)[number][];
 
   // -----------------------------
   // Linked products

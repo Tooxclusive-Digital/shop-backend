@@ -36,6 +36,12 @@ export const productLinkTypeEnum = pgEnum('product_link_type', [
   'accessory',
 ]);
 
+// Where a product is allowed to sell — a product with no row in
+// product_channels for a given channel is NOT sellable/visible there.
+// New products get all current channels seeded on create so existing
+// behavior (active = sellable everywhere) doesn't silently change.
+export const salesChannelEnum = pgEnum('sales_channel', ['storefront', 'pos']);
+
 export const invoiceStatusEnum = pgEnum('invoice_status', [
   'draft',
   'issued',

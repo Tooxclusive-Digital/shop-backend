@@ -30,7 +30,7 @@ export class StorefrontProductsController extends BaseController {
     const products = await this.productsService.listProducts(
       companyId,
       storeId,
-      query,
+      { ...query, channel: 'storefront' },
     );
     return mapProductsListToStorefront(products as any);
   }

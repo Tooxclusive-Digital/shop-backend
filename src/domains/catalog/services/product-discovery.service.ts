@@ -12,6 +12,7 @@ import {
   productCategories,
   categories,
   inventoryItems,
+  productChannels,
 } from 'src/infrastructure/drizzle/schema';
 import { orders } from 'src/infrastructure/drizzle/schema'; // or wherever you export it
 import { orderItems } from 'src/infrastructure/drizzle/schema'; // or wherever you export it
@@ -62,7 +63,7 @@ export class ProductDiscoveryService {
       'catalog',
       'discovery',
       'latest',
-      'v2', // bump when the row shape changes (v2: added stock)
+      'v3', // bump when the row shape changes (v3: sales-channel filter)
       storeId,
       JSON.stringify({ limit, offset, search }),
     ];
@@ -73,6 +74,11 @@ export class ProductDiscoveryService {
         eq(products.storeId, storeId),
         eq(products.status, 'active'),
         isNull(products.deletedAt),
+        sql`EXISTS (
+          SELECT 1 FROM ${productChannels} pc
+          WHERE pc.product_id = ${products.id}
+            AND pc.channel = 'storefront'
+        )`,
       ] as any[];
 
       if (search) where.push(sql`${products.name} ILIKE ${`%${search}%`}`);
@@ -110,7 +116,7 @@ export class ProductDiscoveryService {
       'catalog',
       'discovery',
       'onSale',
-      'v2', // bump when the row shape changes (v2: added stock)
+      'v3', // bump when the row shape changes (v3: sales-channel filter)
       storeId,
       JSON.stringify({ limit, offset, search }),
     ];
@@ -121,6 +127,11 @@ export class ProductDiscoveryService {
         eq(products.storeId, storeId),
         eq(products.status, 'active'),
         isNull(products.deletedAt),
+        sql`EXISTS (
+          SELECT 1 FROM ${productChannels} pc
+          WHERE pc.product_id = ${products.id}
+            AND pc.channel = 'storefront'
+        )`,
 
         // ✅ at least one active variant that is truly on sale
         sql`EXISTS (
@@ -180,7 +191,7 @@ export class ProductDiscoveryService {
       'catalog',
       'discovery',
       'bestSellers',
-      'v2', // bump when the row shape changes (v2: added stock)
+      'v3', // bump when the row shape changes (v3: sales-channel filter)
       storeId,
       JSON.stringify({ limit, offset, windowDays }),
     ];
@@ -276,6 +287,11 @@ export class ProductDiscoveryService {
           inArray(products.id, productIds),
           eq(products.status, 'active'),
           isNull(products.deletedAt),
+          sql`EXISTS (
+            SELECT 1 FROM ${productChannels} pc
+            WHERE pc.product_id = ${products.id}
+              AND pc.channel = 'storefront'
+          )`,
         ),
       )
       .execute();

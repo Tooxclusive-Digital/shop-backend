@@ -50,6 +50,7 @@ export * from './schema/catalogs/options.schema';
 export * from './schema/catalogs/images.schema';
 export * from './schema/catalogs/categories.schema';
 export * from './schema/catalogs/product-links.schema';
+export * from './schema/catalogs/product-channels.schema';
 export * from './schema/catalogs/bundle-items.schema';
 export * from './schema/catalogs/bundle-components.schema';
 export * from './schema/catalogs/bundle-settings.schema';

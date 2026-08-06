@@ -19,6 +19,7 @@ import {
   productTypeEnum,
   ProductLinkType,
 } from 'src/infrastructure/drizzle/schema';
+import { salesChannelEnum } from 'src/infrastructure/drizzle/schema/enum.schema';
 
 /* -----------------------------------
  * Image DTO (S3 upload via client)
@@ -102,6 +103,14 @@ export class CreateProductDto {
   @IsArray()
   @IsUUID('7', { each: true })
   categoryIds?: string[];
+
+  // -----------------------------
+  // Sales channels — omit to default to every channel
+  // -----------------------------
+  @IsOptional()
+  @IsArray()
+  @IsEnum(salesChannelEnum.enumValues, { each: true })
+  channels?: (typeof salesChannelEnum.enumValues)[number][];
 
   // -----------------------------
   // Linked products

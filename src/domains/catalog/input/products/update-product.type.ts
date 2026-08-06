@@ -3,6 +3,7 @@ import {
   productTypeEnum,
   ProductLinkType,
 } from 'src/infrastructure/drizzle/schema';
+import { salesChannelEnum } from 'src/infrastructure/drizzle/schema/enum.schema';
 
 export type UpdateProductImageInput = {
   // preferred: server-issued S3 key
@@ -28,6 +29,9 @@ export type UpdateProductInput = {
 
   // Categories
   categoryIds?: string[];
+
+  // Sales channels — if omitted, do not replace existing channel rows
+  channels?: (typeof salesChannelEnum.enumValues)[number][];
 
   // Linked products
   links?: Partial<Record<ProductLinkType, string[]>>;

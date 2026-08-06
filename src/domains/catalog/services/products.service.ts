@@ -24,7 +24,9 @@ import {
   productOptionValues,
   media,
   bundleItems,
+  productChannels,
 } from 'src/infrastructure/drizzle/schema';
+import { salesChannelEnum } from 'src/infrastructure/drizzle/schema/enum.schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { User } from 'src/channels/admin/common/types/user.type';
@@ -372,6 +374,24 @@ export class ProductsService {
         })
         .returning()
         .execute();
+
+      // Seed sales-channel rows. Defaults to every channel (matches the
+      // old behavior where status='active' alone made a product sellable
+      // everywhere) unless the caller explicitly picked a subset.
+      const channels =
+        dto.channels && dto.channels.length > 0
+          ? dto.channels
+          : (salesChannelEnum.enumValues as unknown as typeof dto.channels);
+
+      if (channels && channels.length > 0) {
+        await tx.insert(productChannels).values(
+          channels.map((channel) => ({
+            companyId,
+            productId: product.id,
+            channel,
+          })),
+        );
+      }
 
       let defaultImageId: string | null = null;
 
@@ -844,7 +864,14 @@ export class ProductsService {
   async listProducts(
     companyId: string,
     storeId: string,
-    query: ProductQueryInput & { cursor?: string; keyset?: boolean },
+    query: ProductQueryInput & {
+      cursor?: string;
+      keyset?: boolean;
+      // Set only by storefront/POS callers — admin's product list must
+      // stay unfiltered by channel so merchants can see/manage everything
+      // they own regardless of where it's currently visible.
+      channel?: (typeof salesChannelEnum.enumValues)[number];
+    },
   ) {
     const {
       search,
@@ -864,7 +891,7 @@ export class ProductsService {
       [
         'catalog',
         'products',
-        'v2', // bump when the row shape/formula changes (v2: sellable stock formula)
+        'v3', // bump when the row shape/formula changes (v3: sales-channel filter)
         JSON.stringify({
           storeId: storeId ?? null,
           search: search ?? null,
@@ -876,6 +903,7 @@ export class ProductsService {
           offset,
           cursor: query.cursor ?? null,
           keyset,
+          channel: query.channel ?? null,
         }),
       ],
       async () => {
@@ -889,6 +917,14 @@ export class ProductsService {
         if (storeId) whereClauses.push(eq(products.storeId, storeId));
         if (productType)
           whereClauses.push(eq(products.productType, productType));
+
+        if (query.channel) {
+          whereClauses.push(sql`EXISTS (
+            SELECT 1 FROM ${productChannels} pc
+            WHERE pc.product_id = ${products.id}
+              AND pc.channel = ${query.channel}
+          )`);
+        }
 
         if (status === 'archived') {
           whereClauses.push(sql`${products.deletedAt} IS NOT NULL`);
@@ -1287,12 +1323,17 @@ export class ProductsService {
 
   async getProductWithRelationsBySlug(companyId: string, slug: string) {
     const product = await this.db.query.products.findFirst({
-      where: (fields, { and, eq, isNull }) =>
+      where: (fields, { and, eq, isNull, sql: sqlOp }) =>
         and(
           eq(fields.slug, slug),
           eq(fields.companyId, companyId),
           eq(fields.status, 'active'),
           isNull(fields.deletedAt),
+          sqlOp`EXISTS (
+            SELECT 1 FROM ${productChannels} pc
+            WHERE pc.product_id = ${fields.id}
+              AND pc.channel = 'storefront'
+          )`,
         ),
       with: {
         defaultImage: true,
@@ -1514,7 +1555,7 @@ export class ProductsService {
   async getProductForEdit(companyId: string, productId: string) {
     return this.cache.getOrSetVersioned(
       companyId,
-      ['catalog', 'product', productId, 'edit'],
+      ['catalog', 'product', productId, 'edit', 'v2'],
       async () => {
         // 1) product base fields (+ defaultImageId so we can compute defaultImageIndex)
         const product = await this.db
@@ -1592,6 +1633,20 @@ export class ProductsService {
           .execute();
 
         const categoryIds = cats.map((c) => c.categoryId);
+
+        // 2b) channels
+        const channelRows = await this.db
+          .select({ channel: productChannels.channel })
+          .from(productChannels)
+          .where(
+            and(
+              eq(productChannels.companyId, companyId),
+              eq(productChannels.productId, productId),
+            ),
+          )
+          .execute();
+
+        const channels = channelRows.map((c) => c.channel);
 
         // 3) links -> group into related/upsell/cross_sell
         const linksRows = await this.db
@@ -1711,6 +1766,7 @@ export class ProductsService {
           seoDescription: product.seoDescription ?? null,
           metadata: (product.metadata ?? {}) as Record<string, any>,
           categoryIds,
+          channels,
           links,
           createdAt: product.createdAt,
           updatedAt: product.updatedAt,
@@ -1790,6 +1846,26 @@ export class ProductsService {
         .execute();
 
       if (!p) throw new NotFoundException('Product not found');
+
+      // ---------------------------------------------------------------------
+      // 1a) Channels replace — ONLY if dto.channels is provided, same
+      // "leave alone unless explicitly sent" pattern as images below.
+      // ---------------------------------------------------------------------
+      if (dto.channels) {
+        await tx
+          .delete(productChannels)
+          .where(eq(productChannels.productId, productId));
+
+        if (dto.channels.length > 0) {
+          await tx.insert(productChannels).values(
+            dto.channels.map((channel) => ({
+              companyId,
+              productId,
+              channel,
+            })),
+          );
+        }
+      }
 
       // ---------------------------------------------------------------------
       // 1b) Images replace (max based on productType) — ONLY if dto.images is provided

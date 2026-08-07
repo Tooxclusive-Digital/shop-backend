@@ -377,10 +377,14 @@ export class ManualOrdersService {
    * Change which inventory location fulfils an order. Blocked once the
    * order is fulfilled/cancelled/refunded — at that point `available`
    * stock has already moved at the old location and there's no transfer
-   * path back. For stock_first orders with existing reservations, the
-   * old location's reservations are released and re-reserved at the new
-   * location inside the same transaction, so this can fail with
-   * insufficient stock if the new location can't cover the order.
+   * path back. Also blocked while `awaiting_dispatch`: a dispatch request
+   * is pending confirmation at the current location, and swapping the
+   * location out from under it would desync the dispatch record from
+   * where goods are actually being picked. For stock_first orders with
+   * existing reservations, the old location's reservations are released
+   * and re-reserved at the new location inside the same transaction, so
+   * this can fail with insufficient stock if the new location can't
+   * cover the order.
    */
   async changeOriginLocation(
     companyId: string,
@@ -401,6 +405,11 @@ export class ManualOrdersService {
       if (this.isLockedStatus(ord.status)) {
         throw new BadRequestException(
           `Cannot change fulfillment location on a ${ord.status} order`,
+        );
+      }
+      if (ord.status === 'awaiting_dispatch') {
+        throw new BadRequestException(
+          'Cannot change fulfillment location while dispatch is pending confirmation',
         );
       }
 

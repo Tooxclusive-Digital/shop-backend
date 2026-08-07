@@ -220,6 +220,25 @@ export class OrdersController extends BaseController {
     return result;
   }
 
+  @Patch(':id/origin-location')
+  @SetMetadata('permissions', ['orders.update'])
+  async changeOriginLocation(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body() body: { locationId: string },
+    @Ip() ip: string,
+  ) {
+    const result = await this.manualOrdersService.changeOriginLocation(
+      user.companyId,
+      id,
+      body.locationId,
+      user,
+      ip,
+    );
+    await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
+    return result;
+  }
+
   // ─────────────────────────────────────────────
   // Dispatch
   // ─────────────────────────────────────────────

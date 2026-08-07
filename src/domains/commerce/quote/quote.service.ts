@@ -1188,47 +1188,9 @@ export class QuoteService {
       );
     }
 
-    // ── payment_first: reserve whatever is available now ──
-    if (fulfillmentModel === 'payment_first') {
-      for (const it of items) {
-        if (!it.variantId) continue;
-
-        const [inv] = await tx
-          .select({
-            available: inventoryItems.available,
-            reserved: inventoryItems.reserved,
-            safetyStock: inventoryItems.safetyStock,
-          })
-          .from(inventoryItems)
-          .where(
-            and(
-              eq(inventoryItems.companyId, companyId),
-              eq(inventoryItems.locationId, origin),
-              eq(inventoryItems.productVariantId, it.variantId),
-            ),
-          )
-          .execute();
-
-        const sellable =
-          Number(inv?.available ?? 0) -
-          Number(inv?.reserved ?? 0) -
-          Number(inv?.safetyStock ?? 0);
-
-        const toReserve = Math.min(Number(it.quantity), Math.max(0, sellable));
-
-        if (toReserve > 0) {
-          await this.stock.reserveForOrderInTx(
-            tx,
-            companyId,
-            order.id,
-            origin,
-            it.variantId,
-            toReserve,
-            `Reserved stock for order ${order.orderNumber}`,
-          );
-        }
-      }
-    }
+    // payment_first orders never reserve stock at creation — stock is
+    // checked later, at fulfillment. addItem() above already skips
+    // reservation for non-stock_first orders.
 
     // ── skipDraft: now that items exist, create the invoice with lines ──
     if (input.skipDraft) {

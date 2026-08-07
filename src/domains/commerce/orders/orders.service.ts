@@ -25,6 +25,7 @@ import {
   orderDispatches,
   companySubscriptions,
   subscriptionPlans,
+  inventoryLocations,
 } from 'src/infrastructure/drizzle/schema';
 
 // Fallback image for default variants that have no image of their own.
@@ -64,6 +65,21 @@ export class OrdersService {
       .execute();
 
     if (!order?.[0]) throw new NotFoundException('Order not found');
+
+    let originLocationName: string | null = null;
+    if (order[0].originInventoryLocationId) {
+      const [loc] = await this.db
+        .select({ name: inventoryLocations.name })
+        .from(inventoryLocations)
+        .where(
+          and(
+            eq(inventoryLocations.companyId, companyId),
+            eq(inventoryLocations.id, order[0].originInventoryLocationId),
+          ),
+        )
+        .execute();
+      originLocationName = loc?.name ?? null;
+    }
 
     const rows = await this.db
       .select({
@@ -152,7 +168,12 @@ export class OrdersService {
       .orderBy(desc(orderEvents.createdAt))
       .execute();
 
-    return { ...order[0], items: [...items, ...customItems], events };
+    return {
+      ...order[0],
+      originLocationName,
+      items: [...items, ...customItems],
+      events,
+    };
   }
 
   async getOrderStorefront(

@@ -149,9 +149,14 @@ export class ManualOrdersService {
         .where(eq(companySubscriptions.companyId, companyId))
         .limit(1)
         .execute();
-      const effectiveFulfillmentModel = isEnterprisePlan(sub?.planName)
-        ? (input.fulfillmentModel ?? 'stock_first')
-        : 'stock_first';
+      // Quote-derived orders may use payment_first regardless of plan —
+      // quotes are a deliberate "agree now, procure later" workflow, not
+      // gated to Enterprise like the manual-order form's fulfillment
+      // model picker.
+      const effectiveFulfillmentModel =
+        isEnterprisePlan(sub?.planName) || isFromQuote
+          ? (input.fulfillmentModel ?? 'stock_first')
+          : 'stock_first';
 
       const [created] = await tx
         .insert(orders)
@@ -354,6 +359,102 @@ export class ManualOrdersService {
       });
 
       await this.recalculateTotalsInTx(tx, companyId, orderId);
+
+      const [updated] = await tx
+        .select()
+        .from(orders)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .execute();
+
+      return updated;
+    });
+
+    await this.cache.bumpCompanyVersion(companyId);
+    return result;
+  }
+
+  /**
+   * Change which inventory location fulfils an order. Blocked once the
+   * order is fulfilled/cancelled/refunded — at that point `available`
+   * stock has already moved at the old location and there's no transfer
+   * path back. For stock_first orders with existing reservations, the
+   * old location's reservations are released and re-reserved at the new
+   * location inside the same transaction, so this can fail with
+   * insufficient stock if the new location can't cover the order.
+   */
+  async changeOriginLocation(
+    companyId: string,
+    orderId: string,
+    newLocationId: string,
+    actor?: User,
+    ip?: string,
+  ) {
+    const result = await this.db.transaction(async (tx) => {
+      const [ord] = await tx
+        .select()
+        .from(orders)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .for('update')
+        .execute();
+
+      if (!ord) throw new NotFoundException('Order not found');
+      if (this.isLockedStatus(ord.status)) {
+        throw new BadRequestException(
+          `Cannot change fulfillment location on a ${ord.status} order`,
+        );
+      }
+
+      const previousLocationId = ord.originInventoryLocationId;
+      if (previousLocationId === newLocationId) return ord;
+
+      if (ord.fulfillmentModel === 'stock_first') {
+        const items = await tx
+          .select({
+            variantId: orderItems.variantId,
+            quantity: orderItems.quantity,
+          })
+          .from(orderItems)
+          .where(
+            and(
+              eq(orderItems.companyId, companyId),
+              eq(orderItems.orderId, orderId),
+            ),
+          )
+          .execute();
+
+        await this.stock.releaseOrderReservationsInTx(tx, companyId, orderId);
+
+        for (const it of items) {
+          if (!it.variantId) continue;
+          await this.stock.reserveForOrderInTx(
+            tx,
+            companyId,
+            orderId,
+            newLocationId,
+            it.variantId,
+            Number(it.quantity),
+            `Reserved stock for order ${ord.orderNumber} (location change)`,
+          );
+        }
+      }
+
+      await tx
+        .update(orders)
+        .set({
+          originInventoryLocationId: newLocationId,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .execute();
+
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId,
+        type: 'origin_location_changed',
+        actorUserId: actor?.id ?? null,
+        ipAddress: ip ?? null,
+        message: `Fulfillment location changed`,
+      });
 
       const [updated] = await tx
         .select()

@@ -132,6 +132,7 @@ export class QuoteService {
   ) {
     const {
       storeId,
+      customerId,
       customerEmail,
       customerNote,
       meta,
@@ -154,6 +155,7 @@ export class QuoteService {
           companyId,
           storeId,
           quoteNumber,
+          customerId,
           customerEmail,
           customerNote,
           customerName,
@@ -922,6 +924,8 @@ export class QuoteService {
       .update(quoteRequests)
       .set({
         status: nextStatus,
+        customerId:
+          dto.customerId === undefined ? existing.customerId : dto.customerId,
         customerEmail: dto.customerEmail ?? existing.customerEmail,
         customerName: dto.customerName ?? existing.customerName,
         customerNote:
@@ -1126,7 +1130,9 @@ export class QuoteService {
         storeId: quote.storeId,
         currency: input.currency,
         channel: input.channel ?? 'manual',
-        customerId: input.customerId ?? null,
+        // Fall back to the quote's own linked customer when the caller
+        // doesn't explicitly pass/override one at conversion time.
+        customerId: input.customerId ?? quote.customerId ?? null,
         shippingAddress: input.shippingAddress ?? null,
         billingAddress: input.billingAddress ?? null,
         originInventoryLocationId: origin,

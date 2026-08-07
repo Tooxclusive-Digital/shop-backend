@@ -47,6 +47,12 @@ export class CreateQuoteDto {
   @IsUUID()
   storeId: string;
 
+  // Optional link to an existing customer record — independent of the
+  // free-text fields below, which stay required/authoritative regardless.
+  @IsOptional()
+  @IsUUID()
+  customerId?: string;
+
   @IsEmail()
   customerEmail: string;
 

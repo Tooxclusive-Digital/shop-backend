@@ -10,6 +10,7 @@ export type UpdateQuoteItemInput = {
 
 export type UpdateQuoteInput = {
   storeId?: string;
+  customerId?: string | null;
   customerEmail?: string;
   customerNote?: string;
   customerName?: string;

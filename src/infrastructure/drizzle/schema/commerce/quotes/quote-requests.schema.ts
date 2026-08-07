@@ -14,6 +14,7 @@ import { stores } from '../stores/stores.schema'; // adjust path/name to your st
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { products } from '../../catalogs/products.schema';
 import { productVariants } from '../../catalogs/variants.schema';
+import { customers } from '../../customers/customers.schema';
 
 export const quoteRequests = pgTable(
   'quote_requests',
@@ -29,6 +30,15 @@ export const quoteRequests = pgTable(
       .references(() => stores.id, { onDelete: 'cascade' }),
 
     status: text('status').notNull().default('new'),
+
+    // Optional link to a real customer record — independent of the
+    // free-text fields below, which stay required/authoritative for the
+    // quote PDF/notification regardless of whether a customer is linked.
+    // Quotes are often a first touchpoint before any customer record
+    // exists, so this is deliberately optional, not a replacement.
+    customerId: uuid('customer_id').references(() => customers.id, {
+      onDelete: 'set null',
+    }),
 
     // Customer input
     customerEmail: text('customer_email').notNull(),

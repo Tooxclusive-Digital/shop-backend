@@ -330,6 +330,7 @@ export class VariantsService {
   ) {
     const {
       storeId,
+      locationId,
       search,
       isActive,
       limit = 50,
@@ -342,11 +343,14 @@ export class VariantsService {
     const cacheKey = [
       'products',
       'variants',
-      // v2: shape change (default-image fallback) — old cached rows lack
-      // the fallback and would keep serving placeholder images.
-      'store-combobox-v2',
+      // v3: locationId scoping added — old cached rows under v2 always
+      // summed store-wide, so a distinct key is needed once a caller
+      // starts asking for a single location's stock.
+      'store-combobox-v3',
       'store',
       storeId,
+      'location',
+      locationId ?? 'all',
       'requireStock',
       String(requireStock),
       'active',
@@ -404,7 +408,20 @@ export class VariantsService {
 `;
 
       // use 0 as fallback so variants without inventory rows show available: 0
-      const availableExpr = sql<number>`COALESCE(SUM(${inventoryItems.available}), 0)`;
+      // when locationId is given, scope to that location only — otherwise
+      // sum across every location in the store (existing behaviour).
+      const availableExpr = locationId
+        ? sql<number>`
+            COALESCE(
+              MAX(
+                CASE WHEN ${inventoryItems.locationId} = ${locationId}
+                THEN ${inventoryItems.available}
+                ELSE NULL END
+              ),
+              0
+            )
+          `
+        : sql<number>`COALESCE(SUM(${inventoryItems.available}), 0)`;
 
       const comboDefaultImages = aliasedTable(productImages, 'default_images');
 

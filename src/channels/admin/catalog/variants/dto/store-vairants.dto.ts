@@ -13,6 +13,10 @@ export class StoreVariantQueryDto {
   storeId!: string;
 
   @IsOptional()
+  @IsUUID()
+  locationId?: string;
+
+  @IsOptional()
   @IsString()
   search?: string;
 

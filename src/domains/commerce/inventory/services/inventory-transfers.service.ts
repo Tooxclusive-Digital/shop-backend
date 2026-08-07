@@ -287,6 +287,7 @@ export class InventoryTransfersService {
                 : []),
             ),
           )
+          .orderBy(desc(inventoryTransfers.createdAt))
           .execute();
 
         if (transfers.length === 0) return [];

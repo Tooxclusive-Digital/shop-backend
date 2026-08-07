@@ -283,19 +283,19 @@ export class SetupService {
           .execute();
       }
 
-      // 4) create default warehouse location for this store
-      // - isDefault true
-      // - type = 'warehouse'
-      // - code optional but should be unique per store (your createLocation enforces that)
-      // - keep it simple: name "Warehouse" (or `${store.name} Warehouse`)
-      // IMPORTANT: do it INSIDE the same transaction (tx)
+      // 4) create default warehouse location for this store. name is a
+      // fixed "Warehouse" — the store name is already implied by scope
+      // (companyId/storeId), so repeating it in the label is noise.
+      // code is a fixed literal — safe today since uniqueness is scoped
+      // per store, but would need to change if a store is ever allowed
+      // multiple auto-created locations.
       const [warehouse] = await tx
         .insert(inventoryLocations)
         .values({
           companyId,
           storeId: store.id,
-          name: `${store.name} Warehouse`,
-          code: 'WAREHOUSE-001', // change to something safer if you may create multiple stores (see note below)
+          name: 'Warehouse',
+          code: 'WAREHOUSE-001',
           type: 'warehouse',
           isDefault: true,
           isActive: true,
@@ -304,9 +304,6 @@ export class SetupService {
         } as any)
         .returning()
         .execute();
-
-      // If you use a fixed code like "WH", it will be fine because uniqueness is per-store.
-      // If you ever plan to allow multiple warehouses per store in future, change this.
 
       // 4) insert domains
       const insertedDomains = await tx

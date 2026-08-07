@@ -19,6 +19,8 @@ import {
   invoiceSeries,
   customers,
   customerAddresses,
+  productVariants,
+  products,
 } from 'src/infrastructure/drizzle/schema';
 import { InvoiceTotalsService } from './invoice-totals.service';
 import { AuditService } from 'src/domains/audit/audit.service';
@@ -330,19 +332,60 @@ export class InvoiceService {
       return toMinorFromMajor(major);
     };
 
+    // Order items can reference a product/variant that's since been hard
+    // deleted (e.g. a product option regenerated its variants under a new
+    // set of ids) — inserting the FK as-is would crash the whole sync.
+    // The line already carries its own name/sku snapshot, so it's safe to
+    // just drop the dangling reference rather than fail the invoice.
+    const variantIds = Array.from(
+      new Set(items.map((i: any) => i.variantId).filter(Boolean)),
+    );
+    const productIds = Array.from(
+      new Set(items.map((i: any) => i.productId).filter(Boolean)),
+    );
+
+    const [existingVariantRows, existingProductRows] = await Promise.all([
+      variantIds.length
+        ? tx
+            .select({ id: productVariants.id })
+            .from(productVariants)
+            .where(inArray(productVariants.id, variantIds))
+            .execute()
+        : Promise.resolve([]),
+      productIds.length
+        ? tx
+            .select({ id: products.id })
+            .from(products)
+            .where(inArray(products.id, productIds))
+            .execute()
+        : Promise.resolve([]),
+    ]);
+
+    const existingVariantIds = new Set(existingVariantRows.map((r) => r.id));
+    const existingProductIds = new Set(existingProductRows.map((r) => r.id));
+
     // ✅ Build all lines with sequential positions from 0
     const lineRows: any[] = items.map((item: any, idx: number) => {
       const quantity = Number(item.quantity ?? 1);
       const unitPriceMinor = pickMinor(item.unitPriceMinor, item.unitPrice);
       const lineNetMinor = unitPriceMinor * quantity;
 
+      const safeVariantId =
+        item.variantId && existingVariantIds.has(item.variantId)
+          ? item.variantId
+          : null;
+      const safeProductId =
+        item.productId && existingProductIds.has(item.productId)
+          ? item.productId
+          : null;
+
       return {
         companyId,
         invoiceId: invoice.id,
         orderId,
         position: idx, // ✅ 0-based, clean sequence
-        productId: item.productId ?? null,
-        variantId: item.variantId ?? null,
+        productId: safeProductId,
+        variantId: safeVariantId,
         description: item.name ?? 'Item',
         quantity,
         unitPriceMinor,

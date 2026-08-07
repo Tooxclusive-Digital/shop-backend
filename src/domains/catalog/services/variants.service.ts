@@ -898,9 +898,17 @@ export class VariantsService {
     const combinations = generateVariantCombinations(optionsWithValues);
     if (combinations.length === 0) return [];
 
+    // Only count non-deleted variants as "already exists" — otherwise a
+    // soft-deleted variant (e.g. from deleteOption) permanently blocks
+    // regenerating that same option combination, since its combo key
+    // would still match and get filtered out below.
     const existingVariants = await this.db.query.productVariants.findMany({
-      where: (fields, { and, eq }) =>
-        and(eq(fields.companyId, companyId), eq(fields.productId, productId)),
+      where: (fields, { and, eq, isNull }) =>
+        and(
+          eq(fields.companyId, companyId),
+          eq(fields.productId, productId),
+          isNull(fields.deletedAt),
+        ),
     });
 
     const makeKey = (

@@ -617,6 +617,13 @@
       "when": 1786048064868,
       "tag": "0087_previous_betty_ross",
       "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1786092468419,
+      "tag": "0088_far_wendigo",
+      "breakpoints": true
     }
   ]
 }

@@ -216,7 +216,11 @@ export class OptionsService {
     const existing = await this.findOptionByIdOrThrow(companyId, optionId);
 
     await this.db.transaction(async (tx) => {
-      // 1) Delete variants generated with this option
+      // 1) Soft-delete variants generated with this option — a hard
+      // delete here breaks any existing order_items/invoice_lines that
+      // reference these variants (FK violation on the next invoice
+      // resync, confirmed in production: an order whose variant was
+      // hard-deleted here couldn't rebuild its invoice at all).
       const columnSql =
         existing.position === 1
           ? sql`${productVariants.option1}`
@@ -225,7 +229,8 @@ export class OptionsService {
             : sql`${productVariants.option3}`;
 
       await tx
-        .delete(productVariants)
+        .update(productVariants)
+        .set({ deletedAt: new Date(), isActive: false })
         .where(
           and(
             eq(productVariants.companyId, companyId),

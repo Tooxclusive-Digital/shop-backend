@@ -84,6 +84,23 @@ export const appointments = pgTable(
     cancelledAt: timestamp('cancelled_at', { mode: 'date' }),
     cancellationReason: text('cancellation_reason'),
 
+    // Booking-checkout linkage. Soft references (no FK) — keeps commerce
+    // as the only side with a hard dependency direction; booking doesn't
+    // import commerce schema files. orderId is set once checkout
+    // completes; checkoutId is set as soon as a checkout session starts
+    // for this appointment, so an abandoned checkout can be traced back
+    // to the hold it created. holdExpiresAt drives the sweep that
+    // releases an abandoned 'pending' hold back to availability — see
+    // the no_overlapping_appointments EXCLUDE constraint (migration
+    // 0089), which already covers status IN ('pending','confirmed') and
+    // is reused as-is as the hold's double-booking guard.
+    checkoutId: uuid('checkout_id'),
+    orderId: uuid('order_id'),
+    holdExpiresAt: timestamp('hold_expires_at', {
+      mode: 'date',
+      withTimezone: true,
+    }),
+
     // Free-form extension point (form field answers beyond the fixed
     // columns above, UTM/referrer tracking, etc.) without a migration.
     metadata: jsonb('metadata').notNull().default({}),
@@ -101,5 +118,7 @@ export const appointments = pgTable(
     // can't express EXCLUDE USING gist natively) — see the migration
     // file for the "no_overlapping_appointments" constraint.
     index('idx_appointments_start_end').on(t.startAt, t.endAt),
+    // Sweeper query: pending holds whose expiry has passed.
+    index('idx_appointments_hold_expires').on(t.holdExpiresAt),
   ],
 );

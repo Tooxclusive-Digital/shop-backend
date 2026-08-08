@@ -30,6 +30,14 @@ export const orderItems = pgTable(
     productId: uuid('product_id'),
     variantId: uuid('variant_id'),
 
+    // Discriminator for non-product line items (currently: booked
+    // services) — see checkout_items.itemType for the full rationale.
+    // No FK on serviceId/appointmentId, matching productId/variantId's
+    // existing soft-reference shape on this table.
+    itemType: varchar('item_type', { length: 16 }).notNull().default('product'),
+    serviceId: uuid('service_id'),
+    appointmentId: uuid('appointment_id'),
+
     sku: varchar('sku', { length: 64 }),
     name: text('name').notNull(),
 
@@ -61,5 +69,8 @@ export const orderItems = pgTable(
     index('order_items_company_order_idx').on(t.companyId, t.orderId),
     index('order_items_company_product_idx').on(t.companyId, t.productId),
     index('order_items_company_variant_idx').on(t.companyId, t.variantId),
+    // Single-lookup path for "which order is this appointment's" —
+    // avoids joining through order_items with no index otherwise.
+    index('order_items_company_appointment_idx').on(t.companyId, t.appointmentId),
   ],
 );

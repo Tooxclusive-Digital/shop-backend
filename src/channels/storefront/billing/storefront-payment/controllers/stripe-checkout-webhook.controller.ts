@@ -8,10 +8,14 @@ import {
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { StripeService } from 'src/domains/billing/payment/services/stripe.service';
+import { BookingCheckoutService } from 'src/domains/booking-checkout/services/booking-checkout.service';
 
 @Controller('webhooks/stripe/checkout')
 export class StripeCheckoutWebhookController extends BaseController {
-  constructor(private readonly stripe: StripeService) {
+  constructor(
+    private readonly stripe: StripeService,
+    private readonly bookingCheckout: BookingCheckoutService,
+  ) {
     super();
   }
 
@@ -56,7 +60,22 @@ export class StripeCheckoutWebhookController extends BaseController {
     // id), so it's harmless if the frontend's own verify call already
     // finalized this payment — this webhook exists for the case where it
     // hasn't (customer closed the tab before the redirect completed).
-    await this.stripe.verifyAndSyncOrder(companyId, storeId, session.id);
+    const result = await this.stripe.verifyAndSyncOrder(
+      companyId,
+      storeId,
+      session.id,
+    );
+
+    if (result?.orderId) {
+      await this.bookingCheckout
+        .confirmAppointmentForOrder(companyId, result.orderId as string)
+        .catch((err) =>
+          console.error(
+            'confirmAppointmentForOrder failed after stripe webhook:',
+            err,
+          ),
+        );
+    }
 
     return { received: true };
   }

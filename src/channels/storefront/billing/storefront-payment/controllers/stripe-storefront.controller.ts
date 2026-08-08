@@ -14,11 +14,15 @@ import { StorefrontGuard } from 'src/channels/storefront/common/guard/storefront
 import { CurrentCompanyId } from 'src/channels/storefront/common/decorators/current-company-id.decorator';
 import { CurrentStoreId } from 'src/channels/storefront/common/decorators/current-store.decorator';
 import { StripeService } from 'src/domains/billing/payment/services/stripe.service';
+import { BookingCheckoutService } from 'src/domains/booking-checkout/services/booking-checkout.service';
 
 @Controller('payments/stripe')
 @UseGuards(StorefrontGuard)
 export class StripeStorefrontController extends BaseController {
-  constructor(private readonly stripeService: StripeService) {
+  constructor(
+    private readonly stripeService: StripeService,
+    private readonly bookingCheckout: BookingCheckoutService,
+  ) {
     super();
   }
 
@@ -103,6 +107,23 @@ export class StripeStorefrontController extends BaseController {
       throw new BadRequestException('sessionId is required');
     }
 
-    return this.stripeService.verifyAndSyncOrder(companyId, storeId, sessionId);
+    const result = await this.stripeService.verifyAndSyncOrder(
+      companyId,
+      storeId,
+      sessionId,
+    );
+
+    if (result?.orderId) {
+      await this.bookingCheckout
+        .confirmAppointmentForOrder(companyId, result.orderId as string)
+        .catch((err) =>
+          console.error(
+            'confirmAppointmentForOrder failed after stripe verify:',
+            err,
+          ),
+        );
+    }
+
+    return result;
   }
 }

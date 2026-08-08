@@ -23,6 +23,14 @@ import { BookingResourcesService } from './booking-resources.service';
 // (see the hand-written migration SQL) rejects the second insert.
 const EXCLUSION_VIOLATION = '23P01';
 
+// How long a payment-pending hold (requiresPayment) reserves the slot
+// before the sweeper releases it. Deliberately much shorter than the
+// cart/checkout TTL (24h) — a booking slot is scarce and specific, unlike
+// a cart, so an abandoned payment shouldn't block a real customer from
+// booking that same time for a full day. 30 minutes covers a normal
+// checkout/payment flow including a slow gateway redirect.
+const HOLD_TTL_MINUTES = 30;
+
 @Injectable()
 export class AppointmentsService {
   constructor(
@@ -101,6 +109,15 @@ export class AppointmentsService {
     // fake id (previously 'guest', which crashed since userId is a real
     // uuid FK).
     createdByUserId?: string,
+    // Set by booking-checkout when this appointment is a payment hold —
+    // inserted as 'pending' instead of auto-confirming, since nothing has
+    // been paid yet. The row itself IS the hold: the DB EXCLUDE
+    // constraint already covers status IN ('pending','confirmed'), so a
+    // held slot is exactly as race-free as a confirmed one — no separate
+    // application-level lock needed. Existing callers (admin manual
+    // booking, current storefront flow) pass nothing and keep today's
+    // immediate-confirm behavior byte-identical.
+    requiresPayment?: boolean,
   ) {
     const service = await this.db.query.services.findFirst({
       where: and(
@@ -178,9 +195,12 @@ export class AppointmentsService {
           depositPercent,
           depositMinor,
           paymentStatus: 'pending',
-          status: 'confirmed',
+          status: requiresPayment ? 'pending' : 'confirmed',
           source: dto.source ?? 'storefront',
           customerNote: dto.customerNote ?? null,
+          holdExpiresAt: requiresPayment
+            ? addMinutes(new Date(), HOLD_TTL_MINUTES)
+            : null,
         })
         .returning()
         .execute();
@@ -194,7 +214,9 @@ export class AppointmentsService {
           entityId: created.id,
           userId: createdByUserId,
           ipAddress: ip,
-          details: 'Created appointment',
+          details: requiresPayment
+            ? 'Created appointment hold (awaiting payment)'
+            : 'Created appointment',
           changes: { companyId, storeId, serviceId: dto.serviceId, resourceId },
         });
       }

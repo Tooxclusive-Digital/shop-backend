@@ -21,6 +21,8 @@ import { AppointmentsService } from 'src/domains/booking/services/appointments.s
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { isSubscriptionUsable } from 'src/channels/admin/common/guards/subscription-status.util';
 import { planHasFeature } from 'src/channels/admin/common/guards/plan-features.map';
+import { StoresService } from 'src/domains/commerce/stores/stores.service';
+import { BookingCheckoutStartedNotificationService } from 'src/domains/notification/email/services/booking-checkout-started.service';
 import { StartBookingCheckoutInput } from '../input/start-booking-checkout.type';
 
 // Emergency kill switch, independent of the plan-feature gate — a plan
@@ -38,6 +40,8 @@ export class BookingCheckoutService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly appointments: AppointmentsService,
     private readonly subscriptions: CompanySubscriptionsService,
+    private readonly stores: StoresService,
+    private readonly checkoutStartedEmail: BookingCheckoutStartedNotificationService,
   ) {}
 
   private async assertEnabled(companyId: string) {
@@ -140,7 +144,7 @@ export class BookingCheckoutService {
       true, // requiresPayment — insert as 'pending', not auto-confirmed
     );
 
-    const wantsDepositOnly = dto.payDepositOnly && !!appointment.depositMinor;
+    const wantsDepositOnly = !!(dto.payDepositOnly && appointment.depositMinor);
     const amountDueMinor = wantsDepositOnly
       ? (appointment.depositMinor as number)
       : (appointment.priceMinor as number);
@@ -273,6 +277,33 @@ export class BookingCheckoutService {
 
       return { order, payment };
     });
+
+    // Fire-and-forget, after commit — this email is the guest's ONLY
+    // durable link back to /booking-checkout/:orderId if they close the
+    // tab before paying. Non-fatal: a failed send shouldn't fail a
+    // checkout-start request that already succeeded (the hold, order,
+    // and payment are all real regardless of whether this email lands).
+    const store = await this.stores
+      .getStoreById(companyId, dto.storeId)
+      .catch(() => null);
+
+    void this.checkoutStartedEmail
+      .sendBookingCheckoutStartedEmail({
+        toEmail: dto.guestEmail,
+        companyId,
+        storeId: dto.storeId,
+        orderId: result.order.id,
+        orderNumber: result.order.orderNumber,
+        serviceName: service.name,
+        startAt: (appointment.startAt as Date).toISOString(),
+        amountDueMinor,
+        currency: appointment.currency,
+        isDeposit: wantsDepositOnly,
+        storeName: store?.name,
+      })
+      .catch((err) =>
+        console.error('Failed to send booking checkout started email:', err),
+      );
 
     return {
       appointmentId: appointment.id,

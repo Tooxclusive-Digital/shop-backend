@@ -8,6 +8,7 @@ import {
   uniqueIndex,
   index,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { companies } from '../companies/companies.schema';
 import { stores } from '../commerce/stores/stores.schema';
@@ -76,7 +77,13 @@ export const services = pgTable(
     deletedAt: timestamp('deleted_at', { mode: 'date' }),
   },
   (t) => [
-    uniqueIndex('uq_services_store_slug').on(t.storeId, t.slug),
+    // Partial index — only active (non-soft-deleted) rows need a unique
+    // slug. Without the WHERE clause, re-using a slug after deleting the
+    // original service would fail with a duplicate-key error even though
+    // the app-level check (which does filter by deletedAt) says it's fine.
+    uniqueIndex('uq_services_store_slug')
+      .on(t.storeId, t.slug)
+      .where(sql`${t.deletedAt} IS NULL`),
     index('idx_services_store').on(t.storeId),
     index('idx_services_category').on(t.categoryId),
     index('idx_services_active').on(t.isActive),

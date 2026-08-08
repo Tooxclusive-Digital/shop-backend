@@ -8,6 +8,7 @@ import {
   uniqueIndex,
   index,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { companies } from '../companies/companies.schema';
 import { stores } from '../commerce/stores/stores.schema';
@@ -39,7 +40,11 @@ export const serviceCategories = pgTable(
     deletedAt: timestamp('deleted_at', { mode: 'date' }),
   },
   (t) => [
-    uniqueIndex('uq_service_categories_store_slug').on(t.storeId, t.slug),
+    // Partial index — see uq_services_store_slug for why this needs the
+    // WHERE clause (soft-deleted rows shouldn't block slug re-use).
+    uniqueIndex('uq_service_categories_store_slug')
+      .on(t.storeId, t.slug)
+      .where(sql`${t.deletedAt} IS NULL`),
     index('idx_service_categories_store').on(t.storeId),
   ],
 );

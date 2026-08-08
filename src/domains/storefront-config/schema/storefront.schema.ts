@@ -32,6 +32,8 @@ export const StorefrontConfigV1Schema = z.object({
       blog: z.unknown().optional(),
       account: z.unknown().optional(),
       collections: z.unknown().optional(),
+      testimonials: z.unknown().optional(),
+      services: z.unknown().optional(),
     })
     .optional(),
 

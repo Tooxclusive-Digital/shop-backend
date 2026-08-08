@@ -23,6 +23,57 @@ const PaymentsOverrideSchema = z
   })
   .strict();
 
+// Local gallery ("Real Brides"): admin-editable seed items standing in for
+// a real Instagram feed integration we don't have yet. Typed strictly so
+// a merchant can safely update urls/captions via the override mechanism;
+// other homepage section types stay untyped passthrough below.
+const LocalGalleryItemSchema = z
+  .object({
+    id: z.string().min(1),
+    url: z.string().min(1),
+    type: z.enum(['image', 'video']),
+    caption: z.string().optional(),
+    instagramUrl: z.string().optional(),
+    poster: z.string().optional(),
+  })
+  .strict();
+
+const LocalGallerySectionSchema = z
+  .object({
+    type: z.literal('localGallery'),
+    enabled: z.boolean().optional(),
+
+    title: z.string().optional(),
+    subtitle: z.string().optional(),
+    handle: z.string().optional(),
+
+    ctaLabel: z.string().optional(),
+    ctaHref: z.string().optional(),
+
+    maxItems: z.number().int().positive().optional(),
+
+    layout: z
+      .object({
+        columns: z.union([z.literal(3), z.literal(4)]).optional(),
+        gap: z.string().optional(),
+        aspectRatio: z.string().optional(),
+      })
+      .strict()
+      .optional(),
+
+    adminPath: z.string().optional(),
+    dataPath: z.string().optional(),
+
+    seed: z.array(LocalGalleryItemSchema).optional(),
+  })
+  .strict();
+
+const HomeSectionSchema = z.union([
+  LocalGallerySectionSchema,
+  // other section types (pricingCards, etc.) not yet typed for override
+  z.record(z.unknown()),
+]);
+
 export const StorefrontOverridesV1Schema = z
   .object({
     ui: z
@@ -35,6 +86,15 @@ export const StorefrontOverridesV1Schema = z
           })
           .strict()
           .optional(),
+
+        // Store/theme-level product & account display defaults — allowed
+        // passthrough since these vary by theme (e.g. andrea's QUOTE
+        // context vs modave's CART context) and aren't merchant-editable
+        // through a dedicated UI yet.
+        quickView: z.record(z.unknown()).optional(),
+        pricing: z.record(z.unknown()).optional(),
+        product: z.record(z.unknown()).optional(),
+        account: z.record(z.unknown()).optional(),
       })
       .strict()
       .optional(),
@@ -91,6 +151,8 @@ export const StorefrontOverridesV1Schema = z
         nav: z
           .object({
             enabled: z.boolean().optional(),
+            // Theme-specific nav layout, e.g. andrea's "V3" pill nav.
+            variant: z.string().optional(),
             items: z
               .array(
                 z
@@ -191,7 +253,7 @@ export const StorefrontOverridesV1Schema = z
               .optional(),
 
             // homepage content blocks
-            sections: z.array(z.unknown()).optional(),
+            sections: z.array(HomeSectionSchema).optional(),
 
             // legacy / embedded contact on home (safe passthrough)
             contact: z.record(z.unknown()).optional(),
@@ -215,6 +277,30 @@ export const StorefrontOverridesV1Schema = z
         // CONTACT PAGE (future-safe)
         // -----------------------------
         contact: z
+          .object({
+            version: z.number().int().optional(),
+            seo: z.record(z.unknown()).optional(),
+            sections: z.array(z.unknown()).optional(),
+          })
+          .optional(),
+
+        // -----------------------------
+        // TESTIMONIALS PAGE (Google reviews, etc. — generic/shared,
+        // not theme-specific)
+        // -----------------------------
+        testimonials: z
+          .object({
+            version: z.number().int().optional(),
+            seo: z.record(z.unknown()).optional(),
+            sections: z.array(z.unknown()).optional(),
+          })
+          .optional(),
+
+        // -----------------------------
+        // SERVICES PAGE (Hero + pricing tiers — generic/shared, not
+        // theme-specific)
+        // -----------------------------
+        services: z
           .object({
             version: z.number().int().optional(),
             seo: z.record(z.unknown()).optional(),

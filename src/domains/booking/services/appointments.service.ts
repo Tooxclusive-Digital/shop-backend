@@ -95,6 +95,12 @@ export class AppointmentsService {
     storeId: string,
     dto: CreateAppointmentInput,
     ip?: string,
+    // Set when a staff member books on a customer's behalf (admin flow).
+    // Storefront bookings are genuinely anonymous — there's no user to
+    // attribute the audit entry to, so it's skipped rather than writing a
+    // fake id (previously 'guest', which crashed since userId is a real
+    // uuid FK).
+    createdByUserId?: string,
   ) {
     const service = await this.db.query.services.findFirst({
       where: and(
@@ -181,12 +187,12 @@ export class AppointmentsService {
 
       await this.cache.bumpCompanyVersion(companyId);
 
-      if (ip) {
+      if (createdByUserId) {
         await this.audit.logAction({
           action: 'create',
           entity: 'appointment',
           entityId: created.id,
-          userId: dto.customerId ?? 'guest',
+          userId: createdByUserId,
           ipAddress: ip,
           details: 'Created appointment',
           changes: { companyId, storeId, serviceId: dto.serviceId, resourceId },

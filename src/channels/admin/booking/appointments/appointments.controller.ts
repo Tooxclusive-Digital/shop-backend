@@ -96,6 +96,7 @@ export class AppointmentsController extends BaseController {
       dto.storeId,
       { ...dto, source: 'admin' },
       ip,
+      user.id,
     );
   }
 

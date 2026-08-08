@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -13,15 +14,45 @@ import {
 import { User } from 'src/channels/admin/common/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { AppointmentsService } from 'src/domains/booking/services/appointments.service';
+import { AvailabilitySlotsService } from 'src/domains/booking/services/availability-slots.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { UpdateAppointmentStatusDto, CreateAppointmentAdminDto } from './dto';
 
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 @Controller('booking')
 @UseGuards(JwtAuthGuard)
 export class AppointmentsController extends BaseController {
-  constructor(private readonly appointmentsService: AppointmentsService) {
+  constructor(
+    private readonly appointmentsService: AppointmentsService,
+    private readonly availabilityService: AvailabilitySlotsService,
+  ) {
     super();
+  }
+
+  // Powers the manual-booking flow in admin — same slot rules
+  // (buffers, lead time, overlap protection) as the storefront.
+  @Get('appointments/availability')
+  @SetMetadata('permissions', ['bookings.appointments.create'])
+  async getAvailability(
+    @CurrentUser() user: User,
+    @Query('storeId') storeId: string,
+    @Query('serviceId') serviceId: string,
+    @Query('date') date: string,
+  ) {
+    if (!date || !DATE_RE.test(date)) {
+      throw new BadRequestException(
+        'date query param is required, format YYYY-MM-DD',
+      );
+    }
+
+    return this.availabilityService.getAvailableSlots(
+      user.companyId,
+      storeId,
+      serviceId,
+      date,
+    );
   }
 
   @Get('appointments')

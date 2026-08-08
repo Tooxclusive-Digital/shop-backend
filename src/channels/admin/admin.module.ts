@@ -29,6 +29,7 @@ import { LoyaltyAdminModule } from './loyalty/loyalty-admin.module';
 import { AssistantAdminModule } from './assistant/assistant-admin.module';
 import { NudgesAdminModule } from './nudges/nudges-admin.module';
 import { AdminSeoModule } from './seo/seo.module';
+import { AdminBookingModule } from './booking/booking.module';
 
 @Module({
   imports: [
@@ -60,6 +61,7 @@ import { AdminSeoModule } from './seo/seo.module';
     AssistantAdminModule,
     NudgesAdminModule,
     AdminSeoModule,
+    AdminBookingModule,
   ],
   providers: [AwsService],
   exports: [AwsService],

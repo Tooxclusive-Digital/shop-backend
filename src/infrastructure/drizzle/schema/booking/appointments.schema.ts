@@ -1,0 +1,105 @@
+import {
+  pgTable,
+  uuid,
+  text,
+  integer,
+  timestamp,
+  jsonb,
+  index,
+} from 'drizzle-orm/pg-core';
+import { defaultId } from 'src/infrastructure/drizzle/id';
+import { companies } from '../companies/companies.schema';
+import { stores } from '../commerce/stores/stores.schema';
+import { customers } from '../customers/customers.schema';
+import { services } from './services.schema';
+import { bookingResources } from './booking-resources.schema';
+import { paymentStatusEnum } from '../enum.schema';
+import { appointmentStatusEnum, appointmentSourceEnum } from './booking.enums';
+
+export const appointments = pgTable(
+  'appointments',
+  {
+    id: uuid('id').primaryKey().$defaultFn(defaultId),
+
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    storeId: uuid('store_id')
+      .notNull()
+      .references(() => stores.id, { onDelete: 'cascade' }),
+
+    serviceId: uuid('service_id')
+      .notNull()
+      .references(() => services.id, { onDelete: 'restrict' }),
+    resourceId: uuid('resource_id')
+      .notNull()
+      .references(() => bookingResources.id, { onDelete: 'restrict' }),
+
+    // Nullable: guest booking is allowed — no account required.
+    // customerId links it to a real customer record when one exists.
+    customerId: uuid('customer_id').references(() => customers.id, {
+      onDelete: 'set null',
+    }),
+
+    // Snapshotted at booking time so the appointment record stays
+    // accurate even if the customer edits their profile later, and so
+    // guest bookings (no customerId) still have contact details.
+    guestName: text('guest_name').notNull(),
+    guestEmail: text('guest_email').notNull(),
+    guestPhone: text('guest_phone'),
+
+    startAt: timestamp('start_at', {
+      mode: 'date',
+      withTimezone: true,
+    }).notNull(),
+    endAt: timestamp('end_at', { mode: 'date', withTimezone: true }).notNull(),
+
+    partySize: integer('party_size').notNull().default(1),
+
+    // Snapshot of service pricing at booking time — protects historical
+    // records from later price changes on the service itself.
+    priceMinor: integer('price_minor'),
+    currency: text('currency').notNull().default('GBP'),
+
+    // Deposit tracking — depositPercent/depositMinor are snapshotted from
+    // services.depositPercent at booking time (0/null = no deposit
+    // required). paymentStatus reuses the platform's existing payment
+    // status enum rather than inventing a parallel one.
+    depositPercent: integer('deposit_percent'),
+    depositMinor: integer('deposit_minor'),
+    paymentStatus: paymentStatusEnum('payment_status')
+      .notNull()
+      .default('pending'),
+
+    // Bookings auto-confirm once a slot passes availability checks (no
+    // merchant approval step in v1) — 'pending' is reserved for the
+    // brief window between "slot check passed" and "row committed", and
+    // for any future manual-approval mode.
+    status: appointmentStatusEnum('status').notNull().default('pending'),
+    source: appointmentSourceEnum('source').notNull().default('storefront'),
+
+    customerNote: text('customer_note'), // "Wedding is outdoors, please bring..."
+    internalNote: text('internal_note'), // staff-only
+
+    cancelledAt: timestamp('cancelled_at', { mode: 'date' }),
+    cancellationReason: text('cancellation_reason'),
+
+    // Free-form extension point (form field answers beyond the fixed
+    // columns above, UTM/referrer tracking, etc.) without a migration.
+    metadata: jsonb('metadata').notNull().default({}),
+
+    createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_appointments_store').on(t.storeId),
+    index('idx_appointments_resource_start').on(t.resourceId, t.startAt),
+    index('idx_appointments_customer').on(t.customerId),
+    index('idx_appointments_status').on(t.status),
+    // Fast lookup for the availability query; the actual overlap GUARD is
+    // a hand-added EXCLUDE constraint in the generated migration (Drizzle
+    // can't express EXCLUDE USING gist natively) — see the migration
+    // file for the "no_overlapping_appointments" constraint.
+    index('idx_appointments_start_end').on(t.startAt, t.endAt),
+  ],
+);

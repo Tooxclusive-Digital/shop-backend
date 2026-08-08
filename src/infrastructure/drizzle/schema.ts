@@ -57,6 +57,15 @@ export * from './schema/catalogs/bundle-settings.schema';
 export * from './schema/catalogs/catalog.relations';
 export * from './schema/catalogs/product-reviews.schema';
 
+// BOOKING (services catalog + staff availability + appointments)
+export * from './schema/booking/booking.enums';
+export * from './schema/booking/service-categories.schema';
+export * from './schema/booking/services.schema';
+export * from './schema/booking/booking-resources.schema';
+export * from './schema/booking/booking-availability.schema';
+export * from './schema/booking/appointments.schema';
+export * from './schema/booking/booking.relations';
+
 // ---------------------------------------------------------
 //  SHIPPING (Nigeria-first, expandable)
 // ---------------------------------------------------------

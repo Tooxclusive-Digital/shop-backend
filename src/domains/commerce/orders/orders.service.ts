@@ -332,6 +332,18 @@ export class OrdersService {
       Math.round(Number((order as any).total ?? 0) * 100);
     const remainingMinor = Math.max(orderTotalMinor - alreadyPaidMinor, 0);
 
+    // What's actually due RIGHT NOW — distinct from remainingMinor (the
+    // order's total outstanding balance). For a deposit booking, the
+    // pending payments row was seeded with just the deposit amount, not
+    // the full order total (see booking-checkout.service.ts) — this is
+    // what the storefront payment page should charge on this attempt.
+    // Falls back to remainingMinor when there's no pending row (e.g. the
+    // balance hasn't been initiated as a new payment attempt yet).
+    const amountDueNowMinor =
+      payment?.status === 'pending'
+        ? Math.min(Number(payment.amountMinor), remainingMinor)
+        : remainingMinor;
+
     let evidenceCount = 0;
     let lastEvidenceUrl: string | null = null;
 
@@ -363,6 +375,7 @@ export class OrdersService {
       payment: payment ? { ...payment, evidenceCount, lastEvidenceUrl } : null,
       alreadyPaidMinor,
       remainingMinor,
+      amountDueNowMinor,
     };
   }
 

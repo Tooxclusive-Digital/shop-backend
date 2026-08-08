@@ -7,7 +7,7 @@ export type CreateServiceInput = {
   name: string;
   slug?: string;
   description?: string;
-  features?: string[];
+  featuresHtml?: string;
 
   pricingType?: ServicePricingType;
   priceMinor?: number;

@@ -138,7 +138,7 @@ export class ServicesService {
             name: services.name,
             slug: services.slug,
             description: services.description,
-            features: services.features,
+            featuresHtml: services.featuresHtml,
             pricingType: services.pricingType,
             priceMinor: services.priceMinor,
             currency: services.currency,
@@ -234,7 +234,7 @@ export class ServicesService {
         name: dto.name,
         slug,
         description: dto.description ?? null,
-        features: dto.features ?? null,
+        featuresHtml: dto.featuresHtml ?? null,
         pricingType,
         priceMinor: dto.priceMinor ?? null,
         currency: dto.currency ?? 'GBP',
@@ -339,7 +339,10 @@ export class ServicesService {
           dto.description !== undefined
             ? dto.description
             : existing.description,
-        features: dto.features !== undefined ? dto.features : existing.features,
+        featuresHtml:
+          dto.featuresHtml !== undefined
+            ? dto.featuresHtml
+            : existing.featuresHtml,
         pricingType,
         priceMinor,
         currency: dto.currency ?? existing.currency,

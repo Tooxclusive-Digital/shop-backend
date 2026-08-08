@@ -38,10 +38,11 @@ export const services = pgTable(
     slug: text('slug').notNull(),
     description: text('description'),
 
-    // Storefront card content — kept close to the old pricingCards.tiers
-    // shape (a plain features list) so existing card UI needs minimal
-    // change to render real data.
-    features: text('features').array(),
+    // Storefront card content — rich text (from the admin's Tiptap editor)
+    // rendered as-is on the service card, e.g. "<ul><li>60 min
+    // consultation</li></ul>" or plain <p> copy. Replaces an earlier
+    // plain string[] "features" column.
+    featuresHtml: text('features_html'),
 
     pricingType: servicePricingTypeEnum('pricing_type')
       .notNull()

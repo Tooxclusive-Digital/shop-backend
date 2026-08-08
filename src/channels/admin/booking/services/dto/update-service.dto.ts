@@ -1,5 +1,4 @@
 import {
-  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
@@ -30,9 +29,8 @@ export class UpdateServiceDto {
   description?: string;
 
   @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  features?: string[];
+  @IsString()
+  featuresHtml?: string;
 
   @IsOptional()
   @IsIn(PRICING_TYPES)

@@ -165,7 +165,51 @@ export class ServicesService {
   }
 
   async getById(companyId: string, serviceId: string) {
-    return this.findByIdOrThrow(companyId, serviceId);
+    // findByIdOrThrow returns the raw row (imageId only) — used internally
+    // by update/delete where that's all that's needed. Admin reads (e.g.
+    // the edit page) need imageUrl too, so this joins media directly
+    // rather than making every internal caller pay for the join.
+    const [row] = await this.db
+      .select({
+        id: services.id,
+        categoryId: services.categoryId,
+        name: services.name,
+        slug: services.slug,
+        description: services.description,
+        featuresHtml: services.featuresHtml,
+        pricingType: services.pricingType,
+        priceMinor: services.priceMinor,
+        currency: services.currency,
+        priceSuffix: services.priceSuffix,
+        depositPercent: services.depositPercent,
+        durationMinutes: services.durationMinutes,
+        bufferBeforeMinutes: services.bufferBeforeMinutes,
+        bufferAfterMinutes: services.bufferAfterMinutes,
+        minLeadTimeHours: services.minLeadTimeHours,
+        maxAdvanceDays: services.maxAdvanceDays,
+        maxPartySize: services.maxPartySize,
+        imageId: services.imageId,
+        imageUrl: media.url,
+        sortOrder: services.sortOrder,
+        isActive: services.isActive,
+        isBookableOnline: services.isBookableOnline,
+      })
+      .from(services)
+      .leftJoin(
+        media,
+        and(eq(media.id, services.imageId), isNull(media.deletedAt)),
+      )
+      .where(
+        and(
+          eq(services.companyId, companyId),
+          eq(services.id, serviceId),
+          isNull(services.deletedAt),
+        ),
+      )
+      .execute();
+
+    if (!row) throw new NotFoundException('Service not found');
+    return row;
   }
 
   async getBySlug(companyId: string, storeId: string, slug: string) {

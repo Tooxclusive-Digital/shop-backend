@@ -177,7 +177,6 @@ export class AvailabilitySlotsService {
     }
 
     const dayOfWeek = toZonedTime(`${date}T12:00:00Z`, timezone).getDay();
-
     const weeklyRows = await this.db
       .select()
       .from(bookingWeeklyHours)
@@ -211,8 +210,12 @@ export class AvailabilitySlotsService {
     windowEnd: string,
     totalMinutes: number,
   ): Date[] {
-    const windowStartUtc = fromZonedTime(`${date}T${windowStart}:00`, timezone);
-    const windowEndUtc = fromZonedTime(`${date}T${windowEnd}:00`, timezone);
+    // windowStart/windowEnd come from Postgres `time` columns as
+    // "HH:mm:ss" already — do not append another ":00" (that produced an
+    // invalid "...T09:00:00:00" string, silently zeroing every day's
+    // candidate slots since Invalid Date <= Invalid Date is always false).
+    const windowStartUtc = fromZonedTime(`${date}T${windowStart}`, timezone);
+    const windowEndUtc = fromZonedTime(`${date}T${windowEnd}`, timezone);
 
     const candidates: Date[] = [];
     let cursor = windowStartUtc;

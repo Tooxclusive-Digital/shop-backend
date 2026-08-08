@@ -221,6 +221,16 @@ export class BookingCheckoutService {
           endAt: appointment.endAt,
           depositPercent: appointment.depositPercent,
           payDepositOnly: wantsDepositOnly,
+          // Lets the storefront's payment page recover the guest's
+          // email from just the orderId (getOrderStorefront already
+          // returns order_items.metadata) — without this, a guest who
+          // loses the checkout-start URL (which carried it as a query
+          // param) would have no way back in, since orders.customerId
+          // is null for a guest booking and the appointment's own
+          // getById route requires the email as proof of ownership to
+          // read it back — a chicken-and-egg problem this avoids.
+          guestName: dto.guestName,
+          guestEmail: dto.guestEmail,
         },
       } as any);
 

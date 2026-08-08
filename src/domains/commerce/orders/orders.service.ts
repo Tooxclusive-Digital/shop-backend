@@ -304,6 +304,34 @@ export class OrdersService {
 
     const payment = payRows?.[0] ?? null;
 
+    // Real remaining balance — sums ALL succeeded payments for the order,
+    // not just the most recent row. `payment` above (most-recent-only) is
+    // fine for the common single-payment case but is wrong for an order
+    // that already has a succeeded deposit and needs a second payment for
+    // the balance — this mirrors the SUM(...) already used internally by
+    // recordOrderPayment/finalizeGatewayPaymentForOrder, exposed here so
+    // the storefront can recover "what's still owed" from just the
+    // orderId, without carrying that state in a URL that can be lost.
+    const [{ alreadyPaid }] = await this.db
+      .select({
+        alreadyPaid: sql<number>`COALESCE(SUM(${payments.amountMinor}), 0)`,
+      })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.companyId, companyId),
+          eq(payments.orderId, orderId),
+          eq(payments.status, 'succeeded'),
+        ),
+      )
+      .execute();
+
+    const alreadyPaidMinor = Number(alreadyPaid ?? 0);
+    const orderTotalMinor =
+      Number((order as any).totalMinor) ||
+      Math.round(Number((order as any).total ?? 0) * 100);
+    const remainingMinor = Math.max(orderTotalMinor - alreadyPaidMinor, 0);
+
     let evidenceCount = 0;
     let lastEvidenceUrl: string | null = null;
 
@@ -333,6 +361,8 @@ export class OrdersService {
       items: [...items, ...customItems],
       events,
       payment: payment ? { ...payment, evidenceCount, lastEvidenceUrl } : null,
+      alreadyPaidMinor,
+      remainingMinor,
     };
   }
 

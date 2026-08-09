@@ -22,6 +22,7 @@ import { OrderPaymentConfirmedNotificationService } from './email/services/order
 import { BankTransferEvidenceUploadedNotificationService } from './email/services/bank-transfer-evidence-uploaded.service';
 import { BookingConfirmedNotificationService } from './email/services/booking-confirmed.service';
 import { BookingRequestAdminNotificationService } from './email/services/booking-request-admin.service';
+import { BookingEmailVerificationNotificationService } from './email/services/booking-email-verification.service';
 import { CreditNotificationService } from './email/services/credit-notification.service';
 import { OnboardingDripService } from './email/services/onboarding-drip.service';
 import { NewSignupAdminNotificationService } from './email/services/new-signup.service';
@@ -49,6 +50,7 @@ const emailServices = [
   BankTransferEvidenceUploadedNotificationService,
   BookingConfirmedNotificationService,
   BookingRequestAdminNotificationService,
+  BookingEmailVerificationNotificationService,
   CreditNotificationService,
   OnboardingDripService,
   NewSignupAdminNotificationService,

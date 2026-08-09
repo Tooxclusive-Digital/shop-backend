@@ -20,6 +20,7 @@ import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
 import { buildWhatsAppCheckoutUrl } from 'src/domains/commerce/checkout/helpers/whatsapp-message.helper';
 import { BookingRequestAdminNotificationService } from 'src/domains/notification/email/services/booking-request-admin.service';
+import { BookingEmailVerificationService } from './booking-email-verification.service';
 import { StartBookingCheckoutInput } from '../input/start-booking-checkout.type';
 
 // Emergency kill switch, independent of the plan-feature gate — a plan
@@ -45,6 +46,7 @@ export class BookingCheckoutService {
     private readonly stores: StoresService,
     private readonly paymentMethods: PaymentMethodsService,
     private readonly bookingRequestAdminEmail: BookingRequestAdminNotificationService,
+    private readonly emailVerification: BookingEmailVerificationService,
   ) {}
 
   private async assertEnabled(companyId: string) {
@@ -107,6 +109,19 @@ export class BookingCheckoutService {
       throw new BadRequestException(
         'WhatsApp booking is not available for this store',
       );
+    }
+
+    // Mandatory — no skip. The storefront wizard verifies the email
+    // (send-code/verify-code below) before letting the guest reach this
+    // final step; re-checked here so the checkout endpoint can't be
+    // called directly to bypass the client-side flow.
+    const emailIsVerified = await this.emailVerification.isVerified(
+      companyId,
+      dto.storeId,
+      dto.guestEmail,
+    );
+    if (!emailIsVerified) {
+      throw new BadRequestException('Please verify your email to continue');
     }
 
     // Selected add-ons are informational only — no payment is collected

@@ -406,8 +406,14 @@ export class StorefrontConfigService {
       store: {
         id: store.id,
         name: store.name,
-        locale: (store as any).locale ?? undefined,
-        currency: (store as any).currency ?? undefined,
+        locale: store.defaultLocale ?? undefined,
+        currency: store.defaultCurrency
+          ? {
+              code: store.defaultCurrency,
+              locale: store.defaultLocale ?? 'en-US',
+              fractionDigits: 2,
+            }
+          : undefined,
       },
       theme: resolvedTheme,
       ui: resolvedUi,

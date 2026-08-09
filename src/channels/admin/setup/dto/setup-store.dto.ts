@@ -6,6 +6,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Length,
   Matches,
   MaxLength,
   ValidateNested,
@@ -61,13 +62,12 @@ export class SetupCreateStoreAndDomainDto {
   })
   slug!: string;
 
-  /**
-   * If you support more currencies, replace this with a broader enum/list.
-   * For now, example includes NGN.
-   */
+  // stores.defaultCurrency is a free-text column — any ISO 4217 code
+  // works end-to-end (Intl.NumberFormat formats any valid code). Only
+  // constrain shape/length here, not a specific allowlist.
   @IsOptional()
   @IsString()
-  @IsIn(['NGN'], { message: 'defaultCurrency must be one of: NGN' })
+  @Length(2, 10)
   defaultCurrency?: string;
 
   /**

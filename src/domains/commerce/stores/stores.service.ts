@@ -11,6 +11,7 @@ import {
   companies,
   stores,
   storeDomains,
+  userStoreAccess,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
@@ -94,6 +95,23 @@ export class StoresService {
         })
         .returning()
         .execute();
+
+      // Grant the creating user access to this store — without this, the
+      // store exists but never appears in their /accessible-stores list
+      // (the switcher's data source), since access is per-user, not
+      // implied by company membership. Setup wizard already does this for
+      // the first store; this path (Settings → Stores) was missing it.
+      if (user?.id) {
+        await tx
+          .insert(userStoreAccess)
+          .values({
+            userId: user.id,
+            storeId: store.id,
+            grantedBy: user.id,
+          })
+          .onConflictDoNothing()
+          .execute();
+      }
 
       // ✅ upload if base64 provided
       if (payload.base64Image) {

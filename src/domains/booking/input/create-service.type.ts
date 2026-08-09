@@ -11,7 +11,6 @@ export type CreateServiceInput = {
 
   pricingType?: ServicePricingType;
   priceMinor?: number;
-  currency?: string;
   priceSuffix?: string;
 
   depositPercent?: number;

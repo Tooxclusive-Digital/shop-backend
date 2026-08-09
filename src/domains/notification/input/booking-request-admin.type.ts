@@ -8,7 +8,7 @@ export type SendBookingRequestAdminEmailInput = {
   guestPhone?: string | null;
   priceMinor: number | null;
   currency: string;
-  addons?: { name: string; priceMinor: number; currency: string }[];
+  addons?: { name: string; priceMinor: number }[];
   customerNote?: string | null;
   storeName?: string;
 };

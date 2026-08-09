@@ -138,7 +138,6 @@ export class BookingCheckoutService {
             id: serviceAddons.id,
             name: serviceAddons.name,
             priceMinor: serviceAddons.priceMinor,
-            currency: serviceAddons.currency,
           })
           .from(serviceAddons)
           .where(
@@ -185,7 +184,7 @@ export class BookingCheckoutService {
       .catch(() => null);
 
     const formatMoney = (amountMinor: number, currency: string) =>
-      new Intl.NumberFormat('en-NG', { style: 'currency', currency }).format(
+      new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(
         amountMinor / 100,
       );
 
@@ -194,7 +193,7 @@ export class BookingCheckoutService {
       `Hello! I'd like to book ${service.name} at ${store?.name ?? 'your store'}`,
       `Preferred time: ${(appointment.startAt as Date).toISOString()}`,
       priceMajor
-        ? `Price: ${new Intl.NumberFormat('en-NG', {
+        ? `Price: ${new Intl.NumberFormat(undefined, {
             style: 'currency',
             currency: appointment.currency,
           }).format(priceMajor)}`
@@ -203,7 +202,8 @@ export class BookingCheckoutService {
         ? [
             'Add-ons:',
             ...selectedAddons.map(
-              (a) => `- ${a.name} (${formatMoney(a.priceMinor, a.currency)})`,
+              (a) =>
+                `- ${a.name} (${formatMoney(a.priceMinor, appointment.currency)})`,
             ),
           ].join('\n')
         : null,

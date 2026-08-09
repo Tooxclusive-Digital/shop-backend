@@ -25,6 +25,7 @@ import {
   invoices,
   invoiceLines,
   payments,
+  stores,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import {
@@ -52,6 +53,28 @@ export class DashboardCommerceAnalyticsService {
     private readonly cache: CacheService,
     private readonly invoiceService: InvoiceService,
   ) {}
+
+  /**
+   * The dashboard cards are store-level aggregates with one implied
+   * currency — this resolves it once per request rather than each caller
+   * re-deriving it (or, as before this existed, every card silently
+   * assuming NGN with nothing to override it).
+   */
+  private async getStoreCurrency(
+    companyId: string,
+    storeId?: string | null,
+  ): Promise<string> {
+    if (!storeId) return 'NGN';
+
+    const [store] = await this.db
+      .select({ currency: stores.defaultCurrency })
+      .from(stores)
+      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+      .limit(1)
+      .execute();
+
+    return store?.currency ?? 'NGN';
+  }
 
   /**
    * Invoice statuses that represent a VAT liability: tax becomes due when the
@@ -266,8 +289,9 @@ export class DashboardCommerceAnalyticsService {
       cacheKeyParts,
       async () => {
         const { prevFrom, prevTo } = this.previousRange(args);
-        // Current and previous period are independent — parallel.
-        const [current, previous] = await Promise.all([
+        // Current period, previous period, and the store's currency are
+        // independent — parallel.
+        const [current, previous, currency] = await Promise.all([
           this.computeGrossSalesCards(args),
           this.computeGrossSalesCards({
             companyId: args.companyId,
@@ -275,10 +299,12 @@ export class DashboardCommerceAnalyticsService {
             from: prevFrom,
             to: prevTo,
           }),
+          this.getStoreCurrency(args.companyId, args.storeId),
         ]);
 
         return {
           ...current,
+          currency,
           deltas: {
             grossSalesMinor: this.makeDelta(
               current.grossSalesMinor,
@@ -338,38 +364,41 @@ export class DashboardCommerceAnalyticsService {
           to: prevTo,
         };
 
-        const [[totals], byRateRows, previousVat] = await Promise.all([
-          this.db
-            .select({
-              vatAmountMinor: sql<number>`coalesce(sum(${invoices.taxMinor}), 0)`,
-              // Net of VAT. Tax is exclusive in this system (verified: all
-              // invoice_lines rows have tax_inclusive = false), so subtotal is
-              // already the taxable base and total = subtotal + tax.
-              netAmountMinor: sql<number>`coalesce(sum(${invoices.subtotalMinor} - ${invoices.discountMinor}), 0)`,
-              grossAmountMinor: sql<number>`coalesce(sum(${invoices.totalMinor}), 0)`,
-              invoiceCount: sql<number>`cast(count(*) as int)`,
-            })
-            .from(invoices)
-            .where(this.vatScope(args))
-            .execute(),
-          this.db
-            .select({
-              taxName: sql<string>`coalesce(nullif(${invoiceLines.taxName}, ''), 'Zero-rated')`,
-              rateBps: sql<number>`cast(coalesce(${invoiceLines.taxRateBps}, 0) as int)`,
-              taxableBaseMinor: sql<number>`coalesce(sum(${invoiceLines.lineNetMinor}), 0)`,
-              taxMinor: sql<number>`coalesce(sum(${invoiceLines.taxMinor}), 0)`,
-            })
-            .from(invoiceLines)
-            .innerJoin(invoices, eq(invoiceLines.invoiceId, invoices.id))
-            .where(this.vatScope(args))
-            .groupBy(
-              sql`coalesce(nullif(${invoiceLines.taxName}, ''), 'Zero-rated')`,
-              sql`cast(coalesce(${invoiceLines.taxRateBps}, 0) as int)`,
-            )
-            .orderBy(desc(sql`coalesce(sum(${invoiceLines.taxMinor}), 0)`))
-            .execute(),
-          this.computeVatAmountMinor(prevArgs),
-        ]);
+        const [[totals], byRateRows, previousVat, currency] = await Promise.all(
+          [
+            this.db
+              .select({
+                vatAmountMinor: sql<number>`coalesce(sum(${invoices.taxMinor}), 0)`,
+                // Net of VAT. Tax is exclusive in this system (verified: all
+                // invoice_lines rows have tax_inclusive = false), so subtotal is
+                // already the taxable base and total = subtotal + tax.
+                netAmountMinor: sql<number>`coalesce(sum(${invoices.subtotalMinor} - ${invoices.discountMinor}), 0)`,
+                grossAmountMinor: sql<number>`coalesce(sum(${invoices.totalMinor}), 0)`,
+                invoiceCount: sql<number>`cast(count(*) as int)`,
+              })
+              .from(invoices)
+              .where(this.vatScope(args))
+              .execute(),
+            this.db
+              .select({
+                taxName: sql<string>`coalesce(nullif(${invoiceLines.taxName}, ''), 'Zero-rated')`,
+                rateBps: sql<number>`cast(coalesce(${invoiceLines.taxRateBps}, 0) as int)`,
+                taxableBaseMinor: sql<number>`coalesce(sum(${invoiceLines.lineNetMinor}), 0)`,
+                taxMinor: sql<number>`coalesce(sum(${invoiceLines.taxMinor}), 0)`,
+              })
+              .from(invoiceLines)
+              .innerJoin(invoices, eq(invoiceLines.invoiceId, invoices.id))
+              .where(this.vatScope(args))
+              .groupBy(
+                sql`coalesce(nullif(${invoiceLines.taxName}, ''), 'Zero-rated')`,
+                sql`cast(coalesce(${invoiceLines.taxRateBps}, 0) as int)`,
+              )
+              .orderBy(desc(sql`coalesce(sum(${invoiceLines.taxMinor}), 0)`))
+              .execute(),
+            this.computeVatAmountMinor(prevArgs),
+            this.getStoreCurrency(args.companyId, args.storeId),
+          ],
+        );
 
         const vatAmountMinor = Number(totals?.vatAmountMinor ?? 0);
 
@@ -378,6 +407,7 @@ export class DashboardCommerceAnalyticsService {
           netAmountMinor: Number(totals?.netAmountMinor ?? 0),
           grossAmountMinor: Number(totals?.grossAmountMinor ?? 0),
           invoiceCount: Number(totals?.invoiceCount ?? 0),
+          currency,
           byRate: byRateRows.map((r) => ({
             taxName: r.taxName,
             rateBps: Number(r.rateBps ?? 0),
@@ -510,6 +540,11 @@ export class DashboardCommerceAnalyticsService {
 
         // Company-wide totals, computed separately so they are not truncated
         // by `limit` the way a sum over `mapped` would be.
+        const currency = await this.getStoreCurrency(
+          args.companyId,
+          args.storeId,
+        );
+
         const [grand] = await this.db
           .select({
             outstandingMinor: sql<number>`coalesce(sum(${invoices.balanceMinor}), 0)`,
@@ -538,6 +573,7 @@ export class DashboardCommerceAnalyticsService {
             outstandingMinor: Number(grand?.outstandingMinor ?? 0),
             customerCount: Number(grand?.customerCount ?? 0),
             invoiceCount: Number(grand?.invoiceCount ?? 0),
+            currency,
             currentMinor: Number(grand?.currentMinor ?? 0),
             d1to30Minor: Number(grand?.d1to30Minor ?? 0),
             d31to60Minor: Number(grand?.d31to60Minor ?? 0),
@@ -563,8 +599,9 @@ export class DashboardCommerceAnalyticsService {
       cacheKeyParts,
       async () => {
         const { prevFrom, prevTo } = this.previousRange(args);
-        // Current and previous period are independent — parallel.
-        const [current, previous] = await Promise.all([
+        // Current period, previous period, and the store's currency are
+        // independent — parallel.
+        const [current, previous, currency] = await Promise.all([
           this.computeCards(args),
           this.computeCards({
             companyId: args.companyId,
@@ -572,10 +609,12 @@ export class DashboardCommerceAnalyticsService {
             from: prevFrom,
             to: prevTo,
           }),
+          this.getStoreCurrency(args.companyId, args.storeId),
         ]);
 
         return {
           ...current,
+          currency,
           deltas: {
             totalSalesMinor: this.makeDelta(
               current.totalSalesMinor,

@@ -6,14 +6,14 @@ export interface BookingRequestAdminTemplateData {
   guestPhone?: string | null;
   priceMinor: number | null;
   currency: string;
-  addons?: { name: string; priceMinor: number; currency: string }[];
+  addons?: { name: string; priceMinor: number }[];
   customerNote?: string | null;
   storeName?: string;
   scheduleUrl?: string;
 }
 
 const formatMoney = (amountMinor: number, currency: string) =>
-  new Intl.NumberFormat('en-NG', { style: 'currency', currency }).format(
+  new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(
     amountMinor / 100,
   );
 
@@ -105,7 +105,7 @@ export const bookingRequestAdminHtml = (
                   <tr style="border-top: 1px solid #eef2f6; background-color: #f8fafc;">
                     <td style="padding: 12px 16px; font-size: 13px; color: #64748b; vertical-align: top;">Add-ons</td>
                     <td style="padding: 12px 16px; font-size: 13px; font-weight: 600; color: #0f172a;">
-                      ${d.addons.map((a) => `${a.name} (${formatMoney(a.priceMinor, a.currency)})`).join('<br />')}
+                      ${d.addons.map((a) => `${a.name} (${formatMoney(a.priceMinor, d.currency)})`).join('<br />')}
                     </td>
                   </tr>`
                       : ''

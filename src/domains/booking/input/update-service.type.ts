@@ -10,7 +10,6 @@ export type UpdateServiceInput = {
 
   pricingType?: ServicePricingType;
   priceMinor?: number | null;
-  currency?: string;
   priceSuffix?: string;
 
   depositPercent?: number | null;

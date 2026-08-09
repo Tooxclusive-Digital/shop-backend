@@ -18,6 +18,10 @@ export type CardsResult = {
   newCustomers: number;
   webVisits: number;
 
+  /** The store's configured currency (stores.defaultCurrency) — every
+   * *Minor figure on this result is denominated in it. */
+  currency: string;
+
   deltas: {
     totalSalesMinor: Delta;
     totalOrders: Delta;
@@ -56,6 +60,8 @@ export type GrossSalesCardsResult = {
   /** VAT on issued invoices in range. Not a slice of grossSalesMinor — see
    * VatSummaryResult for why the two populations differ. */
   vatAmountMinor: number;
+  /** The store's configured currency (stores.defaultCurrency). */
+  currency: string;
   deltas: {
     grossSalesMinor: Delta;
     fulfilledOrders: Delta;
@@ -93,6 +99,8 @@ export type VatSummaryResult = {
   grossAmountMinor: number;
   invoiceCount: number;
   byRate: VatRateBreakdownRow[];
+  /** The store's configured currency (stores.defaultCurrency). */
+  currency: string;
   deltas: { vatAmountMinor: Delta };
   previousRange: { from: string; to: string };
 };
@@ -187,5 +195,7 @@ export type AccountsReceivableResult = {
     outstandingMinor: number;
     customerCount: number;
     invoiceCount: number;
+    /** The store's configured currency (stores.defaultCurrency). */
+    currency: string;
   };
 };

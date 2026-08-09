@@ -23,10 +23,6 @@ export class CreateServiceAddonDto {
   priceMinor: number;
 
   @IsOptional()
-  @IsString()
-  currency?: string;
-
-  @IsOptional()
   @IsInt()
   sortOrder?: number;
 

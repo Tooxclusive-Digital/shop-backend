@@ -281,6 +281,28 @@ export class VariantsService {
         );
       }
 
+      // Aggregated per-variant inventory (summed across every location) as
+      // a subquery — joining `inventoryItems` directly would fan out one
+      // result row per variant PER LOCATION (unique index is on
+      // (storeId, productVariantId, locationId)), silently duplicating
+      // every variant that has stock at more than one location.
+      const inventoryByVariant = this.db
+        .select({
+          productVariantId: inventoryItems.productVariantId,
+          stockQuantity:
+            sql<number>`COALESCE(SUM(${inventoryItems.available}), 0)`.as(
+              'stock_quantity',
+            ),
+          lowStockThreshold:
+            sql<number>`COALESCE(SUM(${inventoryItems.safetyStock}), 0)`.as(
+              'low_stock_threshold',
+            ),
+        })
+        .from(inventoryItems)
+        .where(eq(inventoryItems.companyId, companyId))
+        .groupBy(inventoryItems.productVariantId)
+        .as('inventory_by_variant');
+
       const rows = await this.db
         .select({
           // ✅ all variant columns
@@ -294,10 +316,10 @@ export class VariantsService {
             position: productImages.position,
           },
 
-          // ✅ inventory (adjust table/column names to your schema)
+          // ✅ inventory summed across all of the variant's locations
           inventory: {
-            stockQuantity: sql<number>`COALESCE(${inventoryItems.available}, 0)`,
-            lowStockThreshold: sql<number>`COALESCE(${inventoryItems.safetyStock}, 0)`,
+            stockQuantity: sql<number>`COALESCE(${inventoryByVariant.stockQuantity}, 0)`,
+            lowStockThreshold: sql<number>`COALESCE(${inventoryByVariant.lowStockThreshold}, 0)`,
           },
         })
         .from(productVariants)
@@ -309,11 +331,8 @@ export class VariantsService {
           ),
         )
         .leftJoin(
-          inventoryItems,
-          and(
-            eq(inventoryItems.companyId, productVariants.companyId),
-            eq(inventoryItems.productVariantId, productVariants.id),
-          ),
+          inventoryByVariant,
+          eq(inventoryByVariant.productVariantId, productVariants.id),
         )
         .where(and(...where))
         .limit(limit)

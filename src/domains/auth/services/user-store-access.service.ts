@@ -58,6 +58,7 @@ export class UserStoreAccessService {
         id: stores.id,
         name: stores.name,
         imageUrl: stores.imageUrl,
+        defaultCurrency: stores.defaultCurrency,
       })
       .from(userStoreAccess)
       .innerJoin(stores, eq(stores.id, userStoreAccess.storeId))

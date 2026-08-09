@@ -11,6 +11,7 @@ import {
   services,
   media,
   serviceCategories,
+  stores,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
@@ -28,6 +29,14 @@ export class ServicesService {
   ) {}
 
   // ----------------- Helpers -----------------
+
+  async getStoreCurrency(storeId: string) {
+    const store = await this.db.query.stores.findFirst({
+      where: eq(stores.id, storeId),
+      columns: { defaultCurrency: true },
+    });
+    return store?.defaultCurrency ?? 'USD';
+  }
 
   async findByIdOrThrow(companyId: string, serviceId: string) {
     const row = await this.db.query.services.findFirst({
@@ -131,35 +140,39 @@ export class ServicesService {
           clauses.push(eq(services.categoryId, opts.categoryId));
         if (opts?.activeOnly) clauses.push(eq(services.isActive, true));
 
-        return this.db
-          .select({
-            id: services.id,
-            categoryId: services.categoryId,
-            name: services.name,
-            slug: services.slug,
-            description: services.description,
-            featuresHtml: services.featuresHtml,
-            pricingType: services.pricingType,
-            priceMinor: services.priceMinor,
-            currency: services.currency,
-            priceSuffix: services.priceSuffix,
-            depositPercent: services.depositPercent,
-            durationMinutes: services.durationMinutes,
-            maxPartySize: services.maxPartySize,
-            imageId: services.imageId,
-            imageUrl: media.url,
-            sortOrder: services.sortOrder,
-            isActive: services.isActive,
-            isBookableOnline: services.isBookableOnline,
-          })
-          .from(services)
-          .leftJoin(
-            media,
-            and(eq(media.id, services.imageId), isNull(media.deletedAt)),
-          )
-          .where(and(...clauses))
-          .orderBy(services.sortOrder, services.name)
-          .execute();
+        const [rows, currency] = await Promise.all([
+          this.db
+            .select({
+              id: services.id,
+              categoryId: services.categoryId,
+              name: services.name,
+              slug: services.slug,
+              description: services.description,
+              featuresHtml: services.featuresHtml,
+              pricingType: services.pricingType,
+              priceMinor: services.priceMinor,
+              priceSuffix: services.priceSuffix,
+              depositPercent: services.depositPercent,
+              durationMinutes: services.durationMinutes,
+              maxPartySize: services.maxPartySize,
+              imageId: services.imageId,
+              imageUrl: media.url,
+              sortOrder: services.sortOrder,
+              isActive: services.isActive,
+              isBookableOnline: services.isBookableOnline,
+            })
+            .from(services)
+            .leftJoin(
+              media,
+              and(eq(media.id, services.imageId), isNull(media.deletedAt)),
+            )
+            .where(and(...clauses))
+            .orderBy(services.sortOrder, services.name)
+            .execute(),
+          this.getStoreCurrency(storeId),
+        ]);
+
+        return rows.map((row) => ({ ...row, currency }));
       },
     );
   }
@@ -172,6 +185,7 @@ export class ServicesService {
     const [row] = await this.db
       .select({
         id: services.id,
+        storeId: services.storeId,
         categoryId: services.categoryId,
         name: services.name,
         slug: services.slug,
@@ -179,7 +193,6 @@ export class ServicesService {
         featuresHtml: services.featuresHtml,
         pricingType: services.pricingType,
         priceMinor: services.priceMinor,
-        currency: services.currency,
         priceSuffix: services.priceSuffix,
         depositPercent: services.depositPercent,
         durationMinutes: services.durationMinutes,
@@ -209,7 +222,8 @@ export class ServicesService {
       .execute();
 
     if (!row) throw new NotFoundException('Service not found');
-    return row;
+    const currency = await this.getStoreCurrency(row.storeId);
+    return { ...row, currency };
   }
 
   async getBySlug(companyId: string, storeId: string, slug: string) {
@@ -223,7 +237,8 @@ export class ServicesService {
     });
 
     if (!row) throw new NotFoundException('Service not found');
-    return row;
+    const currency = await this.getStoreCurrency(row.storeId);
+    return { ...row, currency };
   }
 
   // ----------------- Create -----------------
@@ -281,7 +296,6 @@ export class ServicesService {
         featuresHtml: dto.featuresHtml ?? null,
         pricingType,
         priceMinor: dto.priceMinor ?? null,
-        currency: dto.currency ?? 'GBP',
         priceSuffix: dto.priceSuffix ?? null,
         depositPercent: dto.depositPercent ?? null,
         durationMinutes: dto.durationMinutes,
@@ -312,7 +326,8 @@ export class ServicesService {
       });
     }
 
-    return created;
+    const currency = await this.getStoreCurrency(created.storeId);
+    return { ...created, currency };
   }
 
   // ----------------- Update -----------------
@@ -389,7 +404,6 @@ export class ServicesService {
             : existing.featuresHtml,
         pricingType,
         priceMinor,
-        currency: dto.currency ?? existing.currency,
         priceSuffix:
           dto.priceSuffix !== undefined
             ? dto.priceSuffix
@@ -432,7 +446,8 @@ export class ServicesService {
       });
     }
 
-    return updated;
+    const currency = await this.getStoreCurrency(updated.storeId);
+    return { ...updated, currency };
   }
 
   // ----------------- Delete -----------------

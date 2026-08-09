@@ -2,7 +2,7 @@ import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, eq, isNull } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { serviceAddons } from 'src/infrastructure/drizzle/schema';
+import { serviceAddons, stores } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { User } from 'src/channels/admin/common/types/user.type';
@@ -16,6 +16,14 @@ export class ServiceAddonsService {
     private readonly cache: CacheService,
     private readonly audit: AuditService,
   ) {}
+
+  async getStoreCurrency(storeId: string) {
+    const store = await this.db.query.stores.findFirst({
+      where: eq(stores.id, storeId),
+      columns: { defaultCurrency: true },
+    });
+    return store?.defaultCurrency ?? 'USD';
+  }
 
   async findByIdOrThrow(companyId: string, addonId: string) {
     const row = await this.db.query.serviceAddons.findFirst({
@@ -52,20 +60,24 @@ export class ServiceAddonsService {
 
         if (opts?.activeOnly) clauses.push(eq(serviceAddons.isActive, true));
 
-        return this.db
-          .select({
-            id: serviceAddons.id,
-            name: serviceAddons.name,
-            description: serviceAddons.description,
-            priceMinor: serviceAddons.priceMinor,
-            currency: serviceAddons.currency,
-            sortOrder: serviceAddons.sortOrder,
-            isActive: serviceAddons.isActive,
-          })
-          .from(serviceAddons)
-          .where(and(...clauses))
-          .orderBy(serviceAddons.sortOrder, serviceAddons.name)
-          .execute();
+        const [rows, currency] = await Promise.all([
+          this.db
+            .select({
+              id: serviceAddons.id,
+              name: serviceAddons.name,
+              description: serviceAddons.description,
+              priceMinor: serviceAddons.priceMinor,
+              sortOrder: serviceAddons.sortOrder,
+              isActive: serviceAddons.isActive,
+            })
+            .from(serviceAddons)
+            .where(and(...clauses))
+            .orderBy(serviceAddons.sortOrder, serviceAddons.name)
+            .execute(),
+          this.getStoreCurrency(storeId),
+        ]);
+
+        return rows.map((row) => ({ ...row, currency }));
       },
     );
   }
@@ -84,7 +96,6 @@ export class ServiceAddonsService {
         name: dto.name,
         description: dto.description ?? null,
         priceMinor: dto.priceMinor,
-        currency: dto.currency ?? 'GBP',
         sortOrder: dto.sortOrder ?? 0,
         isActive: dto.isActive ?? true,
       })
@@ -105,7 +116,8 @@ export class ServiceAddonsService {
       });
     }
 
-    return created;
+    const currency = await this.getStoreCurrency(created.storeId);
+    return { ...created, currency };
   }
 
   async update(
@@ -126,7 +138,6 @@ export class ServiceAddonsService {
             ? dto.description
             : existing.description,
         priceMinor: dto.priceMinor ?? existing.priceMinor,
-        currency: dto.currency ?? existing.currency,
         sortOrder: dto.sortOrder ?? existing.sortOrder,
         isActive: dto.isActive === undefined ? existing.isActive : dto.isActive,
         updatedAt: new Date(),
@@ -156,7 +167,8 @@ export class ServiceAddonsService {
       });
     }
 
-    return updated;
+    const currency = await this.getStoreCurrency(updated.storeId);
+    return { ...updated, currency };
   }
 
   async delete(companyId: string, addonId: string, user?: User, ip?: string) {

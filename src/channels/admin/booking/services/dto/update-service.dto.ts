@@ -43,10 +43,6 @@ export class UpdateServiceDto {
 
   @IsOptional()
   @IsString()
-  currency?: string;
-
-  @IsOptional()
-  @IsString()
   priceSuffix?: string;
 
   @IsOptional()

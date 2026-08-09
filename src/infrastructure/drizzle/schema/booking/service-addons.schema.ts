@@ -36,6 +36,9 @@ export const serviceAddons = pgTable(
     description: text('description'),
 
     priceMinor: integer('price_minor').notNull(),
+    // Column kept in DB for now (production data, migration deferred) but
+    // unused by application code — currency is always derived live from
+    // the owning store's defaultCurrency instead. Do not read/write this.
     currency: text('currency').notNull().default('GBP'),
 
     sortOrder: integer('sort_order').notNull().default(0),

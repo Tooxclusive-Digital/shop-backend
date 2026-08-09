@@ -48,6 +48,9 @@ export const services = pgTable(
       .notNull()
       .default('flat'),
     priceMinor: integer('price_minor'), // smallest currency unit; null for 'custom'
+    // Column kept in DB for now (production data, migration deferred) but
+    // unused by application code — currency is always derived live from
+    // the owning store's defaultCurrency instead. Do not read/write this.
     currency: text('currency').notNull().default('GBP'),
     priceSuffix: text('price_suffix'), // "/Onwards", "/person" — display only
 

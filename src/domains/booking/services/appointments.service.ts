@@ -183,6 +183,9 @@ export class AppointmentsService {
         ? Math.round((priceMinor * depositPercent) / 100)
         : null;
 
+    const store = await this.stores.getStoreById(companyId, storeId);
+    const currency = store.defaultCurrency ?? 'USD';
+
     try {
       const [created] = await this.db
         .insert(appointments)
@@ -199,7 +202,7 @@ export class AppointmentsService {
           endAt: blockEnd,
           partySize,
           priceMinor,
-          currency: service.currency,
+          currency,
           depositPercent,
           depositMinor,
           paymentStatus: 'pending',

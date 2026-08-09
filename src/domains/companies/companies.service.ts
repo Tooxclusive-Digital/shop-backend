@@ -16,6 +16,7 @@ import { VerificationService, TokenGeneratorService } from '../auth/services';
 import { SessionsService } from '../auth/services/sessions.service';
 import { CreateCompanyInput } from './input/create-company.type';
 import { UpdateCompanyInput } from './input/update-company.type';
+import { currencyForCountry } from './utils/country-currency';
 import { InvoiceService } from '../billing/invoice/invoice.service';
 import { ManualOrdersService } from '../commerce/orders/manual-orders.service';
 import { CompanySubscriptionsService } from '../subscriptions/services/company-subscriptions.service';
@@ -76,6 +77,7 @@ export class CompaniesService {
         name: dto.companyName,
         country: dto.country,
         slug: dto.slug.toLowerCase(),
+        defaultCurrency: currencyForCountry(dto.country),
         trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000), // 14 days
       })
       .returning()

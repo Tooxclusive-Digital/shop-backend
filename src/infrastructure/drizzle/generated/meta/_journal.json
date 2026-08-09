@@ -624,6 +624,41 @@
       "when": 1786092468419,
       "tag": "0088_far_wendigo",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1786176249028,
+      "tag": "0089_round_virginia_dare",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1786180989951,
+      "tag": "0090_eager_tarantula",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1786186975982,
+      "tag": "0091_chilly_pixie",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1786192221800,
+      "tag": "0092_lush_sharon_ventura",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1786225677251,
+      "tag": "0093_wet_colonel_america",
+      "breakpoints": true
     }
   ]
 }

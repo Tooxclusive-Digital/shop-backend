@@ -100,10 +100,12 @@ export class PaystackStorefrontController extends BaseController {
       throw new BadRequestException('reference is required');
     }
 
-    return this.paystackService.verifyAndSyncOrder(
+    const result = await this.paystackService.verifyAndSyncOrder(
       companyId,
       storeId,
       reference,
     );
+
+    return result;
   }
 }

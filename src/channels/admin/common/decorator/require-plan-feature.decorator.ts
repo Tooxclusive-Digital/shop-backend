@@ -5,6 +5,7 @@ export type PlanFeatureKey =
   | 'analyticsBasic'
   | 'analyticsDeep'
   | 'apiAccess'
+  | 'bookings'
   | 'bulkActions'
   | 'barcodes'
   | 'blogPosts'

@@ -35,6 +35,8 @@ import { SubscriptionsModule } from './subscriptions/subscriptions.module';
 import { LoyaltyModule } from './loyalty/loyalty.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { DiscountsModule } from './commerce/discounts/discounts.module';
+import { BookingModule } from './booking/booking.module';
+import { BookingCheckoutModule } from './booking-checkout/booking-checkout.module';
 
 @Global()
 @Module({
@@ -75,6 +77,8 @@ import { DiscountsModule } from './commerce/discounts/discounts.module';
     LoyaltyModule,
     AssistantModule,
     DiscountsModule,
+    BookingModule,
+    BookingCheckoutModule,
   ],
   exports: [
     AuditModule,
@@ -112,6 +116,8 @@ import { DiscountsModule } from './commerce/discounts/discounts.module';
     LoyaltyModule,
     AssistantModule,
     DiscountsModule,
+    BookingModule,
+    BookingCheckoutModule,
   ],
 })
 export class DomainsModule {}

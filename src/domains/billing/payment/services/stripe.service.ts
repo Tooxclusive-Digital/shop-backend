@@ -207,7 +207,7 @@ export class StripeService {
     }
 
     if (result.verified) {
-      await this.payment.finalizeGatewayPaymentForOrder({
+      const finalizeResult = await this.payment.finalizeGatewayPaymentForOrder({
         companyId,
         storeId,
         orderId: (order.id as string) ?? null,
@@ -224,45 +224,54 @@ export class StripeService {
         confirmedByUserId: null,
       });
 
-      const [store] = await this.db
-        .select()
-        .from(stores)
-        .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
-        .limit(1)
-        .execute();
+      // A booking order's deposit payment finalizes successfully here but
+      // doesn't fully pay the order — orderFullyPaid is false in that
+      // case, and the "order paid" admin email below must not fire yet.
+      // Idempotent-replay results don't carry this field; default to true
+      // there to preserve existing behavior exactly.
+      const orderFullyPaid = (finalizeResult as any).orderFullyPaid !== false;
 
-      const adminEmails: string[] = [store?.storeEmail].filter(
-        Boolean,
-      ) as string[];
+      if (orderFullyPaid) {
+        const [store] = await this.db
+          .select()
+          .from(stores)
+          .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+          .limit(1)
+          .execute();
 
-      if (adminEmails.length === 0) {
-        console.warn(
-          'verifyAndSyncOrder (stripe): no admin email to send to — store.storeEmail is empty',
-          { companyId, storeId },
+        const adminEmails: string[] = [store?.storeEmail].filter(
+          Boolean,
+        ) as string[];
+
+        if (adminEmails.length === 0) {
+          console.warn(
+            'verifyAndSyncOrder (stripe): no admin email to send to — store.storeEmail is empty',
+            { companyId, storeId },
+          );
+        }
+
+        await Promise.all(
+          adminEmails.map((toEmail) =>
+            this.orderPaidAdmin
+              .sendOrderPaidAdminEmail({
+                toEmail,
+                orderId: order.id as string,
+                reference: result.reference,
+                amount: result.amount,
+                currency: result.currency ?? 'USD',
+                channel: 'stripe',
+                paidAt: result.paidAt ?? null,
+                storeName: store?.name ?? undefined,
+              })
+              .catch((err) =>
+                console.error(
+                  `Failed to send admin order-paid email to ${toEmail}:`,
+                  err,
+                ),
+              ),
+          ),
         );
       }
-
-      await Promise.all(
-        adminEmails.map((toEmail) =>
-          this.orderPaidAdmin
-            .sendOrderPaidAdminEmail({
-              toEmail,
-              orderId: order.id as string,
-              reference: result.reference,
-              amount: result.amount,
-              currency: result.currency ?? 'USD',
-              channel: 'stripe',
-              paidAt: result.paidAt ?? null,
-              storeName: store?.name ?? undefined,
-            })
-            .catch((err) =>
-              console.error(
-                `Failed to send admin order-paid email to ${toEmail}:`,
-                err,
-              ),
-            ),
-        ),
-      );
     }
 
     return {

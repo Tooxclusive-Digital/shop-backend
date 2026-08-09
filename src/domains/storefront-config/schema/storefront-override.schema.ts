@@ -80,6 +80,7 @@ export const StorefrontOverridesV1Schema = z
       .object({
         headerMenu: z
           .object({
+            shop: z.boolean().optional(),
             about: z.boolean().optional(),
             contact: z.boolean().optional(),
             blog: z.boolean().optional(),

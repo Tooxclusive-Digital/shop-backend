@@ -20,6 +20,8 @@ import { SubscriptionNotificationService } from './email/services/subscription-n
 import { AbandonedCartNotificationService } from './email/services/abandoned-cart-notification.service';
 import { OrderPaymentConfirmedNotificationService } from './email/services/order-payment-confirmed.service';
 import { BankTransferEvidenceUploadedNotificationService } from './email/services/bank-transfer-evidence-uploaded.service';
+import { BookingConfirmedNotificationService } from './email/services/booking-confirmed.service';
+import { BookingRequestAdminNotificationService } from './email/services/booking-request-admin.service';
 import { CreditNotificationService } from './email/services/credit-notification.service';
 import { OnboardingDripService } from './email/services/onboarding-drip.service';
 import { NewSignupAdminNotificationService } from './email/services/new-signup.service';
@@ -45,6 +47,8 @@ const emailServices = [
   AbandonedCartNotificationService,
   OrderPaymentConfirmedNotificationService,
   BankTransferEvidenceUploadedNotificationService,
+  BookingConfirmedNotificationService,
+  BookingRequestAdminNotificationService,
   CreditNotificationService,
   OnboardingDripService,
   NewSignupAdminNotificationService,

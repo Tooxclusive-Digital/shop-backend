@@ -23,6 +23,25 @@ export const PermissionKeys = [
   'attributes.read',
   'attributes.manage',
 
+  // Bookings — Services catalog
+  'bookings.services.read',
+  'bookings.services.create',
+  'bookings.services.update',
+  'bookings.services.delete',
+
+  // Bookings — Staff/resources & availability
+  'bookings.resources.read',
+  'bookings.resources.create',
+  'bookings.resources.update',
+  'bookings.resources.delete',
+  'bookings.availability.read',
+  'bookings.availability.update',
+
+  // Bookings — Appointments
+  'bookings.appointments.read',
+  'bookings.appointments.create',
+  'bookings.appointments.update',
+
   'reviews.read',
   'reviews.moderate',
 

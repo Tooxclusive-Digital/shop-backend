@@ -34,6 +34,17 @@ export const checkoutItems = pgTable(
       onDelete: 'set null',
     }),
 
+    // Discriminator for non-product line items (currently: booked
+    // services). Explicit rather than inferred from serviceId presence so
+    // existing product-only code paths can assert itemType === 'product'
+    // and fail loudly instead of silently mistreating a service row.
+    // No FK on serviceId/appointmentId — soft references, matching the
+    // existing productId/variantId pattern, and avoids a cross-domain FK
+    // from commerce into booking.
+    itemType: varchar('item_type', { length: 16 }).notNull().default('product'),
+    serviceId: uuid('service_id'),
+    appointmentId: uuid('appointment_id'),
+
     sku: varchar('sku', { length: 64 }),
     name: text('name').notNull(),
     quantity: integer('quantity').notNull(),

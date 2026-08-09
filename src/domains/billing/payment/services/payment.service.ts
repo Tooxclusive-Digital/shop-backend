@@ -1348,18 +1348,40 @@ export class PaymentService {
       // being trusted for an order it doesn't actually belong to — the
       // amount that was verified as paid must match what this order
       // actually costs, or we silently mark underpaid orders as paid.
+      //
+      // Booking orders (orders.sourceType = 'booking') are the one
+      // exception: a deposit is a legitimate partial gateway payment.
+      // Every other order (the vast majority of live traffic) keeps the
+      // original exact-match-only behavior completely unchanged — this
+      // is a deliberate, narrow carve-out, not a general relaxation.
       const orderTotalMinor = Number(order.total_minor ?? 0);
-      if (orderTotalMinor > 0 && normalizedAmountMinor !== orderTotalMinor) {
-        throw new BadRequestException(
-          `Paid amount (${normalizedAmountMinor}) does not match order total (${orderTotalMinor})`,
-        );
+      const isBookingOrder = order.source_type === 'booking';
+
+      if (orderTotalMinor > 0 && !isBookingOrder) {
+        if (normalizedAmountMinor !== orderTotalMinor) {
+          throw new BadRequestException(
+            `Paid amount (${normalizedAmountMinor}) does not match order total (${orderTotalMinor})`,
+          );
+        }
       }
 
       // 2) lock/find payment row for this order
+      //
+      // NOTE: today there is exactly one payments row per order in the
+      // gateway flow (created up front by checkout completion, status
+      // 'pending', pre-filled with the full order total — see
+      // checkout.service.ts). This ORDER BY makes that selection
+      // deterministic instead of relying on an unordered LIMIT 1, so
+      // that if a second payments row is ever added for an order (e.g. a
+      // booking's balance payment, a future capability — not built yet)
+      // this does not silently grab the wrong one. Preferring the
+      // earliest 'pending' row keeps today's single-row behavior
+      // byte-identical.
       const paymentRes = await tx.execute(
         sql`
         SELECT * FROM payments
         WHERE order_id = ${orderId} AND company_id = ${companyId}
+        ORDER BY (status = 'pending') DESC, created_at ASC
         LIMIT 1
         FOR UPDATE
       ` as any,
@@ -1370,7 +1392,11 @@ export class PaymentService {
         throw new NotFoundException('Payment record not found for order');
       }
 
-      // 3) idempotency: already finalized with same provider ref
+      // 3) idempotency: already finalized with same provider ref — this
+      // MUST run before the booking remaining-balance check below, or a
+      // retry of an already-succeeded payment would sum its own amount
+      // as "already paid" and incorrectly reject itself as overpaying/
+      // already-fully-paid instead of short-circuiting cleanly.
       if (
         payment.status === 'succeeded' &&
         payment.provider === provider &&
@@ -1420,6 +1446,46 @@ export class PaymentService {
         };
       }
 
+      // For a booking order's partial (deposit) gateway payment, the
+      // pre-created payments row was seeded with the FULL order total
+      // (checkout.service.ts always fills amountMinor = order total at
+      // creation, regardless of item type) — so it must not be trusted
+      // as "the amount actually owed" here. Compare against what's
+      // already succeeded for this order instead, mirroring
+      // recordOrderPayment's remaining-balance calculation, so a
+      // downward-tampered or genuinely-partial amount is validated
+      // against reality rather than against that stale seeded value.
+      //
+      // Runs after both idempotency checks above (a retry of this exact
+      // payment already returned by this point), so `payment` here is
+      // guaranteed not yet 'succeeded' — safe to sum all 'succeeded' rows
+      // for the order without excluding it.
+      let remainingMinor = orderTotalMinor;
+      if (isBookingOrder && orderTotalMinor > 0) {
+        const alreadyPaidRes = await tx.execute(
+          sql`
+          SELECT COALESCE(SUM(amount_minor), 0) AS already_paid
+          FROM payments
+          WHERE order_id = ${orderId}
+            AND company_id = ${companyId}
+            AND status = 'succeeded'
+        ` as any,
+        );
+        const alreadyPaidMinor = Number(
+          (alreadyPaidRes as any)?.rows?.[0]?.already_paid ?? 0,
+        );
+        remainingMinor = Math.max(orderTotalMinor - alreadyPaidMinor, 0);
+
+        if (remainingMinor <= 0) {
+          throw new BadRequestException('Order is already fully paid');
+        }
+        if (normalizedAmountMinor > remainingMinor) {
+          throw new BadRequestException(
+            `Paid amount (${normalizedAmountMinor}) exceeds remaining balance (${remainingMinor})`,
+          );
+        }
+      }
+
       const paidDate = paidAt ? new Date(paidAt) : new Date();
 
       // 5) update payment row
@@ -1445,16 +1511,27 @@ export class PaymentService {
         .where(eq(payments.id, payment.id))
         .execute();
 
-      // 6) mark order paid
-      await tx
-        .update(orders)
-        .set({
-          status: 'paid',
-          paidAt: paidDate,
-          updatedAt: new Date(),
-        } as any)
-        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
-        .execute();
+      // 6) mark order paid — only when this payment actually settles the
+      // order in full. For every non-booking order this is unconditionally
+      // true today (step 1 already rejected anything but an exact match),
+      // so this preserves existing behavior exactly. For a booking order's
+      // deposit, the order must stay in its current pending status so a
+      // later balance payment can still be recorded against it.
+      const isOrderNowFullyPaid = isBookingOrder
+        ? normalizedAmountMinor >= remainingMinor
+        : true;
+
+      if (isOrderNowFullyPaid) {
+        await tx
+          .update(orders)
+          .set({
+            status: 'paid',
+            paidAt: paidDate,
+            updatedAt: new Date(),
+          } as any)
+          .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+          .execute();
+      }
 
       // 7) create receipt (idempotent)
       const receipt = await this.createReceiptForPaymentTx(tx, {
@@ -1490,6 +1567,12 @@ export class PaymentService {
         storeId: storeId ?? order.store_id ?? null,
         amountMinor: normalizedAmountMinor,
         currency,
+        // Callers (paystack.service.ts, stripe.service.ts) send an
+        // "order paid" admin email right after this call — for a
+        // booking deposit that hasn't happened yet, so they must check
+        // this before sending that email instead of assuming every
+        // successful call here means the order is fully paid.
+        orderFullyPaid: isOrderNowFullyPaid,
       };
     });
 

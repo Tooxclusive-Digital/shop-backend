@@ -1,0 +1,384 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { and, eq, gte, lt } from 'drizzle-orm';
+import { addMinutes } from 'date-fns';
+import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { db } from 'src/infrastructure/drizzle/types/drizzle';
+import { appointments, services } from 'src/infrastructure/drizzle/schema';
+import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { AuditService } from 'src/domains/audit/audit.service';
+import { User } from 'src/channels/admin/common/types/user.type';
+import { CreateAppointmentInput } from '../input/create-appointment.type';
+import { UpdateAppointmentStatusInput } from '../input/update-appointment-status.type';
+import { BookingResourcesService } from './booking-resources.service';
+import { BookingConfirmedNotificationService } from 'src/domains/notification/email/services/booking-confirmed.service';
+import { StoresService } from 'src/domains/commerce/stores/stores.service';
+
+// Postgres error code for an EXCLUDE constraint violation (distinct from
+// 23505 unique_violation) — this is what fires when two bookings race for
+// the same resource/time and the "no_overlapping_appointments" constraint
+// (see the hand-written migration SQL) rejects the second insert.
+const EXCLUSION_VIOLATION = '23P01';
+
+// How long a payment-pending hold (requiresPayment) reserves the slot
+// before the sweeper releases it. Deliberately much shorter than the
+// cart/checkout TTL (24h) — a booking slot is scarce and specific, unlike
+// a cart, so an abandoned payment shouldn't block a real customer from
+// booking that same time for a full day. 30 minutes covers a normal
+// checkout/payment flow including a slow gateway redirect.
+const HOLD_TTL_MINUTES = 30;
+
+@Injectable()
+export class AppointmentsService {
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly cache: CacheService,
+    private readonly audit: AuditService,
+    private readonly resourcesService: BookingResourcesService,
+    private readonly bookingConfirmedEmail: BookingConfirmedNotificationService,
+    private readonly stores: StoresService,
+  ) {}
+
+  // ----------------- Helpers -----------------
+
+  async findByIdOrThrow(companyId: string, appointmentId: string) {
+    const row = await this.db.query.appointments.findFirst({
+      where: and(
+        eq(appointments.companyId, companyId),
+        eq(appointments.id, appointmentId),
+      ),
+    });
+
+    if (!row) throw new NotFoundException('Appointment not found');
+    return row;
+  }
+
+  private isExclusionViolation(err: any) {
+    return err?.code === EXCLUSION_VIOLATION;
+  }
+
+  // ----------------- Read -----------------
+
+  async list(
+    companyId: string,
+    storeId: string,
+    opts?: {
+      resourceId?: string;
+      status?: string;
+      from?: Date;
+      to?: Date;
+    },
+  ) {
+    const clauses = [
+      eq(appointments.companyId, companyId),
+      eq(appointments.storeId, storeId),
+    ];
+
+    if (opts?.resourceId)
+      clauses.push(eq(appointments.resourceId, opts.resourceId));
+    if (opts?.status) clauses.push(eq(appointments.status, opts.status as any));
+    if (opts?.from) clauses.push(gte(appointments.startAt, opts.from));
+    if (opts?.to) clauses.push(lt(appointments.startAt, opts.to));
+
+    return this.db
+      .select()
+      .from(appointments)
+      .where(and(...clauses))
+      .orderBy(appointments.startAt)
+      .execute();
+  }
+
+  async getById(companyId: string, appointmentId: string) {
+    return this.findByIdOrThrow(companyId, appointmentId);
+  }
+
+  // ----------------- Create -----------------
+
+  // Auto-confirms on success (v1 has no manual-approval step) — a slot
+  // that passes the availability check and doesn't collide at insert
+  // time (guarded by the DB EXCLUDE constraint) is booked immediately.
+  async create(
+    companyId: string,
+    storeId: string,
+    dto: CreateAppointmentInput,
+    ip?: string,
+    // Set when a staff member books on a customer's behalf (admin flow).
+    // Storefront bookings are genuinely anonymous — there's no user to
+    // attribute the audit entry to, so it's skipped rather than writing a
+    // fake id (previously 'guest', which crashed since userId is a real
+    // uuid FK).
+    createdByUserId?: string,
+    // Set by booking-checkout when this appointment is a payment hold —
+    // inserted as 'pending' instead of auto-confirming, since nothing has
+    // been paid yet. The row itself IS the hold: the DB EXCLUDE
+    // constraint already covers status IN ('pending','confirmed'), so a
+    // held slot is exactly as race-free as a confirmed one — no separate
+    // application-level lock needed. Existing callers (admin manual
+    // booking, current storefront flow) pass nothing and keep today's
+    // immediate-confirm behavior byte-identical.
+    requiresPayment?: boolean,
+    // Overrides HOLD_TTL_MINUTES — bank transfer/WhatsApp payments aren't
+    // instant, so a hold started for one of those needs much longer than
+    // a gateway hold to realistically survive until payment lands.
+    holdTtlMinutes?: number,
+  ) {
+    const service = await this.db.query.services.findFirst({
+      where: and(
+        eq(services.companyId, companyId),
+        eq(services.storeId, storeId),
+        eq(services.id, dto.serviceId),
+      ),
+    });
+
+    if (!service) throw new NotFoundException('Service not found');
+    if (!service.isActive)
+      throw new BadRequestException('Service is not available');
+
+    const partySize = dto.partySize ?? 1;
+    if (partySize > service.maxPartySize) {
+      throw new BadRequestException(
+        `partySize exceeds this service's maximum of ${service.maxPartySize}`,
+      );
+    }
+
+    let resourceId = dto.resourceId;
+    if (!resourceId) {
+      const capable = await this.resourcesService.listCapableOfService(
+        companyId,
+        storeId,
+        dto.serviceId,
+      );
+      if (!capable.length) {
+        throw new BadRequestException(
+          'No staff available to perform this service',
+        );
+      }
+      resourceId = capable[0]; // single-resource stores: the only option
+    }
+
+    const startAt = new Date(dto.startAt);
+    if (Number.isNaN(startAt.getTime())) {
+      throw new BadRequestException('Invalid startAt');
+    }
+
+    const totalMinutes =
+      service.durationMinutes +
+      service.bufferBeforeMinutes +
+      service.bufferAfterMinutes;
+    // startAt from the client is the customer-facing (post-buffer) start;
+    // block out the full buffered window internally.
+    const blockStart = addMinutes(startAt, -service.bufferBeforeMinutes);
+    const blockEnd = addMinutes(blockStart, totalMinutes);
+    const endAt = addMinutes(startAt, service.durationMinutes);
+
+    const priceMinor = service.priceMinor;
+    const depositPercent = service.depositPercent ?? null;
+    const depositMinor =
+      depositPercent && priceMinor
+        ? Math.round((priceMinor * depositPercent) / 100)
+        : null;
+
+    try {
+      const [created] = await this.db
+        .insert(appointments)
+        .values({
+          companyId,
+          storeId,
+          serviceId: dto.serviceId,
+          resourceId,
+          customerId: dto.customerId ?? null,
+          guestName: dto.guestName,
+          guestEmail: dto.guestEmail,
+          guestPhone: dto.guestPhone ?? null,
+          startAt: blockStart,
+          endAt: blockEnd,
+          partySize,
+          priceMinor,
+          currency: service.currency,
+          depositPercent,
+          depositMinor,
+          paymentStatus: 'pending',
+          status: requiresPayment ? 'pending' : 'confirmed',
+          source: dto.source ?? 'storefront',
+          customerNote: dto.customerNote ?? null,
+          holdExpiresAt: requiresPayment
+            ? addMinutes(new Date(), holdTtlMinutes ?? HOLD_TTL_MINUTES)
+            : null,
+          ...(dto.metadata ? { metadata: dto.metadata } : {}),
+        })
+        .returning()
+        .execute();
+
+      await this.cache.bumpCompanyVersion(companyId);
+
+      if (createdByUserId) {
+        await this.audit.logAction({
+          action: 'create',
+          entity: 'appointment',
+          entityId: created.id,
+          userId: createdByUserId,
+          ipAddress: ip,
+          details: requiresPayment
+            ? 'Created appointment hold (awaiting payment)'
+            : 'Created appointment',
+          changes: { companyId, storeId, serviceId: dto.serviceId, resourceId },
+        });
+      }
+
+      // Return the customer-facing (non-buffered) window, not the
+      // internal buffered block, so the confirmation shown matches what
+      // was actually offered as a slot.
+      return { ...created, startAt, endAt };
+    } catch (err) {
+      if (this.isExclusionViolation(err)) {
+        throw new ConflictException(
+          'This time slot was just booked by someone else. Please choose another time.',
+        );
+      }
+      throw err;
+    }
+  }
+
+  // ----------------- Update status -----------------
+
+  async updateStatus(
+    companyId: string,
+    appointmentId: string,
+    dto: UpdateAppointmentStatusInput,
+    user?: User,
+    ip?: string,
+  ) {
+    const existing = await this.findByIdOrThrow(companyId, appointmentId);
+
+    if (existing.status === 'cancelled' || existing.status === 'completed') {
+      throw new BadRequestException(
+        `Cannot change status of a ${existing.status} appointment`,
+      );
+    }
+
+    const isCancelling = dto.status === 'cancelled';
+
+    const [updated] = await this.db
+      .update(appointments)
+      .set({
+        status: dto.status,
+        internalNote:
+          dto.internalNote !== undefined
+            ? dto.internalNote
+            : existing.internalNote,
+        cancelledAt: isCancelling ? new Date() : existing.cancelledAt,
+        cancellationReason: isCancelling
+          ? (dto.cancellationReason ?? existing.cancellationReason)
+          : existing.cancellationReason,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(appointments.companyId, companyId),
+          eq(appointments.id, appointmentId),
+        ),
+      )
+      .returning()
+      .execute();
+
+    if (!updated) throw new NotFoundException('Appointment not found');
+
+    await this.cache.bumpCompanyVersion(companyId);
+
+    if (user && ip) {
+      await this.audit.logAction({
+        action: 'update',
+        entity: 'appointment',
+        entityId: updated.id,
+        userId: user.id,
+        ipAddress: ip,
+        details: `Appointment status changed to ${dto.status}`,
+        changes: { before: existing.status, after: dto.status },
+      });
+    }
+
+    // Only on the transition INTO 'confirmed' — not a no-op re-save of an
+    // already-confirmed appointment. The guest's only confirmation today
+    // comes from whoever the merchant tells them over WhatsApp, so this is
+    // the one automated "you're booked" signal they get. Never throws: an
+    // email hiccup must not affect the status change that already committed.
+    if (dto.status === 'confirmed' && existing.status !== 'confirmed') {
+      void (async () => {
+        const [service, store] = await Promise.all([
+          this.db.query.services.findFirst({
+            where: and(
+              eq(services.companyId, companyId),
+              eq(services.id, updated.serviceId),
+            ),
+          }),
+          this.stores
+            .getStoreById(companyId, updated.storeId)
+            .catch(() => null),
+        ]);
+
+        await this.bookingConfirmedEmail
+          .sendBookingConfirmedEmail({
+            toEmail: updated.guestEmail,
+            companyId,
+            storeId: updated.storeId,
+            appointmentId: updated.id,
+            serviceName: service?.name ?? 'your service',
+            startAt: (updated.startAt as Date).toISOString(),
+            guestName: updated.guestName,
+            storeName: store?.name,
+          })
+          .catch((err) =>
+            console.error('Failed to send booking confirmed email:', err),
+          );
+      })();
+    }
+
+    return updated;
+  }
+
+  // Customer/guest self-service cancel — no cutoff enforced in v1 (open
+  // policy, per product decision).
+  async cancelByGuest(
+    companyId: string,
+    appointmentId: string,
+    guestEmail: string,
+    reason?: string,
+  ) {
+    const existing = await this.findByIdOrThrow(companyId, appointmentId);
+
+    if (existing.guestEmail.toLowerCase() !== guestEmail.toLowerCase()) {
+      throw new BadRequestException('Email does not match this appointment');
+    }
+
+    if (existing.status === 'cancelled' || existing.status === 'completed') {
+      throw new BadRequestException(
+        `Cannot cancel a ${existing.status} appointment`,
+      );
+    }
+
+    const [updated] = await this.db
+      .update(appointments)
+      .set({
+        status: 'cancelled',
+        cancelledAt: new Date(),
+        cancellationReason: reason ?? 'Cancelled by customer',
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(appointments.companyId, companyId),
+          eq(appointments.id, appointmentId),
+        ),
+      )
+      .returning()
+      .execute();
+
+    await this.cache.bumpCompanyVersion(companyId);
+    return updated;
+  }
+}

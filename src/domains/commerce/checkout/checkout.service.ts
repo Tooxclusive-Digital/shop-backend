@@ -72,6 +72,18 @@ export class CheckoutService {
     return String(v);
   }
 
+  // orders.totalMinor/subtotalMinor were never populated at
+  // checkout-completion time — only the major-unit columns — so they sat
+  // at their schema default of 0 for every checkout-created order. That
+  // silently defeated finalizeGatewayPaymentForOrder's amount checks
+  // (guarded by `orderTotalMinor > 0`), for booking orders and regular
+  // product orders alike. Same rounding convention already used
+  // elsewhere in this file/orders.service.ts (Math.round(x * 100)).
+  private toMinor(v: any): number {
+    const n = Number(v ?? 0);
+    return Number.isFinite(n) ? Math.round(n * 100) : 0;
+  }
+
   private addMoney(a: Money, b: Money): Money {
     return (Number(a ?? '0') + Number(b ?? '0')).toFixed(2);
   }
@@ -1227,6 +1239,9 @@ export class CheckoutService {
             taxTotal: this.toMoney(co.taxTotal),
             shippingTotal: this.toMoney(co.shippingTotal),
             total: this.toMoney(co.total),
+
+            subtotalMinor: this.toMinor(co.subtotal),
+            totalMinor: this.toMinor(co.total),
 
             paymentMethodType: paymentMethodType as any,
             paymentProvider: paymentProvider as any,

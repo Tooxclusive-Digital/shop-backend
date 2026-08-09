@@ -103,6 +103,12 @@ export class StripeStorefrontController extends BaseController {
       throw new BadRequestException('sessionId is required');
     }
 
-    return this.stripeService.verifyAndSyncOrder(companyId, storeId, sessionId);
+    const result = await this.stripeService.verifyAndSyncOrder(
+      companyId,
+      storeId,
+      sessionId,
+    );
+
+    return result;
   }
 }

@@ -71,6 +71,9 @@ export const orderItems = pgTable(
     index('order_items_company_variant_idx').on(t.companyId, t.variantId),
     // Single-lookup path for "which order is this appointment's" —
     // avoids joining through order_items with no index otherwise.
-    index('order_items_company_appointment_idx').on(t.companyId, t.appointmentId),
+    index('order_items_company_appointment_idx').on(
+      t.companyId,
+      t.appointmentId,
+    ),
   ],
 );

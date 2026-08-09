@@ -1555,13 +1555,14 @@ export class ProductsService {
   async getProductForEdit(companyId: string, productId: string) {
     return this.cache.getOrSetVersioned(
       companyId,
-      ['catalog', 'product', productId, 'edit', 'v2'],
+      ['catalog', 'product', productId, 'edit', 'v3'],
       async () => {
         // 1) product base fields (+ defaultImageId so we can compute defaultImageIndex)
         const product = await this.db
           .select({
             id: products.id,
             name: products.name,
+            slug: products.slug,
             description: products.description,
             status: products.status,
             productType: products.productType,
@@ -1752,6 +1753,7 @@ export class ProductsService {
         return {
           id: product.id,
           name: product.name,
+          slug: product.slug,
           description: product.description ?? null,
           status: product.status,
           productType: product.productType,

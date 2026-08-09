@@ -1,0 +1,195 @@
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { and, eq, isNull } from 'drizzle-orm';
+import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { db } from 'src/infrastructure/drizzle/types/drizzle';
+import { serviceAddons } from 'src/infrastructure/drizzle/schema';
+import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { AuditService } from 'src/domains/audit/audit.service';
+import { User } from 'src/channels/admin/common/types/user.type';
+import { CreateServiceAddonInput } from '../input/create-service-addon.type';
+import { UpdateServiceAddonInput } from '../input/update-service-addon.type';
+
+@Injectable()
+export class ServiceAddonsService {
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly cache: CacheService,
+    private readonly audit: AuditService,
+  ) {}
+
+  async findByIdOrThrow(companyId: string, addonId: string) {
+    const row = await this.db.query.serviceAddons.findFirst({
+      where: and(
+        eq(serviceAddons.companyId, companyId),
+        eq(serviceAddons.id, addonId),
+        isNull(serviceAddons.deletedAt),
+      ),
+    });
+
+    if (!row) throw new NotFoundException('Service add-on not found');
+    return row;
+  }
+
+  async list(
+    companyId: string,
+    storeId: string,
+    opts?: { activeOnly?: boolean },
+  ) {
+    return this.cache.getOrSetVersioned(
+      companyId,
+      [
+        'booking',
+        'service-addons',
+        storeId,
+        opts?.activeOnly ? 'active' : 'all',
+      ],
+      async () => {
+        const clauses = [
+          eq(serviceAddons.companyId, companyId),
+          eq(serviceAddons.storeId, storeId),
+          isNull(serviceAddons.deletedAt),
+        ];
+
+        if (opts?.activeOnly) clauses.push(eq(serviceAddons.isActive, true));
+
+        return this.db
+          .select({
+            id: serviceAddons.id,
+            name: serviceAddons.name,
+            description: serviceAddons.description,
+            priceMinor: serviceAddons.priceMinor,
+            currency: serviceAddons.currency,
+            sortOrder: serviceAddons.sortOrder,
+            isActive: serviceAddons.isActive,
+          })
+          .from(serviceAddons)
+          .where(and(...clauses))
+          .orderBy(serviceAddons.sortOrder, serviceAddons.name)
+          .execute();
+      },
+    );
+  }
+
+  async create(
+    companyId: string,
+    dto: CreateServiceAddonInput,
+    user?: User,
+    ip?: string,
+  ) {
+    const [created] = await this.db
+      .insert(serviceAddons)
+      .values({
+        companyId,
+        storeId: dto.storeId,
+        name: dto.name,
+        description: dto.description ?? null,
+        priceMinor: dto.priceMinor,
+        currency: dto.currency ?? 'GBP',
+        sortOrder: dto.sortOrder ?? 0,
+        isActive: dto.isActive ?? true,
+      })
+      .returning()
+      .execute();
+
+    await this.cache.bumpCompanyVersion(companyId);
+
+    if (user && ip) {
+      await this.audit.logAction({
+        action: 'create',
+        entity: 'service_addon',
+        entityId: created.id,
+        userId: user.id,
+        ipAddress: ip,
+        details: 'Created service add-on',
+        changes: { companyId, storeId: created.storeId, name: created.name },
+      });
+    }
+
+    return created;
+  }
+
+  async update(
+    companyId: string,
+    addonId: string,
+    dto: UpdateServiceAddonInput,
+    user?: User,
+    ip?: string,
+  ) {
+    const existing = await this.findByIdOrThrow(companyId, addonId);
+
+    const [updated] = await this.db
+      .update(serviceAddons)
+      .set({
+        name: dto.name ?? existing.name,
+        description:
+          dto.description !== undefined
+            ? dto.description
+            : existing.description,
+        priceMinor: dto.priceMinor ?? existing.priceMinor,
+        currency: dto.currency ?? existing.currency,
+        sortOrder: dto.sortOrder ?? existing.sortOrder,
+        isActive: dto.isActive === undefined ? existing.isActive : dto.isActive,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(serviceAddons.companyId, companyId),
+          eq(serviceAddons.id, addonId),
+        ),
+      )
+      .returning()
+      .execute();
+
+    if (!updated) throw new NotFoundException('Service add-on not found');
+
+    await this.cache.bumpCompanyVersion(companyId);
+
+    if (user && ip) {
+      await this.audit.logAction({
+        action: 'update',
+        entity: 'service_addon',
+        entityId: updated.id,
+        userId: user.id,
+        ipAddress: ip,
+        details: 'Updated service add-on',
+        changes: { before: existing, after: updated },
+      });
+    }
+
+    return updated;
+  }
+
+  async delete(companyId: string, addonId: string, user?: User, ip?: string) {
+    const existing = await this.findByIdOrThrow(companyId, addonId);
+
+    const [deleted] = await this.db
+      .update(serviceAddons)
+      .set({ deletedAt: new Date() })
+      .where(
+        and(
+          eq(serviceAddons.companyId, companyId),
+          eq(serviceAddons.id, addonId),
+        ),
+      )
+      .returning()
+      .execute();
+
+    if (!deleted) throw new NotFoundException('Service add-on not found');
+
+    await this.cache.bumpCompanyVersion(companyId);
+
+    if (user && ip) {
+      await this.audit.logAction({
+        action: 'delete',
+        entity: 'service_addon',
+        entityId: addonId,
+        userId: user.id,
+        ipAddress: ip,
+        details: 'Deleted service add-on',
+        changes: { companyId, storeId: existing.storeId, name: existing.name },
+      });
+    }
+
+    return { success: true };
+  }
+}

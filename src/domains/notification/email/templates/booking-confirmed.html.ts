@@ -1,38 +1,25 @@
-export interface BookingCheckoutStartedTemplateData {
-  orderNumber: string;
+export interface BookingConfirmedTemplateData {
   serviceName: string;
-  startAt: string; // ISO
-  amountDueMinor: number;
-  currency: string;
-  isDeposit: boolean;
+  startAt: string;
+  guestName: string;
   storeName?: string;
-  paymentUrl: string;
 }
 
-export const bookingCheckoutStartedHtml = (
-  d: BookingCheckoutStartedTemplateData,
-): string => {
-  const amount = (d.amountDueMinor / 100).toLocaleString('en-NG', {
-    minimumFractionDigits: 2,
-  });
-  const when = new Date(d.startAt).toLocaleString('en-NG', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
-
-  return `
+export const bookingConfirmedHtml = (
+  d: BookingConfirmedTemplateData,
+): string => `
 <!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Complete your booking</title>
+    <title>Booking Confirmed</title>
   </head>
 
   <body style="margin: 0; padding: 0; background-color: #f5f7f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, Helvetica, sans-serif; color: #0f172a;">
 
     <div style="display: none; max-height: 0; overflow: hidden; opacity: 0; color: transparent;">
-      Your time slot for ${d.serviceName} is held — complete payment to confirm it.
+      Your booking for ${d.serviceName} has been confirmed.
     </div>
 
     <table width="100%" cellpadding="0" cellspacing="0" style="padding: 28px 16px">
@@ -53,9 +40,6 @@ export const bookingCheckoutStartedHtml = (
                     <td align="left" valign="middle" style="font-size: 15px; font-weight: 700; color: #0f172a;">
                       ${d.storeName ?? 'Store'}
                     </td>
-                    <td align="right" valign="middle" style="font-size: 12px; color: #64748b">
-                      Order ${d.orderNumber}
-                    </td>
                   </tr>
                 </table>
               </td>
@@ -64,9 +48,9 @@ export const bookingCheckoutStartedHtml = (
             <!-- Title -->
             <tr>
               <td style="padding: 6px 26px 0 26px">
-                <div style="font-size: 20px; font-weight: 700; letter-spacing: -0.2px;">Your booking is on hold</div>
+                <div style="font-size: 20px; font-weight: 700; letter-spacing: -0.2px;">Booking Confirmed</div>
                 <div style="margin-top: 6px; font-size: 13px; color: #64748b; line-height: 1.6;">
-                  We've reserved your time for ${d.serviceName} — complete payment below to confirm it. This hold won't last forever, so don't wait too long.
+                  Hi ${d.guestName}, your booking has been confirmed. We look forward to seeing you.
                 </div>
               </td>
             </tr>
@@ -89,25 +73,11 @@ export const bookingCheckoutStartedHtml = (
                   </tr>
 
                   <tr style="border-top: 1px solid #eef2f6; background-color: #f8fafc;">
-                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Time</td>
-                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 600; color: #0f172a;">${when}</td>
-                  </tr>
-
-                  <tr style="border-top: 1px solid #eef2f6;">
-                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">${d.isDeposit ? 'Deposit due now' : 'Amount due'}</td>
-                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 700; color: #00626F;">${d.currency} ${amount}</td>
+                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Date &amp; Time</td>
+                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 700; color: #00626F;">${new Date(d.startAt).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })}</td>
                   </tr>
 
                 </table>
-              </td>
-            </tr>
-
-            <!-- CTA -->
-            <tr>
-              <td style="padding: 22px 26px 0 26px;" align="center">
-                <a href="${d.paymentUrl}" style="display: inline-block; padding: 12px 28px; background-color: #00626F; color: #ffffff; font-size: 13px; font-weight: 600; text-decoration: none; border-radius: 8px;">
-                  Complete your booking
-                </a>
               </td>
             </tr>
 
@@ -116,7 +86,7 @@ export const bookingCheckoutStartedHtml = (
               <td style="padding: 22px 26px 26px 26px; font-size: 13px; line-height: 1.7; color: #334155;">
                 <div style="height: 1px; background-color: #eef2f6; margin-bottom: 18px;"></div>
                 <p style="margin: 0; font-size: 12px; color: #64748b;">
-                  If you didn't mean to start this booking, you can safely ignore this email — the hold will release on its own.
+                  If you have any questions about your booking, just reply to this email.
                 </p>
               </td>
             </tr>
@@ -142,4 +112,3 @@ export const bookingCheckoutStartedHtml = (
   </body>
 </html>
 `;
-};

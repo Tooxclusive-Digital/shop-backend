@@ -4,25 +4,22 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, isNull, lt } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
-  orders,
-  orderItems,
-  orderCounters,
-  orderEvents,
-  payments,
   services,
   appointments,
+  serviceAddons,
 } from 'src/infrastructure/drizzle/schema';
-import { sql } from 'drizzle-orm';
 import { AppointmentsService } from 'src/domains/booking/services/appointments.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { isSubscriptionUsable } from 'src/channels/admin/common/guards/subscription-status.util';
 import { planHasFeature } from 'src/channels/admin/common/guards/plan-features.map';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
-import { BookingCheckoutStartedNotificationService } from 'src/domains/notification/email/services/booking-checkout-started.service';
+import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
+import { buildWhatsAppCheckoutUrl } from 'src/domains/commerce/checkout/helpers/whatsapp-message.helper';
+import { BookingRequestAdminNotificationService } from 'src/domains/notification/email/services/booking-request-admin.service';
 import { StartBookingCheckoutInput } from '../input/start-booking-checkout.type';
 
 // Emergency kill switch, independent of the plan-feature gate — a plan
@@ -34,6 +31,11 @@ function bookingCheckoutEnabled(): boolean {
   return process.env.BOOKING_CHECKOUT_ENABLED !== 'false';
 }
 
+// No online payment is collected for bookings — the merchant confirms and
+// arranges payment manually over WhatsApp. This just bounds how long an
+// unconfirmed hold blocks the slot before sweepExpiredHolds releases it.
+const HOLD_TTL_MINUTES = 24 * 60;
+
 @Injectable()
 export class BookingCheckoutService {
   constructor(
@@ -41,7 +43,8 @@ export class BookingCheckoutService {
     private readonly appointments: AppointmentsService,
     private readonly subscriptions: CompanySubscriptionsService,
     private readonly stores: StoresService,
-    private readonly checkoutStartedEmail: BookingCheckoutStartedNotificationService,
+    private readonly paymentMethods: PaymentMethodsService,
+    private readonly bookingRequestAdminEmail: BookingRequestAdminNotificationService,
   ) {}
 
   private async assertEnabled(companyId: string) {
@@ -65,37 +68,12 @@ export class BookingCheckoutService {
     }
   }
 
-  // Same order-number generation `checkout.service.ts` already uses for
-  // every other order — a plain counter row per company, not duplicated
-  // logic, just re-implemented here since it's a private method there and
-  // this domain deliberately doesn't route through CheckoutService.complete()
-  // (see Phase 3 plan notes: checkouts/checkout_items are structurally
-  // 1:1 with a cart, which booking-checkout doesn't have).
-  private async generateOrderNumber(tx: any, companyId: string) {
-    const [row] = await tx
-      .insert(orderCounters)
-      .values({ companyId, nextNumber: 1, updatedAt: new Date() })
-      .onConflictDoUpdate({
-        target: orderCounters.companyId,
-        set: {
-          nextNumber: sql`${orderCounters.nextNumber} + 1`,
-          updatedAt: new Date(),
-        },
-      })
-      .returning({ nextNumber: orderCounters.nextNumber });
-
-    return `ORD-${String(Number(row.nextNumber)).padStart(6, '0')}`;
-  }
-
   /**
-   * Holds the slot (an 'pending' appointment — see AppointmentsService.create's
-   * requiresPayment param) and creates a real order + a pending payments row
-   * for it, in the same shape checkout.service.ts's complete() creates one,
-   * so finalizeGatewayPaymentForOrder (Phase 2) finds and finalizes it the
-   * same way it does for a product order.
-   *
-   * Does not go through CheckoutService.complete() — see the module-level
-   * comment on generateOrderNumber for why.
+   * Holds the slot (a 'pending' appointment — see AppointmentsService.create's
+   * requiresPayment param) and returns a WhatsApp deep link so the guest can
+   * message the merchant directly to arrange payment/confirmation. No order
+   * or payment record is created here — if the merchant wants one, they
+   * create it manually from the admin dashboard once payment is settled.
    */
   async start(companyId: string, dto: StartBookingCheckoutInput, ip?: string) {
     await this.assertEnabled(companyId);
@@ -114,16 +92,55 @@ export class BookingCheckoutService {
         'This service is not bookable online — Enquire Now only',
       );
     }
-    if (service.priceMinor === null) {
+
+    const methods = await this.paymentMethods.listStoreMethods(
+      companyId,
+      dto.storeId,
+    );
+    const whatsappRow = methods.find(
+      (r: any) => r.method === 'whatsapp' && r.isEnabled,
+    );
+    const whatsappMerchantNumber =
+      (whatsappRow?.config as any)?.phoneNumber ?? null;
+
+    if (!whatsappMerchantNumber) {
       throw new BadRequestException(
-        'This service has custom pricing and cannot be paid for online',
+        'WhatsApp booking is not available for this store',
       );
     }
 
-    // 1) Hold the slot. AppointmentsService.create already does resource
-    // auto-selection, deposit-amount calculation, and the EXCLUDE-
-    // constraint conflict handling (throws ConflictException if the slot
-    // was just taken) — reused as-is, not duplicated.
+    // Selected add-ons are informational only — no payment is collected
+    // for them here (see service-addons.schema.ts); re-fetched server-side
+    // rather than trusting client-supplied name/price, same principle as
+    // re-pricing a cart at checkout. Snapshotted onto the appointment's
+    // metadata (not just the WhatsApp message text) so the merchant still
+    // has a record of what was requested even if that WhatsApp thread is
+    // lost — see AppointmentsService.create's metadata param.
+    const addonIds = (dto.addonIds ?? []).filter(Boolean);
+    const selectedAddons = addonIds.length
+      ? await this.db
+          .select({
+            id: serviceAddons.id,
+            name: serviceAddons.name,
+            priceMinor: serviceAddons.priceMinor,
+            currency: serviceAddons.currency,
+          })
+          .from(serviceAddons)
+          .where(
+            and(
+              eq(serviceAddons.companyId, companyId),
+              eq(serviceAddons.storeId, dto.storeId),
+              eq(serviceAddons.isActive, true),
+              isNull(serviceAddons.deletedAt),
+              inArray(serviceAddons.id, addonIds),
+            ),
+          )
+          .execute()
+      : [];
+
+    // Hold the slot. AppointmentsService.create already does resource
+    // auto-selection and the EXCLUDE-constraint conflict handling (throws
+    // ConflictException if the slot was just taken) — reused as-is.
     const appointment = await this.appointments.create(
       companyId,
       dto.storeId,
@@ -138,226 +155,97 @@ export class BookingCheckoutService {
         partySize: dto.partySize,
         customerNote: dto.customerNote,
         source: 'storefront',
+        metadata: selectedAddons.length
+          ? { addons: selectedAddons }
+          : undefined,
       },
       ip,
       undefined, // createdByUserId — storefront booking, no acting admin
       true, // requiresPayment — insert as 'pending', not auto-confirmed
+      HOLD_TTL_MINUTES,
     );
 
-    const wantsDepositOnly = !!(dto.payDepositOnly && appointment.depositMinor);
-    const amountDueMinor = wantsDepositOnly
-      ? (appointment.depositMinor as number)
-      : (appointment.priceMinor as number);
-
-    if (!amountDueMinor || amountDueMinor <= 0) {
-      throw new BadRequestException('Nothing to pay for this booking');
-    }
-
-    // 2) Create the order + a pending payments row, holdExpiresAt-backed
-    // via the appointment itself (the appointment row IS the hold — see
-    // AppointmentsService.create's requiresPayment comment).
-    const result = await this.db.transaction(async (tx) => {
-      const orderNumber = await this.generateOrderNumber(tx, companyId);
-      const fullTotalMajor = ((appointment.priceMinor as number) / 100).toFixed(
-        2,
-      );
-
-      const [order] = await tx
-        .insert(orders)
-        .values({
-          companyId,
-          orderNumber,
-          storeId: dto.storeId,
-          checkoutId: null,
-          cartId: null,
-          status: 'pending_payment',
-          channel: 'online',
-          currency: appointment.currency,
-          customerId: dto.customerId ?? null,
-          // No fulfillment happens for a service order — 'shipping' is
-          // the same inert default other non-checkout order-creation
-          // paths already use (manual-orders.service.ts,
-          // orders.service.ts) when there's nothing to actually ship.
-          deliveryMethodType: 'shipping',
-          sourceType: 'booking',
-          subtotal: fullTotalMajor,
-          discountTotal: '0.00',
-          taxTotal: '0.00',
-          shippingTotal: '0.00',
-          total: fullTotalMajor,
-          subtotalMinor: appointment.priceMinor as number,
-          totalMinor: appointment.priceMinor as number,
-          paymentMethodType: 'gateway',
-        } as any)
-        .returning()
-        .execute();
-
-      await tx.insert(orderEvents).values({
-        companyId,
-        orderId: order.id,
-        type: 'created',
-        fromStatus: null,
-        toStatus: order.status,
-        actorUserId: null,
-        ipAddress: ip ?? null,
-        message: 'Order created from booking checkout',
-        meta: { appointmentId: appointment.id, serviceId: dto.serviceId },
-      });
-
-      await tx.insert(orderItems).values({
-        companyId,
-        orderId: order.id,
-        productId: null,
-        variantId: null,
-        itemType: 'service',
-        serviceId: dto.serviceId,
-        appointmentId: appointment.id,
-        sku: null,
-        name: service.name,
-        quantity: 1,
-        unitPrice: fullTotalMajor,
-        lineTotal: fullTotalMajor,
-        unitPriceMinor: appointment.priceMinor as number,
-        lineTotalMinor: appointment.priceMinor as number,
-        metadata: {
-          staffId: appointment.resourceId,
-          startAt: appointment.startAt,
-          endAt: appointment.endAt,
-          depositPercent: appointment.depositPercent,
-          payDepositOnly: wantsDepositOnly,
-          // Lets the storefront's payment page recover the guest's
-          // email from just the orderId (getOrderStorefront already
-          // returns order_items.metadata) — without this, a guest who
-          // loses the checkout-start URL (which carried it as a query
-          // param) would have no way back in, since orders.customerId
-          // is null for a guest booking and the appointment's own
-          // getById route requires the email as proof of ownership to
-          // read it back — a chicken-and-egg problem this avoids.
-          guestName: dto.guestName,
-          guestEmail: dto.guestEmail,
-        },
-      } as any);
-
-      // Pending payments row, seeded the same way checkout.service.ts
-      // seeds one for a gateway checkout — finalizeGatewayPaymentForOrder
-      // (Phase 2) locks and finalizes this exact row. amountMinor here is
-      // what's actually being requested right now (deposit or full), not
-      // necessarily the order total — Phase 2's booking-order branch
-      // validates against the real remaining balance regardless of what
-      // this row was seeded with.
-      const [payment] = await tx
-        .insert(payments)
-        .values({
-          companyId,
-          storeId: dto.storeId,
-          orderId: order.id,
-          method: 'gateway',
-          status: 'pending',
-          currency: appointment.currency,
-          amountMinor: amountDueMinor,
-          reference: order.orderNumber,
-        } as any)
-        .returning()
-        .execute();
-
-      // Stamp the hold with its order — once this is set, the hold
-      // sweeper leaves the appointment alone even past holdExpiresAt
-      // (it's now awaiting payment on a real order, not an abandoned
-      // hold; see sweepExpiredHolds).
-      await tx
-        .update(appointments)
-        .set({ orderId: order.id, updatedAt: new Date() })
-        .where(
-          and(
-            eq(appointments.companyId, companyId),
-            eq(appointments.id, appointment.id),
-          ),
-        )
-        .execute();
-
-      return { order, payment };
-    });
-
-    // Fire-and-forget, after commit — this email is the guest's ONLY
-    // durable link back to /booking-checkout/:orderId if they close the
-    // tab before paying. Non-fatal: a failed send shouldn't fail a
-    // checkout-start request that already succeeded (the hold, order,
-    // and payment are all real regardless of whether this email lands).
     const store = await this.stores
       .getStoreById(companyId, dto.storeId)
       .catch(() => null);
 
-    void this.checkoutStartedEmail
-      .sendBookingCheckoutStartedEmail({
-        toEmail: dto.guestEmail,
-        companyId,
-        storeId: dto.storeId,
-        orderId: result.order.id,
-        orderNumber: result.order.orderNumber,
-        serviceName: service.name,
-        startAt: (appointment.startAt as Date).toISOString(),
-        amountDueMinor,
-        currency: appointment.currency,
-        isDeposit: wantsDepositOnly,
-        storeName: store?.name,
-      })
-      .catch((err) =>
-        console.error('Failed to send booking checkout started email:', err),
+    const formatMoney = (amountMinor: number, currency: string) =>
+      new Intl.NumberFormat('en-NG', { style: 'currency', currency }).format(
+        amountMinor / 100,
       );
+
+    const priceMajor = ((appointment.priceMinor as number) ?? 0) / 100;
+    const message = [
+      `Hello! I'd like to book ${service.name} at ${store?.name ?? 'your store'}`,
+      `Preferred time: ${(appointment.startAt as Date).toISOString()}`,
+      priceMajor
+        ? `Price: ${new Intl.NumberFormat('en-NG', {
+            style: 'currency',
+            currency: appointment.currency,
+          }).format(priceMajor)}`
+        : null,
+      selectedAddons.length
+        ? [
+            'Add-ons:',
+            ...selectedAddons.map(
+              (a) => `- ${a.name} (${formatMoney(a.priceMinor, a.currency)})`,
+            ),
+          ].join('\n')
+        : null,
+      `Name: ${dto.guestName}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const whatsappUrl = buildWhatsAppCheckoutUrl(
+      whatsappMerchantNumber,
+      message,
+    );
+
+    // Parallel channel to the WhatsApp message, not a replacement — a
+    // merchant who misses/loses that chat still has the full request in
+    // their inbox. Fire-and-forget: an email hiccup must not fail a
+    // checkout-start request that already succeeded (the hold is real
+    // regardless of whether this lands).
+    if (store?.storeEmail) {
+      void this.bookingRequestAdminEmail
+        .sendBookingRequestAdminEmail({
+          toEmail: store.storeEmail,
+          appointmentId: appointment.id,
+          serviceName: service.name,
+          startAt: (appointment.startAt as Date).toISOString(),
+          guestName: dto.guestName,
+          guestEmail: dto.guestEmail,
+          guestPhone: dto.guestPhone,
+          priceMinor: appointment.priceMinor as number | null,
+          currency: appointment.currency,
+          addons: selectedAddons.length ? selectedAddons : undefined,
+          customerNote: dto.customerNote,
+          storeName: store?.name,
+        })
+        .catch((err) =>
+          console.error('Failed to send booking request admin email:', err),
+        );
+    }
 
     return {
       appointmentId: appointment.id,
-      orderId: result.order.id,
-      orderNumber: result.order.orderNumber,
-      paymentId: result.payment.id,
-      amountDueMinor,
-      currency: appointment.currency,
-      isDeposit: wantsDepositOnly,
+      whatsappUrl,
     };
   }
 
-  // Called once the order's payment actually succeeds (from the payment
-  // webhook flow, alongside finalizeGatewayPaymentForOrder) — flips the
-  // held appointment from 'pending' to 'confirmed'. Not every payment
-  // fully pays the order (a deposit doesn't), but the appointment itself
-  // is confirmed on ANY successful payment, deposit or full — the
-  // customer paid something real and the slot is genuinely theirs now.
-  async confirmAppointmentForOrder(companyId: string, orderId: string) {
-    const [item] = await this.db
-      .select({ appointmentId: orderItems.appointmentId })
-      .from(orderItems)
-      .where(
-        and(
-          eq(orderItems.companyId, companyId),
-          eq(orderItems.orderId, orderId),
-          eq(orderItems.itemType, 'service'),
-        ),
-      )
-      .limit(1)
-      .execute();
-
-    if (!item?.appointmentId) return null;
-
-    return this.appointments.updateStatus(companyId, item.appointmentId, {
-      status: 'confirmed',
-    });
-  }
-
   // Releases abandoned holds — a 'pending' appointment whose holdExpiresAt
-  // has passed and that never got an order attached (orderId still null;
-  // once an order exists the appointment is awaiting payment on a real
-  // order, not an abandoned hold, and stays until that order/payment
-  // resolves some other way). Cancelling rather than deleting keeps the
-  // row as a record and — critically — removes it from the
-  // no_overlapping_appointments EXCLUDE constraint's WHERE (status IN
-  // ('pending','confirmed')) predicate, freeing the slot.
+  // has passed and the merchant never confirmed it. Cancelling rather than
+  // deleting keeps the row as a record and — critically — removes it from
+  // the no_overlapping_appointments EXCLUDE constraint's WHERE
+  // (status IN ('pending','confirmed')) predicate, freeing the slot.
   async sweepExpiredHolds(): Promise<number> {
     const expired = await this.db
       .update(appointments)
       .set({
         status: 'cancelled',
         cancelledAt: new Date(),
-        cancellationReason: 'Booking hold expired before payment',
+        cancellationReason: 'Booking hold expired before confirmation',
         updatedAt: new Date(),
       })
       .where(

@@ -45,11 +45,10 @@ export class StorefrontAppointmentsController extends BaseController {
     });
   }
 
-  // Paid booking flow — holds the slot (appointment status 'pending'),
-  // creates a real order + pending payment for the deposit or full
-  // amount, and returns what the frontend needs to hand off to the
-  // payment gateway. The appointment confirms once payment succeeds
-  // (see the payment-verify controllers' confirmAppointmentForOrder call).
+  // Holds the slot (appointment status 'pending', no order/payment created)
+  // and returns a WhatsApp deep link so the guest can message the merchant
+  // to arrange payment/confirmation directly. The merchant confirms the
+  // appointment and creates an order manually from the admin dashboard.
   @Post('checkout')
   async startCheckout(
     @CurrentCompanyId() companyId: string,

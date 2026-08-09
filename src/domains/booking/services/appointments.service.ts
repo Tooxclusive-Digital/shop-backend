@@ -16,6 +16,8 @@ import { User } from 'src/channels/admin/common/types/user.type';
 import { CreateAppointmentInput } from '../input/create-appointment.type';
 import { UpdateAppointmentStatusInput } from '../input/update-appointment-status.type';
 import { BookingResourcesService } from './booking-resources.service';
+import { BookingConfirmedNotificationService } from 'src/domains/notification/email/services/booking-confirmed.service';
+import { StoresService } from 'src/domains/commerce/stores/stores.service';
 
 // Postgres error code for an EXCLUDE constraint violation (distinct from
 // 23505 unique_violation) — this is what fires when two bookings race for
@@ -38,6 +40,8 @@ export class AppointmentsService {
     private readonly cache: CacheService,
     private readonly audit: AuditService,
     private readonly resourcesService: BookingResourcesService,
+    private readonly bookingConfirmedEmail: BookingConfirmedNotificationService,
+    private readonly stores: StoresService,
   ) {}
 
   // ----------------- Helpers -----------------
@@ -118,6 +122,10 @@ export class AppointmentsService {
     // booking, current storefront flow) pass nothing and keep today's
     // immediate-confirm behavior byte-identical.
     requiresPayment?: boolean,
+    // Overrides HOLD_TTL_MINUTES — bank transfer/WhatsApp payments aren't
+    // instant, so a hold started for one of those needs much longer than
+    // a gateway hold to realistically survive until payment lands.
+    holdTtlMinutes?: number,
   ) {
     const service = await this.db.query.services.findFirst({
       where: and(
@@ -199,8 +207,9 @@ export class AppointmentsService {
           source: dto.source ?? 'storefront',
           customerNote: dto.customerNote ?? null,
           holdExpiresAt: requiresPayment
-            ? addMinutes(new Date(), HOLD_TTL_MINUTES)
+            ? addMinutes(new Date(), holdTtlMinutes ?? HOLD_TTL_MINUTES)
             : null,
+          ...(dto.metadata ? { metadata: dto.metadata } : {}),
         })
         .returning()
         .execute();
@@ -291,6 +300,42 @@ export class AppointmentsService {
         details: `Appointment status changed to ${dto.status}`,
         changes: { before: existing.status, after: dto.status },
       });
+    }
+
+    // Only on the transition INTO 'confirmed' — not a no-op re-save of an
+    // already-confirmed appointment. The guest's only confirmation today
+    // comes from whoever the merchant tells them over WhatsApp, so this is
+    // the one automated "you're booked" signal they get. Never throws: an
+    // email hiccup must not affect the status change that already committed.
+    if (dto.status === 'confirmed' && existing.status !== 'confirmed') {
+      void (async () => {
+        const [service, store] = await Promise.all([
+          this.db.query.services.findFirst({
+            where: and(
+              eq(services.companyId, companyId),
+              eq(services.id, updated.serviceId),
+            ),
+          }),
+          this.stores
+            .getStoreById(companyId, updated.storeId)
+            .catch(() => null),
+        ]);
+
+        await this.bookingConfirmedEmail
+          .sendBookingConfirmedEmail({
+            toEmail: updated.guestEmail,
+            companyId,
+            storeId: updated.storeId,
+            appointmentId: updated.id,
+            serviceName: service?.name ?? 'your service',
+            startAt: (updated.startAt as Date).toISOString(),
+            guestName: updated.guestName,
+            storeName: store?.name,
+          })
+          .catch((err) =>
+            console.error('Failed to send booking confirmed email:', err),
+          );
+      })();
     }
 
     return updated;

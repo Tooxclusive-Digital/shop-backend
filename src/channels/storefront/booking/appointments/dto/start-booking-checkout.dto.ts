@@ -1,5 +1,5 @@
 import {
-  IsBoolean,
+  IsArray,
   IsDateString,
   IsEmail,
   IsInt,
@@ -44,6 +44,7 @@ export class StartBookingCheckoutDto {
   customerNote?: string;
 
   @IsOptional()
-  @IsBoolean()
-  payDepositOnly?: boolean;
+  @IsArray()
+  @IsUUID('7', { each: true })
+  addonIds?: string[];
 }

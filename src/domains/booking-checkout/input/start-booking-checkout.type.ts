@@ -13,8 +13,8 @@ export type StartBookingCheckoutInput = {
 
   customerNote?: string;
 
-  // Merchant lets the deposit be paid, or the full amount up front — the
-  // caller (storefront) decides which the customer chose; this domain
-  // only computes what that amount actually is.
-  payDepositOnly?: boolean;
+  // Store-wide add-ons the guest selected (see service-addons.schema.ts) —
+  // included in the WhatsApp message only, since no payment is collected
+  // here; the merchant confirms/charges for them manually.
+  addonIds?: string[];
 };

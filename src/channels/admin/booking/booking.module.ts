@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AdminServiceCategoriesModule } from './service-categories/service-categories.module';
+import { AdminServiceAddonsModule } from './service-addons/service-addons.module';
 import { AdminServicesModule } from './services/services.module';
 import { AdminResourcesModule } from './resources/resources.module';
 import { AdminAppointmentsModule } from './appointments/appointments.module';
@@ -7,6 +8,7 @@ import { AdminAppointmentsModule } from './appointments/appointments.module';
 @Module({
   imports: [
     AdminServiceCategoriesModule,
+    AdminServiceAddonsModule,
     AdminServicesModule,
     AdminResourcesModule,
     AdminAppointmentsModule,

@@ -1,14 +1,19 @@
 import { Module } from '@nestjs/common';
 import { ServiceCategoriesService } from './services/service-categories.service';
+import { ServiceAddonsService } from './services/service-addons.service';
 import { ServicesService } from './services/services.service';
 import { BookingResourcesService } from './services/booking-resources.service';
 import { BookingAvailabilityService } from './services/booking-availability.service';
 import { AvailabilitySlotsService } from './services/availability-slots.service';
 import { AppointmentsService } from './services/appointments.service';
+import { NotificationModule } from 'src/domains/notification/notification.module';
+import { StoresModule } from 'src/domains/commerce/stores/stores.module';
 
 @Module({
+  imports: [NotificationModule, StoresModule],
   providers: [
     ServiceCategoriesService,
+    ServiceAddonsService,
     ServicesService,
     BookingResourcesService,
     BookingAvailabilityService,
@@ -17,6 +22,7 @@ import { AppointmentsService } from './services/appointments.service';
   ],
   exports: [
     ServiceCategoriesService,
+    ServiceAddonsService,
     ServicesService,
     BookingResourcesService,
     BookingAvailabilityService,

@@ -16,15 +16,11 @@ import { StorefrontGuard } from 'src/channels/storefront/common/guard/storefront
 import { CurrentCompanyId } from 'src/channels/storefront/common/decorators/current-company-id.decorator';
 import { CurrentStoreId } from 'src/channels/storefront/common/decorators/current-store.decorator';
 import { PaystackService } from 'src/domains/billing/payment/services/paystack.service';
-import { BookingCheckoutService } from 'src/domains/booking-checkout/services/booking-checkout.service';
 
 @Controller('payments/paystack')
 @UseGuards(StorefrontGuard)
 export class PaystackStorefrontController extends BaseController {
-  constructor(
-    private readonly paystackService: PaystackService,
-    private readonly bookingCheckout: BookingCheckoutService,
-  ) {
+  constructor(private readonly paystackService: PaystackService) {
     super();
   }
 
@@ -109,21 +105,6 @@ export class PaystackStorefrontController extends BaseController {
       storeId,
       reference,
     );
-
-    // No-ops for a normal product order (confirmAppointmentForOrder finds
-    // no service line item and returns null) — safe to call unconditionally
-    // rather than threading sourceType through verifyAndSyncOrder's return
-    // shape just to gate this.
-    if (result?.orderId) {
-      await this.bookingCheckout
-        .confirmAppointmentForOrder(companyId, result.orderId as string)
-        .catch((err) =>
-          console.error(
-            'confirmAppointmentForOrder failed after paystack verify:',
-            err,
-          ),
-        );
-    }
 
     return result;
   }

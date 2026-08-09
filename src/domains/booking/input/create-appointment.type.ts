@@ -13,4 +13,10 @@ export type CreateAppointmentInput = {
   customerNote?: string;
 
   source?: 'storefront' | 'admin';
+
+  // Free-form extension point — currently used to snapshot selected
+  // service_addons (name + price at booking time) so they survive on the
+  // appointment record even if the WhatsApp thread that originally
+  // carried them is lost. See appointments.schema.ts's metadata column.
+  metadata?: Record<string, unknown>;
 };

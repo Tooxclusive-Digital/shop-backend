@@ -212,6 +212,8 @@ export const quoteRequestItems = pgTable(
   ],
 );
 
+// Deprecated — superseded by quoteSeries below (store-scoped). Kept only
+// so existing rows aren't dropped; no code writes to this table anymore.
 export const quoteCounters = pgTable(
   'quote_counters',
   {
@@ -221,4 +223,42 @@ export const quoteCounters = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
   },
   (t) => [uniqueIndex('quote_counters_company_unique').on(t.companyId)],
+);
+
+// Per-store quote numbering, mirroring invoice_series/order_series — each
+// store gets its own independent QT-000001, 000002, ... sequence instead
+// of sharing one company-wide counter.
+export const quoteSeries = pgTable(
+  'quote_series',
+  {
+    id: uuid('id').primaryKey().$defaultFn(defaultId),
+
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+
+    storeId: uuid('store_id')
+      .notNull()
+      .references(() => stores.id, { onDelete: 'cascade' }),
+
+    name: text('name').notNull().default('Default'),
+    prefix: text('prefix').notNull().default('QT-'),
+    padding: integer('padding').notNull().default(6),
+
+    nextNumber: integer('next_number').notNull().default(1),
+
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex('quote_series_company_store_name_unique').on(
+      t.companyId,
+      t.storeId,
+      t.name,
+    ),
+  ],
 );

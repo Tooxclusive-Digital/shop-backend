@@ -20,7 +20,7 @@ import {
   orders,
   orderItems,
   productImages,
-  orderCounters,
+  orderSeries,
   orderEvents,
   payments,
   products,
@@ -934,32 +934,42 @@ export class CheckoutService {
     return this.getCheckout(companyId, checkoutId);
   }
 
-  async generateOrderNumber(tx: any, companyId: string): Promise<string> {
-    return this.generateOrderNumberWithPrefix(tx, companyId, 'ORD');
+  async generateOrderNumber(
+    tx: any,
+    companyId: string,
+    storeId: string,
+  ): Promise<string> {
+    return this.generateOrderNumberWithPrefix(tx, companyId, storeId, 'ORD');
   }
 
+  // Store-scoped via order_series — each store gets its own ORD-000001,
+  // 000002, ... sequence instead of sharing one company-wide counter.
   private async generateOrderNumberWithPrefix(
     tx: any,
     companyId: string,
+    storeId: string,
     prefix: string,
   ): Promise<string> {
     const [row] = await tx
-      .insert(orderCounters)
+      .insert(orderSeries)
       .values({
         id: randomUUID(),
         companyId,
+        storeId,
+        name: 'Default',
+        prefix: `${prefix}-`,
         nextNumber: 1,
         updatedAt: new Date(),
       })
       .onConflictDoUpdate({
-        target: orderCounters.companyId,
+        target: [orderSeries.companyId, orderSeries.storeId, orderSeries.name],
         set: {
           // next_number = next_number + 1
-          nextNumber: sql`${orderCounters.nextNumber} + 1`,
+          nextNumber: sql`${orderSeries.nextNumber} + 1`,
           updatedAt: new Date(),
         },
       })
-      .returning({ nextNumber: orderCounters.nextNumber });
+      .returning({ nextNumber: orderSeries.nextNumber });
 
     const seq = Number(row.nextNumber);
     return `${prefix}-${String(seq).padStart(6, '0')}`;
@@ -1199,8 +1209,13 @@ export class CheckoutService {
       let orderRow: any;
       let didCreateOrder = false;
       const orderNumber = isWhatsAppCheckout
-        ? await this.generateOrderNumberWithPrefix(tx, companyId, 'SC')
-        : await this.generateOrderNumber(tx, companyId);
+        ? await this.generateOrderNumberWithPrefix(
+            tx,
+            companyId,
+            co.storeId,
+            'SC',
+          )
+        : await this.generateOrderNumber(tx, companyId, co.storeId);
 
       try {
         const [order] = await tx

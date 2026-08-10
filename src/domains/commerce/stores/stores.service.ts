@@ -12,6 +12,9 @@ import {
   stores,
   storeDomains,
   userStoreAccess,
+  invoiceSeries,
+  orderSeries,
+  quoteSeries,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
@@ -112,6 +115,52 @@ export class StoresService {
           .onConflictDoNothing()
           .execute();
       }
+
+      // Give this store its own invoice numbering sequence — without this,
+      // every store in the company falls back to sharing the single global
+      // (storeId: null) series seeded at company signup, so a second store's
+      // first invoice would continue the first store's sequence instead of
+      // starting its own INV-000001. The allocation query in
+      // InvoiceService already prefers a store-specific series over the
+      // global one when both exist, so this alone is enough to fix it for
+      // any store created from this point on.
+      await tx
+        .insert(invoiceSeries)
+        .values({
+          companyId,
+          storeId: store.id,
+          year: null,
+          name: 'Default',
+          prefix: 'INV-',
+          nextNumber: 1,
+        })
+        .onConflictDoNothing()
+        .execute();
+
+      // Same reasoning as invoiceSeries above, for order and quote numbers.
+      await tx
+        .insert(orderSeries)
+        .values({
+          companyId,
+          storeId: store.id,
+          name: 'Default',
+          prefix: 'ORD-',
+          nextNumber: 1,
+        })
+        .onConflictDoNothing()
+        .execute();
+
+      await tx
+        .insert(quoteSeries)
+        .values({
+          companyId,
+          storeId: store.id,
+          name: 'Default',
+          prefix: 'QT-',
+          nextNumber: 1,
+        })
+        .onConflictDoNothing()
+        .execute();
 
       // ✅ upload if base64 provided
       if (payload.base64Image) {

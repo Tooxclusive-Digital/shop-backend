@@ -147,7 +147,11 @@ export class QuoteService {
    * calc entirely — an un-priced quote line contributes nothing until a
    * price is set, rather than being treated as a zero-priced line.
    */
-  private async recalcQuoteTotalsTx(tx: db, companyId: string, quoteId: string) {
+  private async recalcQuoteTotalsTx(
+    tx: db,
+    companyId: string,
+    quoteId: string,
+  ) {
     const [quote] = await tx
       .select()
       .from(quoteRequests)
@@ -192,13 +196,17 @@ export class QuoteService {
       // was last persisted on the row, or clearing the tax (taxId -> null)
       // silently keeps taxing at the old rate.
       const taxRateBps = item.taxId ? Number(t?.rateBps ?? 0) : 0;
-      const taxInclusive = item.taxId ? Boolean(t?.isInclusive ?? false) : false;
+      const taxInclusive = item.taxId
+        ? Boolean(t?.isInclusive ?? false)
+        : false;
       const taxExempt = Boolean(item.taxExempt ?? false);
 
       // discountMinor here is per-line (existing field), applied before tax
       const unitAfterDiscount = Math.max(
         Number(item.unitPriceMinor) -
-          Math.round(Number(item.discountMinor ?? 0) / Number(item.quantity || 1)),
+          Math.round(
+            Number(item.discountMinor ?? 0) / Number(item.quantity || 1),
+          ),
         0,
       );
 
@@ -1023,9 +1031,7 @@ export class QuoteService {
       if (!quote) throw new NotFoundException('Quote not found');
 
       if (quote.status === 'converted') {
-        throw new BadRequestException(
-          'Converted quotes cannot be repriced',
-        );
+        throw new BadRequestException('Converted quotes cannot be repriced');
       }
 
       const patch: Record<string, unknown> = { updatedAt: new Date() };

@@ -16,10 +16,10 @@ import {
   inventoryLocations,
   inventoryReservations,
   invoices,
-  orderCounters,
   orderEvents,
   orderItems,
   orders,
+  orderSeries,
   products,
   productVariants,
   subscriptionPlans,
@@ -30,6 +30,7 @@ import { AddManualOrderItemInput } from './input/add-manual-order-item.type';
 import { UpdateManualOrderItemInput } from './input/update-manual-order-item.type';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
+import { planHasFeature } from 'src/channels/admin/common/guards/plan-features.map';
 
 type TxOrDb = DbType | any;
 
@@ -43,45 +44,55 @@ export class ManualOrdersService {
     private readonly invoiceService: InvoiceService,
   ) {}
 
-  // 1. Seed on company creation (your existing pattern is fine here)
-  async seedOrderCounterForCompany(companyId: string) {
-    await this.db
-      .insert(orderCounters)
-      .values({ companyId, nextNumber: 1, updatedAt: new Date() })
-      .onConflictDoNothing() // ← safer than check-then-insert
-      .execute();
-  }
+  // Counters are seeded per store, at store-creation time (see
+  // StoresService.createStore / SetupService) — a company has no stores
+  // yet at company-creation time, so nothing to seed here anymore.
 
-  // 2. Allocate atomically on every order (your existing counter approach)
-  private async allocateOrderNumberInTx(tx: TxOrDb, companyId: string) {
+  // Allocate atomically on every order, scoped per store — each store
+  // gets its own ORD-000001, 000002, ... sequence via order_series,
+  // instead of every store in a company sharing one counter.
+  private async allocateOrderNumberInTx(
+    tx: TxOrDb,
+    companyId: string,
+    storeId: string,
+  ) {
     const [existing] = await tx
       .select()
-      .from(orderCounters)
-      .where(eq(orderCounters.companyId, companyId))
+      .from(orderSeries)
+      .where(
+        and(
+          eq(orderSeries.companyId, companyId),
+          eq(orderSeries.storeId, storeId),
+          eq(orderSeries.name, 'Default'),
+        ),
+      )
       .for('update')
       .execute();
 
     if (!existing) {
       await tx
-        .insert(orderCounters)
+        .insert(orderSeries)
         .values({
           companyId,
+          storeId,
+          name: 'Default',
+          prefix: 'ORD-',
           nextNumber: 2, // next call gets 2
           updatedAt: new Date(),
         })
         .execute();
-      return 1; // first order gets 1
+      return 1; // first order for this store gets 1
     }
 
     const toUse = existing.nextNumber; // ← use what's stored
 
     await tx
-      .update(orderCounters)
+      .update(orderSeries)
       .set({
         nextNumber: toUse + 1, // ← increment for next caller
         updatedAt: new Date(),
       })
-      .where(eq(orderCounters.companyId, companyId))
+      .where(eq(orderSeries.id, existing.id))
       .execute();
 
     return toUse; // ← return the incremented value
@@ -106,19 +117,31 @@ export class ManualOrdersService {
         throw new BadRequestException('currency is required');
       }
 
+      if (!input.storeId) {
+        throw new BadRequestException('storeId is required');
+      }
+      const storeId = input.storeId;
+
       // ✅ skip already-used numbers in case counter is stale
       let orderNo: string;
       let attempts = 0;
       while (true) {
-        const nextNo = await this.allocateOrderNumberInTx(tx, companyId);
+        const nextNo = await this.allocateOrderNumberInTx(
+          tx,
+          companyId,
+          storeId,
+        );
         orderNo = `ORD-${String(nextNo).padStart(6, '0')}`;
 
+        // Order numbers only need to be unique per store now, not
+        // company-wide — two stores can both have an ORD-000001.
         const [exists] = await tx
           .select({ id: orders.id })
           .from(orders)
           .where(
             and(
               eq(orders.companyId, companyId),
+              eq(orders.storeId, storeId),
               eq(orders.orderNumber, orderNo),
             ),
           )
@@ -166,7 +189,7 @@ export class ManualOrdersService {
           status: 'draft',
           channel: input.channel ?? 'manual',
           currency: input.currency,
-          storeId: input.storeId ?? null,
+          storeId,
           customerId: input.customerId ?? null,
           deliveryMethodType: 'shipping',
           shippingAddress: input.shippingAddress ?? null,
@@ -1317,7 +1340,10 @@ export class ManualOrdersService {
         });
       }
 
-      // Invoices are Enterprise-only — skip for all other plans
+      // Invoicing requires the 'invoicing' plan feature (Pro+) — this must
+      // match invoice.controller.ts's @RequirePlanFeature('invoicing')
+      // gate exactly, or a Pro-plan company can see/manage invoices via
+      // the API but never get one auto-created here.
       const [planRow] = await this.db
         .select({ planName: subscriptionPlans.name })
         .from(companySubscriptions)
@@ -1329,7 +1355,10 @@ export class ManualOrdersService {
         .limit(1)
         .execute();
 
-      if (ctx?.skipInvoice || !isEnterprisePlan(planRow?.planName)) {
+      if (
+        ctx?.skipInvoice ||
+        !planHasFeature(planRow?.planName ?? '', 'invoicing')
+      ) {
         return { order: after, invoice: null };
       }
 
@@ -1378,7 +1407,9 @@ export class ManualOrdersService {
     ctx?: { tx?: TxOrDb; skipPlanGate?: boolean },
   ) {
     // POS checkout uses the invoice as its internal payment backbone on
-    // every plan — only customer-facing invoicing is Enterprise-gated.
+    // every plan (skipPlanGate: true) — only customer-facing invoicing
+    // requires the 'invoicing' plan feature (Pro+), matching
+    // invoice.controller.ts's @RequirePlanFeature('invoicing') gate.
     if (!ctx?.skipPlanGate) {
       const [sub] = await this.db
         .select({ planName: subscriptionPlans.name })
@@ -1391,7 +1422,7 @@ export class ManualOrdersService {
         .limit(1)
         .execute();
 
-      if (!isEnterprisePlan(sub?.planName)) return null;
+      if (!planHasFeature(sub?.planName ?? '', 'invoicing')) return null;
     }
 
     const tx = ctx?.tx ?? this.db;

@@ -181,6 +181,8 @@ export const orders = pgTable(
   ],
 );
 
+// Deprecated — superseded by orderSeries below (store-scoped). Kept only so
+// existing rows aren't dropped; no code writes to this table anymore.
 export const orderCounters = pgTable(
   'order_counters',
   {
@@ -190,4 +192,42 @@ export const orderCounters = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
   },
   (t) => [uniqueIndex('order_counters_company_unique').on(t.companyId)],
+);
+
+// Per-store order numbering, mirroring invoice_series — each store gets
+// its own independent ORD-000001, 000002, ... sequence instead of sharing
+// one company-wide counter (the bug order_counters had).
+export const orderSeries = pgTable(
+  'order_series',
+  {
+    id: uuid('id').primaryKey().$defaultFn(defaultId),
+
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+
+    storeId: uuid('store_id')
+      .notNull()
+      .references(() => stores.id, { onDelete: 'cascade' }),
+
+    name: text('name').notNull().default('Default'), // "Default", "Storefront checkout"
+    prefix: text('prefix').notNull().default('ORD-'),
+    padding: integer('padding').notNull().default(6),
+
+    nextNumber: integer('next_number').notNull().default(1),
+
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex('order_series_company_store_name_unique').on(
+      t.companyId,
+      t.storeId,
+      t.name,
+    ),
+  ],
 );

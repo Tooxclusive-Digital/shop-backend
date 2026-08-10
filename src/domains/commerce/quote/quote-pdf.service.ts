@@ -81,6 +81,10 @@ export class QuotePdfService {
     // Some lines (e.g. "Service charge") are total-only — unitPriceMinor is
     // nullable in the DB precisely to support this, but the template never
     // rendered it that way until now.
+    // Despite the "Minor" suffix, every one of these fields (item-level and
+    // header-level) is stamped by QuoteService.recalcQuoteTotalsTx off of
+    // unitPriceMinor, which stores plain naira — not kobo — so none of them
+    // are divided by 100 here, matching the existing convention above.
     const lineItems = items.map((it) => {
       const hasUnitPrice =
         it.unitPriceMinor !== null && it.unitPriceMinor !== undefined;
@@ -90,18 +94,23 @@ export class QuotePdfService {
         description: it.nameSnapshot ?? 'Item',
         quantity,
         unitPrice: hasUnitPrice ? fmt(it.unitPriceMinor as any) : null,
+        taxLabel:
+          hasUnitPrice && it.taxName
+            ? `${it.taxName} (${(Number(it.taxRateBps ?? 0) / 100).toFixed(2)}%)`
+            : hasUnitPrice
+              ? 'No tax'
+              : '',
         lineTotal: hasUnitPrice
-          ? fmt((it.unitPriceMinor as any) * quantity)
+          ? fmt(Number(it.lineNetMinor ?? (it.unitPriceMinor as any) * quantity))
           : null,
       };
     });
 
-    const subTotalMinor = items.reduce((sum, it) => {
-      const hasUnitPrice =
-        it.unitPriceMinor !== null && it.unitPriceMinor !== undefined;
-      if (!hasUnitPrice) return sum;
-      return sum + (it.unitPriceMinor as any) * Number(it.quantity ?? 1);
-    }, 0);
+    const discountPercent = Number(quote.discountPercent ?? 0);
+    const discountLabel =
+      discountPercent > 0
+        ? `Discount (${discountPercent}%)`
+        : 'Discount';
 
     const data = {
       quote: {
@@ -112,8 +121,21 @@ export class QuotePdfService {
           year: 'numeric',
         }),
       },
-      subTotal: fmt(subTotalMinor),
-      total: fmt(subTotalMinor),
+      subTotal: fmt(Number(quote.subtotalMinor ?? 0)),
+      discount: Number(quote.discountMinor ?? 0) > 0
+        ? fmt(Number(quote.discountMinor ?? 0))
+        : null,
+      discountLabel,
+      shipping: Number(quote.shippingMinor ?? 0) > 0
+        ? fmt(Number(quote.shippingMinor ?? 0))
+        : null,
+      adjustment: Number(quote.adjustmentMinor ?? 0) !== 0
+        ? fmt(Number(quote.adjustmentMinor ?? 0))
+        : null,
+      tax: Number(quote.taxMinor ?? 0) > 0
+        ? fmt(Number(quote.taxMinor ?? 0))
+        : null,
+      total: fmt(Number(quote.totalMinor ?? 0)),
       supplier: {
         name: normalizedBranding.supplierName ?? 'Your Company',
         address: normalizedBranding.supplierAddress ?? '',
@@ -137,7 +159,7 @@ export class QuotePdfService {
       },
       lines: lineItems,
       note: quote.customerNote ?? null,
-      exclusiveOfVat: Boolean((quote as any).totalsSnapshot?.tax),
+      taxInclusive: Boolean(quote.taxInclusive),
     };
 
     const html = wrapInHtml(this.renderQuoteTemplate(data));
@@ -207,6 +229,7 @@ ${
       <th style="text-align:left; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Item &amp; Description</th>
       <th style="text-align:right; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Qty</th>
       <th style="text-align:right; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Rate</th>
+      <th style="text-align:left; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Tax</th>
       <th style="text-align:right; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Amount</th>
     </tr>
   </thead>
@@ -219,6 +242,7 @@ ${
       <td style="padding:12px 16px; color:#333;">${l.description}</td>
       <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice === null ? '' : l.quantity}</td>
       <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice ?? ''}</td>
+      <td style="padding:12px 16px; text-align:left; color:#666; font-size:11px;">${l.taxLabel}</td>
       <td style="padding:12px 16px; text-align:right; font-weight:600; color:#222;">${l.lineTotal ?? ''}</td>
     </tr>`,
       )
@@ -232,6 +256,38 @@ ${
       <td style="padding:10px 16px; color:#555;">Sub Total</td>
       <td style="padding:10px 16px; text-align:right; color:#222;">${data.subTotal}</td>
     </tr>
+    ${
+      data.discount
+        ? `<tr>
+      <td style="padding:10px 16px; color:#555;">${data.discountLabel}</td>
+      <td style="padding:10px 16px; text-align:right; color:#222;">-${data.discount}</td>
+    </tr>`
+        : ''
+    }
+    ${
+      data.shipping
+        ? `<tr>
+      <td style="padding:10px 16px; color:#555;">Shipping</td>
+      <td style="padding:10px 16px; text-align:right; color:#222;">${data.shipping}</td>
+    </tr>`
+        : ''
+    }
+    ${
+      data.adjustment
+        ? `<tr>
+      <td style="padding:10px 16px; color:#555;">Adjustment</td>
+      <td style="padding:10px 16px; text-align:right; color:#222;">${data.adjustment}</td>
+    </tr>`
+        : ''
+    }
+    ${
+      data.tax
+        ? `<tr>
+      <td style="padding:10px 16px; color:#555;">Tax</td>
+      <td style="padding:10px 16px; text-align:right; color:#222;">${data.tax}</td>
+    </tr>`
+        : ''
+    }
     <tr style="background:#f1f5f9;">
       <td style="padding:10px 16px; font-weight:700; color:#111;">Total</td>
       <td style="padding:10px 16px; text-align:right; font-weight:700; color:#111;">${data.total}</td>
@@ -240,8 +296,8 @@ ${
 </div>
 
 ${
-  data.exclusiveOfVat
-    ? `<div style="margin-bottom:32px; text-align:right; font-size:10px; color:#999;">Prices exclusive of VAT</div>`
+  data.taxInclusive
+    ? `<div style="margin-bottom:32px; text-align:right; font-size:10px; color:#999;">Prices inclusive of tax</div>`
     : ''
 }
 

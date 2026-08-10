@@ -8,6 +8,8 @@ import {
   jsonb,
   uniqueIndex,
   varchar,
+  boolean,
+  numeric,
 } from 'drizzle-orm/pg-core';
 import { companies } from '../../companies/companies.schema';
 import { stores } from '../stores/stores.schema'; // adjust path/name to your stores table
@@ -15,6 +17,7 @@ import { defaultId } from 'src/infrastructure/drizzle/id';
 import { products } from '../../catalogs/products.schema';
 import { productVariants } from '../../catalogs/variants.schema';
 import { customers } from '../../customers/customers.schema';
+import { taxes } from '../../billing/tax/taxes.schema';
 
 export const quoteRequests = pgTable(
   'quote_requests',
@@ -73,6 +76,10 @@ export const quoteRequests = pgTable(
     // Money
     currency: text('currency').default('GBP'),
 
+    // Deprecated — never populated. Superseded by the typed totals columns
+    // below (mirrors invoices.schema.ts's subtotalMinor/discountMinor/
+    // shippingMinor/taxMinor/adjustmentMinor pattern). Left in place rather
+    // than dropped since removing a column needs its own migration pass.
     totalsSnapshot: jsonb('totals_snapshot').$type<{
       subtotal?: number;
       tax?: number;
@@ -80,6 +87,31 @@ export const quoteRequests = pgTable(
       discount?: number;
       total?: number;
     }>(),
+
+    // -----------------------------
+    // Header-level totals (minor units) — Zoho-style quote pricing.
+    // All NOT NULL DEFAULT 0 so existing quote rows backfill safely.
+    // -----------------------------
+    subtotalMinor: integer('subtotal_minor').notNull().default(0),
+
+    // Flat discount OR percentage — like invoices, only one is meaningful
+    // at a time; percent is applied against subtotalMinor when set.
+    discountMinor: integer('discount_minor').notNull().default(0),
+    discountPercent: numeric('discount_percent', {
+      precision: 5,
+      scale: 2,
+    })
+      .notNull()
+      .default('0'),
+
+    shippingMinor: integer('shipping_minor').notNull().default(0),
+    taxMinor: integer('tax_minor').notNull().default(0),
+    adjustmentMinor: integer('adjustment_minor').notNull().default(0),
+    totalMinor: integer('total_minor').notNull().default(0),
+
+    // Tax-inclusive vs tax-exclusive pricing mode for the whole quote —
+    // mirrors the "Tax Inclusive" dropdown in the Zoho quote form.
+    taxInclusive: boolean('tax_inclusive').notNull().default(false),
 
     // Zoho estimate ownership on quote (all nullable)
     zohoContactId: text('zoho_contact_id'),
@@ -142,6 +174,22 @@ export const quoteRequestItems = pgTable(
     unitPriceMinor: integer('unit_price_minor'), // null until quoted
     discountMinor: integer('discount_minor').default(0), // optional
     lineNote: text('line_note'),
+
+    // -----------------------------
+    // Per-line tax (mirrors invoice_lines.schema.ts) — nullable/defaulted
+    // so existing items backfill safely.
+    // -----------------------------
+    taxId: uuid('tax_id').references(() => taxes.id, { onDelete: 'set null' }),
+    taxName: text('tax_name'),
+    taxRateBps: integer('tax_rate_bps').notNull().default(0),
+    taxInclusive: boolean('tax_inclusive').notNull().default(false),
+    taxExempt: boolean('tax_exempt').notNull().default(false),
+    taxMinor: integer('tax_minor').notNull().default(0),
+
+    // Derived, stored line totals (minor units) — kept stable once quoted,
+    // same rationale as invoice_lines.lineNetMinor/lineTotalMinor.
+    lineNetMinor: integer('line_net_minor').notNull().default(0),
+    lineTotalMinor: integer('line_total_minor').notNull().default(0),
 
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
     deletedAt: timestamp('deleted_at', { mode: 'date' }),

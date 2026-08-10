@@ -17,8 +17,6 @@ import { SessionsService } from '../auth/services/sessions.service';
 import { CreateCompanyInput } from './input/create-company.type';
 import { UpdateCompanyInput } from './input/update-company.type';
 import { currencyForCountry } from './utils/country-currency';
-import { InvoiceService } from '../billing/invoice/invoice.service';
-import { ManualOrdersService } from '../commerce/orders/manual-orders.service';
 import { CompanySubscriptionsService } from '../subscriptions/services/company-subscriptions.service';
 import { OnboardingDripService } from 'src/domains/notification/email/services/onboarding-drip.service';
 import { NewSignupAdminNotificationService } from 'src/domains/notification/email/services/new-signup.service';
@@ -32,8 +30,6 @@ export class CompaniesService {
     private readonly sessions: SessionsService,
     private readonly permissionService: PermissionsService,
     private readonly companySettingsService: CompanySettingsService,
-    private readonly invoiceService: InvoiceService,
-    private readonly manualOrdersService: ManualOrdersService,
     private readonly subscriptions: CompanySubscriptionsService, // ← add
     private readonly onboardingDrip: OnboardingDripService,
     private readonly newSignupAdmin: NewSignupAdminNotificationService,
@@ -159,9 +155,9 @@ export class CompaniesService {
     // 2) seed permissions
     await this.permissionService.seedDefaultPermissionsForCompany(company.id);
 
-    // 3) seed invoice series + order counter
-    await this.invoiceService.seedDefaultInvoiceSeriesForCompany(company.id);
-    await this.manualOrdersService.seedOrderCounterForCompany(company.id);
+    // 3) order/invoice/quote series are now seeded per-store, at store
+    // creation time (see StoresService.createStore / SetupService), not
+    // here, since a company has no stores yet.
 
     // 4) start 14-day trial ← new
     await this.subscriptions.startTrial(company.id);

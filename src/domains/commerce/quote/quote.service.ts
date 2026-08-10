@@ -22,7 +22,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
   quoteRequests,
   quoteRequestItems,
-  quoteCounters,
+  quoteSeries,
 } from 'src/infrastructure/drizzle/schema/commerce/quotes/quote-requests.schema';
 
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -103,19 +103,34 @@ export class QuoteService {
     return `QT-${String(n).padStart(6, '0')}`;
   }
 
-  private async getNextQuoteNumberTx(tx: db, companyId: string) {
+  // Store-scoped via quote_series — each store gets its own QT-000001,
+  // 000002, ... sequence instead of sharing one company-wide counter.
+  private async getNextQuoteNumberTx(
+    tx: db,
+    companyId: string,
+    storeId: string,
+  ) {
     const [existing] = await tx
       .select()
-      .from(quoteCounters)
-      .where(eq(quoteCounters.companyId, companyId))
+      .from(quoteSeries)
+      .where(
+        and(
+          eq(quoteSeries.companyId, companyId),
+          eq(quoteSeries.storeId, storeId),
+          eq(quoteSeries.name, 'Default'),
+        ),
+      )
       .for('update')
       .execute();
 
     if (!existing) {
       const nextNumber = 1;
 
-      await tx.insert(quoteCounters).values({
+      await tx.insert(quoteSeries).values({
         companyId,
+        storeId,
+        name: 'Default',
+        prefix: 'QT-',
         nextNumber: 2,
         updatedAt: new Date(),
       });
@@ -126,12 +141,12 @@ export class QuoteService {
     const nextNumber = existing.nextNumber;
 
     await tx
-      .update(quoteCounters)
+      .update(quoteSeries)
       .set({
         nextNumber: nextNumber + 1,
         updatedAt: new Date(),
       })
-      .where(eq(quoteCounters.companyId, companyId))
+      .where(eq(quoteSeries.id, existing.id))
       .execute();
 
     return this.formatQuoteNumber(nextNumber);
@@ -323,7 +338,11 @@ export class QuoteService {
     const currency = await this.getStoreCurrency(storeId);
 
     const created = await this.db.transaction(async (tx) => {
-      const quoteNumber = await this.getNextQuoteNumberTx(tx, companyId);
+      const quoteNumber = await this.getNextQuoteNumberTx(
+        tx,
+        companyId,
+        storeId,
+      );
 
       const [quote] = await tx
         .insert(quoteRequests)

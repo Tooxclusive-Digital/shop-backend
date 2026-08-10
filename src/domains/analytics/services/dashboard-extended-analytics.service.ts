@@ -122,7 +122,11 @@ function resolveComparisonRange(args: ExtendedAnalyticsArgs): AnalyticsRange {
 
 @Injectable()
 export class DashboardExtendedAnalyticsService {
-  private readonly SALE_STATUSES = ['paid', 'fulfilled'] as const;
+  // A sale only counts once fulfilled — a 'paid' order can still be
+  // refunded or cancelled before fulfillment, so counting it here would
+  // overstate revenue/units against the Sales tab's own cards, which only
+  // count fulfilled orders.
+  private readonly SALE_STATUSES = ['fulfilled'] as const;
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DbType,
@@ -150,33 +154,41 @@ export class DashboardExtendedAnalyticsService {
   ) {
     const storeClause = storeId ? eq(orders.storeId, storeId) : undefined;
 
+    // Align with the dashboard's computeGrossSalesCards/salesTimeseries:
+    // fall back to createdAt for manual orders that never got a paidAt, so
+    // the same order lands in the same 30-day window on both pages.
     const baseWhere = and(
       eq(orders.companyId, companyId),
-      gte(orders.createdAt, range.from),
-      lt(orders.createdAt, range.to),
+      gte(sql`coalesce(${orders.paidAt}, ${orders.createdAt})`, range.from),
+      lt(sql`coalesce(${orders.paidAt}, ${orders.createdAt})`, range.to),
       storeClause,
     );
 
     const [[salesResult], [refundResult]] = await Promise.all([
       this.db
         .select({
-          // ✅ subtotalMinor excludes shipping, fallback to subtotal * 100
+          // subtotal/total are already minor-unit-scaled on this schema
+          // (see dashboard-commerce-analytics.service.ts's
+          // computeGrossSalesCards for the same fix) — no ×100 needed when
+          // falling back from subtotalMinor/totalMinor.
           grossSalesMinor: sql<number>`
           coalesce(
             nullif(sum(${orders.subtotalMinor}), 0),
-            sum(cast(${orders.subtotal} as numeric) * 100)
+            sum(cast(${orders.subtotal} as numeric))
           )
         `,
+          // Same as subtotal/total above — discountTotal doesn't need a
+          // ×100 conversion; verified against real order data (2026-08-10):
+          // sum(discountTotal) as-is matched the expected fraction of
+          // sum(subtotal), while ×100 inflated it 100x. discountTotalMinor
+          // isn't used here at all — treated as unreliable.
           discountTotalMinor: sql<number>`
-          coalesce(
-            nullif(sum(${orders.discountTotalMinor}), 0),
-            sum(cast(${orders.discountTotal} as numeric) * 100)
-          )
+          coalesce(sum(cast(${orders.discountTotal} as numeric)), 0)
         `,
           totalMinor: sql<number>`
           coalesce(
             nullif(sum(${orders.totalMinor}), 0),
-            sum(cast(${orders.total} as numeric) * 100)
+            sum(cast(${orders.total} as numeric))
           )
         `,
           orderCount: sql<number>`count(*)`,

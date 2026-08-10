@@ -274,6 +274,10 @@ export class AuthService {
       throw new BadRequestException('Invalid credentials');
     }
 
+    if (!user.isActive) {
+      throw new BadRequestException('This account has been removed');
+    }
+
     return user;
   }
 
@@ -339,6 +343,9 @@ export class AuthService {
 
     const user = await this.userService.findUserByEmail(profile.email);
     if (user) {
+      if (!user.isActive) {
+        throw new BadRequestException('This account has been removed');
+      }
       return this.completeLogin(user, ip);
     }
 

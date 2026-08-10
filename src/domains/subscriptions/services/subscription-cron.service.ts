@@ -302,6 +302,7 @@ export class SubscriptionCronService {
       .where(
         and(
           eq(users.companyId, companyId),
+          eq(users.isActive, true),
           // Owner is too busy in a lot of these companies to see billing
           // reminders in time — accountant (if the company has one) gets
           // them too so payment lapses actually get caught.

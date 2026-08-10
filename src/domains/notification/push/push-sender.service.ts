@@ -4,7 +4,7 @@ import Expo, { ExpoPushMessage, ExpoPushTicket } from 'expo-server-sdk';
 import { PinoLogger } from 'nestjs-pino';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { deviceTokens } from 'src/infrastructure/drizzle/schema';
+import { deviceTokens, users } from 'src/infrastructure/drizzle/schema';
 
 type SendParams = {
   companyId: string;
@@ -35,13 +35,18 @@ export class PushSenderService {
       const rows = await this.db
         .select({ token: deviceTokens.token })
         .from(deviceTokens)
+        .innerJoin(users, eq(users.id, deviceTokens.userId))
         .where(
           params.userId
             ? and(
                 eq(deviceTokens.companyId, params.companyId),
                 eq(deviceTokens.userId, params.userId),
+                eq(users.isActive, true),
               )
-            : eq(deviceTokens.companyId, params.companyId),
+            : and(
+                eq(deviceTokens.companyId, params.companyId),
+                eq(users.isActive, true),
+              ),
         )
         .execute();
 

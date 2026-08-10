@@ -1,9 +1,13 @@
 // src/modules/auth/user.service.ts
 import { Injectable, Inject, BadRequestException } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { users, companyRoles } from 'src/infrastructure/drizzle/schema';
+import {
+  users,
+  companyRoles,
+  deviceTokens,
+} from 'src/infrastructure/drizzle/schema';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { UpdateProfileInput } from '../inputs';
@@ -99,6 +103,7 @@ export class UserService {
         lastName: users.lastName,
         avatar: users.avatar,
         lastLogin: users.lastLogin,
+        isActive: users.isActive,
       })
       .from(users)
       .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
@@ -135,5 +140,71 @@ export class UserService {
       `user_permissions:${existing.companyId}:${userId}`,
     );
     await this.cacheService.bumpCompanyVersion(existing.companyId);
+  }
+
+  async setUserActive(
+    userId: string,
+    isActive: boolean,
+    actingUserId: string,
+  ) {
+    const [existing] = await this.db
+      .select({
+        companyId: users.companyId,
+        role: companyRoles.name,
+        isActive: users.isActive,
+      })
+      .from(users)
+      .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
+      .where(eq(users.id, userId))
+      .execute();
+
+    if (!existing) throw new BadRequestException('User not found');
+
+    if (userId === actingUserId) {
+      throw new BadRequestException('You cannot remove your own account.');
+    }
+
+    if (!isActive && existing.isActive && existing.role === 'owner') {
+      const [{ count }] = await this.db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(users)
+        .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
+        .where(
+          and(
+            eq(users.companyId, existing.companyId),
+            eq(companyRoles.name, 'owner'),
+            eq(users.isActive, true),
+          ),
+        )
+        .execute();
+
+      if (count <= 1) {
+        throw new BadRequestException(
+          'A company must have at least one active owner.',
+        );
+      }
+    }
+
+    await this.db
+      .update(users)
+      .set({ isActive })
+      .where(eq(users.id, userId))
+      .execute();
+
+    // A removed user's existing JWT is rejected on the next request via
+    // JwtStrategy re-reading isActive from the DB, but their cached
+    // permissions/role would otherwise linger until natural expiry.
+    await this.cacheService.del(`user_permissions:${existing.companyId}:${userId}`);
+    await this.cacheService.bumpCompanyVersion(existing.companyId);
+
+    // PushSenderService already excludes inactive users at query time, so
+    // this isn't required for correctness — just stops a removed user's
+    // dead device tokens from lingering in the table indefinitely.
+    if (!isActive) {
+      await this.db
+        .delete(deviceTokens)
+        .where(eq(deviceTokens.userId, userId))
+        .execute();
+    }
   }
 }

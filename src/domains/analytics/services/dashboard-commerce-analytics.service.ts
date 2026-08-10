@@ -227,7 +227,7 @@ export class DashboardCommerceAnalyticsService {
           grossSalesMinor: sql<number>`
         coalesce(
           nullif(sum(${orders.subtotalMinor}), 0),
-          sum(cast(${orders.subtotal} as numeric) * 100)
+          sum(cast(${orders.subtotal} as numeric))
         )
       `,
         })
@@ -236,8 +236,11 @@ export class DashboardCommerceAnalyticsService {
           and(
             eq(orders.companyId, args.companyId),
             eq(orders.status, 'fulfilled'),
-            gte(orders.createdAt, args.from),
-            lt(orders.createdAt, args.to),
+            // Align with salesTimeseries: fall back to createdAt for manual
+            // orders that never got a paidAt, so the same order lands in
+            // the same window on both the card and the chart.
+            gte(sql`coalesce(${orders.paidAt}, ${orders.createdAt})`, args.from),
+            lt(sql`coalesce(${orders.paidAt}, ${orders.createdAt})`, args.to),
             args.storeId ? eq(orders.storeId, args.storeId) : undefined,
           ),
         )
@@ -256,8 +259,8 @@ export class DashboardCommerceAnalyticsService {
         .where(
           and(
             eq(orders.companyId, args.companyId),
-            gte(orders.createdAt, args.from),
-            lt(orders.createdAt, args.to),
+            gte(sql`coalesce(${orders.paidAt}, ${orders.createdAt})`, args.from),
+            lt(sql`coalesce(${orders.paidAt}, ${orders.createdAt})`, args.to),
             args.storeId ? eq(orders.storeId, args.storeId) : undefined,
           ),
         )

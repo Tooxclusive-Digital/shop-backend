@@ -101,16 +101,16 @@ export class QuotePdfService {
               ? 'No tax'
               : '',
         lineTotal: hasUnitPrice
-          ? fmt(Number(it.lineNetMinor ?? (it.unitPriceMinor as any) * quantity))
+          ? fmt(
+              Number(it.lineNetMinor ?? (it.unitPriceMinor as any) * quantity),
+            )
           : null,
       };
     });
 
     const discountPercent = Number(quote.discountPercent ?? 0);
     const discountLabel =
-      discountPercent > 0
-        ? `Discount (${discountPercent}%)`
-        : 'Discount';
+      discountPercent > 0 ? `Discount (${discountPercent}%)` : 'Discount';
 
     const data = {
       quote: {
@@ -122,19 +122,23 @@ export class QuotePdfService {
         }),
       },
       subTotal: fmt(Number(quote.subtotalMinor ?? 0)),
-      discount: Number(quote.discountMinor ?? 0) > 0
-        ? fmt(Number(quote.discountMinor ?? 0))
-        : null,
+      discount:
+        Number(quote.discountMinor ?? 0) > 0
+          ? fmt(Number(quote.discountMinor ?? 0))
+          : null,
       discountLabel,
-      shipping: Number(quote.shippingMinor ?? 0) > 0
-        ? fmt(Number(quote.shippingMinor ?? 0))
-        : null,
-      adjustment: Number(quote.adjustmentMinor ?? 0) !== 0
-        ? fmt(Number(quote.adjustmentMinor ?? 0))
-        : null,
-      tax: Number(quote.taxMinor ?? 0) > 0
-        ? fmt(Number(quote.taxMinor ?? 0))
-        : null,
+      shipping:
+        Number(quote.shippingMinor ?? 0) > 0
+          ? fmt(Number(quote.shippingMinor ?? 0))
+          : null,
+      adjustment:
+        Number(quote.adjustmentMinor ?? 0) !== 0
+          ? fmt(Number(quote.adjustmentMinor ?? 0))
+          : null,
+      tax:
+        Number(quote.taxMinor ?? 0) > 0
+          ? fmt(Number(quote.taxMinor ?? 0))
+          : null,
       total: fmt(Number(quote.totalMinor ?? 0)),
       supplier: {
         name: normalizedBranding.supplierName ?? 'Your Company',

@@ -92,14 +92,14 @@ export class QuotePdfService {
 
       return {
         description: it.nameSnapshot ?? 'Item',
-        quantity,
-        unitPrice: hasUnitPrice ? fmt(it.unitPriceMinor as any) : null,
+        // Shown under the description instead of its own column, e.g.
+        // "VAT (7.50%)" — matches how the item name/variant already stack.
         taxLabel:
           hasUnitPrice && it.taxName
             ? `${it.taxName} (${(Number(it.taxRateBps ?? 0) / 100).toFixed(2)}%)`
-            : hasUnitPrice
-              ? 'No tax'
-              : '',
+            : null,
+        quantity,
+        unitPrice: hasUnitPrice ? fmt(it.unitPriceMinor as any) : null,
         lineTotal: hasUnitPrice
           ? fmt(
               Number(it.lineNetMinor ?? (it.unitPriceMinor as any) * quantity),
@@ -111,6 +111,25 @@ export class QuotePdfService {
     const discountPercent = Number(quote.discountPercent ?? 0);
     const discountLabel =
       discountPercent > 0 ? `Discount (${discountPercent}%)` : 'Discount';
+
+    // Label the totals-panel tax row with the actual tax name/rate (e.g.
+    // "VAT (7.50%)") when every priced, taxed line uses the same one —
+    // falls back to the generic "Tax" if items use different taxes.
+    const distinctTaxLabels = new Set(
+      items
+        .filter(
+          (it) =>
+            it.unitPriceMinor !== null &&
+            it.unitPriceMinor !== undefined &&
+            it.taxName,
+        )
+        .map(
+          (it) =>
+            `${it.taxName} (${(Number(it.taxRateBps ?? 0) / 100).toFixed(2)}%)`,
+        ),
+    );
+    const taxLabel =
+      distinctTaxLabels.size === 1 ? [...distinctTaxLabels][0] : 'Tax';
 
     const data = {
       quote: {
@@ -139,6 +158,7 @@ export class QuotePdfService {
         Number(quote.taxMinor ?? 0) > 0
           ? fmt(Number(quote.taxMinor ?? 0))
           : null,
+      taxLabel,
       total: fmt(Number(quote.totalMinor ?? 0)),
       supplier: {
         name: normalizedBranding.supplierName ?? 'Your Company',
@@ -233,7 +253,6 @@ ${
       <th style="text-align:left; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Item &amp; Description</th>
       <th style="text-align:right; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Qty</th>
       <th style="text-align:right; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Rate</th>
-      <th style="text-align:left; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Tax</th>
       <th style="text-align:right; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Amount</th>
     </tr>
   </thead>
@@ -243,10 +262,12 @@ ${
         (l: any, i: number) => `
     <tr style="border-bottom:1px solid #f5f5f5;">
       <td style="padding:12px 16px; color:#333;">${i + 1}</td>
-      <td style="padding:12px 16px; color:#333;">${l.description}</td>
+      <td style="padding:12px 16px; color:#333;">
+        ${l.description}
+        ${l.taxLabel ? `<div style="color:#888; font-size:10px; margin-top:2px;">${l.taxLabel}</div>` : ''}
+      </td>
       <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice === null ? '' : l.quantity}</td>
       <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice ?? ''}</td>
-      <td style="padding:12px 16px; text-align:left; color:#666; font-size:11px;">${l.taxLabel}</td>
       <td style="padding:12px 16px; text-align:right; font-weight:600; color:#222;">${l.lineTotal ?? ''}</td>
     </tr>`,
       )
@@ -287,7 +308,7 @@ ${
     ${
       data.tax
         ? `<tr>
-      <td style="padding:10px 16px; color:#555;">Tax</td>
+      <td style="padding:10px 16px; color:#555;">${data.taxLabel}</td>
       <td style="padding:10px 16px; text-align:right; color:#222;">${data.tax}</td>
     </tr>`
         : ''

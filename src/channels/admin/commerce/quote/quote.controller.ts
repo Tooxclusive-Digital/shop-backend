@@ -129,6 +129,8 @@ export class QuoteController extends BaseController {
         itemId: string;
         quantity?: number;
         unitPriceMinor?: number;
+        taxId?: string | null;
+        taxExempt?: boolean;
       }[];
     },
     @Ip() ip: string,
@@ -160,6 +162,34 @@ export class QuoteController extends BaseController {
       user.companyId,
       quoteId,
       dto.itemIds,
+      user,
+      ip,
+    );
+  }
+
+  /**
+   * Update quote-level pricing: discount (flat or %), shipping, adjustment,
+   * tax-inclusive mode — the Zoho-style header fields under the item table.
+   */
+  @Patch(':quoteId/pricing')
+  @SetMetadata('permissions', ['quotes.update'])
+  updateQuotePricing(
+    @CurrentUser() user: User,
+    @Param('quoteId') quoteId: string,
+    @Body()
+    dto: {
+      discountMinor?: number;
+      discountPercent?: number;
+      shippingMinor?: number;
+      adjustmentMinor?: number;
+      taxInclusive?: boolean;
+    },
+    @Ip() ip: string,
+  ) {
+    return this.quoteService.updateQuotePricing(
+      user.companyId,
+      quoteId,
+      dto,
       user,
       ip,
     );

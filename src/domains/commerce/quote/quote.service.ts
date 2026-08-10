@@ -37,7 +37,9 @@ import {
   products,
   productVariants,
   stores,
+  taxes,
 } from 'src/infrastructure/drizzle/schema';
+import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
 
 // Fallback image for default variants that have no image of their own.
 const defaultImages = aliasedTable(productImages, 'default_images');
@@ -59,6 +61,7 @@ export class QuoteService {
     private readonly notifications: NotificationsService,
     private readonly zohoBooks: ZohoBooksService,
     private readonly stock: InventoryStockService,
+    private readonly totals: InvoiceTotalsService,
   ) {}
 
   // --------------------------------------------------------------------------
@@ -80,6 +83,20 @@ export class QuoteService {
 
   private async bumpCompany(companyId: string) {
     await this.cache.bumpCompanyVersion(companyId);
+  }
+
+  /**
+   * The quote_requests.currency column defaults to 'GBP' at the schema
+   * level — that default was never meant to be the actual value; every
+   * quote must be stamped with its store's real currency at creation
+   * time, same pattern as services.service.ts's getStoreCurrency.
+   */
+  private async getStoreCurrency(storeId: string) {
+    const store = await this.db.query.stores.findFirst({
+      where: eq(stores.id, storeId),
+      columns: { defaultCurrency: true },
+    });
+    return store?.defaultCurrency ?? 'NGN';
   }
 
   private formatQuoteNumber(n: number) {
@@ -120,6 +137,155 @@ export class QuoteService {
     return this.formatQuoteNumber(nextNumber);
   }
 
+  /**
+   * Recompute per-line tax + quote-level totals (subtotal/discount/
+   * shipping/adjustment/tax/total), mirroring InvoiceService's line/total
+   * recalculation. Called after any item or header pricing change so the
+   * stored totals never drift from the underlying lines.
+   *
+   * Items with no unitPriceMinor yet (not priced) are excluded from the
+   * calc entirely — an un-priced quote line contributes nothing until a
+   * price is set, rather than being treated as a zero-priced line.
+   */
+  private async recalcQuoteTotalsTx(tx: db, companyId: string, quoteId: string) {
+    const [quote] = await tx
+      .select()
+      .from(quoteRequests)
+      .where(eq(quoteRequests.id, quoteId))
+      .execute();
+
+    if (!quote) throw new NotFoundException('Quote not found');
+
+    const items = await tx
+      .select()
+      .from(quoteRequestItems)
+      .where(
+        and(
+          eq(quoteRequestItems.quoteRequestId, quoteId),
+          isNull(quoteRequestItems.deletedAt),
+        ),
+      )
+      .execute();
+
+    const pricedItems = items.filter(
+      (i) => i.unitPriceMinor !== null && i.unitPriceMinor !== undefined,
+    );
+
+    const taxIds = Array.from(
+      new Set(pricedItems.map((i) => i.taxId).filter(Boolean)),
+    ) as string[];
+    const taxMap = new Map<string, typeof taxes.$inferSelect>();
+
+    if (taxIds.length) {
+      const taxRows = await tx
+        .select()
+        .from(taxes)
+        .where(and(eq(taxes.companyId, companyId), inArray(taxes.id, taxIds)))
+        .execute();
+      for (const t of taxRows) taxMap.set(t.id, t);
+    }
+
+    // Recompute + persist each priced line's tax/net/total.
+    for (const item of pricedItems) {
+      const t = item.taxId ? taxMap.get(item.taxId) : null;
+      // No taxId selected means no tax — don't fall back to whatever rate
+      // was last persisted on the row, or clearing the tax (taxId -> null)
+      // silently keeps taxing at the old rate.
+      const taxRateBps = item.taxId ? Number(t?.rateBps ?? 0) : 0;
+      const taxInclusive = item.taxId ? Boolean(t?.isInclusive ?? false) : false;
+      const taxExempt = Boolean(item.taxExempt ?? false);
+
+      // discountMinor here is per-line (existing field), applied before tax
+      const unitAfterDiscount = Math.max(
+        Number(item.unitPriceMinor) -
+          Math.round(Number(item.discountMinor ?? 0) / Number(item.quantity || 1)),
+        0,
+      );
+
+      const calc = this.totals.calcLine({
+        quantity: Number(item.quantity),
+        unitPriceMinor: unitAfterDiscount,
+        tax: {
+          taxRateBps,
+          taxInclusive,
+          taxExempt,
+        },
+      });
+
+      await tx
+        .update(quoteRequestItems)
+        .set({
+          taxName: item.taxId ? (t?.name ?? null) : null,
+          taxRateBps,
+          taxInclusive,
+          taxMinor: calc.taxMinor,
+          lineNetMinor: calc.lineNetMinor,
+          lineTotalMinor: calc.lineTotalMinor,
+        })
+        .where(eq(quoteRequestItems.id, item.id))
+        .execute();
+    }
+
+    const freshItems = pricedItems.length
+      ? await tx
+          .select()
+          .from(quoteRequestItems)
+          .where(
+            and(
+              eq(quoteRequestItems.quoteRequestId, quoteId),
+              inArray(
+                quoteRequestItems.id,
+                pricedItems.map((i) => i.id),
+              ),
+            ),
+          )
+          .execute()
+      : [];
+
+    const lineSubtotalMinor = freshItems.reduce(
+      (sum, l) => sum + Number(l.lineNetMinor ?? 0),
+      0,
+    );
+    const lineTaxMinor = freshItems.reduce(
+      (sum, l) => sum + Number(l.taxMinor ?? 0),
+      0,
+    );
+
+    // Header-level discount: flat amount OR percent, not both — percent
+    // wins when set (matches the Zoho form, where % is the primary input).
+    const discountPercent = Number(quote.discountPercent ?? 0);
+    const headerDiscountMinor =
+      discountPercent > 0
+        ? Math.round((lineSubtotalMinor * discountPercent) / 100)
+        : Number(quote.discountMinor ?? 0);
+
+    const taxableBase = Math.max(lineSubtotalMinor - headerDiscountMinor, 0);
+    const discountRatio =
+      lineSubtotalMinor > 0 ? taxableBase / lineSubtotalMinor : 1;
+    const taxAfterDiscount = Math.round(lineTaxMinor * discountRatio);
+
+    const shippingMinor = Number(quote.shippingMinor ?? 0);
+    const adjustmentMinor = Number(quote.adjustmentMinor ?? 0);
+
+    const subtotalMinor = lineSubtotalMinor;
+    const totalMinor = Math.max(
+      taxableBase + taxAfterDiscount + shippingMinor + adjustmentMinor,
+      0,
+    );
+
+    await tx
+      .update(quoteRequests)
+      .set({
+        subtotalMinor,
+        discountMinor: headerDiscountMinor,
+        taxMinor: taxAfterDiscount,
+        totalMinor,
+        updatedAt: new Date(),
+      })
+      .where(eq(quoteRequests.id, quoteId))
+      .execute();
+  }
+
   // --------------------------------------------------------------------------
   // CRUD
   // --------------------------------------------------------------------------
@@ -146,6 +312,8 @@ export class QuoteService {
       throw new BadRequestException('At least one quote item is required.');
     }
 
+    const currency = await this.getStoreCurrency(storeId);
+
     const created = await this.db.transaction(async (tx) => {
       const quoteNumber = await this.getNextQuoteNumberTx(tx, companyId);
 
@@ -163,6 +331,7 @@ export class QuoteService {
           meta,
           expiresAt,
           status: 'new',
+          currency,
         })
         .returning()
         .execute();
@@ -242,6 +411,11 @@ export class QuoteService {
           }),
         )
         .execute();
+
+      // Storefront/admin submissions can arrive already priced (variant's
+      // current regular/sale price) — recalc so subtotal/tax/total reflect
+      // that immediately, not just after the first staff edit.
+      await this.recalcQuoteTotalsTx(tx, companyId, quote.id);
 
       return quote;
     });
@@ -540,6 +714,8 @@ export class QuoteService {
           .execute();
       }
 
+      await this.recalcQuoteTotalsTx(tx, companyId, quoteId);
+
       return quote;
     });
 
@@ -571,6 +747,8 @@ export class QuoteService {
       itemId: string;
       quantity?: number;
       unitPriceMinor?: number;
+      taxId?: string | null;
+      taxExempt?: boolean;
     }[],
     user?: User,
     ip?: string,
@@ -625,7 +803,12 @@ export class QuoteService {
           throw new NotFoundException(`Quote item not found: ${item.itemId}`);
         }
 
-        if (item.quantity === undefined && item.unitPriceMinor === undefined) {
+        if (
+          item.quantity === undefined &&
+          item.unitPriceMinor === undefined &&
+          item.taxId === undefined &&
+          item.taxExempt === undefined
+        ) {
           throw new BadRequestException(
             `Nothing to update for item: ${item.itemId}`,
           );
@@ -666,6 +849,12 @@ export class QuoteService {
         if (item.unitPriceMinor !== undefined) {
           patch.unitPriceMinor = Number(item.unitPriceMinor);
         }
+        if (item.taxId !== undefined) {
+          patch.taxId = item.taxId || null;
+        }
+        if (item.taxExempt !== undefined) {
+          patch.taxExempt = Boolean(item.taxExempt);
+        }
 
         await tx
           .update(quoteRequestItems)
@@ -679,6 +868,8 @@ export class QuoteService {
           )
           .execute();
       }
+
+      await this.recalcQuoteTotalsTx(tx, companyId, quoteId);
 
       return quote;
     });
@@ -771,6 +962,8 @@ export class QuoteService {
         )
         .execute();
 
+      await this.recalcQuoteTotalsTx(tx, companyId, quoteId);
+
       return quote;
     });
 
@@ -790,6 +983,105 @@ export class QuoteService {
           itemIds,
           itemsCount: itemIds.length,
         },
+      });
+    }
+
+    return updated;
+  }
+
+  /**
+   * Update quote-level pricing (discount/shipping/adjustment/tax mode) —
+   * the Zoho-style header fields shown under the item table. Converted
+   * quotes are locked, same as update().
+   */
+  async updateQuotePricing(
+    companyId: string,
+    quoteId: string,
+    dto: {
+      discountMinor?: number;
+      discountPercent?: number;
+      shippingMinor?: number;
+      adjustmentMinor?: number;
+      taxInclusive?: boolean;
+    },
+    user?: User,
+    ip?: string,
+  ) {
+    const updated = await this.db.transaction(async (tx) => {
+      const [quote] = await tx
+        .select()
+        .from(quoteRequests)
+        .where(
+          and(
+            eq(quoteRequests.companyId, companyId),
+            eq(quoteRequests.id, quoteId),
+            isNull(quoteRequests.deletedAt),
+          ),
+        )
+        .execute();
+
+      if (!quote) throw new NotFoundException('Quote not found');
+
+      if (quote.status === 'converted') {
+        throw new BadRequestException(
+          'Converted quotes cannot be repriced',
+        );
+      }
+
+      const patch: Record<string, unknown> = { updatedAt: new Date() };
+      if (dto.discountMinor !== undefined) {
+        if (dto.discountMinor < 0) {
+          throw new BadRequestException('discountMinor cannot be negative');
+        }
+        patch.discountMinor = Math.trunc(dto.discountMinor);
+        // Flat discount and percent are mutually exclusive inputs — setting
+        // one clears the other, matching the Zoho form's single field.
+        patch.discountPercent = '0';
+      }
+      if (dto.discountPercent !== undefined) {
+        if (dto.discountPercent < 0 || dto.discountPercent > 100) {
+          throw new BadRequestException(
+            'discountPercent must be between 0 and 100',
+          );
+        }
+        patch.discountPercent = String(dto.discountPercent);
+        patch.discountMinor = 0;
+      }
+      if (dto.shippingMinor !== undefined) {
+        if (dto.shippingMinor < 0) {
+          throw new BadRequestException('shippingMinor cannot be negative');
+        }
+        patch.shippingMinor = Math.trunc(dto.shippingMinor);
+      }
+      if (dto.adjustmentMinor !== undefined) {
+        patch.adjustmentMinor = Math.trunc(dto.adjustmentMinor);
+      }
+      if (dto.taxInclusive !== undefined) {
+        patch.taxInclusive = Boolean(dto.taxInclusive);
+      }
+
+      await tx
+        .update(quoteRequests)
+        .set(patch as any)
+        .where(eq(quoteRequests.id, quoteId))
+        .execute();
+
+      await this.recalcQuoteTotalsTx(tx, companyId, quoteId);
+
+      return quote;
+    });
+
+    await this.bumpCompany(companyId);
+
+    if (user && ip) {
+      await this.auditService.logAction({
+        action: 'update',
+        entity: 'quote_request',
+        entityId: quoteId,
+        userId: user.id,
+        ipAddress: ip,
+        details: 'Updated quote pricing',
+        changes: { companyId, quoteId, ...dto },
       });
     }
 

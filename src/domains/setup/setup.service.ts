@@ -19,6 +19,9 @@ import {
   companies,
   inventoryLocations,
   userStoreAccess,
+  invoiceSeries,
+  orderSeries,
+  quoteSeries,
 } from 'src/infrastructure/drizzle/schema';
 import { User } from 'src/channels/admin/common/types/user.type';
 import { SetupCreateStoreAndDomainInput } from './input/setup-store.type';
@@ -269,6 +272,47 @@ export class SetupService {
         .execute();
 
       if (!store) throw new BadRequestException('Failed to create store');
+
+      // Store-scoped invoice/order/quote series — see stores.service.ts
+      // createStore for why this is needed (without it, this store falls
+      // back to sharing the company's global series with every other
+      // store).
+      await tx
+        .insert(invoiceSeries)
+        .values({
+          companyId,
+          storeId: store.id,
+          year: null,
+          name: 'Default',
+          prefix: 'INV-',
+          nextNumber: 1,
+        })
+        .onConflictDoNothing()
+        .execute();
+
+      await tx
+        .insert(orderSeries)
+        .values({
+          companyId,
+          storeId: store.id,
+          name: 'Default',
+          prefix: 'ORD-',
+          nextNumber: 1,
+        })
+        .onConflictDoNothing()
+        .execute();
+
+      await tx
+        .insert(quoteSeries)
+        .values({
+          companyId,
+          storeId: store.id,
+          name: 'Default',
+          prefix: 'QT-',
+          nextNumber: 1,
+        })
+        .onConflictDoNothing()
+        .execute();
 
       // 3.5) grant the creating user access to this store
       if (user?.id) {

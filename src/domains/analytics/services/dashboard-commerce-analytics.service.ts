@@ -239,7 +239,10 @@ export class DashboardCommerceAnalyticsService {
             // Align with salesTimeseries: fall back to createdAt for manual
             // orders that never got a paidAt, so the same order lands in
             // the same window on both the card and the chart.
-            gte(sql`coalesce(${orders.paidAt}, ${orders.createdAt})`, args.from),
+            gte(
+              sql`coalesce(${orders.paidAt}, ${orders.createdAt})`,
+              args.from,
+            ),
             lt(sql`coalesce(${orders.paidAt}, ${orders.createdAt})`, args.to),
             args.storeId ? eq(orders.storeId, args.storeId) : undefined,
           ),
@@ -259,7 +262,10 @@ export class DashboardCommerceAnalyticsService {
         .where(
           and(
             eq(orders.companyId, args.companyId),
-            gte(sql`coalesce(${orders.paidAt}, ${orders.createdAt})`, args.from),
+            gte(
+              sql`coalesce(${orders.paidAt}, ${orders.createdAt})`,
+              args.from,
+            ),
             lt(sql`coalesce(${orders.paidAt}, ${orders.createdAt})`, args.to),
             args.storeId ? eq(orders.storeId, args.storeId) : undefined,
           ),

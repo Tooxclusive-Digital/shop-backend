@@ -142,11 +142,7 @@ export class UserService {
     await this.cacheService.bumpCompanyVersion(existing.companyId);
   }
 
-  async setUserActive(
-    userId: string,
-    isActive: boolean,
-    actingUserId: string,
-  ) {
+  async setUserActive(userId: string, isActive: boolean, actingUserId: string) {
     const [existing] = await this.db
       .select({
         companyId: users.companyId,
@@ -194,7 +190,9 @@ export class UserService {
     // A removed user's existing JWT is rejected on the next request via
     // JwtStrategy re-reading isActive from the DB, but their cached
     // permissions/role would otherwise linger until natural expiry.
-    await this.cacheService.del(`user_permissions:${existing.companyId}:${userId}`);
+    await this.cacheService.del(
+      `user_permissions:${existing.companyId}:${userId}`,
+    );
     await this.cacheService.bumpCompanyVersion(existing.companyId);
 
     // PushSenderService already excludes inactive users at query time, so

@@ -46,6 +46,7 @@ const mockUser = {
   firstName: 'Test',
   lastName: 'User',
   avatar: null,
+  isActive: true,
 };
 
 const mockRole = { name: 'admin', id: 'role-1' };

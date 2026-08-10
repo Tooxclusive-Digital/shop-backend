@@ -125,6 +125,7 @@ export class CreditCronService {
       .where(
         and(
           eq(users.companyId, companyId),
+          eq(users.isActive, true),
           inArray(companyRoles.name, ['owner', 'accountant']),
         ),
       )

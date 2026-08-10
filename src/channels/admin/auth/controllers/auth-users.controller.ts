@@ -79,6 +79,28 @@ export class AuthUsersController {
   @UseInterceptors(ResponseInterceptor)
   @UseGuards(JwtAuthGuard)
   @SetMetadata('roles', ['owner'])
+  @Audit({ action: 'Removed User', entity: 'User' })
+  @Patch(':id/remove')
+  async removeUser(@Param('id') id: string, @CurrentUser() user: User) {
+    await this.user.setUserActive(id, false, user.id);
+    return { removed: true };
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(ResponseInterceptor)
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('roles', ['owner'])
+  @Audit({ action: 'Restored User', entity: 'User' })
+  @Patch(':id/restore')
+  async restoreUser(@Param('id') id: string, @CurrentUser() user: User) {
+    await this.user.setUserActive(id, true, user.id);
+    return { restored: true };
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(ResponseInterceptor)
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('roles', ['owner'])
   @Audit({ action: 'Updated User Store Access', entity: 'User' })
   @Patch(':userId/stores')
   async syncUserStores(

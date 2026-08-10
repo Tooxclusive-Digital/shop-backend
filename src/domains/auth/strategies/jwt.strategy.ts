@@ -37,6 +37,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
         firstName: users.firstName,
         lastName: users.lastName,
         company_id: users.companyId,
+        isActive: users.isActive,
       })
       .from(users)
       .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
@@ -46,6 +47,10 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
 
     if (!user) {
       return new UnauthorizedException('Invalid token or user does not exist');
+    }
+
+    if (!user.isActive) {
+      throw new UnauthorizedException('This account has been removed');
     }
 
     return user;

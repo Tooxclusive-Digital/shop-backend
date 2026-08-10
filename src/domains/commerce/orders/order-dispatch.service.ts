@@ -740,7 +740,7 @@ export class OrderDispatchService {
           inArray(companyRoles.name, roleNames), // ← name not slug
         ),
       )
-      .where(eq(users.companyId, companyId))
+      .where(and(eq(users.companyId, companyId), eq(users.isActive, true)))
       .execute();
 
     return rows.map((r) => r.email).filter(Boolean) as string[];

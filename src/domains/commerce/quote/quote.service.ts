@@ -294,6 +294,31 @@ export class QuoteService {
       .execute();
   }
 
+  /**
+   * One-time backfill for quotes created before subtotalMinor/taxMinor/
+   * totalMinor etc. existed — those rows are stuck at the schema's 0
+   * default since recalcQuoteTotalsTx only ever ran on create/addItems/
+   * updateItems/removeItems, never retroactively. Safe to re-run: it's
+   * the same recompute those mutations already trigger.
+   */
+  async backfillAllQuoteTotals() {
+    const rows = await this.db
+      .select({ id: quoteRequests.id, companyId: quoteRequests.companyId })
+      .from(quoteRequests)
+      .where(isNull(quoteRequests.deletedAt))
+      .execute();
+
+    let processed = 0;
+    for (const row of rows) {
+      await this.db.transaction(async (tx) => {
+        await this.recalcQuoteTotalsTx(tx, row.companyId, row.id);
+      });
+      processed += 1;
+    }
+
+    return { total: rows.length, processed };
+  }
+
   // --------------------------------------------------------------------------
   // CRUD
   // --------------------------------------------------------------------------

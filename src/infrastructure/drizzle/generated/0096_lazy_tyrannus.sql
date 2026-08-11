@@ -1,0 +1,1 @@
+ALTER TABLE "shipping_options" ADD COLUMN "country_code" text;

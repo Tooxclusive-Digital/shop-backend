@@ -17,7 +17,8 @@ export class StorefrontShippingController extends BaseController {
     @CurrentCompanyId() companyId: string,
     @CurrentStoreId() storeId: string,
     @Query('state') state?: string,
+    @Query('countryCode') countryCode?: string,
   ) {
-    return this.options.listForState(companyId, storeId, state);
+    return this.options.listForState(companyId, storeId, state, countryCode);
   }
 }

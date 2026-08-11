@@ -28,7 +28,13 @@ export const shippingOptions = pgTable(
 
     name: text('name').notNull(), // e.g. "Lagos Island", "Nationwide"
 
-    // string[] of Nigerian state names; empty = catch-all (applies to any state)
+    // ISO 3166-1 alpha-2 (e.g. "NG", "GH"); null = catch-all (applies to any
+    // country the store sells to).
+    countryCode: text('country_code'),
+
+    // string[] of state/region names for countryCode; empty = catch-all
+    // (applies to any state within countryCode, or globally if countryCode
+    // is also null).
     states: jsonb('states').$type<string[]>().notNull().default([]),
 
     price: numeric('price', { precision: 10, scale: 2 }).notNull().default('0'),

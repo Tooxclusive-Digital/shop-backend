@@ -1527,8 +1527,14 @@ export class ManualOrdersService {
     const subtotalNum = Number(subtotal ?? '0');
     const shippingNum = Number(ord.shippingTotal ?? '0');
     const discountNum = Number(ord.discountTotal ?? '0');
-    const totalNum = subtotalNum + shippingNum - discountNum;
+    const totalNum = Math.max(subtotalNum + shippingNum - discountNum, 0);
 
+    // Every order-creation path (checkout, manual, POS) must populate the
+    // *Minor columns as real kobo — analytics queries sum these directly
+    // and previously had no reliable way to tell a manual order's blank
+    // (0) minor column apart from a genuinely zero-value order, causing
+    // gross-sales figures to silently drop manual/WhatsApp orders whenever
+    // they were summed alongside checkout orders that did populate them.
     await tx
       .update(orders)
       .set({
@@ -1536,11 +1542,20 @@ export class ManualOrdersService {
         discountTotal: discountNum.toFixed(2),
         taxTotal: '0.00',
         shippingTotal: (ord.shippingTotal ?? '0.00').toString(),
-        total: Math.max(totalNum, 0).toFixed(2),
+        total: totalNum.toFixed(2),
+        subtotalMinor: this.toMinor(subtotalNum),
+        discountTotalMinor: this.toMinor(discountNum),
+        taxTotalMinor: 0,
+        shippingTotalMinor: this.toMinor(shippingNum),
+        totalMinor: this.toMinor(totalNum),
         updatedAt: new Date(),
       } as any)
       .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
       .execute();
+  }
+
+  private toMinor(n: number): number {
+    return Math.round(n * 100);
   }
 
   async deleteManualOrder(

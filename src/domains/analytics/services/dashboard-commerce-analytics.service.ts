@@ -224,10 +224,20 @@ export class DashboardCommerceAnalyticsService {
     const [[gross], [counts], vatAmountMinor] = await Promise.all([
       this.db
         .select({
+          // Per-row normalization, not per-aggregate: with the *Minor
+          // backfill, most orders now have a real subtotalMinor, but any
+          // stray row that doesn't (e.g. created before the backfill, or
+          // some future edge case) would silently contribute nothing if
+          // we coalesce at the sum() level — its naira value never gets
+          // converted. Deciding kobo-vs-naira per row before summing
+          // means every row contributes correctly regardless of which
+          // path created it.
           grossSalesMinor: sql<number>`
-        coalesce(
-          nullif(sum(${orders.subtotalMinor}), 0),
-          sum(cast(${orders.subtotal} as numeric))
+        sum(
+          coalesce(
+            nullif(${orders.subtotalMinor}, 0),
+            cast(${orders.subtotal} as numeric) * 100
+          )
         )
       `,
         })
@@ -709,9 +719,17 @@ export class DashboardCommerceAnalyticsService {
     select
       ${bucketExpr} as t,
       count(*)::int as orders,
+      -- Per-row normalization (see computeGrossSalesCards for the same
+      -- fix and why) — decide kobo-vs-naira per order, not once for the
+      -- whole bucket's sum, so a mix of backfilled/un-backfilled orders
+      -- in the same bucket doesn't silently drop or mis-scale rows.
       coalesce(
-        nullif(sum(${orders.subtotalMinor}), 0),
-        sum(cast(${orders.subtotal} as numeric)),
+        sum(
+          coalesce(
+            nullif(${orders.subtotalMinor}, 0),
+            cast(${orders.subtotal} as numeric) * 100
+          )
+        ),
         0
       )::bigint as sales_minor
     from ${orders}
@@ -736,11 +754,13 @@ export class DashboardCommerceAnalyticsService {
           ? (rows as any).rows
           : (rows as any);
 
-        return resultRows.map((r) => ({
+        const mapped = resultRows.map((r) => ({
           t: new Date(r.t).toISOString(),
           orders: Number(r.orders ?? 0),
           salesMinor: Number(r.sales_minor ?? 0),
         }));
+
+        return mapped;
       },
     );
   }
@@ -918,6 +938,8 @@ export class DashboardCommerceAnalyticsService {
       limit?: number;
       orderBy?: 'paidAt' | 'createdAt'; // default createdAt
       itemsPerOrder?: number; // default 3
+      status?: string;
+      channel?: string;
     },
   ): Promise<RecentOrderRow[]> {
     const limit = args.limit ?? 10;
@@ -931,6 +953,8 @@ export class DashboardCommerceAnalyticsService {
       `limit:${limit}`,
       `orderBy:${orderBy}`,
       `itemsPerOrder:${itemsPerOrder}`,
+      `status:${args.status ?? '__all__'}`,
+      `channel:${args.channel ?? '__all__'}`,
       this.keySuffix(args),
     ];
 
@@ -967,6 +991,8 @@ export class DashboardCommerceAnalyticsService {
               gte(orderTs, args.from),
               lt(orderTs, args.to),
               args.storeId ? eq(orders.storeId, args.storeId) : sql`true`,
+              args.status ? eq(orders.status, args.status) : sql`true`,
+              args.channel ? eq(orders.channel, args.channel) : sql`true`,
               // inArray(orders.status, [...this.RECENT_ORDER_STATUSES]),
             ),
           )

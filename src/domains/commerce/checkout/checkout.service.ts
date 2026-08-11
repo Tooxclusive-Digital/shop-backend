@@ -713,6 +713,21 @@ export class CheckoutService {
         companyId,
       );
 
+      // A country-scoped option (countryCode set) must match the
+      // customer's actual destination — without this check, any option
+      // could be applied to any country's order regardless of what it was
+      // configured for, since the client picks shippingOptionId directly.
+      const destinationCountry = dto.countryCode?.toUpperCase?.();
+      if (
+        option.countryCode &&
+        destinationCountry &&
+        option.countryCode !== destinationCountry
+      ) {
+        throw new BadRequestException(
+          'Selected shipping option is not available for this destination',
+        );
+      }
+
       const subtotal = this.toMoney(checkout.subtotal);
       const discountTotal = this.toMoney(checkout.discountTotal);
       const taxTotal = this.toMoney(checkout.taxTotal);
@@ -1256,6 +1271,9 @@ export class CheckoutService {
             total: this.toMoney(co.total),
 
             subtotalMinor: this.toMinor(co.subtotal),
+            discountTotalMinor: this.toMinor(co.discountTotal),
+            taxTotalMinor: this.toMinor(co.taxTotal),
+            shippingTotalMinor: this.toMinor(co.shippingTotal),
             totalMinor: this.toMinor(co.total),
 
             paymentMethodType: paymentMethodType as any,

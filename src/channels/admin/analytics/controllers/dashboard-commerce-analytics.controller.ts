@@ -195,6 +195,8 @@ export class DashboardCommerceAnalyticsController extends BaseController {
     @Query('includeUnpaid') includeUnpaid?: string,
     @Query('orderBy') orderBy?: 'paidAt' | 'createdAt',
     @Query('itemsPerOrder') itemsPerOrder?: string,
+    @Query('status') status?: string,
+    @Query('channel') channel?: string,
   ) {
     const data = await this.commerce.recentOrders({
       companyId: user.companyId,
@@ -204,6 +206,8 @@ export class DashboardCommerceAnalyticsController extends BaseController {
       limit: Number(limit ?? 5),
       orderBy: orderBy ?? 'createdAt',
       itemsPerOrder: Number(itemsPerOrder ?? 3),
+      status: status || undefined,
+      channel: channel || undefined,
     });
 
     return data;

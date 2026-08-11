@@ -38,6 +38,7 @@ export class ShippingController extends BaseController {
     body: {
       storeId: string;
       name: string;
+      countryCode?: string | null;
       states?: string[];
       price?: number;
       isActive?: boolean;
@@ -55,6 +56,7 @@ export class ShippingController extends BaseController {
     @Body()
     body: {
       name?: string;
+      countryCode?: string | null;
       states?: string[];
       price?: number;
       isActive?: boolean;

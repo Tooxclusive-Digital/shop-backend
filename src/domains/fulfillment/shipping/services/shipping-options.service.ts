@@ -39,10 +39,23 @@ export class ShippingOptionsService {
     );
   }
 
-  async listForState(companyId: string, storeId: string, state?: string) {
+  async listForState(
+    companyId: string,
+    storeId: string,
+    state?: string,
+    countryCode?: string,
+  ) {
     return this.cache.getOrSetVersioned(
       companyId,
-      ['shipping', 'options', 'storefront', 'v1', storeId, state ?? '__all__'],
+      [
+        'shipping',
+        'options',
+        'storefront',
+        'v2',
+        storeId,
+        countryCode ?? '__any__',
+        state ?? '__all__',
+      ],
       async () => {
         const baseWhere = and(
           eq(shippingOptions.companyId, companyId),
@@ -50,11 +63,17 @@ export class ShippingOptionsService {
           eq(shippingOptions.isActive, true),
         );
 
+        // A null countryCode on the option means "any country" (catch-all),
+        // same pattern as the existing empty-states catch-all below.
+        const countryFilter = countryCode
+          ? sql`${shippingOptions.countryCode} IS NULL OR ${shippingOptions.countryCode} = ${countryCode}`
+          : undefined;
+
         if (!state) {
           return this.db
             .select()
             .from(shippingOptions)
-            .where(baseWhere)
+            .where(countryFilter ? and(baseWhere, countryFilter) : baseWhere)
             .orderBy(asc(shippingOptions.sortOrder))
             .execute();
         }
@@ -65,6 +84,7 @@ export class ShippingOptionsService {
           .where(
             and(
               baseWhere,
+              ...(countryFilter ? [countryFilter] : []),
               sql`${shippingOptions.states} = '[]'::jsonb OR ${shippingOptions.states} @> ${JSON.stringify([state])}::jsonb`,
             ),
           )
@@ -101,6 +121,7 @@ export class ShippingOptionsService {
         companyId,
         storeId,
         name: dto.name,
+        countryCode: dto.countryCode ?? null,
         states: dto.states ?? [],
         price: dto.price != null ? String(dto.price) : '0',
         isActive: dto.isActive ?? true,
@@ -125,6 +146,7 @@ export class ShippingOptionsService {
 
     const patch: Record<string, any> = { updatedAt: new Date() };
     if (dto.name !== undefined) patch.name = dto.name;
+    if (dto.countryCode !== undefined) patch.countryCode = dto.countryCode;
     if (dto.states !== undefined) patch.states = dto.states;
     if (dto.price !== undefined) patch.price = String(dto.price);
     if (dto.isActive !== undefined) patch.isActive = dto.isActive;

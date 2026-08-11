@@ -673,6 +673,13 @@
       "when": 1786395733214,
       "tag": "0095_serious_dragon_man",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1786434333441,
+      "tag": "0096_lazy_tyrannus",
+      "breakpoints": true
     }
   ]
 }

@@ -71,7 +71,12 @@ export class DashboardHomeSummaryService {
     from: Date,
     to: Date,
   ): Promise<PeriodOrderStats> {
-    const orderTs = sql`coalesce(${orders.paidAt}, ${orders.createdAt})`;
+    // Bucket by createdAt (when the sale happened), not paidAt — a
+    // lay-buy/manual order can go months between being fulfilled and
+    // having its payment recorded, and bucketing by paidAt let a late
+    // payment retroactively move an old order's whole total into
+    // whatever month the payment happened to land in.
+    const orderTs = orders.createdAt;
     const baseWhere = and(
       eq(orders.companyId, companyId),
       eq(orders.storeId, storeId),

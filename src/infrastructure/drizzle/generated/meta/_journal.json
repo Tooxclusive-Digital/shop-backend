@@ -680,6 +680,13 @@
       "when": 1786434333441,
       "tag": "0096_lazy_tyrannus",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1786550686284,
+      "tag": "0097_friendly_maddog",
+      "breakpoints": true
     }
   ]
 }

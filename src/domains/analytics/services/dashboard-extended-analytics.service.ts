@@ -155,12 +155,15 @@ export class DashboardExtendedAnalyticsService {
     const storeClause = storeId ? eq(orders.storeId, storeId) : undefined;
 
     // Align with the dashboard's computeGrossSalesCards/salesTimeseries:
-    // fall back to createdAt for manual orders that never got a paidAt, so
-    // the same order lands in the same 30-day window on both pages.
+    // bucket by createdAt (when the sale happened), not paidAt — a
+    // lay-buy/manual order can go months between being fulfilled and
+    // having its payment recorded, and bucketing by paidAt let a late
+    // payment retroactively move an old order's whole total into
+    // whatever window the payment happened to land in.
     const baseWhere = and(
       eq(orders.companyId, companyId),
-      gte(sql`coalesce(${orders.paidAt}, ${orders.createdAt})`, range.from),
-      lt(sql`coalesce(${orders.paidAt}, ${orders.createdAt})`, range.to),
+      gte(orders.createdAt, range.from),
+      lt(orders.createdAt, range.to),
       storeClause,
     );
 

@@ -15,6 +15,7 @@ import {
   paymentFiles,
   paymentProviderEvents,
   orders,
+  orderEvents,
   paymentReceipts,
   receiptCounters,
   checkouts,
@@ -33,6 +34,7 @@ import { NotificationsService } from 'src/domains/notification/in-app/notificati
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { OrderPaymentConfirmedNotificationService } from 'src/domains/notification/email/services/order-payment-confirmed.service';
 import { BankTransferEvidenceUploadedNotificationService } from 'src/domains/notification/email/services/bank-transfer-evidence-uploaded.service';
+import { AuditService } from 'src/domains/audit/audit.service';
 import { RecordInvoicePaymentInput } from '../inputs/record-invoice-payment.type';
 import { FinalizePendingOrderBankTransferPaymentInput } from '../inputs/finalize-bank-transfer.type';
 import { RecordOrderPaymentInput } from '../inputs/record-order-payment.type';
@@ -64,6 +66,7 @@ export class PaymentService {
     private readonly loyalty: LoyaltyService,
     private readonly paymentConfirmedEmail: OrderPaymentConfirmedNotificationService,
     private readonly evidenceUploadedEmail: BankTransferEvidenceUploadedNotificationService,
+    private readonly auditService: AuditService,
   ) {}
 
   // ── Email helpers ─────────────────────────────────────────────────────────
@@ -416,6 +419,18 @@ export class PaymentService {
         );
       }
 
+      if (inv.orderId) {
+        await tx.insert(orderEvents).values({
+          companyId,
+          orderId: inv.orderId,
+          type: 'payment_recorded',
+          fromStatus: null,
+          toStatus: newBalance === 0 ? 'paid' : null,
+          actorUserId: userId,
+          message: `Recorded ${dto.method} payment of ${(requestedMinor / 100).toFixed(2)} ${currency} against invoice${newBalance === 0 ? ' — invoice fully paid' : ''}`,
+        });
+      }
+
       await tx
         .update(invoices)
         .set({
@@ -454,6 +469,21 @@ export class PaymentService {
     });
 
     // ✅ After transaction commits — safe to fire notification
+    await this.auditService.logAction({
+      action: 'create',
+      entity: 'invoice_payment',
+      entityId: result.paymentId,
+      userId,
+      details: 'Recorded invoice payment',
+      changes: {
+        companyId,
+        invoiceId: dto.invoiceId,
+        orderId: result.invoice?.orderId ?? null,
+        paymentId: result.paymentId,
+        amountMinor: result.appliedMinor,
+      },
+    });
+
     this.notifications
       .create({
         companyId,
@@ -1224,6 +1254,16 @@ export class PaymentService {
         .where(and(eq(orders.companyId, companyId), eq(orders.id, order.id)))
         .execute();
 
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId: order.id,
+        type: 'payment_recorded',
+        fromStatus: order.status ?? null,
+        toStatus: 'paid',
+        actorUserId: userId ?? null,
+        message: `Bank transfer payment confirmed${dto.reference ? ` (ref: ${dto.reference})` : ''}`,
+      });
+
       // 6) create receipt
       const receipt = await this.createReceiptForPaymentTx(tx, {
         companyId,
@@ -1258,6 +1298,20 @@ export class PaymentService {
 
     // ✅ After transaction commits
     if (!result.alreadyConfirmed) {
+      await this.auditService.logAction({
+        action: 'update',
+        entity: 'order_payment',
+        entityId: result.paymentId,
+        userId,
+        details: 'Confirmed bank transfer payment',
+        changes: {
+          companyId,
+          orderId: result.orderId,
+          paymentId: result.paymentId,
+          amountMinor: (result as any).amountMinor ?? 0,
+        },
+      });
+
       this.notifications
         .create({
           companyId,
@@ -1532,6 +1586,16 @@ export class PaymentService {
           .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
           .execute();
       }
+
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId,
+        type: 'payment_recorded',
+        fromStatus: order.status ?? null,
+        toStatus: isOrderNowFullyPaid ? 'paid' : (order.status ?? null),
+        actorUserId: confirmedByUserId ?? null,
+        message: `${provider} payment confirmed (ref: ${providerRef})${isOrderNowFullyPaid ? ' — order fully paid' : ' — deposit received'}`,
+      });
 
       // 7) create receipt (idempotent)
       const receipt = await this.createReceiptForPaymentTx(tx, {
@@ -2034,6 +2098,33 @@ export class PaymentService {
           )
           .catch(() => null);
       }
+
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId: dto.orderId,
+        type: 'payment_recorded',
+        fromStatus: (order as any).status ?? null,
+        toStatus: fullyPaid ? 'paid' : ((order as any).status ?? null),
+        actorUserId: userId,
+        message: `Recorded ${dto.method} payment of ${(requestedMinor / 100).toFixed(2)} ${currency}${fullyPaid ? ' — order fully paid' : ''}`,
+      });
+
+      await this.auditService.logAction({
+        action: 'create',
+        entity: 'order_payment',
+        entityId: p.id,
+        userId,
+        details: fullyPaid
+          ? 'Recorded payment — order fully paid'
+          : 'Recorded partial payment',
+        changes: {
+          companyId,
+          orderId: dto.orderId,
+          paymentId: p.id,
+          amountMinor: requestedMinor,
+          fullyPaid,
+        },
+      });
 
       await this.notifications
         .create({

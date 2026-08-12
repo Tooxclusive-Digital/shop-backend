@@ -16,6 +16,8 @@ import { ListOrdersDto } from './dto/list-orders.dto';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { UpdateManualOrderItemDto } from './dto/update-manual-order-item.dto';
 import { AddManualOrderItemDto } from './dto/add-manual-order-item.dto';
+import { AddManualOrderCustomItemDto } from './dto/add-manual-order-custom-item.dto';
+import { UpdateManualOrderCustomItemDto } from './dto/update-manual-order-custom-item.dto';
 import { CreateManualOrderDto } from './dto/create-manual-order.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PlanGuard } from '../../common/guards/plan.guard';
@@ -401,6 +403,68 @@ export class OrdersController extends BaseController {
     @Ip() ip: string,
   ) {
     await this.manualOrdersService.removeItem(
+      user.companyId,
+      id,
+      itemId,
+      user,
+      ip,
+    );
+
+    await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
+
+    return { ok: true };
+  }
+
+  @Post(':id/custom-items')
+  @SetMetadata('permissions', ['orders.update'])
+  async addOrderCustomItem(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body() dto: AddManualOrderCustomItemDto,
+    @Ip() ip: string,
+  ) {
+    const item = await this.manualOrdersService.addCustomItem(
+      user.companyId,
+      { orderId: id, ...dto },
+      user,
+      ip,
+    );
+
+    await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
+
+    return item;
+  }
+
+  @Patch(':id/custom-items/:itemId')
+  @SetMetadata('permissions', ['orders.update'])
+  async updateOrderCustomItem(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Param('itemId') itemId: string,
+    @Body() dto: UpdateManualOrderCustomItemDto,
+    @Ip() ip: string,
+  ) {
+    await this.manualOrdersService.updateCustomItem(
+      user.companyId,
+      { orderId: id, itemId, ...dto },
+      user,
+      ip,
+    );
+
+    await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
+
+    return { ok: true };
+  }
+
+  @Delete(':id/custom-items/:itemId')
+  @SetMetadata('permissions', ['orders.update'])
+  async removeOrderCustomItem(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Param('itemId') itemId: string,
+    @Ip() ip: string,
+  ) {
+    await this.manualOrdersService.removeCustomItem(
       user.companyId,
       id,
       itemId,

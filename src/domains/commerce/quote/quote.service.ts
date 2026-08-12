@@ -767,6 +767,112 @@ export class QuoteService {
     return updated;
   }
 
+  /**
+   * Custom line item — an ad-hoc charge with no product/variant behind it
+   * (e.g. a delivery fee, a bespoke service). quote_request_items already
+   * has nullable productId/variantId for exactly this case, so this is a
+   * regular row in the same table, not a sibling table like the orders
+   * side uses.
+   *
+   * NOTE: despite the column name, unitPriceMinor on this table stores
+   * MAJOR units (naira) — see the identical comment in updateItems above.
+   * Do not multiply by 100 here.
+   */
+  async addCustomItem(
+    companyId: string,
+    quoteId: string,
+    input: {
+      name: string;
+      unitPrice: number;
+      quantity?: number;
+      note?: string | null;
+    },
+    user?: User,
+    ip?: string,
+  ) {
+    const name = input.name?.trim();
+    if (!name) throw new BadRequestException('Item name is required');
+
+    const unitPrice = Number(input.unitPrice);
+    if (!Number.isFinite(unitPrice) || unitPrice < 0) {
+      throw new BadRequestException('unitPrice must be a non-negative number');
+    }
+    if (!Number.isInteger(unitPrice)) {
+      throw new BadRequestException('unitPrice must be a whole number');
+    }
+
+    const quantity = Math.trunc(Number(input.quantity ?? 1));
+    if (quantity <= 0) throw new BadRequestException('Quantity must be > 0');
+
+    const updated = await this.db.transaction(async (tx) => {
+      const [quote] = await tx
+        .select()
+        .from(quoteRequests)
+        .where(
+          and(
+            eq(quoteRequests.companyId, companyId),
+            eq(quoteRequests.id, quoteId),
+            isNull(quoteRequests.deletedAt),
+          ),
+        )
+        .execute();
+
+      if (!quote) throw new NotFoundException('Quote not found');
+
+      const [{ maxPosition }] = await tx
+        .select({
+          maxPosition: sql<number>`coalesce(max(${quoteRequestItems.position}), 0)`,
+        })
+        .from(quoteRequestItems)
+        .where(
+          and(
+            eq(quoteRequestItems.quoteRequestId, quoteId),
+            isNull(quoteRequestItems.deletedAt),
+          ),
+        )
+        .execute();
+
+      const [row] = await tx
+        .insert(quoteRequestItems)
+        .values({
+          companyId,
+          quoteRequestId: quote.id,
+          productId: null,
+          variantId: null,
+          nameSnapshot: name,
+          variantSnapshot: null,
+          attributes: null,
+          imageUrl: null,
+          quantity,
+          position: Number(maxPosition ?? 0) + 1,
+          unitPriceMinor: unitPrice,
+          lineNote: input.note ?? null,
+        } as any)
+        .returning()
+        .execute();
+
+      await this.recalcQuoteTotalsTx(tx, companyId, quoteId);
+
+      return row;
+    });
+
+    await this.bumpCompany(companyId);
+
+    if (user && ip) {
+      await this.auditService.logAction({
+        action: 'create',
+        entity: 'quote_request_item',
+        entityId: updated.id,
+        userId: user.id,
+        ipAddress: ip,
+        details: 'Added custom item to quote request',
+        changes: { companyId, quoteId, name, unitPrice, quantity },
+      });
+    }
+
+    return updated;
+  }
+
   async updateItems(
     companyId: string,
     quoteId: string,
@@ -1475,7 +1581,29 @@ export class QuoteService {
     // addItem() handles stock_first reservation internally per item.
     // For payment_first it skips reservation — handled below after all items added.
     for (const it of items) {
-      if (!it.variantId) continue;
+      if (!it.variantId) {
+        // Custom line (no product/variant behind it) — route to
+        // order_custom_items instead of silently dropping it. Without
+        // this, a custom quote line vanished entirely on conversion: it
+        // never reached order_items, never became an order_custom_items
+        // row, and so never appeared on the resulting invoice either.
+        await this.manualOrdersService.addCustomItem(
+          companyId,
+          {
+            orderId: order.id,
+            storeId: quote.storeId,
+            name: it.nameSnapshot?.trim() || 'Custom item',
+            unitPrice: Number(it.unitPriceMinor ?? 0),
+            quantity: Number(it.quantity ?? 1),
+            note: it.lineNote ?? null,
+            currency: input.currency,
+          },
+          actor,
+          ip,
+          { tx },
+        );
+        continue;
+      }
 
       // Carry the quoted price across. Without this, addItem falls back to the
       // variant's current catalogue price and any negotiated price on the

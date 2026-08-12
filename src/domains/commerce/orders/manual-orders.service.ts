@@ -1194,7 +1194,13 @@ export class ManualOrdersService {
           userId: actor.id,
           details: 'Added custom item to order',
           ipAddress: ip,
-          changes: { companyId, orderId: input.orderId, name, unitPrice, quantity },
+          changes: {
+            companyId,
+            orderId: input.orderId,
+            name,
+            unitPrice,
+            quantity,
+          },
         });
       }
 
@@ -1279,7 +1285,8 @@ export class ManualOrdersService {
 
       if (input.quantity !== undefined) {
         const quantity = Math.trunc(Number(input.quantity));
-        if (quantity <= 0) throw new BadRequestException('Quantity must be > 0');
+        if (quantity <= 0)
+          throw new BadRequestException('Quantity must be > 0');
         patch.quantity = quantity;
       }
 
@@ -1323,7 +1330,12 @@ export class ManualOrdersService {
           userId: actor.id,
           details: 'Updated custom item on order',
           ipAddress: ip,
-          changes: { companyId, orderId: input.orderId, itemId: input.itemId, patch },
+          changes: {
+            companyId,
+            orderId: input.orderId,
+            itemId: input.itemId,
+            patch,
+          },
         });
       }
 

@@ -94,6 +94,14 @@ export const orders = pgTable(
     shippingQuote: jsonb('shipping_quote').$type<Record<string, any>>(),
 
     paidAt: timestamp('paid_at', { withTimezone: true }),
+    // When the order actually transitioned to status = 'fulfilled' — the
+    // correct sales-recognition date for gross-sales analytics. createdAt
+    // can lag well behind this (an order built up over several days
+    // before dispatch); paidAt is unreliable for lay-buy/pay-later orders,
+    // which can be fulfilled long before payment is recorded, or have a
+    // late/backfilled payment retroactively stamp today's date. Nullable
+    // because existing orders predate this column.
+    fulfilledAt: timestamp('fulfilled_at', { withTimezone: true }),
 
     // 🔗 Zoho linkage
     zohoOrganizationId: text('zoho_organization_id'),
@@ -178,6 +186,15 @@ export const orders = pgTable(
     // full company scan that grows with the requested date range
     index('orders_company_paid_idx').on(t.companyId, t.paidAt),
     index('orders_company_store_paid_idx').on(t.companyId, t.storeId, t.paidAt),
+
+    // gross-sales queries filter/sort by fulfilledAt — same rationale as
+    // the paidAt indexes above.
+    index('orders_company_fulfilled_idx').on(t.companyId, t.fulfilledAt),
+    index('orders_company_store_fulfilled_idx').on(
+      t.companyId,
+      t.storeId,
+      t.fulfilledAt,
+    ),
   ],
 );
 

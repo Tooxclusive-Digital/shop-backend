@@ -154,16 +154,31 @@ export class DashboardExtendedAnalyticsService {
   ) {
     const storeClause = storeId ? eq(orders.storeId, storeId) : undefined;
 
-    // Align with the dashboard's computeGrossSalesCards/salesTimeseries:
-    // bucket by createdAt (when the sale happened), not paidAt — a
-    // lay-buy/manual order can go months between being fulfilled and
-    // having its payment recorded, and bucketing by paidAt let a late
-    // payment retroactively move an old order's whole total into
-    // whatever window the payment happened to land in.
+    // refundResult below spans statuses (fulfilled/refunded/cancelled/
+    // paid) that don't all reliably have a fulfilledAt, so it stays on
+    // createdAt as a stable, universal date.
     const baseWhere = and(
       eq(orders.companyId, companyId),
       gte(orders.createdAt, range.from),
       lt(orders.createdAt, range.to),
+      storeClause,
+    );
+
+    // salesResult is gated to status='fulfilled' only, so it can safely
+    // bucket by fulfilledAt (when the sale actually happened), falling
+    // back to createdAt for pre-migration orders — same rationale as
+    // dashboard-commerce-analytics.service.ts's computeGrossSalesCards.
+    // Not paidAt: a lay-buy/manual order can go months between being
+    // fulfilled and having its payment recorded, and bucketing by paidAt
+    // let a late payment retroactively move an old order's whole total
+    // into whatever window the payment happened to land in.
+    const salesWhere = and(
+      eq(orders.companyId, companyId),
+      gte(
+        sql`coalesce(${orders.fulfilledAt}, ${orders.createdAt})`,
+        range.from,
+      ),
+      lt(sql`coalesce(${orders.fulfilledAt}, ${orders.createdAt})`, range.to),
       storeClause,
     );
 
@@ -197,7 +212,7 @@ export class DashboardExtendedAnalyticsService {
           orderCount: sql<number>`count(*)`,
         })
         .from(orders)
-        .where(and(baseWhere, eq(orders.status, 'fulfilled')))
+        .where(and(salesWhere, eq(orders.status, 'fulfilled')))
         .execute(),
 
       this.db

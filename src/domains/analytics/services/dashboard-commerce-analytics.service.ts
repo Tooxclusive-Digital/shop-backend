@@ -123,10 +123,17 @@ export class DashboardCommerceAnalyticsService {
   }
 
   private orderWhere(args: DashboardRangeArgs) {
+    // Bucket by createdAt (when the sale happened), not paidAt — a
+    // lay-buy/manual order can go months between being fulfilled and
+    // having its payment recorded. Bucketing by paidAt meant (a) an
+    // order with no paidAt yet was silently excluded from gross sales
+    // entirely, and (b) recording a late payment on an old, already-
+    // fulfilled order would retroactively move its entire total into
+    // whatever month the payment happened to land in.
     const clauses = [
       eq(orders.companyId, args.companyId),
-      gte(orders.paidAt, args.from),
-      lt(orders.paidAt, args.to),
+      gte(orders.createdAt, args.from),
+      lt(orders.createdAt, args.to),
       inArray(orders.status, [...this.SALE_STATUSES]),
     ];
     if (args.storeId) clauses.push(eq(orders.storeId, args.storeId));
@@ -246,14 +253,12 @@ export class DashboardCommerceAnalyticsService {
           and(
             eq(orders.companyId, args.companyId),
             eq(orders.status, 'fulfilled'),
-            // Align with salesTimeseries: fall back to createdAt for manual
-            // orders that never got a paidAt, so the same order lands in
-            // the same window on both the card and the chart.
-            gte(
-              sql`coalesce(${orders.paidAt}, ${orders.createdAt})`,
-              args.from,
-            ),
-            lt(sql`coalesce(${orders.paidAt}, ${orders.createdAt})`, args.to),
+            // Bucket by createdAt (when the sale happened), not paidAt —
+            // see orderWhere() above for why. Align with salesTimeseries
+            // so the same order lands in the same window on both the
+            // card and the chart.
+            gte(orders.createdAt, args.from),
+            lt(orders.createdAt, args.to),
             args.storeId ? eq(orders.storeId, args.storeId) : undefined,
           ),
         )
@@ -272,11 +277,8 @@ export class DashboardCommerceAnalyticsService {
         .where(
           and(
             eq(orders.companyId, args.companyId),
-            gte(
-              sql`coalesce(${orders.paidAt}, ${orders.createdAt})`,
-              args.from,
-            ),
-            lt(sql`coalesce(${orders.paidAt}, ${orders.createdAt})`, args.to),
+            gte(orders.createdAt, args.from),
+            lt(orders.createdAt, args.to),
             args.storeId ? eq(orders.storeId, args.storeId) : undefined,
           ),
         )
@@ -700,9 +702,11 @@ export class DashboardCommerceAnalyticsService {
               ? sql`date_bin(interval '15 minutes', (${args.to}::timestamptz - interval '1 microsecond'), date_trunc('day', ${args.from}::timestamptz))`
               : sql`date_trunc('day', (${args.to}::timestamptz - interval '1 microsecond'))`;
 
-        // coalesce paidAt -> createdAt so manual orders without a paidAt
-        // are still bucketed using their creation timestamp
-        const effectiveTs = sql`coalesce(${orders.paidAt}, ${orders.createdAt})`;
+        // Bucket by createdAt (when the sale happened), not paidAt — see
+        // orderWhere() above. A late-recorded payment on an old,
+        // fulfilled order must not retroactively move its total into
+        // whatever bucket the payment date happens to land in.
+        const effectiveTs = sql`${orders.createdAt}`;
 
         const bucketExpr =
           bucket === 'month'
@@ -735,8 +739,8 @@ export class DashboardCommerceAnalyticsService {
     from ${orders}
     where
       ${eq(orders.companyId, args.companyId)}
-      and ${gte(sql`coalesce(${orders.paidAt}, ${orders.createdAt})`, args.from)}
-      and ${lt(sql`coalesce(${orders.paidAt}, ${orders.createdAt})`, args.to)}
+      and ${gte(orders.createdAt, args.from)}
+      and ${lt(orders.createdAt, args.to)}
       and ${inArray(orders.status, [...this.SALE_STATUSES])}
       and ${args.storeId ? eq(orders.storeId, args.storeId) : sql`true`}
     group by 1

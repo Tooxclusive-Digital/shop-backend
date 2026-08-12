@@ -14,6 +14,7 @@ import {
   orderDispatches,
   orderEvents,
   orderItems,
+  orderCustomItems,
   orders,
   users,
 } from 'src/infrastructure/drizzle/schema';
@@ -125,34 +126,51 @@ export class OrderDispatchService {
     // ✅ notify all inventory managers — outside transaction so email
     // failure never rolls back the dispatch
     try {
-      const [actorName, managerEmails, store, orderRow, itemCountRow] =
-        await Promise.all([
-          this.getActorName(actor.id),
-          this.getUserEmailsByRoles(companyId, ['inventory_manager']),
-          this.db.query.stores.findFirst({
-            columns: { name: true },
-            where: (f, { and, eq }) =>
-              and(eq(f.companyId, companyId), eq(f.id, storeId)),
-          }),
-          this.db
-            .select()
-            .from(orders)
-            .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
-            .limit(1)
-            .execute()
-            .then((r) => r[0] ?? null),
-          this.db
-            .select({ count: sql<number>`count(*)` })
-            .from(orderItems)
-            .where(
-              and(
-                eq(orderItems.companyId, companyId),
-                eq(orderItems.orderId, orderId),
-              ),
-            )
-            .execute()
-            .then((r) => Number(r[0]?.count ?? 0)),
-        ]);
+      const [
+        actorName,
+        managerEmails,
+        store,
+        orderRow,
+        itemCountRow,
+        customItemCountRow,
+      ] = await Promise.all([
+        this.getActorName(actor.id),
+        this.getUserEmailsByRoles(companyId, ['inventory_manager']),
+        this.db.query.stores.findFirst({
+          columns: { name: true },
+          where: (f, { and, eq }) =>
+            and(eq(f.companyId, companyId), eq(f.id, storeId)),
+        }),
+        this.db
+          .select()
+          .from(orders)
+          .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+          .limit(1)
+          .execute()
+          .then((r) => r[0] ?? null),
+        this.db
+          .select({ count: sql<number>`count(*)` })
+          .from(orderItems)
+          .where(
+            and(
+              eq(orderItems.companyId, companyId),
+              eq(orderItems.orderId, orderId),
+            ),
+          )
+          .execute()
+          .then((r) => Number(r[0]?.count ?? 0)),
+        this.db
+          .select({ count: sql<number>`count(*)` })
+          .from(orderCustomItems)
+          .where(
+            and(
+              eq(orderCustomItems.companyId, companyId),
+              eq(orderCustomItems.orderId, orderId),
+            ),
+          )
+          .execute()
+          .then((r) => Number(r[0]?.count ?? 0)),
+      ]);
 
       const shippingAddress = orderRow?.shippingAddress as any;
       const customerName = shippingAddress
@@ -168,7 +186,10 @@ export class OrderDispatchService {
             orderNumber: orderRow?.orderNumber ?? orderId,
             orderId,
             customerName,
-            itemCount: itemCountRow,
+            // Includes custom line items (e.g. delivery fees) — a count
+            // that only reflected real product items understated what
+            // the inventory manager needs to process on this order.
+            itemCount: itemCountRow + customItemCountRow,
             total: orderRow?.total ?? null,
             currency: orderRow?.currency ?? null,
             requestedBy: actorName,
@@ -195,7 +216,7 @@ export class OrderDispatchService {
             orderId,
             orderNumber: orderRow?.orderNumber ?? null,
             dispatchId: dispatch.id,
-            itemCount: itemCountRow,
+            itemCount: itemCountRow + customItemCountRow,
           },
           channel: 'both',
         })
@@ -300,14 +321,16 @@ export class OrderDispatchService {
       // stock_first — reservations already exist, just fulfill them
       await this.stock.fulfillOrderReservationsInTx(tx, companyId, orderId);
 
+      const dispatchedAt = new Date();
+
       await tx
         .update(orderDispatches)
         .set({
           status: 'dispatched',
           confirmedByUserId: actor.id,
           note: note ?? dispatch.note,
-          dispatchedAt: new Date(),
-          updatedAt: new Date(),
+          dispatchedAt,
+          updatedAt: dispatchedAt,
         })
         .where(
           and(
@@ -319,7 +342,11 @@ export class OrderDispatchService {
 
       const [updated] = await tx
         .update(orders)
-        .set({ status: 'fulfilled', updatedAt: new Date() })
+        .set({
+          status: 'fulfilled',
+          fulfilledAt: dispatchedAt,
+          updatedAt: dispatchedAt,
+        })
         .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
         .returning()
         .execute();
@@ -344,27 +371,45 @@ export class OrderDispatchService {
     // performed the dispatch, so they don't need to notify themselves.
     // Outside transaction so email failure never rolls back the dispatch.
     try {
-      const [actorName, recipientEmails, store, itemCountRow] =
-        await Promise.all([
-          this.getActorName(actor.id),
-          this.getUserEmailsByRoles(companyId, ['owner', 'accountant']),
-          this.db.query.stores.findFirst({
-            columns: { name: true },
-            where: (f, { and, eq }) =>
-              and(eq(f.companyId, companyId), eq(f.id, storeId)),
-          }),
-          this.db
-            .select({ count: sql<number>`count(*)` })
-            .from(orderItems)
-            .where(
-              and(
-                eq(orderItems.companyId, companyId),
-                eq(orderItems.orderId, orderId),
-              ),
-            )
-            .execute()
-            .then((r) => Number(r[0]?.count ?? 0)),
-        ]);
+      const [
+        actorName,
+        recipientEmails,
+        store,
+        itemCountRow,
+        customItemCountRow,
+      ] = await Promise.all([
+        this.getActorName(actor.id),
+        this.getUserEmailsByRoles(companyId, ['owner', 'accountant']),
+        this.db.query.stores.findFirst({
+          columns: { name: true },
+          where: (f, { and, eq }) =>
+            and(eq(f.companyId, companyId), eq(f.id, storeId)),
+        }),
+        this.db
+          .select({ count: sql<number>`count(*)` })
+          .from(orderItems)
+          .where(
+            and(
+              eq(orderItems.companyId, companyId),
+              eq(orderItems.orderId, orderId),
+            ),
+          )
+          .execute()
+          .then((r) => Number(r[0]?.count ?? 0)),
+        this.db
+          .select({ count: sql<number>`count(*)` })
+          .from(orderCustomItems)
+          .where(
+            and(
+              eq(orderCustomItems.companyId, companyId),
+              eq(orderCustomItems.orderId, orderId),
+            ),
+          )
+          .execute()
+          .then((r) => Number(r[0]?.count ?? 0)),
+      ]);
+
+      const totalItemCount = itemCountRow + customItemCountRow;
 
       const order = result.order;
       const dispatch = result.dispatch;
@@ -382,7 +427,7 @@ export class OrderDispatchService {
             orderNumber: (order as any).orderNumber ?? orderId,
             orderId,
             customerName,
-            itemCount: itemCountRow,
+            itemCount: totalItemCount,
             total: (order as any).total ?? null,
             currency: (order as any).currency ?? null,
             confirmedBy: actorName,
@@ -411,7 +456,7 @@ export class OrderDispatchService {
             orderNumber: (result.order as any).orderNumber ?? null,
             dispatchId: result.dispatch.id,
             dispatchedAt: result.dispatch.dispatchedAt?.toISOString() ?? null,
-            itemCount: itemCountRow,
+            itemCount: totalItemCount,
           },
           channel: 'both',
         })
@@ -526,6 +571,10 @@ export class OrderDispatchService {
         (SELECT COUNT(*) FROM order_items oi
          WHERE oi.order_id = ${orderDispatches.orderId}
          AND oi.company_id = ${companyId})
+        +
+        (SELECT COUNT(*) FROM order_custom_items oci
+         WHERE oci.order_id = ${orderDispatches.orderId}
+         AND oci.company_id = ${companyId})
       `.as('item_count'),
       })
       .from(orderDispatches)
@@ -598,40 +647,77 @@ export class OrderDispatchService {
 
     if (!row) throw new NotFoundException('Dispatch record not found');
 
-    const items = await this.db
-      .select({
-        id: orderItems.id,
-        name: orderItems.name,
-        sku: orderItems.sku,
-        quantity: orderItems.quantity,
-        unitPrice: orderItems.unitPrice,
-        lineTotal: orderItems.lineTotal,
-        variantId: orderItems.variantId,
-        productId: orderItems.productId,
-      })
-      .from(orderItems)
-      .where(
-        and(
-          eq(orderItems.companyId, companyId),
-          eq(orderItems.orderId, orderId),
-        ),
-      )
-      .execute();
+    const [items, customItems] = await Promise.all([
+      this.db
+        .select({
+          id: orderItems.id,
+          name: orderItems.name,
+          sku: orderItems.sku,
+          quantity: orderItems.quantity,
+          unitPrice: orderItems.unitPrice,
+          lineTotal: orderItems.lineTotal,
+          variantId: orderItems.variantId,
+          productId: orderItems.productId,
+        })
+        .from(orderItems)
+        .where(
+          and(
+            eq(orderItems.companyId, companyId),
+            eq(orderItems.orderId, orderId),
+          ),
+        )
+        .execute(),
+      // Custom line items (delivery fees, ad-hoc charges — no
+      // product/variant, nothing to pick from stock) — the inventory
+      // manager still needs to see these on the order they're
+      // dispatching, even though assertEnoughStockForDispatch below
+      // correctly never touches them for stock purposes.
+      this.db
+        .select({
+          id: orderCustomItems.id,
+          name: orderCustomItems.name,
+          quantity: orderCustomItems.quantity,
+          unitPrice: orderCustomItems.unitPrice,
+          lineTotal: orderCustomItems.lineTotal,
+        })
+        .from(orderCustomItems)
+        .where(
+          and(
+            eq(orderCustomItems.companyId, companyId),
+            eq(orderCustomItems.orderId, orderId),
+          ),
+        )
+        .execute(),
+    ]);
 
     return {
       ...row.dispatch,
       originInventoryLocationId: row.originInventoryLocationId ?? null,
       originLocationName: row.originLocationName ?? null,
-      items: items.map((it) => ({
-        id: it.id,
-        name: it.name,
-        sku: it.sku ?? null,
-        quantity: Number(it.quantity ?? 0),
-        unitPrice: it.unitPrice ?? null,
-        lineTotal: it.lineTotal ?? null,
-        variantId: it.variantId ?? null,
-        productId: it.productId ?? null,
-      })),
+      items: [
+        ...items.map((it) => ({
+          id: it.id,
+          name: it.name,
+          sku: it.sku ?? null,
+          quantity: Number(it.quantity ?? 0),
+          unitPrice: it.unitPrice ?? null,
+          lineTotal: it.lineTotal ?? null,
+          variantId: it.variantId ?? null,
+          productId: it.productId ?? null,
+          isCustom: false,
+        })),
+        ...customItems.map((it) => ({
+          id: it.id,
+          name: it.name,
+          sku: null,
+          quantity: Number(it.quantity ?? 0),
+          unitPrice: it.unitPrice ?? null,
+          lineTotal: it.lineTotal ?? null,
+          variantId: null,
+          productId: null,
+          isCustom: true,
+        })),
+      ],
     };
   }
 

@@ -837,7 +837,11 @@ export class OrdersService {
 
       const [updated] = await tx
         .update(orders)
-        .set({ status: 'fulfilled', updatedAt: new Date() })
+        .set({
+          status: 'fulfilled',
+          fulfilledAt: new Date(),
+          updatedAt: new Date(),
+        })
         .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
         .returning()
         .execute();

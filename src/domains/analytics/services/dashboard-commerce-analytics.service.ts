@@ -123,17 +123,19 @@ export class DashboardCommerceAnalyticsService {
   }
 
   private orderWhere(args: DashboardRangeArgs) {
-    // Bucket by createdAt (when the sale happened), not paidAt — a
-    // lay-buy/manual order can go months between being fulfilled and
-    // having its payment recorded. Bucketing by paidAt meant (a) an
-    // order with no paidAt yet was silently excluded from gross sales
-    // entirely, and (b) recording a late payment on an old, already-
-    // fulfilled order would retroactively move its entire total into
-    // whatever month the payment happened to land in.
+    // Bucket by fulfilledAt (when the sale actually happened), falling
+    // back to createdAt for pre-migration orders that predate this
+    // column. Not paidAt — a lay-buy/manual order can go months between
+    // being fulfilled and having its payment recorded. Bucketing by
+    // paidAt meant (a) an order with no paidAt yet was silently excluded
+    // from gross sales entirely, and (b) recording a late payment on an
+    // old, already-fulfilled order would retroactively move its entire
+    // total into whatever month the payment happened to land in.
+    const effectiveTs = sql`coalesce(${orders.fulfilledAt}, ${orders.createdAt})`;
     const clauses = [
       eq(orders.companyId, args.companyId),
-      gte(orders.createdAt, args.from),
-      lt(orders.createdAt, args.to),
+      gte(effectiveTs, args.from),
+      lt(effectiveTs, args.to),
       inArray(orders.status, [...this.SALE_STATUSES]),
     ];
     if (args.storeId) clauses.push(eq(orders.storeId, args.storeId));
@@ -253,12 +255,19 @@ export class DashboardCommerceAnalyticsService {
           and(
             eq(orders.companyId, args.companyId),
             eq(orders.status, 'fulfilled'),
-            // Bucket by createdAt (when the sale happened), not paidAt —
-            // see orderWhere() above for why. Align with salesTimeseries
-            // so the same order lands in the same window on both the
-            // card and the chart.
-            gte(orders.createdAt, args.from),
-            lt(orders.createdAt, args.to),
+            // Bucket by fulfilledAt (when the sale actually happened),
+            // falling back to createdAt for pre-migration orders — see
+            // orderWhere() above for why not paidAt. Align with
+            // salesTimeseries so the same order lands in the same window
+            // on both the card and the chart.
+            gte(
+              sql`coalesce(${orders.fulfilledAt}, ${orders.createdAt})`,
+              args.from,
+            ),
+            lt(
+              sql`coalesce(${orders.fulfilledAt}, ${orders.createdAt})`,
+              args.to,
+            ),
             args.storeId ? eq(orders.storeId, args.storeId) : undefined,
           ),
         )
@@ -277,6 +286,10 @@ export class DashboardCommerceAnalyticsService {
         .where(
           and(
             eq(orders.companyId, args.companyId),
+            // This subquery counts orders regardless of fulfillment
+            // status (including on-hold/pending), so it's an activity
+            // metric ("orders placed in this window"), not a sales metric
+            // — createdAt is correct here, not fulfilledAt.
             gte(orders.createdAt, args.from),
             lt(orders.createdAt, args.to),
             args.storeId ? eq(orders.storeId, args.storeId) : undefined,
@@ -702,11 +715,12 @@ export class DashboardCommerceAnalyticsService {
               ? sql`date_bin(interval '15 minutes', (${args.to}::timestamptz - interval '1 microsecond'), date_trunc('day', ${args.from}::timestamptz))`
               : sql`date_trunc('day', (${args.to}::timestamptz - interval '1 microsecond'))`;
 
-        // Bucket by createdAt (when the sale happened), not paidAt — see
-        // orderWhere() above. A late-recorded payment on an old,
+        // Bucket by fulfilledAt (when the sale actually happened), falling
+        // back to createdAt for pre-migration orders — see orderWhere()
+        // above for why not paidAt. A late-recorded payment on an old,
         // fulfilled order must not retroactively move its total into
         // whatever bucket the payment date happens to land in.
-        const effectiveTs = sql`${orders.createdAt}`;
+        const effectiveTs = sql`coalesce(${orders.fulfilledAt}, ${orders.createdAt})`;
 
         const bucketExpr =
           bucket === 'month'
@@ -739,8 +753,8 @@ export class DashboardCommerceAnalyticsService {
     from ${orders}
     where
       ${eq(orders.companyId, args.companyId)}
-      and ${gte(orders.createdAt, args.from)}
-      and ${lt(orders.createdAt, args.to)}
+      and ${gte(effectiveTs, args.from)}
+      and ${lt(effectiveTs, args.to)}
       and ${inArray(orders.status, [...this.SALE_STATUSES])}
       and ${args.storeId ? eq(orders.storeId, args.storeId) : sql`true`}
     group by 1
@@ -891,8 +905,14 @@ export class DashboardCommerceAnalyticsService {
           .where(
             and(
               eq(orders.companyId, args.companyId),
-              gte(orders.createdAt, args.from),
-              lt(orders.createdAt, args.to),
+              gte(
+                sql`coalesce(${orders.fulfilledAt}, ${orders.createdAt})`,
+                args.from,
+              ),
+              lt(
+                sql`coalesce(${orders.fulfilledAt}, ${orders.createdAt})`,
+                args.to,
+              ),
               inArray(orders.status, [...this.SALE_STATUSES]),
               args.storeId ? eq(orders.storeId, args.storeId) : sql`true`,
             ),
@@ -1202,8 +1222,14 @@ export class DashboardCommerceAnalyticsService {
           .where(
             and(
               eq(orders.companyId, args.companyId),
-              gte(orders.createdAt, args.from),
-              lt(orders.createdAt, args.to),
+              gte(
+                sql`coalesce(${orders.fulfilledAt}, ${orders.createdAt})`,
+                args.from,
+              ),
+              lt(
+                sql`coalesce(${orders.fulfilledAt}, ${orders.createdAt})`,
+                args.to,
+              ),
               inArray(orders.status, ['fulfilled']),
               args.storeId ? eq(orders.storeId, args.storeId) : sql`true`,
             ),

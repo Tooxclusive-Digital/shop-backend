@@ -266,7 +266,7 @@ export class POSService {
           status: 'fulfilled',
           fulfilledAt: new Date(),
           updatedAt: new Date(),
-        } as any)
+        })
         .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
         .execute();
 

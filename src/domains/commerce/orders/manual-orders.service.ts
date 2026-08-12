@@ -16,6 +16,7 @@ import {
   inventoryLocations,
   inventoryReservations,
   invoices,
+  orderCustomItems,
   orderEvents,
   orderItems,
   orders,
@@ -1094,6 +1095,332 @@ export class ManualOrdersService {
     return result;
   }
 
+  /**
+   * Custom line items — an ad-hoc charge with no product/variant behind
+   * it (e.g. a delivery fee, a one-off service). Used by both POS
+   * checkout and manual orders; lives in order_custom_items, not
+   * order_items, so it has no stock/variant concerns.
+   */
+  async addCustomItem(
+    companyId: string,
+    input: {
+      orderId: string;
+      storeId?: string;
+      name: string;
+      unitPrice: number;
+      quantity?: number;
+      note?: string | null;
+      currency?: string;
+    },
+    actor?: User,
+    ip?: string,
+    ctx?: { tx?: TxOrDb },
+  ) {
+    const outerTx = ctx?.tx;
+
+    const run = async (tx: TxOrDb) => {
+      const [ord] = await tx
+        .select()
+        .from(orders)
+        .where(
+          and(eq(orders.companyId, companyId), eq(orders.id, input.orderId)),
+        )
+        .for('update')
+        .execute();
+
+      if (!ord) throw new NotFoundException('Order not found');
+      if (this.isLockedStatus(ord.status)) {
+        throw new BadRequestException(
+          `Cannot modify items on a ${ord.status} order`,
+        );
+      }
+      if (!this.isEditableStatus(ord.status)) {
+        throw new BadRequestException('Order is not editable');
+      }
+
+      const name = input.name.trim();
+      if (!name) throw new BadRequestException('Item name is required');
+
+      const unitPrice = Number(input.unitPrice);
+      if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+        throw new BadRequestException('unitPrice must be a positive number');
+      }
+
+      const quantity = Math.trunc(Number(input.quantity ?? 1));
+      if (quantity <= 0) throw new BadRequestException('Quantity must be > 0');
+
+      const unitPriceMinor = this.toMinor(unitPrice);
+      const lineTotal = unitPrice * quantity;
+      const lineTotalMinor = unitPriceMinor * quantity;
+      const currency = input.currency ?? (ord as any).currency ?? 'NGN';
+      const storeId = input.storeId ?? (ord as any).storeId;
+
+      const [row] = await tx
+        .insert(orderCustomItems)
+        .values({
+          companyId,
+          storeId,
+          orderId: input.orderId,
+          name,
+          note: input.note ?? null,
+          quantity,
+          unitPrice: unitPrice.toFixed(2),
+          unitPriceMinor,
+          lineTotal: lineTotal.toFixed(2),
+          lineTotalMinor,
+          currency,
+        } as any)
+        .returning()
+        .execute();
+
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId: input.orderId,
+        type: 'item_added',
+        fromStatus: ord.status,
+        toStatus: ord.status,
+        actorUserId: actor?.id ?? null,
+        ipAddress: ip ?? null,
+        message: `Added custom item ${name}`,
+      });
+
+      await this.recalculateTotalsInTx(tx, companyId, input.orderId);
+
+      if (actor?.id) {
+        await this.audit.logAction({
+          action: 'create',
+          entity: 'order_custom_item',
+          entityId: row.id,
+          userId: actor.id,
+          details: 'Added custom item to order',
+          ipAddress: ip,
+          changes: { companyId, orderId: input.orderId, name, unitPrice, quantity },
+        });
+      }
+
+      return row;
+    };
+
+    const result = outerTx
+      ? await run(outerTx)
+      : await this.db.transaction(run);
+    await this.cache.bumpCompanyVersion(companyId);
+    return result;
+  }
+
+  async updateCustomItem(
+    companyId: string,
+    input: {
+      orderId: string;
+      itemId: string;
+      name?: string;
+      unitPrice?: number;
+      quantity?: number;
+      note?: string | null;
+    },
+    actor?: User,
+    ip?: string,
+    ctx?: { tx?: TxOrDb },
+  ) {
+    const outerTx = ctx?.tx;
+
+    const run = async (tx: TxOrDb) => {
+      const [ord] = await tx
+        .select()
+        .from(orders)
+        .where(
+          and(eq(orders.companyId, companyId), eq(orders.id, input.orderId)),
+        )
+        .for('update')
+        .execute();
+
+      if (!ord) throw new NotFoundException('Order not found');
+      if (this.isLockedStatus(ord.status)) {
+        throw new BadRequestException(
+          `Cannot modify items on a ${ord.status} order`,
+        );
+      }
+      if (!this.isEditableStatus(ord.status)) {
+        throw new BadRequestException('Order is not editable');
+      }
+
+      const [it] = await tx
+        .select()
+        .from(orderCustomItems)
+        .where(
+          and(
+            eq(orderCustomItems.companyId, companyId),
+            eq(orderCustomItems.id, input.itemId),
+          ),
+        )
+        .execute();
+
+      if (!it) throw new NotFoundException('Custom item not found');
+      if (it.orderId !== input.orderId) {
+        throw new BadRequestException('Item does not belong to order');
+      }
+
+      const patch: any = {};
+
+      if (input.name !== undefined) {
+        const name = input.name.trim();
+        if (!name) throw new BadRequestException('Item name is required');
+        patch.name = name;
+      }
+
+      if (input.unitPrice !== undefined) {
+        const unitPrice = Number(input.unitPrice);
+        if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+          throw new BadRequestException('unitPrice must be a positive number');
+        }
+        patch.unitPrice = unitPrice.toFixed(2);
+        patch.unitPriceMinor = this.toMinor(unitPrice);
+      }
+
+      if (input.quantity !== undefined) {
+        const quantity = Math.trunc(Number(input.quantity));
+        if (quantity <= 0) throw new BadRequestException('Quantity must be > 0');
+        patch.quantity = quantity;
+      }
+
+      if (input.note !== undefined) patch.note = input.note;
+
+      const finalUnitPrice =
+        patch.unitPrice !== undefined
+          ? Number(patch.unitPrice)
+          : Number(it.unitPrice);
+      const finalQuantity =
+        patch.quantity !== undefined ? patch.quantity : it.quantity;
+
+      patch.lineTotal = (finalUnitPrice * finalQuantity).toFixed(2);
+      patch.lineTotalMinor = this.toMinor(finalUnitPrice) * finalQuantity;
+      patch.updatedAt = new Date();
+
+      await tx
+        .update(orderCustomItems)
+        .set(patch)
+        .where(eq(orderCustomItems.id, input.itemId))
+        .execute();
+
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId: input.orderId,
+        type: 'item_updated',
+        fromStatus: ord.status,
+        toStatus: ord.status,
+        actorUserId: actor?.id ?? null,
+        ipAddress: ip ?? null,
+        message: `Updated custom item ${it.name}`,
+      });
+
+      await this.recalculateTotalsInTx(tx, companyId, input.orderId);
+
+      if (actor?.id) {
+        await this.audit.logAction({
+          action: 'update',
+          entity: 'order_custom_item',
+          entityId: input.itemId,
+          userId: actor.id,
+          details: 'Updated custom item on order',
+          ipAddress: ip,
+          changes: { companyId, orderId: input.orderId, itemId: input.itemId, patch },
+        });
+      }
+
+      return { ok: true };
+    };
+
+    const result = outerTx
+      ? await run(outerTx)
+      : await this.db.transaction(run);
+    await this.cache.bumpCompanyVersion(companyId);
+    return result;
+  }
+
+  async removeCustomItem(
+    companyId: string,
+    orderId: string,
+    itemId: string,
+    actor?: User,
+    ip?: string,
+    ctx?: { tx?: TxOrDb },
+  ) {
+    const outerTx = ctx?.tx;
+
+    const run = async (tx: TxOrDb) => {
+      const [ord] = await tx
+        .select()
+        .from(orders)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .for('update')
+        .execute();
+
+      if (!ord) throw new NotFoundException('Order not found');
+      if (this.isLockedStatus(ord.status)) {
+        throw new BadRequestException(
+          `Cannot modify items on a ${ord.status} order`,
+        );
+      }
+      if (!this.isEditableStatus(ord.status)) {
+        throw new BadRequestException('Order is not editable');
+      }
+
+      const [it] = await tx
+        .select()
+        .from(orderCustomItems)
+        .where(
+          and(
+            eq(orderCustomItems.companyId, companyId),
+            eq(orderCustomItems.id, itemId),
+          ),
+        )
+        .execute();
+
+      if (!it) throw new NotFoundException('Custom item not found');
+      if (it.orderId !== orderId) {
+        throw new BadRequestException('Item does not belong to order');
+      }
+
+      await tx
+        .delete(orderCustomItems)
+        .where(eq(orderCustomItems.id, itemId))
+        .execute();
+
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId,
+        type: 'item_removed',
+        fromStatus: ord.status,
+        toStatus: ord.status,
+        actorUserId: actor?.id ?? null,
+        ipAddress: ip ?? null,
+        message: `Removed custom item ${it.name}`,
+      });
+
+      await this.recalculateTotalsInTx(tx, companyId, orderId);
+
+      if (actor?.id) {
+        await this.audit.logAction({
+          action: 'delete',
+          entity: 'order_custom_item',
+          entityId: itemId,
+          userId: actor.id,
+          details: 'Removed custom item from order',
+          ipAddress: ip,
+          changes: { companyId, orderId, itemId },
+        });
+      }
+
+      return { ok: true };
+    };
+
+    const result = outerTx
+      ? await run(outerTx)
+      : await this.db.transaction(run);
+    await this.cache.bumpCompanyVersion(companyId);
+    return result;
+  }
+
   async checkStockAvailability(companyId: string, orderId: string) {
     const [order] = await this.db
       .select()
@@ -1524,7 +1851,24 @@ export class ManualOrdersService {
       )
       .execute();
 
-    const subtotalNum = Number(subtotal ?? '0');
+    // Custom lines (POS ad-hoc charges, manual-order custom lines) live in
+    // their own table — must be folded into the subtotal here too, or this
+    // recalc (run on every real-item add/edit/remove) silently overwrites
+    // whatever total previously accounted for them.
+    const [{ customSubtotal }] = await tx
+      .select({
+        customSubtotal: sql<string>`COALESCE(SUM(${orderCustomItems.lineTotal}), 0)::text`,
+      })
+      .from(orderCustomItems)
+      .where(
+        and(
+          eq(orderCustomItems.companyId, companyId),
+          eq(orderCustomItems.orderId, orderId),
+        ),
+      )
+      .execute();
+
+    const subtotalNum = Number(subtotal ?? '0') + Number(customSubtotal ?? '0');
     const shippingNum = Number(ord.shippingTotal ?? '0');
     const discountNum = Number(ord.discountTotal ?? '0');
     const totalNum = Math.max(subtotalNum + shippingNum - discountNum, 0);

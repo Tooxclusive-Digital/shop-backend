@@ -92,12 +92,6 @@ export class QuotePdfService {
 
       return {
         description: it.nameSnapshot ?? 'Item',
-        // Shown under the description instead of its own column, e.g.
-        // "VAT (7.50%)" — matches how the item name/variant already stack.
-        taxLabel:
-          hasUnitPrice && it.taxName
-            ? `${it.taxName} (${(Number(it.taxRateBps ?? 0) / 100).toFixed(2)}%)`
-            : null,
         quantity,
         unitPrice: hasUnitPrice ? fmt(it.unitPriceMinor as any) : null,
         lineTotal: hasUnitPrice
@@ -264,7 +258,6 @@ ${
       <td style="padding:12px 16px; color:#333;">${i + 1}</td>
       <td style="padding:12px 16px; color:#333;">
         ${l.description}
-        ${l.taxLabel ? `<div style="color:#888; font-size:10px; margin-top:2px;">${l.taxLabel}</div>` : ''}
       </td>
       <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice === null ? '' : l.quantity}</td>
       <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice ?? ''}</td>

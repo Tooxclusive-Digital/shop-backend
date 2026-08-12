@@ -5,7 +5,6 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   customers,
-  orderCustomItems,
   orderEvents,
   orders,
   taxes,
@@ -114,13 +113,19 @@ export class POSService {
     }
 
     // ── 3. Add custom items ────────────────────────────────────────────────────
-    if (dto.customItems.length > 0) {
-      await this.addCustomItems(
+    for (const item of dto.customItems) {
+      await this.manualOrders.addCustomItem(
         companyId,
-        orderId,
-        dto.storeId,
-        dto.customItems,
-        currency,
+        {
+          orderId,
+          storeId: dto.storeId,
+          name: item.name,
+          unitPrice: item.unitPrice,
+          quantity: item.quantity,
+          note: item.note,
+          currency,
+        },
+        actor,
       );
     }
 
@@ -362,71 +367,6 @@ export class POSService {
         WHERE company_id = ${companyId} AND id = ${orderId}
       `);
     });
-  }
-
-  private async addCustomItems(
-    companyId: string,
-    orderId: string,
-    storeId: string,
-    items: POSCheckoutInput['customItems'],
-    currency: string,
-  ) {
-    for (const item of items) {
-      const unitPriceMinor = Math.round(item.unitPrice * 100);
-      const lineTotalMinor = unitPriceMinor * item.quantity;
-
-      await this.db
-        .insert(orderCustomItems)
-        .values({
-          companyId,
-          storeId,
-          orderId,
-          name: item.name.trim(),
-          note: item.note ?? null,
-          quantity: item.quantity,
-          unitPrice: String(item.unitPrice),
-          unitPriceMinor,
-          lineTotal: String(item.unitPrice * item.quantity),
-          lineTotalMinor,
-          currency,
-        } as any)
-        .execute();
-    }
-
-    // Bump order total to include custom items
-    await this.recalculateWithCustomItems(companyId, orderId);
-  }
-
-  private async recalculateWithCustomItems(companyId: string, orderId: string) {
-    const result = await this.db.execute(
-      sql`
-      SELECT COALESCE(SUM(line_total_minor), 0) as custom_total_minor
-      FROM order_custom_items
-      WHERE company_id = ${companyId} AND order_id = ${orderId}
-    `,
-    );
-
-    const rows = (result as any)?.rows ?? result;
-    const row = Array.isArray(rows) ? rows[0] : rows;
-    const customTotalMinor = Number(row?.custom_total_minor ?? 0);
-
-    if (customTotalMinor === 0) return;
-
-    const customTotal = customTotalMinor / 100;
-
-    await this.db.execute(
-      sql`
-      UPDATE orders
-      SET
-        subtotal = COALESCE(subtotal::numeric, 0) + ${customTotal},
-        total = GREATEST(
-          COALESCE(subtotal::numeric, 0) + ${customTotal} - COALESCE(discount_total::numeric, 0),
-          0
-        ),
-        updated_at = NOW()
-      WHERE company_id = ${companyId} AND id = ${orderId}
-    `,
-    );
   }
 
   private async applyStoreTax(

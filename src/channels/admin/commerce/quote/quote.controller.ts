@@ -113,6 +113,33 @@ export class QuoteController extends BaseController {
   }
 
   /**
+   * Add a custom line item — an ad-hoc charge with no product/variant
+   * behind it (e.g. a delivery fee, a bespoke service).
+   */
+  @Post(':quoteId/custom-items')
+  @SetMetadata('permissions', ['quotes.update'])
+  addQuoteCustomItem(
+    @CurrentUser() user: User,
+    @Param('quoteId') quoteId: string,
+    @Body()
+    dto: {
+      name: string;
+      unitPrice: number;
+      quantity?: number;
+      note?: string | null;
+    },
+    @Ip() ip: string,
+  ) {
+    return this.quoteService.addCustomItem(
+      user.companyId,
+      quoteId,
+      dto,
+      user,
+      ip,
+    );
+  }
+
+  /**
    * Update quantities and/or unit prices of quote items.
    *
    * Both fields are optional per item, so a caller can reprice without

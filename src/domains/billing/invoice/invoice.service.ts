@@ -16,6 +16,7 @@ import {
   companyBankAccounts,
   orders,
   orderItems,
+  orderCustomItems,
   invoiceSeries,
   customers,
   customerAddresses,
@@ -85,7 +86,21 @@ export class InvoiceService {
       )
       .execute();
 
-    if (!items.length && !ctx?.skipItemsCheck) {
+    // POS custom items (delivery fees, one-off charges) live in their own
+    // table, not order_items — they must still be billed, or a cashier's
+    // custom line silently never gets charged to the customer.
+    const customItems = await tx
+      .select()
+      .from(orderCustomItems)
+      .where(
+        and(
+          eq(orderCustomItems.orderId, orderId),
+          eq(orderCustomItems.companyId, companyId),
+        ),
+      )
+      .execute();
+
+    if (!items.length && !customItems.length && !ctx?.skipItemsCheck) {
       throw new BadRequestException('Order has no items');
     }
 
@@ -186,6 +201,40 @@ export class InvoiceService {
         },
       };
     });
+
+    // --- add POS custom items as lines too ---
+    for (const ci of customItems as any[]) {
+      const quantity = Number(ci.quantity ?? 1);
+      const unitPriceMinor = pickMinor(ci.unitPriceMinor, ci.unitPrice);
+      const lineNetMinor = unitPriceMinor * quantity;
+
+      lineRows.push({
+        companyId,
+        invoiceId: inv.id,
+        orderId,
+        position: lineRows.length,
+        productId: null,
+        variantId: null,
+        description: ci.name ?? 'Custom item',
+        quantity,
+        unitPriceMinor,
+        discountMinor: 0,
+        lineNetMinor,
+        taxMinor: 0,
+        lineTotalMinor: lineNetMinor,
+        taxId: null,
+        taxName: null,
+        taxRateBps: 0,
+        taxInclusive: false,
+        taxExempt: false,
+        taxExemptReason: null,
+        meta: {
+          source: 'custom',
+          orderCustomItemId: ci.id ?? null,
+          note: ci.note ?? null,
+        },
+      });
+    }
 
     // --- add shipping as a line ---
     const shippingFeeMinor = Number((ord as any).shippingTotalMinor ?? 0);
@@ -294,6 +343,20 @@ export class InvoiceService {
       )
       .execute();
 
+    // POS custom items (delivery fees, one-off charges) live in their own
+    // table, not order_items — resync must still bill them, or a re-synced
+    // invoice silently drops a cashier's custom line.
+    const customItems = await tx
+      .select()
+      .from(orderCustomItems)
+      .where(
+        and(
+          eq(orderCustomItems.companyId, companyId),
+          eq(orderCustomItems.orderId, orderId),
+        ),
+      )
+      .execute();
+
     // ✅ Delete ALL lines first — eliminates any position conflicts
     await tx
       .delete(invoiceLines)
@@ -305,7 +368,7 @@ export class InvoiceService {
       )
       .execute();
 
-    if (!items.length && shippingFeeMinor === 0) {
+    if (!items.length && !customItems.length && shippingFeeMinor === 0) {
       await tx
         .update(invoices)
         .set({
@@ -408,13 +471,47 @@ export class InvoiceService {
       };
     });
 
+    // ✅ Append POS custom items right after the regular item lines
+    for (const ci of customItems as any[]) {
+      const quantity = Number(ci.quantity ?? 1);
+      const unitPriceMinor = pickMinor(ci.unitPriceMinor, ci.unitPrice);
+      const lineNetMinor = unitPriceMinor * quantity;
+
+      lineRows.push({
+        companyId,
+        invoiceId: invoice.id,
+        orderId,
+        position: lineRows.length,
+        productId: null,
+        variantId: null,
+        description: ci.name ?? 'Custom item',
+        quantity,
+        unitPriceMinor,
+        discountMinor: 0,
+        lineNetMinor,
+        taxMinor: 0,
+        lineTotalMinor: lineNetMinor,
+        taxId: null,
+        taxName: null,
+        taxRateBps: 0,
+        taxInclusive: false,
+        taxExempt: false,
+        taxExemptReason: null,
+        meta: {
+          source: 'custom',
+          orderCustomItemId: ci.id ?? null,
+          note: ci.note ?? null,
+        },
+      });
+    }
+
     // ✅ Append shipping line in the same insert batch
     if (shippingFeeMinor > 0) {
       lineRows.push({
         companyId,
         invoiceId: invoice.id,
         orderId,
-        position: items.length, // ✅ always after all item lines
+        position: lineRows.length, // ✅ always after item + custom lines
         productId: null,
         variantId: null,
         description: shippingName,

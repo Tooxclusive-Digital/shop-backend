@@ -665,8 +665,24 @@ export function mapProductToCollectionListResponse(
     product.defaultImage ??
     (product.images && product.images.length ? product.images[0] : null);
 
+  // Second image (if any) lets the storefront grid show a hover preview —
+  // keep the listing payload cheap by capping at 2 instead of the full
+  // gallery (see mapProductToDetailResponse for the full-gallery version).
+  const secondary = (product.images ?? []).find((img) => img.id !== hero?.id);
+
   const images = hero
-    ? [{ id: hero.id, src: toCdnUrl(hero.url), alt: hero.altText ?? null }]
+    ? [
+        { id: hero.id, src: toCdnUrl(hero.url), alt: hero.altText ?? null },
+        ...(secondary
+          ? [
+              {
+                id: secondary.id,
+                src: toCdnUrl(secondary.url),
+                alt: secondary.altText ?? null,
+              },
+            ]
+          : []),
+      ]
     : [];
 
   /* ================= CATEGORIES ================= */

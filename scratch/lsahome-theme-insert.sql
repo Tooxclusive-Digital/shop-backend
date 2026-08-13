@@ -1,29 +1,19 @@
 -- ============================================================================
--- Add "lsahome" as a storefront theme preset (bed/bath/home essentials
--- brand), built as a one-off custom theme for the LSA Home store —
--- company_id is still NULL (global row, same as andrea/venam) but
--- show_in_gallery=false keeps it out of the general theme picker for
--- other merchants, matching the pattern already used for serene and
--- greysteed's custom builds. LSA Home's own store still resolves this
--- theme fine via the theme_id on its storefront_overrides row.
+-- SUPERSEDED — DO NOT RUN. The "lsahome" storefront_themes row already
+-- exists in the DB (id = 4598e7ae-4ac9-4602-9d9b-dde81ea769a0). This
+-- original INSERT script was never kept in sync after that first run —
+-- it predates useLiveCategories, the /collections/hubs/<slug> nav links,
+-- and everything else added since. Re-running it would either conflict
+-- (the ON CONFLICT clause routes into a stale UPDATE) or, if the
+-- conflict target ever changes, silently insert a second duplicate theme
+-- row with outdated content.
 --
--- Run this against the DB manually (psql or your DB client). Not executed
--- by any script — review before running.
+-- To re-sync the real row with the current client/src/config/stores/
+-- lsahome.json, use backend/scratch/lsahome-theme-update.sql instead —
+-- that file is the one kept in sync going forward (verified identical to
+-- lsahome.json's theme/header/footer/pages as of this note).
 --
--- Content here is copied 1:1 from client/src/config/stores/lsahome.json,
--- the theme's local-preview preset used during development. Whenever that
--- JSON file is updated, re-sync this insert (or write a follow-up UPDATE
--- against storefront_themes WHERE key='lsahome' AND company_id IS NULL)
--- so the live/global theme stays in step with what's been designed.
---
--- Re-synced to add "useLiveCategories": true on the homepage's "Shop by
--- Category" section — that section now fetches real storefront categories
--- (via listStorefrontCategories()/GET /api/catalog/categories-storefront)
--- instead of always rendering the static demo `items` below, which only
--- serve as a fallback when the store has no categories yet.
---
--- Logo/some imagery reference LSA Home's real hosted assets and Unsplash
--- placeholders respectively — see lsahome.json for provenance notes.
+-- Kept here only as a historical record of the original theme shape.
 -- ============================================================================
 
 INSERT INTO storefront_themes (

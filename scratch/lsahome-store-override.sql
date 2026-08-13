@@ -1,0 +1,51 @@
+-- ============================================================================
+-- Assign the "lsahome" theme to the LSA Home store's storefront_overrides
+-- row.
+--
+-- Run lsahome-theme-insert.sql FIRST (so the theme_id subquery below finds
+-- a row), then fill in the three IDs below before running this. Not
+-- executed automatically — review before running.
+--
+-- Fill these in from the real LSA Home store/company records:
+--   store_id   = <LSA_HOME_STORE_ID>
+--   company_id = <LSA_HOME_COMPANY_ID>
+--   base_id    = <LSA_HOME_BASE_ID>   -- storefront_bases row this store already uses
+--
+-- Two paths depending on whether a storefront_overrides row already
+-- exists for this store:
+--
+-- PATH A — row already exists (most likely, since the store is already
+-- live/mapped): just update theme_id and (optionally) status.
+-- PATH B — no row exists yet: insert a fresh draft, same shape as
+-- emilia-andrea-override.sql, then publish deliberately once reviewed.
+-- ============================================================================
+
+-- ---- PATH A: update existing override row ----
+-- UPDATE storefront_overrides
+-- SET
+--   theme_id = (SELECT id FROM storefront_themes WHERE key = 'lsahome' AND company_id IS NULL),
+--   updated_at = now()
+-- WHERE store_id = '<LSA_HOME_STORE_ID>'
+--   AND status = 'published';
+
+-- ---- PATH B: insert a fresh draft override row ----
+-- INSERT INTO storefront_overrides (
+--   id, company_id, store_id, base_id, theme_id,
+--   theme, ui, seo, header, footer, pages,
+--   status, created_at, updated_at
+-- )
+-- VALUES (
+--   gen_random_uuid(),
+--   '<LSA_HOME_COMPANY_ID>',
+--   '<LSA_HOME_STORE_ID>',
+--   '<LSA_HOME_BASE_ID>',
+--   (SELECT id FROM storefront_themes WHERE key = 'lsahome' AND company_id IS NULL),
+--   '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb,
+--   'draft',
+--   now(),
+--   now()
+-- );
+
+-- After PATH B, review the draft, then publish deliberately through the
+-- normal flow (not by setting status='published' directly here):
+--   POST /storefront-config/admin/stores/:storeId/override/publish

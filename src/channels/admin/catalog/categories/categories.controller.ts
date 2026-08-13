@@ -14,22 +14,47 @@ import {
   Query,
   BadRequestException,
 } from '@nestjs/common';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { User } from 'src/channels/admin/common/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { CategoriesService } from 'src/domains/catalog/services/categories.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
+import { PlanGuard } from '../../common/guards/plan.guard';
+import { CategoryContentGenerationService } from 'src/domains/assistant/services/category-content-generation.service';
 import {
   AssignCategoriesDto,
   CreateCategoryDto,
   UpdateCategoryDto,
+  GenerateCategoryContentDto,
 } from './dto';
 
 @Controller('catalog')
 @UseGuards(JwtAuthGuard)
 export class CategoriesController extends BaseController {
-  constructor(private readonly categoriesService: CategoriesService) {
+  constructor(
+    private readonly categoriesService: CategoriesService,
+    private readonly planGuard: PlanGuard,
+    private readonly categoryContentGeneration: CategoryContentGenerationService,
+  ) {
     super();
+  }
+
+  // ----------------- AI: Generate collection content -----------------
+  @Post('categories/generate-content')
+  // categories.update alone — same reasoning as ProductsController: every
+  // role with categories.create also has categories.update.
+  @SetMetadata('permissions', ['categories.update'])
+  // Read-only (returns suggested copy, doesn't persist anything), same
+  // plan gate/throttle shape as ProductsController.generateContent.
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async generateContent(
+    @CurrentUser() user: User,
+    @Body() dto: GenerateCategoryContentDto,
+  ) {
+    await this.planGuard.assertFeature(user.companyId, 'seoGeneration');
+    return this.categoryContentGeneration.generate(dto);
   }
 
   @Get('categories')

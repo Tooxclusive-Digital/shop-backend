@@ -1,9 +1,18 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { storefrontOverrides, stores } from 'src/infrastructure/drizzle/schema';
+import {
+  storefrontBases,
+  storefrontOverrides,
+  stores,
+} from 'src/infrastructure/drizzle/schema';
 import { UpsertStorefrontOverrideInput } from '../input/upsert-storefront-override.type';
 import {
   StorefrontConfigV1Schema,
@@ -43,6 +52,36 @@ export class StorefrontOverrideService {
       out[key] = StorefrontOverrideService.deepMerge(a[key], b[key]);
     }
     return out;
+  }
+
+  /**
+   * Mirrors setup.service.ts's getDefaultBaseId — same 'default-v1' key
+   * lookup. Needed here because a store created via the plain
+   * "add store" flow (stores.service.ts createStore) never runs the
+   * onboarding wizard, so it has no storefront_overrides row and no
+   * baseId to fall back on. Without this, a first-time upsertOverride
+   * call that omits baseId hit the storefront_overrides.base_id NOT NULL
+   * constraint directly as a raw Postgres error instead of a clean
+   * default/rejection.
+   */
+  private async getDefaultBaseId() {
+    const [base] = await this.db
+      .select({ id: storefrontBases.id })
+      .from(storefrontBases)
+      .where(
+        and(
+          eq(storefrontBases.key, 'default-v1'),
+          eq(storefrontBases.isActive, true),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    if (!base?.id) {
+      throw new BadRequestException('No default storefront base found');
+    }
+
+    return base.id;
   }
 
   private async assertStore(storeId: string) {
@@ -137,27 +176,53 @@ export class StorefrontOverrideService {
 
     const merge = StorefrontOverrideService.deepMerge;
 
+    // Switching to a different theme invalidates any previously-saved
+    // customization snapshot: pages/theme/ui/seo/header/footer were built
+    // against the OLD theme's shape (e.g. section types that only exist
+    // on that theme), and since arrays (like pages.home.sections) replace
+    // wholesale rather than merge, a stale snapshot would otherwise
+    // permanently shadow the new theme's own sections forever. Reset those
+    // fields to {} so the new theme's values flow through cleanly — unless
+    // this same call also explicitly supplies new values for them, which
+    // still win via the normal dto branches below.
+    const isThemeChange =
+      dto.themeId !== undefined &&
+      existing !== undefined &&
+      dto.themeId !== existing.themeId;
+
+    const baseForMerge = isThemeChange
+      ? { theme: {}, ui: {}, seo: {}, header: {}, footer: {}, pages: {} }
+      : existing;
+
     // update if exists
     const [updated] = await this.db
       .update(storefrontOverrides)
       .set({
         ...(dto.baseId !== undefined ? { baseId: dto.baseId } : {}),
         ...(dto.themeId !== undefined ? { themeId: dto.themeId } : {}),
+        ...(isThemeChange && dto.theme === undefined ? { theme: {} } : {}),
         ...(dto.theme !== undefined
-          ? { theme: merge(existing?.theme, dto.theme) }
+          ? { theme: merge(baseForMerge?.theme, dto.theme) }
           : {}),
-        ...(dto.ui !== undefined ? { ui: merge(existing?.ui, dto.ui) } : {}),
+        ...(isThemeChange && dto.ui === undefined ? { ui: {} } : {}),
+        ...(dto.ui !== undefined
+          ? { ui: merge(baseForMerge?.ui, dto.ui) }
+          : {}),
+        ...(isThemeChange && dto.seo === undefined ? { seo: {} } : {}),
         ...(dto.seo !== undefined
-          ? { seo: merge(existing?.seo, dto.seo) }
+          ? { seo: merge(baseForMerge?.seo, dto.seo) }
           : {}),
+        ...(isThemeChange && dto.header === undefined ? { header: {} } : {}),
         ...(dto.header !== undefined
-          ? { header: merge(existing?.header, dto.header) }
+          ? { header: merge(baseForMerge?.header, dto.header) }
           : {}),
+        ...(isThemeChange && dto.footer === undefined ? { footer: {} } : {}),
         ...(dto.footer !== undefined
-          ? { footer: merge(existing?.footer, dto.footer) }
+          ? { footer: merge(baseForMerge?.footer, dto.footer) }
           : {}),
+        ...(isThemeChange && dto.pages === undefined ? { pages: {} } : {}),
         ...(dto.pages !== undefined
-          ? { pages: merge(existing?.pages, dto.pages) }
+          ? { pages: merge(baseForMerge?.pages, dto.pages) }
           : {}),
         ...(status === 'published' ? { publishedAt: new Date() } : {}),
         updatedAt: new Date(),
@@ -181,13 +246,17 @@ export class StorefrontOverrideService {
       return updated;
     }
 
-    // insert if not exists
+    // insert if not exists — fall back to the default base when the
+    // caller didn't supply one, mirroring setup.service.ts's onboarding
+    // defaults, instead of hitting the base_id NOT NULL constraint.
+    const baseId = dto.baseId ?? (await this.getDefaultBaseId());
+
     const [created] = await this.db
       .insert(storefrontOverrides)
       .values({
         companyId: store.companyId,
         storeId,
-        baseId: dto.baseId!, // require for first insert; enforce in DTO validation
+        baseId,
         themeId: dto.themeId ?? null,
         theme: dto.theme ?? {},
         ui: dto.ui ?? {},

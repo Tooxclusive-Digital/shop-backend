@@ -38,4 +38,9 @@ export type UpdateVariantInput = {
   imageKey?: string;
   imageUrl?: string;
   imagePosition?: number;
+
+  /** Point this variant at an existing product-gallery image instead of
+   * uploading a new one — id of a productImages row already attached to
+   * this variant's product. Mutually exclusive with imageKey/base64Image. */
+  existingImageId?: string;
 };

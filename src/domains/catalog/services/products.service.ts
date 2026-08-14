@@ -893,7 +893,7 @@ export class ProductsService {
       [
         'catalog',
         'products',
-        'v4', // bump when the row shape/formula changes (v4: attributes/variations for storefront card swatches)
+        'v5', // bump when the row shape/formula changes (v5: per-variant stock in variations)
         JSON.stringify({
           storeId: storeId ?? null,
           search: search ?? null,
@@ -2776,7 +2776,7 @@ export class ProductsService {
       'collections',
       'products',
       'byCategorySlug',
-      'v4', // bump when the row shape/formula changes (v4: attributes/variations for storefront card swatches)
+      'v5', // bump when the row shape/formula changes (v5: per-variant stock in variations)
       storeId,
       categorySlug,
       JSON.stringify({

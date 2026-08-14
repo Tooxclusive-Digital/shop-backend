@@ -1,5 +1,12 @@
 // src/domains/subscriptions/schema/company-subscriptions.schema.ts
-import { pgTable, uuid, text, timestamp, index } from 'drizzle-orm/pg-core';
+import {
+  pgTable,
+  uuid,
+  text,
+  timestamp,
+  boolean,
+  index,
+} from 'drizzle-orm/pg-core';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { subscriptionPlans } from './subscription-plans.schema';
 import { companies } from '../companies/companies.schema';
@@ -51,6 +58,10 @@ export const companySubscriptions = pgTable(
     paystackCustomerCode: text('paystack_customer_code'),
     paystackSubscriptionCode: text('paystack_subscription_code'),
     paystackEmailToken: text('paystack_email_token'), // for managing sub via Paystack
+
+    // Per-company entitlement, independent of plan tier and storefront theme.
+    // null/false = off; set explicitly per company to grant access.
+    bookingsEnabled: boolean('bookings_enabled'),
   },
   (t) => [
     index('company_subscriptions_company_idx').on(t.companyId),

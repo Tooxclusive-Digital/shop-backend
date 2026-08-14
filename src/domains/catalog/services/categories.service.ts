@@ -1135,8 +1135,6 @@ export class CategoriesService {
       columns: { id: true, storeId: true },
     });
 
-    console.log('Syncing sales category for product', { companyId, productId });
-
     if (!product) throw new BadRequestException('Product not found');
 
     const storeId = params.storeId ?? product.storeId;

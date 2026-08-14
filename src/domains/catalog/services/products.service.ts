@@ -893,7 +893,7 @@ export class ProductsService {
       [
         'catalog',
         'products',
-        'v5', // bump when the row shape/formula changes (v5: per-variant stock in variations)
+        'v6', // bump when the row shape/formula changes (v6: second gallery image for hover-swap)
         JSON.stringify({
           storeId: storeId ?? null,
           search: search ?? null,
@@ -1203,6 +1203,51 @@ export class ProductsService {
           catsByProduct.set(r.productId, list);
         }
 
+        // 4.5) Second gallery image per product — the storefront card
+        // crossfades to this on hover. Only the default image was ever
+        // joined above; every card's hover-swap silently had nothing to
+        // swap to because this was never queried at all.
+        const secondImageByProduct = new Map<
+          string,
+          { id: string; url: string; altText: string | null }
+        >();
+
+        const galleryRows = await this.db
+          .select({
+            productId: productImages.productId,
+            id: productImages.id,
+            url: productImages.url,
+            altText: productImages.altText,
+            position: productImages.position,
+          })
+          .from(productImages)
+          .where(
+            and(
+              eq(productImages.companyId, companyId),
+              inArray(
+                productImages.productId,
+                page.map((p) => p.id),
+              ),
+              isNull(productImages.deletedAt),
+            ),
+          )
+          .orderBy(productImages.position)
+          .execute();
+
+        for (const row of galleryRows) {
+          if (!row.productId) continue;
+          // First row we see per product (already ordered by position) that
+          // isn't the default image is the hover candidate.
+          const p = page.find((pp) => pp.id === row.productId);
+          if (p?.imageUrl === row.url) continue;
+          if (secondImageByProduct.has(row.productId)) continue;
+          secondImageByProduct.set(row.productId, {
+            id: row.id,
+            url: row.url,
+            altText: row.altText,
+          });
+        }
+
         // 5) Options + variants — only needed for variable products, but
         // cheap to scope by the page's product ids either way. Storefront
         // cards (colour swatches, hover image-swap) read attributes/
@@ -1367,6 +1412,7 @@ export class ProductsService {
             status: p.status,
             slug: p.slug,
             imageUrl: p.imageUrl ?? null,
+            secondImageUrl: secondImageByProduct.get(p.id)?.url ?? null,
             productType: p.productType,
 
             stock: sp.stock,
@@ -2776,7 +2822,7 @@ export class ProductsService {
       'collections',
       'products',
       'byCategorySlug',
-      'v5', // bump when the row shape/formula changes (v5: per-variant stock in variations)
+      'v6', // bump when the row shape/formula changes (v6: second gallery image for hover-swap)
       storeId,
       categorySlug,
       JSON.stringify({
@@ -3382,6 +3428,37 @@ export class ProductsService {
 
     const baseById = new Map(base.map((p) => [p.id, p]));
 
+    // Second gallery image per product — the storefront card crossfades
+    // to this on hover. Only the default image was ever joined above.
+    const secondImageByProduct = new Map<string, string>();
+
+    if (productIds.length) {
+      const galleryRows = await this.db
+        .select({
+          productId: productImages.productId,
+          url: productImages.url,
+          position: productImages.position,
+        })
+        .from(productImages)
+        .where(
+          and(
+            eq(productImages.companyId, companyId),
+            inArray(productImages.productId, productIds),
+            isNull(productImages.deletedAt),
+          ),
+        )
+        .orderBy(productImages.position)
+        .execute();
+
+      for (const row of galleryRows) {
+        if (!row.productId) continue;
+        const defaultUrl = baseById.get(row.productId)?.imageUrl;
+        if (defaultUrl === row.url) continue;
+        if (secondImageByProduct.has(row.productId)) continue;
+        secondImageByProduct.set(row.productId, row.url);
+      }
+    }
+
     // Scope stock to the location online checkout actually fulfils from
     // (see resolveOnlineLocationId) — otherwise this badge includes
     // retail/pickup-only inventory customers can't buy online.
@@ -3646,13 +3723,16 @@ export class ProductsService {
       const onSale = Boolean(sp.onSale);
       const minSale = sp.minSale == null ? null : Number(sp.minSale);
 
-      const images = b.imageUrl
-        ? {
-            id: 'default',
-            src: toCdnUrl(b.imageUrl),
-            alt: null,
-          }
-        : null;
+      const secondImageUrl = secondImageByProduct.get(product_id) ?? null;
+
+      const images = [
+        ...(b.imageUrl
+          ? [{ id: 'default', src: toCdnUrl(b.imageUrl), alt: null }]
+          : []),
+        ...(secondImageUrl
+          ? [{ id: 'second', src: toCdnUrl(secondImageUrl), alt: null }]
+          : []),
+      ];
 
       const options = optionsByProduct.get(product_id) ?? [];
       const variants = variantsByProduct.get(product_id) ?? [];
@@ -3668,7 +3748,7 @@ export class ProductsService {
         id: b.id,
         name: b.name,
         slug: b.slug,
-        images: images ? [images] : [],
+        images,
 
         stock: sp.stock,
 

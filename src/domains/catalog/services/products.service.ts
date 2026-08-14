@@ -1248,6 +1248,7 @@ export class ProductsService {
           string,
           (typeof productVariants.$inferSelect & {
             image: typeof productImages.$inferSelect | null;
+            stock: number;
           })[]
         >();
 
@@ -1275,9 +1276,50 @@ export class ProductsService {
             )
             .execute();
 
+          // Per-variant stock — mapVariantToWooLike reads variant.stock to
+          // build stock_quantity/stock_status; without this every card
+          // variant would show as out of stock regardless of real
+          // inventory (only the product-level aggregate was computed
+          // above, not broken out per variant).
+          const variantIds = variantRows.map((r) => r.variant.id);
+          const stockByVariantId = new Map<string, number>();
+
+          if (variantIds.length) {
+            const variantStockRows = await this.db
+              .select({
+                variantId: inventoryItems.productVariantId,
+                stock: sql<number>`GREATEST(
+                  COALESCE(SUM(${inventoryItems.available}), 0)
+                    - COALESCE(SUM(${inventoryItems.reserved}), 0)
+                    - COALESCE(SUM(${inventoryItems.safetyStock}), 0),
+                  0
+                )`,
+              })
+              .from(inventoryItems)
+              .where(
+                and(
+                  eq(inventoryItems.companyId, companyId),
+                  inArray(inventoryItems.productVariantId, variantIds),
+                  onlineLocationId
+                    ? eq(inventoryItems.locationId, onlineLocationId)
+                    : undefined,
+                ),
+              )
+              .groupBy(inventoryItems.productVariantId)
+              .execute();
+
+            for (const r of variantStockRows) {
+              stockByVariantId.set(r.variantId, Number(r.stock ?? 0));
+            }
+          }
+
           for (const r of variantRows) {
             const list = variantsByProduct.get(r.variant.productId) ?? [];
-            list.push({ ...r.variant, image: r.image });
+            list.push({
+              ...r.variant,
+              image: r.image,
+              stock: stockByVariantId.get(r.variant.id) ?? 0,
+            });
             variantsByProduct.set(r.variant.productId, list);
           }
         }
@@ -2903,6 +2945,56 @@ export class ProductsService {
         .map((id) => fullById.get(id))
         .filter(Boolean) as any[];
 
+      // Per-variant stock — mapVariantToWooLike (used to build `variations`
+      // below) reads variant.stock; the relational `variants` query above
+      // doesn't compute it, so without this every card variant would show
+      // as out of stock regardless of real inventory.
+      const allVariantIds = ordered.flatMap((p) =>
+        (p.variants ?? []).map((v: any) => v.id),
+      );
+
+      if (allVariantIds.length) {
+        const onlineLocationId = await this.resolveOnlineLocationId(
+          companyId,
+          storeId,
+        );
+
+        const variantStockRows = await this.db
+          .select({
+            variantId: inventoryItems.productVariantId,
+            stock: sql<number>`GREATEST(
+              COALESCE(SUM(${inventoryItems.available}), 0)
+                - COALESCE(SUM(${inventoryItems.reserved}), 0)
+                - COALESCE(SUM(${inventoryItems.safetyStock}), 0),
+              0
+            )`,
+          })
+          .from(inventoryItems)
+          .where(
+            and(
+              eq(inventoryItems.companyId, companyId),
+              inArray(inventoryItems.productVariantId, allVariantIds),
+              onlineLocationId
+                ? eq(inventoryItems.locationId, onlineLocationId)
+                : undefined,
+            ),
+          )
+          .groupBy(inventoryItems.productVariantId)
+          .execute();
+
+        const stockByVariantId = new Map<string, number>();
+        for (const r of variantStockRows) {
+          stockByVariantId.set(r.variantId, Number(r.stock ?? 0));
+        }
+
+        for (const p of ordered) {
+          p.variants = (p.variants ?? []).map((v: any) => ({
+            ...v,
+            stock: stockByVariantId.get(v.id) ?? 0,
+          }));
+        }
+      }
+
       /* ================= RATINGS ================= */
       const ratingRows = await this.db
         .select({
@@ -3455,6 +3547,7 @@ export class ProductsService {
       string,
       (typeof productVariants.$inferSelect & {
         image: typeof productImages.$inferSelect | null;
+        stock: number;
       })[]
     >();
 
@@ -3482,9 +3575,48 @@ export class ProductsService {
         )
         .execute();
 
+      // Per-variant stock — mapVariantToWooLike reads variant.stock to
+      // build stock_quantity/stock_status; without this every card
+      // variant shows as out of stock regardless of real inventory.
+      const variantIds = variantRows.map((r) => r.variant.id);
+      const stockByVariantId = new Map<string, number>();
+
+      if (variantIds.length) {
+        const variantStockRows = await this.db
+          .select({
+            variantId: inventoryItems.productVariantId,
+            stock: sql<number>`GREATEST(
+              COALESCE(SUM(${inventoryItems.available}), 0)
+                - COALESCE(SUM(${inventoryItems.reserved}), 0)
+                - COALESCE(SUM(${inventoryItems.safetyStock}), 0),
+              0
+            )`,
+          })
+          .from(inventoryItems)
+          .where(
+            and(
+              eq(inventoryItems.companyId, companyId),
+              inArray(inventoryItems.productVariantId, variantIds),
+              onlineLocationId
+                ? eq(inventoryItems.locationId, onlineLocationId)
+                : undefined,
+            ),
+          )
+          .groupBy(inventoryItems.productVariantId)
+          .execute();
+
+        for (const r of variantStockRows) {
+          stockByVariantId.set(r.variantId, Number(r.stock ?? 0));
+        }
+      }
+
       for (const r of variantRows) {
         const list = variantsByProduct.get(r.variant.productId) ?? [];
-        list.push({ ...r.variant, image: r.image });
+        list.push({
+          ...r.variant,
+          image: r.image,
+          stock: stockByVariantId.get(r.variant.id) ?? 0,
+        });
         variantsByProduct.set(r.variant.productId, list);
       }
     }

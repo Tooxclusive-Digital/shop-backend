@@ -16,7 +16,12 @@ import { VariantsService } from 'src/domains/catalog/services/variants.service';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { CreateVariantDto, UpdateVariantDto, VariantQueryDto } from './dto';
+import {
+  BulkAssignImageDto,
+  CreateVariantDto,
+  UpdateVariantDto,
+  VariantQueryDto,
+} from './dto';
 import {
   mapVariantToResponse,
   mapVariantToResponseWithImage,
@@ -152,6 +157,26 @@ export class VariantsController extends BaseController {
       ip,
     );
     return mapVariantToResponse(variant);
+  }
+
+  // ----------------- Bulk-assign image by option value -----------------
+  @Post('products/:productId/variants/bulk-assign-image')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['products.update'])
+  async bulkAssignImage(
+    @CurrentUser() user: User,
+    @Param('productId') productId: string,
+    @Body() dto: BulkAssignImageDto,
+    @Ip() ip: string,
+  ) {
+    return this.variantsService.bulkAssignImageByOptionValue(
+      user.companyId,
+      productId,
+      dto.imageId,
+      dto.optionValue,
+      user,
+      ip,
+    );
   }
 
   // ----------------- Delete Variant (soft delete) -----------------

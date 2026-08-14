@@ -591,32 +591,26 @@ export function mapProductToDetailResponse(
 export function mapProductsListToStorefront(
   rows: ProductListRowStoreFront[],
 ): StorefrontProduct[] {
-  const rangeLabel = (min?: number | null, max?: number | null) => {
-    if (min == null && max == null) return '';
-    if (min != null && max != null)
-      return min === max ? `${min}` : `${min} - ${max}`;
-    return `${min ?? max}`;
-  };
-
   return rows.map((p) => {
     const regularMin = p.minPrice ?? 0;
-    // const regularMax = p.maxPrice ?? p.minPrice ?? 0;
+    const regularMax = p.maxPrice ?? p.minPrice ?? 0;
 
     const saleMin = p.minSalePrice ?? null;
-    const saleMax = p.maxSalePrice ?? p.minSalePrice ?? null;
 
     // ✅ compute onSale purely from values
     const onSale =
       saleMin != null && saleMin > 0 && regularMin > 0 && saleMin < regularMin;
 
-    const regularLabel = rangeLabel(p.minPrice, p.maxPrice); // works for single too
-    const saleLabel = rangeLabel(saleMin, saleMax); // works for single too
-
-    // ✅ IMPORTANT: price_html must include sale markup when on sale
-    const price_html =
-      onSale && regularLabel && saleLabel
-        ? `<del>${regularLabel}</del> <ins>${saleLabel}</ins>`
-        : regularLabel;
+    // price_html must be currency-formatted, same as every other listing
+    // endpoint — the old local rangeLabel() here built raw "8500 - 35000"
+    // strings with no currency symbol at all, discarding the correctly
+    // formatted price_html already computed upstream in listProducts().
+    const price_html = buildDiscountAwarePriceHtml(
+      regularMin,
+      regularMax,
+      saleMin,
+      onSale,
+    );
 
     const current = onSale ? saleMin! : regularMin;
 

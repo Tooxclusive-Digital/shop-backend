@@ -101,7 +101,7 @@ export class OptionsService {
               eq(fields.productId, productId),
             ),
           with: {
-            values: true,
+            values: { with: { image: true } },
           },
         });
       },

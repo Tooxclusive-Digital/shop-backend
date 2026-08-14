@@ -32,7 +32,15 @@ export class CreateImageDto {
   @Min(0)
   position?: number;
 
+  @ValidateIf((o) => !o.optionValueId)
   @IsOptional()
   @IsString()
   variantId?: string;
+
+  // Attaches this image to an option value (e.g. "White") instead of a
+  // single variant — mutually exclusive with variantId.
+  @ValidateIf((o) => !o.variantId)
+  @IsOptional()
+  @IsString()
+  optionValueId?: string;
 }

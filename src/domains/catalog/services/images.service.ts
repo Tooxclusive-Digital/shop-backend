@@ -11,6 +11,7 @@ import {
   products,
   productImages,
   productVariants,
+  productOptionValues,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
@@ -68,6 +69,26 @@ export class ImagesService {
     }
 
     return variant;
+  }
+
+  async assertOptionValueBelongsToCompany(
+    companyId: string,
+    optionValueId: string | null | undefined,
+  ) {
+    if (!optionValueId) return null;
+
+    const value = await this.db.query.productOptionValues.findFirst({
+      where: and(
+        eq(productOptionValues.companyId, companyId),
+        eq(productOptionValues.id, optionValueId),
+      ),
+    });
+
+    if (!value) {
+      throw new NotFoundException('Option value not found for this company');
+    }
+
+    return value;
   }
 
   async findImageOrThrow(companyId: string, imageId: string) {
@@ -154,8 +175,21 @@ export class ImagesService {
 
     await this.assertProductBelongsToCompany(companyId, productId);
 
+    if (dto.variantId && dto.optionValueId) {
+      throw new BadRequestException(
+        'An image can be attached to a variant or an option value, not both',
+      );
+    }
+
     if (dto.variantId) {
       await this.assertVariantBelongsToCompany(companyId, dto.variantId);
+    }
+
+    if (dto.optionValueId) {
+      await this.assertOptionValueBelongsToCompany(
+        companyId,
+        dto.optionValueId,
+      );
     }
 
     const useKey = !!dto.imageKey?.trim();
@@ -166,7 +200,8 @@ export class ImagesService {
     }
 
     // ------------------------------------------------------------
-    // Load existing row if variant image (for replacement cleanup)
+    // Load existing row if variant/option-value image (for replacement
+    // cleanup)
     // ------------------------------------------------------------
     const existingRow = dto.variantId
       ? await tx.query.productImages.findFirst({
@@ -177,7 +212,16 @@ export class ImagesService {
             isNull(productImages.deletedAt),
           ),
         })
-      : null;
+      : dto.optionValueId
+        ? await tx.query.productImages.findFirst({
+            where: and(
+              eq(productImages.companyId, companyId),
+              eq(productImages.productId, productId),
+              eq(productImages.optionValueId, dto.optionValueId),
+              isNull(productImages.deletedAt),
+            ),
+          })
+        : null;
 
     // ------------------------------------------------------------
     // NEW PATH: S3 key provided
@@ -306,6 +350,52 @@ export class ImagesService {
       image = upserted;
 
       // best-effort delete old object if url changed (only if we can extract key)
+      if (existingRow?.url && existingRow.url !== url) {
+        const oldKey = this.aws.extractKeyFromUrl(existingRow.url);
+        if (oldKey) {
+          try {
+            await this.aws.deleteFromS3(oldKey);
+          } catch {}
+        }
+      }
+    } else if (dto.optionValueId) {
+      const [upserted] = await tx
+        .insert(productImages)
+        .values({
+          companyId,
+          productId,
+          optionValueId: dto.optionValueId,
+          url,
+          altText: dto.altText ?? null,
+          position: dto.position ?? 0,
+          fileName,
+          mimeType,
+          size,
+          width,
+          height,
+        })
+        .onConflictDoUpdate({
+          target: [
+            productImages.companyId,
+            productImages.productId,
+            productImages.optionValueId,
+          ],
+          set: {
+            url: sql`excluded.url`,
+            altText: sql`excluded.alt_text`,
+            position: sql`excluded.position`,
+            fileName: sql`excluded.file_name`,
+            mimeType: sql`excluded.mime_type`,
+            size: sql`excluded.size`,
+            width: sql`excluded.width`,
+            height: sql`excluded.height`,
+          },
+        })
+        .returning()
+        .execute();
+
+      image = upserted;
+
       if (existingRow?.url && existingRow.url !== url) {
         const oldKey = this.aws.extractKeyFromUrl(existingRow.url);
         if (oldKey) {

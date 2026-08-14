@@ -13,6 +13,7 @@ import {
   productImages,
   products,
   productVariants,
+  productVariantOptionValues,
   productChannels,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -333,8 +334,58 @@ export class VariantsService {
         .offset(offset)
         .execute();
 
-      return rows;
+      return this.fillInheritedVariantImages(companyId, rows);
     });
+  }
+
+  /**
+   * For rows whose variant has no direct image, fall back to whatever's
+   * attached to its option values (e.g. a shared "White" photo) via
+   * product_variant_option_values. Direct images always win — this only
+   * fills in the gaps. Mutates nothing; returns a new array.
+   */
+  private async fillInheritedVariantImages<
+    T extends { variant: { id: string }; image: { id: string | null } | null },
+  >(companyId: string, rows: T[]): Promise<T[]> {
+    const needsFallback = rows.filter((r) => !r.image?.id);
+    if (needsFallback.length === 0) return rows;
+
+    const variantIds = needsFallback.map((r) => r.variant.id);
+
+    const inherited = await this.db
+      .select({
+        variantId: productVariantOptionValues.variantId,
+        image: {
+          id: productImages.id,
+          url: productImages.url,
+          altText: productImages.altText,
+          position: productImages.position,
+        },
+      })
+      .from(productVariantOptionValues)
+      .innerJoin(
+        productImages,
+        and(
+          eq(
+            productImages.optionValueId,
+            productVariantOptionValues.optionValueId,
+          ),
+          eq(productImages.companyId, companyId),
+          sql`${productImages.deletedAt} IS NULL`,
+        ),
+      )
+      .where(sql`${productVariantOptionValues.variantId} IN ${variantIds}`)
+      .execute();
+
+    const imageByVariant = new Map(
+      inherited.map((r) => [r.variantId, r.image]),
+    );
+
+    return rows.map((r) =>
+      r.image?.id
+        ? r
+        : { ...r, image: imageByVariant.get(r.variant.id) ?? r.image },
+    );
   }
 
   async listStoreVariantsForCombobox(
@@ -600,8 +651,14 @@ export class VariantsService {
     `;
 
       // Default variants usually have no image of their own — fall back to
-      // the product's default image so the POS grid isn't full of blanks.
+      // an image shared via the variant's option values (e.g. "White"),
+      // then the product's default image, so the POS grid isn't full of
+      // blanks.
       const defaultImages = aliasedTable(productImages, 'default_images');
+      const optionValueImages = aliasedTable(
+        productImages,
+        'option_value_images',
+      );
 
       const rows = await this.db
         .select({
@@ -612,7 +669,7 @@ export class VariantsService {
           productName: products.name,
           imageUrl: sql<
             string | null
-          >`COALESCE(MAX(${productImages.url}), MAX(${defaultImages.url}))`,
+          >`COALESCE(MAX(${productImages.url}), MAX(${optionValueImages.url}), MAX(${defaultImages.url}))`,
           suggestedUnitPrice: suggestedUnitPriceExpr,
           available: availableAtLocationExpr,
         })
@@ -634,6 +691,17 @@ export class VariantsService {
           ),
         )
         .leftJoin(productImages, eq(productImages.id, productVariants.imageId))
+        .leftJoin(
+          productVariantOptionValues,
+          eq(productVariantOptionValues.variantId, productVariants.id),
+        )
+        .leftJoin(
+          optionValueImages,
+          eq(
+            optionValueImages.optionValueId,
+            productVariantOptionValues.optionValueId,
+          ),
+        )
         .leftJoin(
           defaultImages,
           and(
@@ -977,6 +1045,27 @@ export class VariantsService {
       )
       .returning()
       .execute();
+
+    // Link each new variant to the option-value rows it was built from —
+    // lets an image attached to an option value (e.g. "White") resolve
+    // onto every variant that includes it, without re-uploading it per
+    // variant. `inserted` preserves the order of `newCombinations`.
+    const junctionRows = inserted.flatMap((variant, idx) => {
+      const combo = newCombinations[idx];
+      return Object.values(combo.optionValueMap).map((optionValueId) => ({
+        companyId,
+        variantId: variant.id,
+        optionValueId,
+      }));
+    });
+
+    if (junctionRows.length > 0) {
+      await this.db
+        .insert(productVariantOptionValues)
+        .values(junctionRows)
+        .onConflictDoNothing()
+        .execute();
+    }
 
     // ✅ Auto-generate SKUs now that we have variant IDs
     const withSkus = await Promise.all(

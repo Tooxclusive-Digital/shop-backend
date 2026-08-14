@@ -5,6 +5,7 @@ import { products } from './products.schema';
 import { productVariants } from './variants.schema';
 import { productOptions, productOptionValues } from './options.schema';
 import { productImages } from './images.schema';
+import { productVariantOptionValues } from './variant-option-values.schema';
 import { categories, productCategories } from './categories.schema';
 import { bundleItems } from './bundle-items.schema';
 import { bundleComponents } from './bundle-components.schema';
@@ -41,7 +42,7 @@ export const productsRelations = relations(products, ({ one, many }) => ({
 
 export const productVariantsRelations = relations(
   productVariants,
-  ({ one }) => ({
+  ({ one, many }) => ({
     product: one(products, {
       fields: [productVariants.productId],
       references: [products.id],
@@ -52,6 +53,11 @@ export const productVariantsRelations = relations(
       fields: [productVariants.imageId],
       references: [productImages.id],
     }),
+
+    // Which option values (e.g. "Bath", "White") this variant is made of
+    // — lets a variant with no direct image fall back to whatever's
+    // attached to its option values.
+    optionValues: many(productVariantOptionValues),
   }),
 );
 
@@ -70,11 +76,16 @@ export const productOptionsRelations = relations(
 
 export const productOptionValuesRelations = relations(
   productOptionValues,
-  ({ one }) => ({
+  ({ one, many }) => ({
     option: one(productOptions, {
       fields: [productOptionValues.productOptionId],
       references: [productOptions.id],
     }),
+    image: one(productImages, {
+      fields: [productOptionValues.id],
+      references: [productImages.optionValueId],
+    }),
+    variants: many(productVariantOptionValues),
   }),
 );
 
@@ -89,7 +100,27 @@ export const productImagesRelations = relations(productImages, ({ one }) => ({
     fields: [productImages.variantId],
     references: [productVariants.id],
   }),
+  optionValue: one(productOptionValues, {
+    fields: [productImages.optionValueId],
+    references: [productOptionValues.id],
+  }),
 }));
+
+// Product Variant <-> Option Value junction -----------------------------------
+
+export const productVariantOptionValuesRelations = relations(
+  productVariantOptionValues,
+  ({ one }) => ({
+    variant: one(productVariants, {
+      fields: [productVariantOptionValues.variantId],
+      references: [productVariants.id],
+    }),
+    optionValue: one(productOptionValues, {
+      fields: [productVariantOptionValues.optionValueId],
+      references: [productOptionValues.id],
+    }),
+  }),
+);
 
 // Categories & Product-Categories -------------------------------------------
 

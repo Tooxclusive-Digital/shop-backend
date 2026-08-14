@@ -1337,7 +1337,15 @@ export class ProductsService {
         ),
       with: {
         defaultImage: true,
-        variants: { with: { image: true } },
+        variants: {
+          with: {
+            image: true,
+            // Fallback source when a variant has no direct image — an
+            // image shared across every variant with a given option
+            // value (e.g. every "White" variant), resolved just below.
+            optionValues: { with: { optionValue: { with: { image: true } } } },
+          },
+        },
         options: { with: { values: true } },
         images: true,
         productCategories: { with: { category: true } },
@@ -1350,6 +1358,16 @@ export class ProductsService {
         `Active product with slug "${slug}" not found`,
       );
     }
+
+    // Fill in each variant's image from its option values when it has
+    // none of its own — direct (variant.image) always wins.
+    product.variants = (product.variants ?? []).map((v: any) => {
+      if (v.image) return v;
+      const inherited = (v.optionValues ?? [])
+        .map((ov: any) => ov.optionValue?.image)
+        .find(Boolean);
+      return inherited ? { ...v, image: inherited } : v;
+    });
 
     // ✅ Reorder categories so parent is always first (then child), when possible
     const pcs = product.productCategories ?? [];

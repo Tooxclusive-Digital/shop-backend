@@ -893,7 +893,7 @@ export class ProductsService {
       [
         'catalog',
         'products',
-        'v6', // bump when the row shape/formula changes (v6: second gallery image for hover-swap)
+        'v7', // bump when the row shape/formula changes (v7: fix price_html to be currency-formatted)
         JSON.stringify({
           storeId: storeId ?? null,
           search: search ?? null,
@@ -1031,17 +1031,6 @@ export class ProductsService {
         if (page.length === 0) return [];
 
         const productIds = page.map((p) => p.id);
-
-        // helper: create "min - max" labels
-        const rangeLabel = (
-          min: number | null,
-          max: number | null,
-        ): string | null => {
-          if (min == null && max == null) return null;
-          if (min != null && max != null)
-            return min === max ? `${min}` : `${min} - ${max}`;
-          return `${min ?? max}`;
-        };
 
         // Scope stock to the location online checkout actually fulfils
         // from (see resolveOnlineLocationId) — otherwise this "stock" badge
@@ -1393,17 +1382,21 @@ export class ProductsService {
           const saleMin = sp.minSalePrice;
           const saleMax = sp.maxSalePrice;
 
-          const regularLabel = rangeLabel(regularMin, regularMax);
-          const saleLabel = rangeLabel(saleMin, saleMax);
-
           // ✅ on sale only if min sale is lower than min regular
           const onSale = sp.minSalePrice != null;
 
-          // ✅ what your frontend should prefer
-          const price_html =
-            onSale && regularLabel && saleLabel
-              ? `<del>${regularLabel}</del> <ins>${saleLabel}</ins>`
-              : (regularLabel ?? '');
+          // ✅ what your frontend should prefer — currency-formatted,
+          // same as every other listing endpoint. The old local
+          // rangeLabel() built raw "8500 - 35000" strings with no
+          // currency symbol at all; buildDiscountAwarePriceHtml is the
+          // shared, correctly-formatted implementation used everywhere
+          // else (collection hub, single collection, product detail).
+          const price_html = buildDiscountAwarePriceHtml(
+            regularMin ?? 0,
+            regularMax ?? regularMin ?? 0,
+            saleMin,
+            onSale,
+          );
 
           return {
             id: p.id,

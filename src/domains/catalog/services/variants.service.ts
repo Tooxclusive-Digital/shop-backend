@@ -323,10 +323,7 @@ export class VariantsService {
           },
         })
         .from(productVariants)
-        .leftJoin(
-          productImages,
-          eq(productImages.id, productVariants.imageId),
-        )
+        .leftJoin(productImages, eq(productImages.id, productVariants.imageId))
         .leftJoin(
           inventoryByVariant,
           eq(inventoryByVariant.productVariantId, productVariants.id),
@@ -636,10 +633,7 @@ export class VariantsService {
             eq(products.id, productVariants.productId),
           ),
         )
-        .leftJoin(
-          productImages,
-          eq(productImages.id, productVariants.imageId),
-        )
+        .leftJoin(productImages, eq(productImages.id, productVariants.imageId))
         .leftJoin(
           defaultImages,
           and(

@@ -142,6 +142,9 @@ type ProductListRowStoreFront = {
   maxPrice: number | null;
 
   imageUrl: string | null;
+  /** Second gallery photo — the storefront card crossfades to this on
+   * hover, when present. */
+  secondImageUrl?: string | null;
   categories: { id: string; name: string }[];
 
   averageRating: number | null;
@@ -634,7 +637,12 @@ export function mapProductsListToStorefront(
 
       average_rating: (p.averageRating ?? 0).toFixed(2),
       rating_count: p.ratingCount ?? 0,
-      images: p.imageUrl ? [{ src: toCdnUrl(p.imageUrl), alt: p.name }] : [],
+      images: [
+        ...(p.imageUrl ? [{ src: toCdnUrl(p.imageUrl), alt: p.name }] : []),
+        ...(p.secondImageUrl
+          ? [{ src: toCdnUrl(p.secondImageUrl), alt: p.name }]
+          : []),
+      ],
       tags: (p.categories ?? [])
         .slice(0, 1)
         .map((c) => ({ name: c.name, slug: c.id })),
@@ -671,9 +679,26 @@ export function mapProductToCollectionListResponse(
     product.defaultImage ??
     (product.images && product.images.length ? product.images[0] : null);
 
-  const images = hero
-    ? [{ id: hero.id, src: toCdnUrl(hero.url), alt: hero.altText ?? null }]
-    : [];
+  // Second gallery photo — the storefront card crossfades to this on
+  // hover. Position-ordered, excluding whichever image is the hero.
+  const second = (product.images ?? [])
+    .filter((img) => img.id !== hero?.id)
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))[0];
+
+  const images = [
+    ...(hero
+      ? [{ id: hero.id, src: toCdnUrl(hero.url), alt: hero.altText ?? null }]
+      : []),
+    ...(second
+      ? [
+          {
+            id: second.id,
+            src: toCdnUrl(second.url),
+            alt: second.altText ?? null,
+          },
+        ]
+      : []),
+  ];
 
   /* ================= CATEGORIES ================= */
   const categories = (product.productCategories ?? [])

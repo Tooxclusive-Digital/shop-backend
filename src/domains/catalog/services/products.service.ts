@@ -42,6 +42,8 @@ import { AwsService } from 'src/infrastructure/aws/aws.service';
 import {
   buildDiscountAwarePriceHtml,
   mapProductToCollectionListResponse,
+  mapProductAttributes,
+  mapVariantToWooLike,
 } from '../mappers/product.mapper';
 import { ConfigService } from '@nestjs/config';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
@@ -1201,8 +1203,96 @@ export class ProductsService {
           catsByProduct.set(r.productId, list);
         }
 
+        // 5) Options + variants — only needed for variable products, but
+        // cheap to scope by the page's product ids either way. Storefront
+        // cards (colour swatches, hover image-swap) read attributes/
+        // variations off each product, same shape as the product-detail
+        // and collection-list responses.
+        const variableProductIds = page
+          .filter((p) => p.productType === 'variable')
+          .map((p) => p.id);
+
+        const optionsByProduct = new Map<
+          string,
+          {
+            id: string;
+            name: string;
+            position: number | null;
+            values: { value: string }[];
+          }[]
+        >();
+
+        if (variableProductIds.length) {
+          const optionRows = await this.db.query.productOptions.findMany({
+            where: (o, { and, eq, inArray }) =>
+              and(
+                eq(o.companyId, companyId),
+                inArray(o.productId, variableProductIds),
+              ),
+            with: { values: true },
+          });
+
+          for (const o of optionRows) {
+            const list = optionsByProduct.get(o.productId) ?? [];
+            list.push({
+              id: o.id,
+              name: o.name,
+              position: o.position,
+              values: (o.values ?? []).map((v) => ({ value: v.value })),
+            });
+            optionsByProduct.set(o.productId, list);
+          }
+        }
+
+        const variantsByProduct = new Map<
+          string,
+          (typeof productVariants.$inferSelect & {
+            image: typeof productImages.$inferSelect | null;
+          })[]
+        >();
+
+        if (variableProductIds.length) {
+          const variantRows = await this.db
+            .select({
+              variant: productVariants,
+              image: productImages,
+            })
+            .from(productVariants)
+            .leftJoin(
+              productImages,
+              and(
+                eq(productImages.companyId, productVariants.companyId),
+                eq(productImages.id, productVariants.imageId),
+              ),
+            )
+            .where(
+              and(
+                eq(productVariants.companyId, companyId),
+                inArray(productVariants.productId, variableProductIds),
+                sql`${productVariants.deletedAt} IS NULL`,
+                eq(productVariants.isActive, true),
+              ),
+            )
+            .execute();
+
+          for (const r of variantRows) {
+            const list = variantsByProduct.get(r.variant.productId) ?? [];
+            list.push({ ...r.variant, image: r.image });
+            variantsByProduct.set(r.variant.productId, list);
+          }
+        }
+
         // merge + format
         return page.map((p) => {
+          const options = optionsByProduct.get(p.id) ?? [];
+          const variants = variantsByProduct.get(p.id) ?? [];
+          const productForMapping = { options, variants } as any;
+
+          const attributes = mapProductAttributes(productForMapping);
+          const variations = variants.map((v) =>
+            mapVariantToWooLike(v as any, productForMapping),
+          );
+
           const sp = stockPriceByProduct.get(p.id) ?? {
             stock: 0,
             minPrice: null,
@@ -1259,6 +1349,11 @@ export class ProductsService {
 
             ratingCount: ratingsByProduct.get(p.id)?.ratingCount ?? 0,
             averageRating: ratingsByProduct.get(p.id)?.averageRating ?? 0,
+
+            // Colour swatches + hover image-swap on the storefront card
+            // read these — only populated for variable products.
+            attributes,
+            variations,
           };
         });
       },

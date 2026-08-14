@@ -3233,6 +3233,50 @@ export class ProductsService {
       });
     }
 
+    // 3c) attributes (e.g. Color/Size) per product — needed so the
+    // storefront collection grid's filter sidebar has data to build
+    // Colour/Size filter options from (see mapProductAttributes, whose
+    // ProductWithRelations-based shape isn't available on this hand-rolled
+    // query path).
+    const optionRows = await this.db
+      .select({
+        productId: productOptions.productId,
+        optionId: productOptions.id,
+        name: productOptions.name,
+        position: productOptions.position,
+        value: productOptionValues.value,
+      })
+      .from(productOptions)
+      .innerJoin(
+        productOptionValues,
+        eq(productOptionValues.productOptionId, productOptions.id),
+      )
+      .where(
+        and(
+          eq(productOptions.companyId, companyId),
+          inArray(productOptions.productId, productIds),
+          isNull(productOptions.deletedAt),
+          isNull(productOptionValues.deletedAt),
+        ),
+      )
+      .orderBy(asc(productOptions.position))
+      .execute();
+
+    const attributesByProduct = new Map<
+      string,
+      { name: string; values: Set<string> }[]
+    >();
+    for (const row of optionRows) {
+      const list = attributesByProduct.get(row.productId) ?? [];
+      let entry = list.find((a) => a.name === row.name);
+      if (!entry) {
+        entry = { name: row.name, values: new Set() };
+        list.push(entry);
+      }
+      entry.values.add(row.value);
+      attributesByProduct.set(row.productId, list);
+    }
+
     // Scope stock to the location online checkout actually fulfils from
     // (see resolveOnlineLocationId) — otherwise this badge includes
     // retail/pickup-only inventory customers can't buy online.
@@ -3402,12 +3446,26 @@ export class ProductsService {
           : []),
       ];
 
+      const attributes = (attributesByProduct.get(product_id) ?? []).map(
+        (a, idx) => ({
+          id: 0,
+          name: a.name,
+          slug: a.name,
+          position: idx,
+          visible: true,
+          variation: true,
+          options: Array.from(a.values),
+        }),
+      );
+
       // keep your old `price` behavior (min regular)
       const productDto = {
         id: b.id,
         name: b.name,
         slug: b.slug,
         images,
+        attributes,
+        tags: [],
 
         stock: sp.stock,
 

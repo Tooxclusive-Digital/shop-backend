@@ -2086,12 +2086,41 @@ export class ProductsService {
         // Keys re-submitted in this update (e.g. kept existing images) must
         // survive the cleanup below — only truly dropped objects get deleted.
         const insertedKeys = new Set<string>();
+        // Existing rows matched by URL are kept in place (same id) instead
+        // of being deleted and recreated — otherwise every save reissues
+        // new ids for unchanged photos and orphans anything pointing at the
+        // old row (variant.imageId, defaultImageId), making images that
+        // were already assigned to variants appear to "disappear".
+        const matchedExistingIds = new Set<string>();
+        const currentByUrl = new Map(currentImages.map((r) => [r.url, r]));
 
         for (let i = 0; i < incoming.length; i++) {
           const img = incoming[i];
 
           if (!img?.key && !img?.url) {
             throw new BadRequestException('Image must include key or url');
+          }
+
+          const position = typeof img.position === 'number' ? img.position : i;
+
+          const existing = img.url ? currentByUrl.get(img.url) : undefined;
+
+          if (existing && !matchedExistingIds.has(existing.id)) {
+            matchedExistingIds.add(existing.id);
+
+            if (existing.position !== position) {
+              await tx
+                .update(productImages)
+                .set({ position, updatedAt: new Date() })
+                .where(eq(productImages.id, existing.id))
+                .execute();
+            }
+
+            const existingKey = this.aws.extractKeyFromUrl(existing.url);
+            if (existingKey) insertedKeys.add(existingKey);
+
+            inserted.push({ id: existing.id, url: existing.url, position });
+            continue;
           }
 
           const key =
@@ -2111,8 +2140,6 @@ export class ProductsService {
               'Uploaded image not found in storage',
             );
           }
-
-          const position = typeof img.position === 'number' ? img.position : i;
 
           const isTmp = key.includes('/tmp/');
           const safeProvidedName = this.sanitizeFileName(img.fileName);
@@ -2182,23 +2209,23 @@ export class ProductsService {
           )
           .execute();
 
-        // Soft-delete old image rows by their captured IDs (not a broad isNull scan,
-        // which would also catch the rows we just inserted above)
-        if (currentImages.length) {
+        // Soft-delete old image rows that were dropped from the submitted
+        // set — rows matched by URL above are kept (same id), so anything
+        // pointing at them (variant.imageId, defaultImageId) stays valid.
+        const droppedImageIds = currentImages
+          .map((r) => r.id)
+          .filter((id) => !matchedExistingIds.has(id));
+
+        if (droppedImageIds.length) {
           await tx
             .update(productImages)
             .set({ deletedAt: new Date() })
-            .where(
-              inArray(
-                productImages.id,
-                currentImages.map((r) => r.id),
-              ),
-            )
+            .where(inArray(productImages.id, droppedImageIds))
             .execute();
 
-          // Best-effort S3 cleanup — but never delete an object that the
-          // new image set still references (kept existing images).
+          // Best-effort S3 cleanup for the objects actually dropped.
           for (const old of currentImages) {
+            if (matchedExistingIds.has(old.id)) continue;
             const oldKey = this.aws.extractKeyFromUrl(old.url);
             if (!oldKey || insertedKeys.has(oldKey)) continue;
             try {

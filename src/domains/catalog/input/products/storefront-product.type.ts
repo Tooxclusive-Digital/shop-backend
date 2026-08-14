@@ -21,4 +21,30 @@ export type StorefrontProduct = {
   manage_stock: boolean;
   stock_quantity: number | null;
   stock_status: 'instock' | 'outofstock' | 'onbackorder';
+
+  // Colour swatches + hover image-swap on the storefront card read these —
+  // only populated for variable products.
+  attributes: {
+    id: number;
+    name: string;
+    slug: string;
+    position: number;
+    visible: boolean;
+    variation: boolean;
+    options: string[];
+  }[];
+  variations: {
+    id: string;
+    price: string;
+    regular_price: string;
+    sale_price: string;
+    on_sale: boolean;
+    manage_stock: boolean;
+    stock_quantity: number;
+    stock_status: 'instock' | 'outofstock' | 'onbackorder';
+    weight: string;
+    image: { id: string; src: string; alt: string | null } | null;
+    attributes: { id: number; name: string; option: string }[];
+    meta_data: { key: string; value: any }[];
+  }[];
 };

@@ -142,6 +142,9 @@ type ProductListRowStoreFront = {
   maxPrice: number | null;
 
   imageUrl: string | null;
+  /** Second gallery photo — the storefront card crossfades to this on
+   * hover, when present. */
+  secondImageUrl?: string | null;
   categories: { id: string; name: string }[];
 
   averageRating: number | null;
@@ -156,6 +159,9 @@ type ProductListRowStoreFront = {
 
   /** Total sellable units across active variants. */
   stock?: number;
+
+  attributes?: ReturnType<typeof mapProductAttributes>;
+  variations?: ReturnType<typeof mapVariantToWooLike>[];
 };
 
 // -----------------------------------------------------------------------------
@@ -585,32 +591,26 @@ export function mapProductToDetailResponse(
 export function mapProductsListToStorefront(
   rows: ProductListRowStoreFront[],
 ): StorefrontProduct[] {
-  const rangeLabel = (min?: number | null, max?: number | null) => {
-    if (min == null && max == null) return '';
-    if (min != null && max != null)
-      return min === max ? `${min}` : `${min} - ${max}`;
-    return `${min ?? max}`;
-  };
-
   return rows.map((p) => {
     const regularMin = p.minPrice ?? 0;
-    // const regularMax = p.maxPrice ?? p.minPrice ?? 0;
+    const regularMax = p.maxPrice ?? p.minPrice ?? 0;
 
     const saleMin = p.minSalePrice ?? null;
-    const saleMax = p.maxSalePrice ?? p.minSalePrice ?? null;
 
     // ✅ compute onSale purely from values
     const onSale =
       saleMin != null && saleMin > 0 && regularMin > 0 && saleMin < regularMin;
 
-    const regularLabel = rangeLabel(p.minPrice, p.maxPrice); // works for single too
-    const saleLabel = rangeLabel(saleMin, saleMax); // works for single too
-
-    // ✅ IMPORTANT: price_html must include sale markup when on sale
-    const price_html =
-      onSale && regularLabel && saleLabel
-        ? `<del>${regularLabel}</del> <ins>${saleLabel}</ins>`
-        : regularLabel;
+    // price_html must be currency-formatted, same as every other listing
+    // endpoint — the old local rangeLabel() here built raw "8500 - 35000"
+    // strings with no currency symbol at all, discarding the correctly
+    // formatted price_html already computed upstream in listProducts().
+    const price_html = buildDiscountAwarePriceHtml(
+      regularMin,
+      regularMax,
+      saleMin,
+      onSale,
+    );
 
     const current = onSale ? saleMin! : regularMin;
 
@@ -631,7 +631,12 @@ export function mapProductsListToStorefront(
 
       average_rating: (p.averageRating ?? 0).toFixed(2),
       rating_count: p.ratingCount ?? 0,
-      images: p.imageUrl ? [{ src: toCdnUrl(p.imageUrl), alt: p.name }] : [],
+      images: [
+        ...(p.imageUrl ? [{ src: toCdnUrl(p.imageUrl), alt: p.name }] : []),
+        ...(p.secondImageUrl
+          ? [{ src: toCdnUrl(p.secondImageUrl), alt: p.name }]
+          : []),
+      ],
       tags: (p.categories ?? [])
         .slice(0, 1)
         .map((c) => ({ name: c.name, slug: c.id })),
@@ -639,6 +644,9 @@ export function mapProductsListToStorefront(
       manage_stock: true,
       stock_quantity: stockQuantity,
       stock_status: stockQuantity > 0 ? 'instock' : 'outofstock',
+
+      attributes: p.attributes ?? [],
+      variations: p.variations ?? [],
     };
   });
 }
@@ -665,9 +673,26 @@ export function mapProductToCollectionListResponse(
     product.defaultImage ??
     (product.images && product.images.length ? product.images[0] : null);
 
-  const images = hero
-    ? [{ id: hero.id, src: toCdnUrl(hero.url), alt: hero.altText ?? null }]
-    : [];
+  // Second gallery photo — the storefront card crossfades to this on
+  // hover. Position-ordered, excluding whichever image is the hero.
+  const second = (product.images ?? [])
+    .filter((img) => img.id !== hero?.id)
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))[0];
+
+  const images = [
+    ...(hero
+      ? [{ id: hero.id, src: toCdnUrl(hero.url), alt: hero.altText ?? null }]
+      : []),
+    ...(second
+      ? [
+          {
+            id: second.id,
+            src: toCdnUrl(second.url),
+            alt: second.altText ?? null,
+          },
+        ]
+      : []),
+  ];
 
   /* ================= CATEGORIES ================= */
   const categories = (product.productCategories ?? [])
@@ -681,6 +706,13 @@ export function mapProductToCollectionListResponse(
   /* ================= ATTRIBUTES ================= */
   const attributes = mapProductAttributes(product);
   const isVariable = attributes.some((a) => a.variation);
+
+  /* ================= VARIATIONS ================= */
+  // Colour swatches + hover image-swap on the storefront card read this.
+  const activeVariants = (product.variants ?? []).filter((v) => v.isActive);
+  const variations = activeVariants.map((v) =>
+    mapVariantToWooLike(v as any, product),
+  );
 
   /* ================= PRICING ================= */
   const minRegular = Number(product.minRegular ?? 0);
@@ -717,6 +749,7 @@ export function mapProductToCollectionListResponse(
 
     categories,
     attributes,
+    variations,
 
     price_html: buildPriceHtmlRange(minEffective, maxEffective),
 

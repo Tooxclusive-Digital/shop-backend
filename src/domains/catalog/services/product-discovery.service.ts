@@ -1,6 +1,6 @@
 // src/modules/catalog/product-discovery.service.ts
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -13,11 +13,14 @@ import {
   categories,
   inventoryItems,
   productChannels,
+  productOptions,
+  productOptionValues,
 } from 'src/infrastructure/drizzle/schema';
 import { orders } from 'src/infrastructure/drizzle/schema'; // or wherever you export it
 import { orderItems } from 'src/infrastructure/drizzle/schema'; // or wherever you export it
 import { ProductListRowStoreFront } from '../input/product-list-row-storefront.type';
 import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
+import { mapVariantToWooLike } from '../mappers/product.mapper';
 
 type DiscoveryOpts = {
   limit?: number;
@@ -480,6 +483,90 @@ export class ProductDiscoveryService {
       catsByProductId.set(r.productId, list);
     }
 
+    // 4b) Attributes (Color/Size options) + variations (with per-variant
+    // image) — lets the storefront grid show/filter by color and swap a
+    // card's image on swatch selection, without a PDP navigation. Mirrors
+    // the same approach as listProductsGroupedUnderParentCategory.
+    const optionRows = await this.db
+      .select({
+        productId: productOptions.productId,
+        name: productOptions.name,
+        position: productOptions.position,
+        value: productOptionValues.value,
+      })
+      .from(productOptions)
+      .innerJoin(
+        productOptionValues,
+        eq(productOptionValues.productOptionId, productOptions.id),
+      )
+      .where(
+        and(
+          eq(productOptions.companyId, companyId),
+          inArray(productOptions.productId, productIds),
+          isNull(productOptions.deletedAt),
+          isNull(productOptionValues.deletedAt),
+        ),
+      )
+      .orderBy(asc(productOptions.position))
+      .execute();
+
+    const attributesByProductId = new Map<
+      string,
+      { name: string; values: Set<string> }[]
+    >();
+    const optionsByProductId = new Map<
+      string,
+      { name: string; position: number }[]
+    >();
+    for (const row of optionRows) {
+      const attrList = attributesByProductId.get(row.productId) ?? [];
+      let entry = attrList.find((a) => a.name === row.name);
+      if (!entry) {
+        entry = { name: row.name, values: new Set() };
+        attrList.push(entry);
+      }
+      entry.values.add(row.value);
+      attributesByProductId.set(row.productId, attrList);
+
+      const optList = optionsByProductId.get(row.productId) ?? [];
+      if (!optList.some((o) => o.name === row.name)) {
+        optList.push({ name: row.name, position: row.position });
+      }
+      optionsByProductId.set(row.productId, optList);
+    }
+
+    const variantRows = await this.db
+      .select({
+        variant: productVariants,
+        image: productImages,
+      })
+      .from(productVariants)
+      .leftJoin(productImages, eq(productImages.id, productVariants.imageId))
+      .where(
+        and(
+          eq(productVariants.companyId, companyId),
+          inArray(productVariants.productId, productIds),
+          isNull(productVariants.deletedAt),
+          eq(productVariants.isActive, true),
+        ),
+      )
+      .execute();
+
+    const variantsByProductId = new Map<
+      string,
+      ReturnType<typeof mapVariantToWooLike>[]
+    >();
+    for (const { variant, image } of variantRows) {
+      const list = variantsByProductId.get(variant.productId) ?? [];
+      const options = (optionsByProductId.get(variant.productId) ?? [])
+        .slice()
+        .sort((a, b) => a.position - b.position);
+      list.push(
+        mapVariantToWooLike({ ...variant, image }, { options } as any),
+      );
+      variantsByProductId.set(variant.productId, list);
+    }
+
     // 5) Return in requested order
     const out: ProductListRowStoreFront[] = [];
     for (const id of productIds) {
@@ -515,6 +602,14 @@ export class ProductDiscoveryService {
         categories: catsByProductId.get(id) ?? [],
 
         stock: stockByProductId.get(id) ?? 0,
+
+        attributes: (attributesByProductId.get(id) ?? []).map((a, idx) => ({
+          name: a.name,
+          slug: a.name,
+          position: idx,
+          options: Array.from(a.values),
+        })),
+        variations: variantsByProductId.get(id) ?? [],
       });
     }
 

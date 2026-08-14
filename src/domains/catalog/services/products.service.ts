@@ -6,7 +6,16 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, ilike, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  eq,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  sql,
+} from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
@@ -42,6 +51,7 @@ import { AwsService } from 'src/infrastructure/aws/aws.service';
 import {
   buildDiscountAwarePriceHtml,
   mapProductToCollectionListResponse,
+  mapVariantToWooLike,
 } from '../mappers/product.mapper';
 import { ConfigService } from '@nestjs/config';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
@@ -2792,6 +2802,10 @@ export class ProductsService {
           images: true,
           options: { with: { values: true } },
           productCategories: { with: { category: true } },
+          // Needed so the storefront grid can swap a card's image when a
+          // color/size swatch is selected — mirrors the PDP mapper's
+          // variants.with.image (see mapProductToDetailResponse).
+          variants: { with: { image: true } },
         },
       });
 
@@ -3186,6 +3200,138 @@ export class ProductsService {
 
     const baseById = new Map(base.map((p) => [p.id, p]));
 
+    // 3b) second gallery image per product (lets the storefront grid show
+    // a hover-swap image) — cheap enough to fetch all-images-per-product
+    // here since productIds is already capped to this page's size, then
+    // pick the first row that isn't the default image client-side.
+    const galleryImages = await this.db
+      .select({
+        productId: productImages.productId,
+        id: productImages.id,
+        url: productImages.url,
+        altText: productImages.altText,
+      })
+      .from(productImages)
+      .where(
+        and(
+          eq(productImages.companyId, companyId),
+          inArray(productImages.productId, productIds),
+          isNull(productImages.deletedAt),
+        ),
+      )
+      .orderBy(asc(productImages.position))
+      .execute();
+
+    const secondImageByProduct = new Map<
+      string,
+      { id: string; url: string; altText: string | null }
+    >();
+    for (const img of galleryImages) {
+      if (secondImageByProduct.has(img.productId)) continue;
+      const b = baseById.get(img.productId);
+      const isHero = b?.imageUrl != null && img.url === b.imageUrl;
+      if (isHero) continue;
+      secondImageByProduct.set(img.productId, {
+        id: img.id,
+        url: img.url,
+        altText: img.altText,
+      });
+    }
+
+    // 3c) attributes (e.g. Color/Size) per product — needed so the
+    // storefront collection grid's filter sidebar has data to build
+    // Colour/Size filter options from (see mapProductAttributes, whose
+    // ProductWithRelations-based shape isn't available on this hand-rolled
+    // query path).
+    const optionRows = await this.db
+      .select({
+        productId: productOptions.productId,
+        optionId: productOptions.id,
+        name: productOptions.name,
+        position: productOptions.position,
+        value: productOptionValues.value,
+      })
+      .from(productOptions)
+      .innerJoin(
+        productOptionValues,
+        eq(productOptionValues.productOptionId, productOptions.id),
+      )
+      .where(
+        and(
+          eq(productOptions.companyId, companyId),
+          inArray(productOptions.productId, productIds),
+          isNull(productOptions.deletedAt),
+          isNull(productOptionValues.deletedAt),
+        ),
+      )
+      .orderBy(asc(productOptions.position))
+      .execute();
+
+    const attributesByProduct = new Map<
+      string,
+      { name: string; values: Set<string> }[]
+    >();
+    for (const row of optionRows) {
+      const list = attributesByProduct.get(row.productId) ?? [];
+      let entry = list.find((a) => a.name === row.name);
+      if (!entry) {
+        entry = { name: row.name, values: new Set() };
+        list.push(entry);
+      }
+      entry.values.add(row.value);
+      attributesByProduct.set(row.productId, list);
+    }
+
+    // 3d) variations (with per-variant image) — lets the storefront grid
+    // swap a card's image when a color/size swatch is selected, without
+    // navigating to the PDP. Reuses mapVariantToWooLike (the same builder
+    // the PDP mapper uses) so the shape matches exactly; per-variant
+    // stock isn't queried at listing scope, so stock_status will read
+    // "outofstock" here — the grid only reads `image`/`attributes` off
+    // these, never stock.
+    const variantRows = await this.db
+      .select({
+        variant: productVariants,
+        image: productImages,
+      })
+      .from(productVariants)
+      .leftJoin(productImages, eq(productImages.id, productVariants.imageId))
+      .where(
+        and(
+          eq(productVariants.companyId, companyId),
+          inArray(productVariants.productId, productIds),
+          isNull(productVariants.deletedAt),
+          eq(productVariants.isActive, true),
+        ),
+      )
+      .execute();
+
+    const variantsByProduct = new Map<string, ReturnType<typeof mapVariantToWooLike>[]>();
+    const optionsByProduct = new Map<
+      string,
+      { name: string; position: number }[]
+    >();
+    for (const row of optionRows) {
+      const list = optionsByProduct.get(row.productId) ?? [];
+      if (!list.some((o) => o.name === row.name)) {
+        list.push({ name: row.name, position: row.position });
+      }
+      optionsByProduct.set(row.productId, list);
+    }
+    for (const { variant, image } of variantRows) {
+      const list = variantsByProduct.get(variant.productId) ?? [];
+      const options = (optionsByProduct.get(variant.productId) ?? [])
+        .slice()
+        .sort((a, b) => a.position - b.position);
+      list.push(
+        mapVariantToWooLike(
+          { ...variant, image },
+          { options } as any,
+        ),
+      );
+      variantsByProduct.set(variant.productId, list);
+    }
+
     // Scope stock to the location online checkout actually fulfils from
     // (see resolveOnlineLocationId) — otherwise this badge includes
     // retail/pickup-only inventory customers can't buy online.
@@ -3332,7 +3478,7 @@ export class ProductsService {
       const onSale = Boolean(sp.onSale);
       const minSale = sp.minSale == null ? null : Number(sp.minSale);
 
-      const images = b.imageUrl
+      const hero = b.imageUrl
         ? {
             id: 'default',
             src: toCdnUrl(b.imageUrl),
@@ -3340,12 +3486,42 @@ export class ProductsService {
           }
         : null;
 
+      const secondary = secondImageByProduct.get(product_id);
+
+      const images = [
+        ...(hero ? [hero] : []),
+        ...(secondary
+          ? [
+              {
+                id: secondary.id,
+                src: toCdnUrl(secondary.url),
+                alt: secondary.altText,
+              },
+            ]
+          : []),
+      ];
+
+      const attributes = (attributesByProduct.get(product_id) ?? []).map(
+        (a, idx) => ({
+          id: 0,
+          name: a.name,
+          slug: a.name,
+          position: idx,
+          visible: true,
+          variation: true,
+          options: Array.from(a.values),
+        }),
+      );
+
       // keep your old `price` behavior (min regular)
       const productDto = {
         id: b.id,
         name: b.name,
         slug: b.slug,
-        images: images ? [images] : [],
+        images,
+        attributes,
+        variations: variantsByProduct.get(product_id) ?? [],
+        tags: [],
 
         stock: sp.stock,
 

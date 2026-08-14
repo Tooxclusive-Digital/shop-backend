@@ -19,4 +19,20 @@ export type ProductListRowStoreFront = {
 
   /** Total sellable units across active variants. */
   stock?: number;
+
+  /** e.g. Color/Size options, for the storefront grid's filter sidebar. */
+  attributes?: {
+    name: string;
+    slug: string;
+    position: number;
+    options: string[];
+  }[];
+
+  /** Lets the storefront grid swap a card's image when a color/size
+   * swatch is selected, without a PDP navigation. */
+  variations?: {
+    id: string;
+    image: { id: string; src: string; alt: string | null } | null;
+    attributes: { id: number; name: string; option: string }[];
+  }[];
 };

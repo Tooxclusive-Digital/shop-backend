@@ -156,6 +156,18 @@ type ProductListRowStoreFront = {
 
   /** Total sellable units across active variants. */
   stock?: number;
+
+  /** e.g. Color/Size options, for the storefront grid's filter sidebar. */
+  attributes?: {
+    name: string;
+    slug: string;
+    position: number;
+    options: string[];
+  }[];
+
+  /** Lets the storefront grid swap a card's image when a color/size
+   * swatch is selected, without a PDP navigation. */
+  variations?: ReturnType<typeof mapVariantToWooLike>[];
 };
 
 // -----------------------------------------------------------------------------
@@ -636,6 +648,9 @@ export function mapProductsListToStorefront(
         .slice(0, 1)
         .map((c) => ({ name: c.name, slug: c.id })),
 
+      attributes: p.attributes ?? [],
+      variations: p.variations ?? [],
+
       manage_stock: true,
       stock_quantity: stockQuantity,
       stock_status: stockQuantity > 0 ? 'instock' : 'outofstock',
@@ -682,6 +697,17 @@ export function mapProductToCollectionListResponse(
   const attributes = mapProductAttributes(product);
   const isVariable = attributes.some((a) => a.variation);
 
+  /* ================= VARIATIONS ================= */
+  // Lets the storefront grid swap a card's image when a color/size
+  // swatch is selected, without a PDP navigation. Per-variant stock
+  // isn't queried at listing scope, so mapVariantToWooLike's stock_*
+  // fields default to 0/outofstock here — the grid only reads `image`
+  // and `attributes` off these, never stock.
+  const activeVariants = (product.variants ?? []).filter((v) => v.isActive);
+  const variations = activeVariants.map((v) =>
+    mapVariantToWooLike(v as any, product),
+  );
+
   /* ================= PRICING ================= */
   const minRegular = Number(product.minRegular ?? 0);
   const maxRegular = Number(product.maxRegular ?? minRegular);
@@ -717,6 +743,7 @@ export function mapProductToCollectionListResponse(
 
     categories,
     attributes,
+    variations,
 
     price_html: buildPriceHtmlRange(minEffective, maxEffective),
 

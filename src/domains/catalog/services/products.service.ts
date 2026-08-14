@@ -3306,7 +3306,10 @@ export class ProductsService {
       )
       .execute();
 
-    const variantsByProduct = new Map<string, ReturnType<typeof mapVariantToWooLike>[]>();
+    const variantsByProduct = new Map<
+      string,
+      ReturnType<typeof mapVariantToWooLike>[]
+    >();
     const optionsByProduct = new Map<
       string,
       { name: string; position: number }[]
@@ -3323,12 +3326,7 @@ export class ProductsService {
       const options = (optionsByProduct.get(variant.productId) ?? [])
         .slice()
         .sort((a, b) => a.position - b.position);
-      list.push(
-        mapVariantToWooLike(
-          { ...variant, image },
-          { options } as any,
-        ),
-      );
+      list.push(mapVariantToWooLike({ ...variant, image }, { options } as any));
       variantsByProduct.set(variant.productId, list);
     }
 

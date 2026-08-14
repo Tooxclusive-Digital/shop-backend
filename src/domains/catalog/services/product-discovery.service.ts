@@ -561,9 +561,7 @@ export class ProductDiscoveryService {
       const options = (optionsByProductId.get(variant.productId) ?? [])
         .slice()
         .sort((a, b) => a.position - b.position);
-      list.push(
-        mapVariantToWooLike({ ...variant, image }, { options } as any),
-      );
+      list.push(mapVariantToWooLike({ ...variant, image }, { options } as any));
       variantsByProductId.set(variant.productId, list);
     }
 

@@ -688,6 +688,13 @@ export function mapProductToCollectionListResponse(
   const attributes = mapProductAttributes(product);
   const isVariable = attributes.some((a) => a.variation);
 
+  /* ================= VARIATIONS ================= */
+  // Colour swatches + hover image-swap on the storefront card read this.
+  const activeVariants = (product.variants ?? []).filter((v) => v.isActive);
+  const variations = activeVariants.map((v) =>
+    mapVariantToWooLike(v as any, product),
+  );
+
   /* ================= PRICING ================= */
   const minRegular = Number(product.minRegular ?? 0);
   const maxRegular = Number(product.maxRegular ?? minRegular);
@@ -723,6 +730,7 @@ export function mapProductToCollectionListResponse(
 
     categories,
     attributes,
+    variations,
 
     price_html: buildPriceHtmlRange(minEffective, maxEffective),
 

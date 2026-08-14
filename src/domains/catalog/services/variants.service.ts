@@ -328,7 +328,7 @@ export class VariantsService {
           productImages,
           and(
             eq(productImages.companyId, productVariants.companyId),
-            eq(productImages.variantId, productVariants.id),
+            eq(productImages.id, productVariants.imageId),
           ),
         )
         .leftJoin(
@@ -480,7 +480,7 @@ export class VariantsService {
           productImages,
           and(
             eq(productImages.companyId, productVariants.companyId),
-            eq(productImages.variantId, productVariants.id),
+            eq(productImages.id, productVariants.imageId),
           ),
         )
         .leftJoin(
@@ -644,7 +644,7 @@ export class VariantsService {
           productImages,
           and(
             eq(productImages.companyId, productVariants.companyId),
-            eq(productImages.variantId, productVariants.id),
+            eq(productImages.id, productVariants.imageId),
           ),
         )
         .leftJoin(

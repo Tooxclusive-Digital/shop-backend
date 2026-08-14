@@ -2221,6 +2221,22 @@ export class ProductsService {
             .where(inArray(productImages.id, droppedImageIds))
             .execute();
 
+          // This is a soft-delete, so the productImages row still exists
+          // and the imageId FK's ON DELETE SET NULL never fires — any
+          // variant still pointing at a dropped photo must be cleared
+          // explicitly, or it keeps referencing a now-invisible image.
+          await tx
+            .update(productVariants)
+            .set({ imageId: null, updatedAt: new Date() })
+            .where(
+              and(
+                eq(productVariants.companyId, companyId),
+                eq(productVariants.productId, productId),
+                inArray(productVariants.imageId, droppedImageIds),
+              ),
+            )
+            .execute();
+
           // Best-effort S3 cleanup for the objects actually dropped.
           for (const old of currentImages) {
             if (matchedExistingIds.has(old.id)) continue;
@@ -2643,10 +2659,7 @@ export class ProductsService {
           categoryIds: dto.categoryIds,
           links: dto.links,
           imagesCount: dto.images?.length,
-          defaultImageIndex:
-            (dto.productType ?? existing.productType) === 'variable'
-              ? 0
-              : dto.defaultImageIndex,
+          defaultImageIndex: dto.defaultImageIndex,
           // helpful audit fields for simple
           ...(finalProductType === 'simple'
             ? {

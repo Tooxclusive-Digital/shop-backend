@@ -156,6 +156,9 @@ type ProductListRowStoreFront = {
 
   /** Total sellable units across active variants. */
   stock?: number;
+
+  attributes?: ReturnType<typeof mapProductAttributes>;
+  variations?: ReturnType<typeof mapVariantToWooLike>[];
 };
 
 // -----------------------------------------------------------------------------
@@ -639,6 +642,9 @@ export function mapProductsListToStorefront(
       manage_stock: true,
       stock_quantity: stockQuantity,
       stock_status: stockQuantity > 0 ? 'instock' : 'outofstock',
+
+      attributes: p.attributes ?? [],
+      variations: p.variations ?? [],
     };
   });
 }

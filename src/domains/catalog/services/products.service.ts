@@ -340,8 +340,7 @@ export class ProductsService {
       throw new BadRequestException(`Too many images. Max is ${maxImages}.`);
     }
 
-    const safeDefaultIndex =
-      productType === 'variable' ? 0 : (dto.defaultImageIndex ?? 0);
+    const safeDefaultIndex = dto.defaultImageIndex ?? 0;
 
     // ✅ If simple product or bundle, ensure SKU uniqueness (if provided)
     // (Matches createVariant() behavior)
@@ -2193,8 +2192,7 @@ export class ProductsService {
           insertedKeys.add(finalKey);
         }
 
-        const safeDefaultIndex =
-          nextProductType === 'variable' ? 0 : (dto.defaultImageIndex ?? 0);
+        const safeDefaultIndex = dto.defaultImageIndex ?? 0;
 
         const chosen = inserted[safeDefaultIndex] ?? inserted[0] ?? null;
 
@@ -2284,9 +2282,8 @@ export class ProductsService {
           .orderBy(productImages.position)
           .execute();
 
-        const safeIndex =
-          nextProductType === 'variable' ? 0 : dto.defaultImageIndex;
-        const chosen = existingImages[safeIndex] ?? existingImages[0] ?? null;
+        const chosen =
+          existingImages[dto.defaultImageIndex] ?? existingImages[0] ?? null;
 
         if (chosen) {
           await tx

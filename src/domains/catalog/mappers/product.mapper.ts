@@ -327,14 +327,23 @@ export function mapVariantToWooLike(
     ? { id: img.id, src: toCdnUrl(img.url), alt: img.altText ?? null }
     : null;
 
+  // Per-variant stock isn't queried at listing scope (only the PDP path
+  // populates variant.stock) — distinguish "genuinely 0" from "not
+  // queried" so the storefront's isProductInStock() doesn't read an
+  // unqueried variant as out-of-stock. manage_stock: false here means
+  // "don't trust stock_quantity/stock_status for this variant".
+  const stockKnown = variant.stock !== undefined;
   const stock_quantity = Number(variant.stock ?? 0);
 
   // ✅ Woo-like: if you want FE to enforce qty, set manage_stock true + stock_quantity
-  const manage_stock = true;
+  const manage_stock = stockKnown;
 
   // ✅ stock status based on quantity (not price)
-  const stock_status: 'instock' | 'outofstock' | 'onbackorder' =
-    stock_quantity > 0 ? 'instock' : 'outofstock';
+  const stock_status: 'instock' | 'outofstock' | 'onbackorder' = !stockKnown
+    ? 'instock'
+    : stock_quantity > 0
+      ? 'instock'
+      : 'outofstock';
 
   return {
     id: variant.id,

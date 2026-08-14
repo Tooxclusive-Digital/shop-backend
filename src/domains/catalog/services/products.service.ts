@@ -331,15 +331,16 @@ export class ProductsService {
     const linksByType = dto.links ?? {};
 
     // ✅ Enforce max images based on productType
+    // Variable products need headroom for one photo per colour/variant,
+    // assigned via the variant image picker — not just a single shared photo.
     const productType = dto.productType ?? 'simple';
-    const maxImages = productType === 'variable' ? 1 : 9;
+    const maxImages = productType === 'variable' ? 25 : 9;
 
     if (dto.images?.length && dto.images.length > maxImages) {
       throw new BadRequestException(`Too many images. Max is ${maxImages}.`);
     }
 
-    const safeDefaultIndex =
-      productType === 'variable' ? 0 : (dto.defaultImageIndex ?? 0);
+    const safeDefaultIndex = dto.defaultImageIndex ?? 0;
 
     // ✅ If simple product or bundle, ensure SKU uniqueness (if provided)
     // (Matches createVariant() behavior)
@@ -2049,7 +2050,8 @@ export class ProductsService {
       // 1b) Images replace (max based on productType) — ONLY if dto.images is provided
       // ---------------------------------------------------------------------
       if (dto.images) {
-        const maxImages = nextProductType === 'variable' ? 1 : 9;
+        // Same headroom as createProduct — one photo per colour/variant.
+        const maxImages = nextProductType === 'variable' ? 25 : 9;
 
         // ✅ match createProduct behavior: throw instead of silently truncating
         if (Array.isArray(dto.images) && dto.images.length > maxImages) {
@@ -2083,12 +2085,41 @@ export class ProductsService {
         // Keys re-submitted in this update (e.g. kept existing images) must
         // survive the cleanup below — only truly dropped objects get deleted.
         const insertedKeys = new Set<string>();
+        // Existing rows matched by URL are kept in place (same id) instead
+        // of being deleted and recreated — otherwise every save reissues
+        // new ids for unchanged photos and orphans anything pointing at the
+        // old row (variant.imageId, defaultImageId), making images that
+        // were already assigned to variants appear to "disappear".
+        const matchedExistingIds = new Set<string>();
+        const currentByUrl = new Map(currentImages.map((r) => [r.url, r]));
 
         for (let i = 0; i < incoming.length; i++) {
           const img = incoming[i];
 
           if (!img?.key && !img?.url) {
             throw new BadRequestException('Image must include key or url');
+          }
+
+          const position = typeof img.position === 'number' ? img.position : i;
+
+          const existing = img.url ? currentByUrl.get(img.url) : undefined;
+
+          if (existing && !matchedExistingIds.has(existing.id)) {
+            matchedExistingIds.add(existing.id);
+
+            if (existing.position !== position) {
+              await tx
+                .update(productImages)
+                .set({ position, updatedAt: new Date() })
+                .where(eq(productImages.id, existing.id))
+                .execute();
+            }
+
+            const existingKey = this.aws.extractKeyFromUrl(existing.url);
+            if (existingKey) insertedKeys.add(existingKey);
+
+            inserted.push({ id: existing.id, url: existing.url, position });
+            continue;
           }
 
           const key =
@@ -2108,8 +2139,6 @@ export class ProductsService {
               'Uploaded image not found in storage',
             );
           }
-
-          const position = typeof img.position === 'number' ? img.position : i;
 
           const isTmp = key.includes('/tmp/');
           const safeProvidedName = this.sanitizeFileName(img.fileName);
@@ -2163,8 +2192,7 @@ export class ProductsService {
           insertedKeys.add(finalKey);
         }
 
-        const safeDefaultIndex =
-          nextProductType === 'variable' ? 0 : (dto.defaultImageIndex ?? 0);
+        const safeDefaultIndex = dto.defaultImageIndex ?? 0;
 
         const chosen = inserted[safeDefaultIndex] ?? inserted[0] ?? null;
 
@@ -2179,23 +2207,39 @@ export class ProductsService {
           )
           .execute();
 
-        // Soft-delete old image rows by their captured IDs (not a broad isNull scan,
-        // which would also catch the rows we just inserted above)
-        if (currentImages.length) {
+        // Soft-delete old image rows that were dropped from the submitted
+        // set — rows matched by URL above are kept (same id), so anything
+        // pointing at them (variant.imageId, defaultImageId) stays valid.
+        const droppedImageIds = currentImages
+          .map((r) => r.id)
+          .filter((id) => !matchedExistingIds.has(id));
+
+        if (droppedImageIds.length) {
           await tx
             .update(productImages)
             .set({ deletedAt: new Date() })
+            .where(inArray(productImages.id, droppedImageIds))
+            .execute();
+
+          // This is a soft-delete, so the productImages row still exists
+          // and the imageId FK's ON DELETE SET NULL never fires — any
+          // variant still pointing at a dropped photo must be cleared
+          // explicitly, or it keeps referencing a now-invisible image.
+          await tx
+            .update(productVariants)
+            .set({ imageId: null, updatedAt: new Date() })
             .where(
-              inArray(
-                productImages.id,
-                currentImages.map((r) => r.id),
+              and(
+                eq(productVariants.companyId, companyId),
+                eq(productVariants.productId, productId),
+                inArray(productVariants.imageId, droppedImageIds),
               ),
             )
             .execute();
 
-          // Best-effort S3 cleanup — but never delete an object that the
-          // new image set still references (kept existing images).
+          // Best-effort S3 cleanup for the objects actually dropped.
           for (const old of currentImages) {
+            if (matchedExistingIds.has(old.id)) continue;
             const oldKey = this.aws.extractKeyFromUrl(old.url);
             if (!oldKey || insertedKeys.has(oldKey)) continue;
             try {
@@ -2254,9 +2298,8 @@ export class ProductsService {
           .orderBy(productImages.position)
           .execute();
 
-        const safeIndex =
-          nextProductType === 'variable' ? 0 : dto.defaultImageIndex;
-        const chosen = existingImages[safeIndex] ?? existingImages[0] ?? null;
+        const chosen =
+          existingImages[dto.defaultImageIndex] ?? existingImages[0] ?? null;
 
         if (chosen) {
           await tx
@@ -2616,10 +2659,7 @@ export class ProductsService {
           categoryIds: dto.categoryIds,
           links: dto.links,
           imagesCount: dto.images?.length,
-          defaultImageIndex:
-            (dto.productType ?? existing.productType) === 'variable'
-              ? 0
-              : dto.defaultImageIndex,
+          defaultImageIndex: dto.defaultImageIndex,
           // helpful audit fields for simple
           ...(finalProductType === 'simple'
             ? {

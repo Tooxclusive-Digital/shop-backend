@@ -119,4 +119,10 @@ export class UpdateVariantDto {
   @IsInt()
   @Min(0)
   imagePosition?: number;
+
+  // Point this variant at an existing product-gallery image instead of
+  // uploading a new one.
+  @IsOptional()
+  @IsString()
+  existingImageId?: string;
 }

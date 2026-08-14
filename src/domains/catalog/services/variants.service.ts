@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Inject,
   Injectable,
@@ -327,7 +328,7 @@ export class VariantsService {
           productImages,
           and(
             eq(productImages.companyId, productVariants.companyId),
-            eq(productImages.variantId, productVariants.id),
+            eq(productImages.id, productVariants.imageId),
           ),
         )
         .leftJoin(
@@ -479,7 +480,7 @@ export class VariantsService {
           productImages,
           and(
             eq(productImages.companyId, productVariants.companyId),
-            eq(productImages.variantId, productVariants.id),
+            eq(productImages.id, productVariants.imageId),
           ),
         )
         .leftJoin(
@@ -643,7 +644,7 @@ export class VariantsService {
           productImages,
           and(
             eq(productImages.companyId, productVariants.companyId),
-            eq(productImages.variantId, productVariants.id),
+            eq(productImages.id, productVariants.imageId),
           ),
         )
         .leftJoin(
@@ -711,6 +712,13 @@ export class VariantsService {
 
     const shouldCreateImage =
       !!dto.imageKey?.trim() || !!dto.base64Image?.trim();
+    const shouldAssignExistingImage = !!dto.existingImageId?.trim();
+
+    if (shouldCreateImage && shouldAssignExistingImage) {
+      throw new BadRequestException(
+        'Provide either a new image or an existing image id, not both',
+      );
+    }
 
     const shouldUpdateStock = dto.stockQuantity !== undefined;
 
@@ -782,6 +790,33 @@ export class VariantsService {
           ip,
           { tx, skipCacheBump: true, skipAudit: true },
         );
+      } else if (shouldAssignExistingImage) {
+        // Point this variant at a photo already on the product's
+        // gallery instead of uploading a new one — no new productImages
+        // row, just repointing the FK.
+        const existingImage = await tx.query.productImages.findFirst({
+          where: and(
+            eq(productImages.companyId, companyId),
+            eq(productImages.productId, existing.productId),
+            eq(productImages.id, dto.existingImageId!),
+          ),
+        });
+
+        if (!existingImage) {
+          throw new NotFoundException(
+            'Image not found on this product’s gallery',
+          );
+        }
+
+        await tx
+          .update(productVariants)
+          .set({ imageId: existingImage.id, updatedAt: new Date() })
+          .where(
+            and(
+              eq(productVariants.companyId, companyId),
+              eq(productVariants.id, updated.id),
+            ),
+          );
       }
 
       // 3) stock
@@ -849,6 +884,74 @@ export class VariantsService {
     );
 
     return result.updated;
+  }
+
+  // ----------------- Bulk-assign image by option value -----------------
+  // "Set this photo for every variant where Colour = Blood Orange" — one
+  // click instead of picking the same gallery photo once per size.
+  async bulkAssignImageByOptionValue(
+    companyId: string,
+    productId: string,
+    imageId: string,
+    optionValue: string,
+    user?: User,
+    ip?: string,
+  ) {
+    await this.assertProductBelongsToCompany(companyId, productId);
+
+    const image = await this.db.query.productImages.findFirst({
+      where: and(
+        eq(productImages.companyId, companyId),
+        eq(productImages.productId, productId),
+        eq(productImages.id, imageId),
+      ),
+    });
+
+    if (!image) {
+      throw new NotFoundException('Image not found on this product’s gallery');
+    }
+
+    const value = optionValue.trim();
+
+    const updatedVariants = await this.db
+      .update(productVariants)
+      .set({ imageId: image.id, updatedAt: new Date() })
+      .where(
+        and(
+          eq(productVariants.companyId, companyId),
+          eq(productVariants.productId, productId),
+          sql`${productVariants.deletedAt} IS NULL`,
+          or(
+            eq(productVariants.option1, value),
+            eq(productVariants.option2, value),
+            eq(productVariants.option3, value),
+          ),
+        ),
+      )
+      .returning({ id: productVariants.id })
+      .execute();
+
+    await this.cache.bumpCompanyVersion(companyId);
+
+    if (user && ip) {
+      await this.auditService.logAction({
+        action: 'update',
+        entity: 'product_variant',
+        entityId: productId,
+        userId: user.id,
+        ipAddress: ip,
+        details: 'Bulk-assigned image to variants by option value',
+        changes: {
+          companyId,
+          productId,
+          imageId,
+          optionValue: value,
+          variantsUpdated: updatedVariants.length,
+        },
+      });
+    }
+
+    return { updatedCount: updatedVariants.length };
   }
 
   // ----------------- Delete (soft) -----------------

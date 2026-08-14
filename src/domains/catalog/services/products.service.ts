@@ -2734,7 +2734,7 @@ export class ProductsService {
       'collections',
       'products',
       'byCategorySlug',
-      'v3', // bump when the row shape/formula changes (v3: added stock fields)
+      'v4', // bump when the row shape/formula changes (v4: attributes/variations for storefront card swatches)
       storeId,
       categorySlug,
       JSON.stringify({
@@ -2887,6 +2887,14 @@ export class ProductsService {
           images: true,
           options: { with: { values: true } },
           productCategories: { with: { category: true } },
+          // Colour swatches + hover image-swap on the storefront card read
+          // variations off each product — only meaningful for variable
+          // products, but cheap enough to include for the whole page.
+          variants: {
+            where: (v, { and, eq, isNull }) =>
+              and(eq(v.isActive, true), isNull(v.deletedAt)),
+            with: { image: true },
+          },
         },
       });
 
@@ -3260,6 +3268,7 @@ export class ProductsService {
         slug: products.slug,
         createdAt: products.createdAt,
         status: products.status,
+        productType: products.productType,
         imageUrl: productImages.url,
       })
       .from(products)
@@ -3402,6 +3411,84 @@ export class ProductsService {
       });
     }
 
+    // 5.5) Options + variants — only for variable products. Storefront
+    // cards (colour swatches, hover image-swap) read attributes/
+    // variations off each product, same as the plain Shop listing
+    // (ProductsService.listProducts) and the single-product detail page.
+    const variableProductIds = productIds.filter(
+      (id) => baseById.get(id)?.productType === 'variable',
+    );
+
+    const optionsByProduct = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        position: number | null;
+        values: { value: string }[];
+      }[]
+    >();
+
+    if (variableProductIds.length) {
+      const optionRows = await this.db.query.productOptions.findMany({
+        where: (o, { and, eq, inArray }) =>
+          and(
+            eq(o.companyId, companyId),
+            inArray(o.productId, variableProductIds),
+          ),
+        with: { values: true },
+      });
+
+      for (const o of optionRows) {
+        const list = optionsByProduct.get(o.productId) ?? [];
+        list.push({
+          id: o.id,
+          name: o.name,
+          position: o.position,
+          values: (o.values ?? []).map((v) => ({ value: v.value })),
+        });
+        optionsByProduct.set(o.productId, list);
+      }
+    }
+
+    const variantsByProduct = new Map<
+      string,
+      (typeof productVariants.$inferSelect & {
+        image: typeof productImages.$inferSelect | null;
+      })[]
+    >();
+
+    if (variableProductIds.length) {
+      const variantRows = await this.db
+        .select({
+          variant: productVariants,
+          image: productImages,
+        })
+        .from(productVariants)
+        .leftJoin(
+          productImages,
+          and(
+            eq(productImages.companyId, productVariants.companyId),
+            eq(productImages.id, productVariants.imageId),
+          ),
+        )
+        .where(
+          and(
+            eq(productVariants.companyId, companyId),
+            inArray(productVariants.productId, variableProductIds),
+            sql`${productVariants.deletedAt} IS NULL`,
+            eq(productVariants.isActive, true),
+          ),
+        )
+        .execute();
+
+      for (const r of variantRows) {
+        const list = variantsByProduct.get(r.variant.productId) ?? [];
+        list.push({ ...r.variant, image: r.image });
+        variantsByProduct.set(r.variant.productId, list);
+      }
+    }
+
     // 6) build grouped response
     const productsByCategory = new Map<string, any[]>();
     for (const { category_id, product_id } of pairs) {
@@ -3435,6 +3522,15 @@ export class ProductsService {
           }
         : null;
 
+      const options = optionsByProduct.get(product_id) ?? [];
+      const variants = variantsByProduct.get(product_id) ?? [];
+      const productForMapping = { options, variants } as any;
+
+      const attributes = mapProductAttributes(productForMapping);
+      const variations = variants.map((v) =>
+        mapVariantToWooLike(v as any, productForMapping),
+      );
+
       // keep your old `price` behavior (min regular)
       const productDto = {
         id: b.id,
@@ -3462,6 +3558,11 @@ export class ProductsService {
 
         averageRating: rt.averageRating,
         ratingCount: rt.ratingCount,
+
+        // Colour swatches + hover image-swap on the storefront card read
+        // these — only populated for variable products.
+        attributes,
+        variations,
       };
 
       const list = productsByCategory.get(category_id) ?? [];

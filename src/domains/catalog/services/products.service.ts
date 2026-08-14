@@ -6,7 +6,16 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, ilike, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  eq,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  sql,
+} from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
@@ -3186,6 +3195,44 @@ export class ProductsService {
 
     const baseById = new Map(base.map((p) => [p.id, p]));
 
+    // 3b) second gallery image per product (lets the storefront grid show
+    // a hover-swap image) — cheap enough to fetch all-images-per-product
+    // here since productIds is already capped to this page's size, then
+    // pick the first row that isn't the default image client-side.
+    const galleryImages = await this.db
+      .select({
+        productId: productImages.productId,
+        id: productImages.id,
+        url: productImages.url,
+        altText: productImages.altText,
+      })
+      .from(productImages)
+      .where(
+        and(
+          eq(productImages.companyId, companyId),
+          inArray(productImages.productId, productIds),
+          isNull(productImages.deletedAt),
+        ),
+      )
+      .orderBy(asc(productImages.position))
+      .execute();
+
+    const secondImageByProduct = new Map<
+      string,
+      { id: string; url: string; altText: string | null }
+    >();
+    for (const img of galleryImages) {
+      if (secondImageByProduct.has(img.productId)) continue;
+      const b = baseById.get(img.productId);
+      const isHero = b?.imageUrl != null && img.url === b.imageUrl;
+      if (isHero) continue;
+      secondImageByProduct.set(img.productId, {
+        id: img.id,
+        url: img.url,
+        altText: img.altText,
+      });
+    }
+
     // Scope stock to the location online checkout actually fulfils from
     // (see resolveOnlineLocationId) — otherwise this badge includes
     // retail/pickup-only inventory customers can't buy online.
@@ -3332,7 +3379,7 @@ export class ProductsService {
       const onSale = Boolean(sp.onSale);
       const minSale = sp.minSale == null ? null : Number(sp.minSale);
 
-      const images = b.imageUrl
+      const hero = b.imageUrl
         ? {
             id: 'default',
             src: toCdnUrl(b.imageUrl),
@@ -3340,12 +3387,27 @@ export class ProductsService {
           }
         : null;
 
+      const secondary = secondImageByProduct.get(product_id);
+
+      const images = [
+        ...(hero ? [hero] : []),
+        ...(secondary
+          ? [
+              {
+                id: secondary.id,
+                src: toCdnUrl(secondary.url),
+                alt: secondary.altText,
+              },
+            ]
+          : []),
+      ];
+
       // keep your old `price` behavior (min regular)
       const productDto = {
         id: b.id,
         name: b.name,
         slug: b.slug,
-        images: images ? [images] : [],
+        images,
 
         stock: sp.stock,
 

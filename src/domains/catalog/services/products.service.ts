@@ -42,6 +42,8 @@ import { AwsService } from 'src/infrastructure/aws/aws.service';
 import {
   buildDiscountAwarePriceHtml,
   mapProductToCollectionListResponse,
+  mapProductAttributes,
+  mapVariantToWooLike,
 } from '../mappers/product.mapper';
 import { ConfigService } from '@nestjs/config';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
@@ -891,7 +893,7 @@ export class ProductsService {
       [
         'catalog',
         'products',
-        'v3', // bump when the row shape/formula changes (v3: sales-channel filter)
+        'v7', // bump when the row shape/formula changes (v7: fix price_html to be currency-formatted)
         JSON.stringify({
           storeId: storeId ?? null,
           search: search ?? null,
@@ -1029,17 +1031,6 @@ export class ProductsService {
         if (page.length === 0) return [];
 
         const productIds = page.map((p) => p.id);
-
-        // helper: create "min - max" labels
-        const rangeLabel = (
-          min: number | null,
-          max: number | null,
-        ): string | null => {
-          if (min == null && max == null) return null;
-          if (min != null && max != null)
-            return min === max ? `${min}` : `${min} - ${max}`;
-          return `${min ?? max}`;
-        };
 
         // Scope stock to the location online checkout actually fulfils
         // from (see resolveOnlineLocationId) — otherwise this "stock" badge
@@ -1201,8 +1192,183 @@ export class ProductsService {
           catsByProduct.set(r.productId, list);
         }
 
+        // 4.5) Second gallery image per product — the storefront card
+        // crossfades to this on hover. Only the default image was ever
+        // joined above; every card's hover-swap silently had nothing to
+        // swap to because this was never queried at all.
+        const secondImageByProduct = new Map<
+          string,
+          { id: string; url: string; altText: string | null }
+        >();
+
+        const galleryRows = await this.db
+          .select({
+            productId: productImages.productId,
+            id: productImages.id,
+            url: productImages.url,
+            altText: productImages.altText,
+            position: productImages.position,
+          })
+          .from(productImages)
+          .where(
+            and(
+              eq(productImages.companyId, companyId),
+              inArray(
+                productImages.productId,
+                page.map((p) => p.id),
+              ),
+              isNull(productImages.deletedAt),
+            ),
+          )
+          .orderBy(productImages.position)
+          .execute();
+
+        for (const row of galleryRows) {
+          if (!row.productId) continue;
+          // First row we see per product (already ordered by position) that
+          // isn't the default image is the hover candidate.
+          const p = page.find((pp) => pp.id === row.productId);
+          if (p?.imageUrl === row.url) continue;
+          if (secondImageByProduct.has(row.productId)) continue;
+          secondImageByProduct.set(row.productId, {
+            id: row.id,
+            url: row.url,
+            altText: row.altText,
+          });
+        }
+
+        // 5) Options + variants — only needed for variable products, but
+        // cheap to scope by the page's product ids either way. Storefront
+        // cards (colour swatches, hover image-swap) read attributes/
+        // variations off each product, same shape as the product-detail
+        // and collection-list responses.
+        const variableProductIds = page
+          .filter((p) => p.productType === 'variable')
+          .map((p) => p.id);
+
+        const optionsByProduct = new Map<
+          string,
+          {
+            id: string;
+            name: string;
+            position: number | null;
+            values: { value: string }[];
+          }[]
+        >();
+
+        if (variableProductIds.length) {
+          const optionRows = await this.db.query.productOptions.findMany({
+            where: (o, { and, eq, inArray }) =>
+              and(
+                eq(o.companyId, companyId),
+                inArray(o.productId, variableProductIds),
+              ),
+            with: { values: true },
+          });
+
+          for (const o of optionRows) {
+            const list = optionsByProduct.get(o.productId) ?? [];
+            list.push({
+              id: o.id,
+              name: o.name,
+              position: o.position,
+              values: (o.values ?? []).map((v) => ({ value: v.value })),
+            });
+            optionsByProduct.set(o.productId, list);
+          }
+        }
+
+        const variantsByProduct = new Map<
+          string,
+          (typeof productVariants.$inferSelect & {
+            image: typeof productImages.$inferSelect | null;
+            stock: number;
+          })[]
+        >();
+
+        if (variableProductIds.length) {
+          const variantRows = await this.db
+            .select({
+              variant: productVariants,
+              image: productImages,
+            })
+            .from(productVariants)
+            .leftJoin(
+              productImages,
+              and(
+                eq(productImages.companyId, productVariants.companyId),
+                eq(productImages.id, productVariants.imageId),
+              ),
+            )
+            .where(
+              and(
+                eq(productVariants.companyId, companyId),
+                inArray(productVariants.productId, variableProductIds),
+                sql`${productVariants.deletedAt} IS NULL`,
+                eq(productVariants.isActive, true),
+              ),
+            )
+            .execute();
+
+          // Per-variant stock — mapVariantToWooLike reads variant.stock to
+          // build stock_quantity/stock_status; without this every card
+          // variant would show as out of stock regardless of real
+          // inventory (only the product-level aggregate was computed
+          // above, not broken out per variant).
+          const variantIds = variantRows.map((r) => r.variant.id);
+          const stockByVariantId = new Map<string, number>();
+
+          if (variantIds.length) {
+            const variantStockRows = await this.db
+              .select({
+                variantId: inventoryItems.productVariantId,
+                stock: sql<number>`GREATEST(
+                  COALESCE(SUM(${inventoryItems.available}), 0)
+                    - COALESCE(SUM(${inventoryItems.reserved}), 0)
+                    - COALESCE(SUM(${inventoryItems.safetyStock}), 0),
+                  0
+                )`,
+              })
+              .from(inventoryItems)
+              .where(
+                and(
+                  eq(inventoryItems.companyId, companyId),
+                  inArray(inventoryItems.productVariantId, variantIds),
+                  onlineLocationId
+                    ? eq(inventoryItems.locationId, onlineLocationId)
+                    : undefined,
+                ),
+              )
+              .groupBy(inventoryItems.productVariantId)
+              .execute();
+
+            for (const r of variantStockRows) {
+              stockByVariantId.set(r.variantId, Number(r.stock ?? 0));
+            }
+          }
+
+          for (const r of variantRows) {
+            const list = variantsByProduct.get(r.variant.productId) ?? [];
+            list.push({
+              ...r.variant,
+              image: r.image,
+              stock: stockByVariantId.get(r.variant.id) ?? 0,
+            });
+            variantsByProduct.set(r.variant.productId, list);
+          }
+        }
+
         // merge + format
         return page.map((p) => {
+          const options = optionsByProduct.get(p.id) ?? [];
+          const variants = variantsByProduct.get(p.id) ?? [];
+          const productForMapping = { options, variants } as any;
+
+          const attributes = mapProductAttributes(productForMapping);
+          const variations = variants.map((v) =>
+            mapVariantToWooLike(v as any, productForMapping),
+          );
+
           const sp = stockPriceByProduct.get(p.id) ?? {
             stock: 0,
             minPrice: null,
@@ -1216,17 +1382,21 @@ export class ProductsService {
           const saleMin = sp.minSalePrice;
           const saleMax = sp.maxSalePrice;
 
-          const regularLabel = rangeLabel(regularMin, regularMax);
-          const saleLabel = rangeLabel(saleMin, saleMax);
-
           // ✅ on sale only if min sale is lower than min regular
           const onSale = sp.minSalePrice != null;
 
-          // ✅ what your frontend should prefer
-          const price_html =
-            onSale && regularLabel && saleLabel
-              ? `<del>${regularLabel}</del> <ins>${saleLabel}</ins>`
-              : (regularLabel ?? '');
+          // ✅ what your frontend should prefer — currency-formatted,
+          // same as every other listing endpoint. The old local
+          // rangeLabel() built raw "8500 - 35000" strings with no
+          // currency symbol at all; buildDiscountAwarePriceHtml is the
+          // shared, correctly-formatted implementation used everywhere
+          // else (collection hub, single collection, product detail).
+          const price_html = buildDiscountAwarePriceHtml(
+            regularMin ?? 0,
+            regularMax ?? regularMin ?? 0,
+            saleMin,
+            onSale,
+          );
 
           return {
             id: p.id,
@@ -1235,6 +1405,7 @@ export class ProductsService {
             status: p.status,
             slug: p.slug,
             imageUrl: p.imageUrl ?? null,
+            secondImageUrl: secondImageByProduct.get(p.id)?.url ?? null,
             productType: p.productType,
 
             stock: sp.stock,
@@ -1259,6 +1430,11 @@ export class ProductsService {
 
             ratingCount: ratingsByProduct.get(p.id)?.ratingCount ?? 0,
             averageRating: ratingsByProduct.get(p.id)?.averageRating ?? 0,
+
+            // Colour swatches + hover image-swap on the storefront card
+            // read these — only populated for variable products.
+            attributes,
+            variations,
           };
         });
       },
@@ -2639,7 +2815,7 @@ export class ProductsService {
       'collections',
       'products',
       'byCategorySlug',
-      'v3', // bump when the row shape/formula changes (v3: added stock fields)
+      'v6', // bump when the row shape/formula changes (v6: second gallery image for hover-swap)
       storeId,
       categorySlug,
       JSON.stringify({
@@ -2792,6 +2968,14 @@ export class ProductsService {
           images: true,
           options: { with: { values: true } },
           productCategories: { with: { category: true } },
+          // Colour swatches + hover image-swap on the storefront card read
+          // variations off each product — only meaningful for variable
+          // products, but cheap enough to include for the whole page.
+          variants: {
+            where: (v, { and, eq, isNull }) =>
+              and(eq(v.isActive, true), isNull(v.deletedAt)),
+            with: { image: true },
+          },
         },
       });
 
@@ -2799,6 +2983,56 @@ export class ProductsService {
       const ordered = productIds
         .map((id) => fullById.get(id))
         .filter(Boolean) as any[];
+
+      // Per-variant stock — mapVariantToWooLike (used to build `variations`
+      // below) reads variant.stock; the relational `variants` query above
+      // doesn't compute it, so without this every card variant would show
+      // as out of stock regardless of real inventory.
+      const allVariantIds = ordered.flatMap((p) =>
+        (p.variants ?? []).map((v: any) => v.id),
+      );
+
+      if (allVariantIds.length) {
+        const onlineLocationId = await this.resolveOnlineLocationId(
+          companyId,
+          storeId,
+        );
+
+        const variantStockRows = await this.db
+          .select({
+            variantId: inventoryItems.productVariantId,
+            stock: sql<number>`GREATEST(
+              COALESCE(SUM(${inventoryItems.available}), 0)
+                - COALESCE(SUM(${inventoryItems.reserved}), 0)
+                - COALESCE(SUM(${inventoryItems.safetyStock}), 0),
+              0
+            )`,
+          })
+          .from(inventoryItems)
+          .where(
+            and(
+              eq(inventoryItems.companyId, companyId),
+              inArray(inventoryItems.productVariantId, allVariantIds),
+              onlineLocationId
+                ? eq(inventoryItems.locationId, onlineLocationId)
+                : undefined,
+            ),
+          )
+          .groupBy(inventoryItems.productVariantId)
+          .execute();
+
+        const stockByVariantId = new Map<string, number>();
+        for (const r of variantStockRows) {
+          stockByVariantId.set(r.variantId, Number(r.stock ?? 0));
+        }
+
+        for (const p of ordered) {
+          p.variants = (p.variants ?? []).map((v: any) => ({
+            ...v,
+            stock: stockByVariantId.get(v.id) ?? 0,
+          }));
+        }
+      }
 
       /* ================= RATINGS ================= */
       const ratingRows = await this.db
@@ -3165,6 +3399,7 @@ export class ProductsService {
         slug: products.slug,
         createdAt: products.createdAt,
         status: products.status,
+        productType: products.productType,
         imageUrl: productImages.url,
       })
       .from(products)
@@ -3185,6 +3420,37 @@ export class ProductsService {
       .execute();
 
     const baseById = new Map(base.map((p) => [p.id, p]));
+
+    // Second gallery image per product — the storefront card crossfades
+    // to this on hover. Only the default image was ever joined above.
+    const secondImageByProduct = new Map<string, string>();
+
+    if (productIds.length) {
+      const galleryRows = await this.db
+        .select({
+          productId: productImages.productId,
+          url: productImages.url,
+          position: productImages.position,
+        })
+        .from(productImages)
+        .where(
+          and(
+            eq(productImages.companyId, companyId),
+            inArray(productImages.productId, productIds),
+            isNull(productImages.deletedAt),
+          ),
+        )
+        .orderBy(productImages.position)
+        .execute();
+
+      for (const row of galleryRows) {
+        if (!row.productId) continue;
+        const defaultUrl = baseById.get(row.productId)?.imageUrl;
+        if (defaultUrl === row.url) continue;
+        if (secondImageByProduct.has(row.productId)) continue;
+        secondImageByProduct.set(row.productId, row.url);
+      }
+    }
 
     // Scope stock to the location online checkout actually fulfils from
     // (see resolveOnlineLocationId) — otherwise this badge includes
@@ -3307,6 +3573,124 @@ export class ProductsService {
       });
     }
 
+    // 5.5) Options + variants — only for variable products. Storefront
+    // cards (colour swatches, hover image-swap) read attributes/
+    // variations off each product, same as the plain Shop listing
+    // (ProductsService.listProducts) and the single-product detail page.
+    const variableProductIds = productIds.filter(
+      (id) => baseById.get(id)?.productType === 'variable',
+    );
+
+    const optionsByProduct = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        position: number | null;
+        values: { value: string }[];
+      }[]
+    >();
+
+    if (variableProductIds.length) {
+      const optionRows = await this.db.query.productOptions.findMany({
+        where: (o, { and, eq, inArray }) =>
+          and(
+            eq(o.companyId, companyId),
+            inArray(o.productId, variableProductIds),
+          ),
+        with: { values: true },
+      });
+
+      for (const o of optionRows) {
+        const list = optionsByProduct.get(o.productId) ?? [];
+        list.push({
+          id: o.id,
+          name: o.name,
+          position: o.position,
+          values: (o.values ?? []).map((v) => ({ value: v.value })),
+        });
+        optionsByProduct.set(o.productId, list);
+      }
+    }
+
+    const variantsByProduct = new Map<
+      string,
+      (typeof productVariants.$inferSelect & {
+        image: typeof productImages.$inferSelect | null;
+        stock: number;
+      })[]
+    >();
+
+    if (variableProductIds.length) {
+      const variantRows = await this.db
+        .select({
+          variant: productVariants,
+          image: productImages,
+        })
+        .from(productVariants)
+        .leftJoin(
+          productImages,
+          and(
+            eq(productImages.companyId, productVariants.companyId),
+            eq(productImages.id, productVariants.imageId),
+          ),
+        )
+        .where(
+          and(
+            eq(productVariants.companyId, companyId),
+            inArray(productVariants.productId, variableProductIds),
+            sql`${productVariants.deletedAt} IS NULL`,
+            eq(productVariants.isActive, true),
+          ),
+        )
+        .execute();
+
+      // Per-variant stock — mapVariantToWooLike reads variant.stock to
+      // build stock_quantity/stock_status; without this every card
+      // variant shows as out of stock regardless of real inventory.
+      const variantIds = variantRows.map((r) => r.variant.id);
+      const stockByVariantId = new Map<string, number>();
+
+      if (variantIds.length) {
+        const variantStockRows = await this.db
+          .select({
+            variantId: inventoryItems.productVariantId,
+            stock: sql<number>`GREATEST(
+              COALESCE(SUM(${inventoryItems.available}), 0)
+                - COALESCE(SUM(${inventoryItems.reserved}), 0)
+                - COALESCE(SUM(${inventoryItems.safetyStock}), 0),
+              0
+            )`,
+          })
+          .from(inventoryItems)
+          .where(
+            and(
+              eq(inventoryItems.companyId, companyId),
+              inArray(inventoryItems.productVariantId, variantIds),
+              onlineLocationId
+                ? eq(inventoryItems.locationId, onlineLocationId)
+                : undefined,
+            ),
+          )
+          .groupBy(inventoryItems.productVariantId)
+          .execute();
+
+        for (const r of variantStockRows) {
+          stockByVariantId.set(r.variantId, Number(r.stock ?? 0));
+        }
+      }
+
+      for (const r of variantRows) {
+        const list = variantsByProduct.get(r.variant.productId) ?? [];
+        list.push({
+          ...r.variant,
+          image: r.image,
+          stock: stockByVariantId.get(r.variant.id) ?? 0,
+        });
+        variantsByProduct.set(r.variant.productId, list);
+      }
+    }
+
     // 6) build grouped response
     const productsByCategory = new Map<string, any[]>();
     for (const { category_id, product_id } of pairs) {
@@ -3332,20 +3716,32 @@ export class ProductsService {
       const onSale = Boolean(sp.onSale);
       const minSale = sp.minSale == null ? null : Number(sp.minSale);
 
-      const images = b.imageUrl
-        ? {
-            id: 'default',
-            src: toCdnUrl(b.imageUrl),
-            alt: null,
-          }
-        : null;
+      const secondImageUrl = secondImageByProduct.get(product_id) ?? null;
+
+      const images = [
+        ...(b.imageUrl
+          ? [{ id: 'default', src: toCdnUrl(b.imageUrl), alt: null }]
+          : []),
+        ...(secondImageUrl
+          ? [{ id: 'second', src: toCdnUrl(secondImageUrl), alt: null }]
+          : []),
+      ];
+
+      const options = optionsByProduct.get(product_id) ?? [];
+      const variants = variantsByProduct.get(product_id) ?? [];
+      const productForMapping = { options, variants } as any;
+
+      const attributes = mapProductAttributes(productForMapping);
+      const variations = variants.map((v) =>
+        mapVariantToWooLike(v as any, productForMapping),
+      );
 
       // keep your old `price` behavior (min regular)
       const productDto = {
         id: b.id,
         name: b.name,
         slug: b.slug,
-        images: images ? [images] : [],
+        images,
 
         stock: sp.stock,
 
@@ -3367,6 +3763,11 @@ export class ProductsService {
 
         averageRating: rt.averageRating,
         ratingCount: rt.ratingCount,
+
+        // Colour swatches + hover image-swap on the storefront card read
+        // these — only populated for variable products.
+        attributes,
+        variations,
       };
 
       const list = productsByCategory.get(category_id) ?? [];

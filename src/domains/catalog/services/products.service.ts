@@ -331,8 +331,10 @@ export class ProductsService {
     const linksByType = dto.links ?? {};
 
     // ✅ Enforce max images based on productType
+    // Variable products need headroom for one photo per colour/variant,
+    // assigned via the variant image picker — not just a single shared photo.
     const productType = dto.productType ?? 'simple';
-    const maxImages = productType === 'variable' ? 1 : 9;
+    const maxImages = productType === 'variable' ? 25 : 9;
 
     if (dto.images?.length && dto.images.length > maxImages) {
       throw new BadRequestException(`Too many images. Max is ${maxImages}.`);
@@ -2049,7 +2051,8 @@ export class ProductsService {
       // 1b) Images replace (max based on productType) — ONLY if dto.images is provided
       // ---------------------------------------------------------------------
       if (dto.images) {
-        const maxImages = nextProductType === 'variable' ? 1 : 9;
+        // Same headroom as createProduct — one photo per colour/variant.
+        const maxImages = nextProductType === 'variable' ? 25 : 9;
 
         // ✅ match createProduct behavior: throw instead of silently truncating
         if (Array.isArray(dto.images) && dto.images.length > maxImages) {

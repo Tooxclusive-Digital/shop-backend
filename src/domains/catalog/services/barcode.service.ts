@@ -51,7 +51,10 @@ export class BarcodeService {
     return bwipjs.toBuffer({
       bcid: format,
       text: value,
-      scale: 3,
+      // Rendered well above the label's 140px CSS display width so the
+      // PDF always downscales (crisp) instead of upscaling a low-res
+      // raster (blurry bars → unscannable on a real camera/scanner).
+      scale: 8,
       height: 12,
       includetext: true,
       textxalign: 'center',
@@ -247,7 +250,6 @@ export class BarcodeService {
         title: productVariants.title,
         sku: productVariants.sku,
         barcode: productVariants.barcode,
-        barcodeImageUrl: productVariants.barcodeImageUrl, // ← use saved URL
         regularPrice: productVariants.regularPrice,
         currency: productVariants.currency,
         productName: products.name,
@@ -270,30 +272,27 @@ export class BarcodeService {
 
     if (!rows.length) throw new NotFoundException('No variants found');
 
+    // Always render fresh at the requested format — a variant's saved
+    // barcodeImageUrl may have been baked at a different format earlier,
+    // and there's no column tracking which format it's actually in.
     const labels: BarcodeLabelData[] = await Promise.all(
       rows.map(async (v) => {
-        // Only generate if no image URL saved yet
-        if (!v.barcodeImageUrl) {
-          const result = await this.generateForVariant(companyId, v.id, format);
-          return {
-            variantId: v.id,
-            productName: v.productName ?? 'Product',
-            variantTitle: v.title ?? null,
-            sku: v.sku ?? null,
-            barcode: result.barcode,
-            barcodeImageUrl: result.barcodeImageUrl,
-            regularPrice: v.regularPrice ?? null,
-            currency: v.currency ?? null,
-          };
-        }
+        const barcodeValue = this.generateBarcodeValue(v);
+        const png = await this.renderBarcodePng(barcodeValue, format);
+        const key = `companies/${companyId}/barcodes/variants/${v.id}/${format}-${barcodeValue}.png`;
+        const { url } = await this.aws.uploadPublicObject({
+          key,
+          body: png,
+          contentType: 'image/png',
+        });
 
         return {
           variantId: v.id,
           productName: v.productName ?? 'Product',
           variantTitle: v.title ?? null,
           sku: v.sku ?? null,
-          barcode: v.barcode ?? this.generateBarcodeValue(v),
-          barcodeImageUrl: v.barcodeImageUrl, // ← use saved URL directly
+          barcode: barcodeValue,
+          barcodeImageUrl: url,
           regularPrice: v.regularPrice ?? null,
           currency: v.currency ?? null,
         };

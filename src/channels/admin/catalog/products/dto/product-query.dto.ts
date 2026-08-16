@@ -22,9 +22,11 @@ export class ProductQueryDto {
   @IsString()
   search?: string;
 
+  // 'all' is accepted alongside the real product_status enum values — it
+  // means "don't filter by status", not a real status stored on any row.
   @IsOptional()
-  @IsEnum(productStatusEnum.enumValues)
-  status?: (typeof productStatusEnum.enumValues)[number];
+  @IsIn([...productStatusEnum.enumValues, 'all'])
+  status?: (typeof productStatusEnum.enumValues)[number] | 'all';
 
   @IsOptional()
   @IsEnum(productTypeEnum.enumValues)

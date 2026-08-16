@@ -8,9 +8,10 @@ import { AvailabilitySlotsService } from './services/availability-slots.service'
 import { AppointmentsService } from './services/appointments.service';
 import { NotificationModule } from 'src/domains/notification/notification.module';
 import { StoresModule } from 'src/domains/commerce/stores/stores.module';
+import { GoogleCalendarModule } from 'src/domains/integration/google-calendar/google-calendar.module';
 
 @Module({
-  imports: [NotificationModule, StoresModule],
+  imports: [NotificationModule, StoresModule, GoogleCalendarModule],
   providers: [
     ServiceCategoriesService,
     ServiceAddonsService,

@@ -795,12 +795,16 @@ export class ProductsService {
         }),
       ],
       async () => {
-        const effectiveStatus = status ?? 'active';
+        const effectiveStatus = status && status !== 'all' ? status : 'active';
 
-        const whereClauses: any[] = [
-          eq(products.companyId, companyId),
-          eq(products.status, effectiveStatus),
-        ];
+        const whereClauses: any[] = [eq(products.companyId, companyId)];
+        // 'all' skips the status column filter entirely (still real
+        // rows, just every status), and skips the deletedAt clause below
+        // too so archived (soft-deleted) products are included — every
+        // other value keeps the exact behavior this had before.
+        if (status !== 'all') {
+          whereClauses.push(eq(products.status, effectiveStatus));
+        }
 
         if (storeId) whereClauses.push(eq(products.storeId, storeId));
         if (productType)
@@ -808,7 +812,8 @@ export class ProductsService {
 
         if (status === 'archived')
           whereClauses.push(sql`${products.deletedAt} IS NOT NULL`);
-        else whereClauses.push(sql`${products.deletedAt} IS NULL`);
+        else if (status !== 'all')
+          whereClauses.push(sql`${products.deletedAt} IS NULL`);
 
         if (search) whereClauses.push(ilike(products.name, `%${search}%`));
 
@@ -910,12 +915,15 @@ export class ProductsService {
         }),
       ],
       async () => {
-        const effectiveStatus = status ?? 'active';
+        const effectiveStatus = status && status !== 'all' ? status : 'active';
 
-        const whereClauses: any[] = [
-          eq(products.companyId, companyId),
-          eq(products.status, effectiveStatus),
-        ];
+        const whereClauses: any[] = [eq(products.companyId, companyId)];
+        // See listProductsAdmin's identical comment: 'all' skips both the
+        // status filter and the deletedAt clause so archived products are
+        // included too, instead of filtering to exactly one status.
+        if (status !== 'all') {
+          whereClauses.push(eq(products.status, effectiveStatus));
+        }
 
         if (storeId) whereClauses.push(eq(products.storeId, storeId));
         if (productType)
@@ -931,7 +939,7 @@ export class ProductsService {
 
         if (status === 'archived') {
           whereClauses.push(sql`${products.deletedAt} IS NOT NULL`);
-        } else {
+        } else if (status !== 'all') {
           whereClauses.push(sql`${products.deletedAt} IS NULL`);
         }
 

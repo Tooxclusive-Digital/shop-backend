@@ -694,6 +694,13 @@
       "when": 1786737152492,
       "tag": "0098_far_bulldozer",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1786903117411,
+      "tag": "0099_secret_quasar",
+      "breakpoints": true
     }
   ]
 }

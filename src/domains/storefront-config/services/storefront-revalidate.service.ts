@@ -27,12 +27,16 @@ export class StorefrontRevalidateService {
     return `${storeSlug}.${this.normalizeHost(this.wildcardBaseDomain)}`;
   }
 
-  async revalidateStorefront(storeId: string) {
+  // Returns whether the live storefront was actually poked to refresh —
+  // callers (publishDraft) use this to tell the merchant when "Published"
+  // succeeded but the cache-busting webhook didn't, instead of silently
+  // reporting success either way.
+  async revalidateStorefront(storeId: string): Promise<boolean> {
     if (!this.secret) {
       this.logger.warn(
         'revalidateStorefront skipped: missing NEXT_REVALIDATE_SECRET',
       );
-      return;
+      return false;
     }
 
     // 1) get store slug (for wildcard fallback)
@@ -61,7 +65,7 @@ export class StorefrontRevalidateService {
       this.logger.warn(
         `revalidateStorefront skipped: no domain/slug for storeId=${storeId}`,
       );
-      return;
+      return false;
     }
 
     // 4) (optional) also include all known hosts in payload
@@ -97,14 +101,16 @@ export class StorefrontRevalidateService {
         this.logger.warn(
           `revalidateStorefront failed (${res.status}) ${text} url=${url}`,
         );
-        return;
+        return false;
       }
 
       this.logger.log(`revalidateStorefront OK storeId=${storeId} url=${url}`);
+      return true;
     } catch (e) {
       this.logger.warn(
         `revalidateStorefront error: ${(e as any)?.message ?? e} url=${url}`,
       );
+      return false;
     }
   }
 }

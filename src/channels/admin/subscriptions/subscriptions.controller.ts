@@ -26,6 +26,7 @@ import {
   CancelSubscriptionDto,
   InitiateTopupDto,
   InitiateSubscriptionDto,
+  RenewSubscriptionDto,
   VerifyTopupDto,
 } from './dto/subscriptions.dto';
 import { Request } from 'express';
@@ -79,6 +80,7 @@ export class SubscriptionsController extends BaseController {
       user.email,
       body.planId,
       body.billingCycle,
+      body.callbackUrl,
     );
   }
 
@@ -100,8 +102,15 @@ export class SubscriptionsController extends BaseController {
 
   @Post('renew')
   @SetMetadata('permissions', ['credits.manage'])
-  renewSubscription(@CurrentUser() user: User) {
-    return this.subscriptionPayment.initiateRenewal(user.companyId, user.email);
+  renewSubscription(
+    @CurrentUser() user: User,
+    @Body() body: RenewSubscriptionDto,
+  ) {
+    return this.subscriptionPayment.initiateRenewal(
+      user.companyId,
+      user.email,
+      body?.callbackUrl,
+    );
   }
 
   // ── Invoices ──────────────────────────────────────────────
@@ -122,7 +131,12 @@ export class SubscriptionsController extends BaseController {
   @Post('credits/initiate')
   @SetMetadata('permissions', ['credits.manage'])
   initiateTopup(@CurrentUser() user: User, @Body() body: InitiateTopupDto) {
-    return this.topup.initiate(user.companyId, user.email, body.credits);
+    return this.topup.initiate(
+      user.companyId,
+      user.email,
+      body.credits,
+      body.callbackUrl,
+    );
   }
 
   // ── Manual verify fallback ────────────────────────────────

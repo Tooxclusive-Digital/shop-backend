@@ -105,6 +105,15 @@ export const appointments = pgTable(
     // columns above, UTM/referrer tracking, etc.) without a migration.
     metadata: jsonb('metadata').notNull().default({}),
 
+    // Google Calendar sync (one-way push: this appointment -> the
+    // store's connected Google Calendar, via GoogleCalendarSyncService).
+    // Mirrors how Zoho tracks its own external ids directly on source
+    // rows rather than in metadata — explicit columns are easier to
+    // query/index than jsonb for something every appointment can have.
+    googleEventId: text('google_event_id'),
+    googleSyncedAt: timestamp('google_synced_at', { mode: 'date' }),
+    googleSyncError: text('google_sync_error'),
+
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { mode: 'date' }).notNull().defaultNow(),
   },

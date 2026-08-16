@@ -43,7 +43,12 @@ export class CreditTopupService {
   }
 
   // ── Initiate — creates Paystack transaction ───────────────
-  async initiate(companyId: string, userEmail: string, credits: number) {
+  async initiate(
+    companyId: string,
+    userEmail: string,
+    credits: number,
+    callbackUrl?: string,
+  ) {
     const bundle = CREDIT_BUNDLES.find((b) => b.credits === credits);
     if (!bundle) {
       throw new BadRequestException(
@@ -72,7 +77,9 @@ export class CreditTopupService {
       email: userEmail,
       amountNGN: bundle.amountNGN,
       reference,
-      callbackUrl: `${process.env.CLIENT_DASHBOARD_URL}/marketing/credits?topup=success`,
+      callbackUrl:
+        callbackUrl ??
+        `${process.env.CLIENT_DASHBOARD_URL}/marketing/credits?topup=success`,
       metadata: {
         companyId,
         credits: bundle.credits,

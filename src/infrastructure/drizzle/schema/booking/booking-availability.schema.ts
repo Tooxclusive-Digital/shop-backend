@@ -51,7 +51,13 @@ export const bookingDateOverrides = pgTable(
       .notNull()
       .references(() => bookingResources.id, { onDelete: 'cascade' }),
 
-    date: date('date').notNull(),
+    // mode: 'string' keeps this as a plain "YYYY-MM-DD" string end to end
+    // — Drizzle's default 'date' mode deserializes into a JS Date at UTC
+    // midnight, which then round-trips through the API as an ISO
+    // timestamp; formatting that in local time on a device behind UTC
+    // rolls it back to the previous day (the exact "close the 20th, grid
+    // shows the 19th closed" bug this fixes).
+    date: date('date', { mode: 'string' }).notNull(),
     isClosed: boolean('is_closed').notNull().default(true),
 
     // Only meaningful when isClosed = false (a custom open window).

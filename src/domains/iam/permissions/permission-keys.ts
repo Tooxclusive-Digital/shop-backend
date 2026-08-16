@@ -259,4 +259,6 @@ export const PermissionKeys = [
   'integrations.analytics.update',
   'integrations.zoho.read',
   'integrations.zoho.update',
+  'integrations.google-calendar.read',
+  'integrations.google-calendar.update',
 ];

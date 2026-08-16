@@ -37,6 +37,7 @@ export class SubscriptionPaymentService {
     userEmail: string,
     planId: string,
     billingCycle: 'monthly' | 'annual',
+    callbackUrl?: string,
   ) {
     const [plan] = await this.db
       .select()
@@ -64,7 +65,9 @@ export class SubscriptionPaymentService {
       email: userEmail,
       amountNGN,
       reference,
-      callbackUrl: `${process.env.CLIENT_DASHBOARD_URL}/billing?sub=success`,
+      callbackUrl:
+        callbackUrl ??
+        `${process.env.CLIENT_DASHBOARD_URL}/billing?sub=success`,
       metadata: {
         companyId,
         planId,
@@ -182,6 +185,7 @@ export class SubscriptionPaymentService {
   async initiateRenewal(
     companyId: string,
     userEmail: string,
+    callbackUrl?: string,
   ): Promise<{ reference: string; authorizationUrl: string }> {
     // ── Get current subscription + plan ──────────────────────
     const sub = await this.subscriptions.getByCompanyOrThrow(companyId);
@@ -206,7 +210,9 @@ export class SubscriptionPaymentService {
       email: userEmail,
       amountNGN,
       reference,
-      callbackUrl: `${process.env.CLIENT_DASHBOARD_URL}/billing?sub=success`,
+      callbackUrl:
+        callbackUrl ??
+        `${process.env.CLIENT_DASHBOARD_URL}/billing?sub=success`,
       metadata: {
         companyId,
         planId: sub.planId,

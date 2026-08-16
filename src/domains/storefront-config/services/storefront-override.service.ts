@@ -356,7 +356,16 @@ export class StorefrontOverrideService {
 
     await this.cache.bumpCompanyVersion(store.companyId);
 
-    await this.storefrontRevalidateService.revalidateStorefront(storeId);
+    // The config itself is already correctly saved and cache-busted above
+    // regardless of what happens next — revalidation only refreshes
+    // tag-cached catalog/collections/services/blog data on the live site,
+    // so its failure must never fail the publish itself. But it WAS
+    // previously swallowed silently in every failure case (missing
+    // secret, no domain configured yet, network error, non-2xx), so the
+    // merchant always saw "Published" even when the live site's cached
+    // catalog data wasn't actually poked to refresh. Surface it instead.
+    const revalidated =
+      await this.storefrontRevalidateService.revalidateStorefront(storeId);
 
     await this.companySettings.markOnboardingStep(
       companyId,
@@ -364,7 +373,7 @@ export class StorefrontOverrideService {
       true,
     );
 
-    return { ok: true };
+    return { ok: true, revalidated };
   }
 
   async getStorefrontOverrideStatus(companyId: string, storeId: string) {

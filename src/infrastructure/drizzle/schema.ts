@@ -160,6 +160,7 @@ export * from './schema/mail/contact-messages.schema';
 // Integrations
 export * from './schema/integrations/analytics/analytics-integration.schema';
 export * from './schema/integrations/zoho/zoho-connections.schema';
+export * from './schema/integrations/google-calendar/google-calendar-connections.schema';
 
 // Support
 export * from './schema/support/feedback.schema';

@@ -18,6 +18,7 @@ import { UpdateAppointmentStatusInput } from '../input/update-appointment-status
 import { BookingResourcesService } from './booking-resources.service';
 import { BookingConfirmedNotificationService } from 'src/domains/notification/email/services/booking-confirmed.service';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
+import { GoogleCalendarSyncService } from 'src/domains/integration/google-calendar/google-calendar-sync.service';
 
 // Postgres error code for an EXCLUDE constraint violation (distinct from
 // 23505 unique_violation) — this is what fires when two bookings race for
@@ -42,6 +43,7 @@ export class AppointmentsService {
     private readonly resourcesService: BookingResourcesService,
     private readonly bookingConfirmedEmail: BookingConfirmedNotificationService,
     private readonly stores: StoresService,
+    private readonly googleCalendarSync: GoogleCalendarSyncService,
   ) {}
 
   // ----------------- Helpers -----------------
@@ -233,6 +235,16 @@ export class AppointmentsService {
         });
       }
 
+      // Fire-and-forget, same philosophy as the confirmation email below —
+      // a Google API hiccup must never fail or slow down booking creation.
+      // No-ops internally if the store has no active Google Calendar
+      // connection.
+      void this.googleCalendarSync
+        .pushAppointmentCreated(companyId, storeId, created.id)
+        .catch((err) =>
+          console.error('Failed to push appointment to Google Calendar:', err),
+        );
+
       // Return the customer-facing (non-buffered) window, not the
       // internal buffered block, so the confirmation shown matches what
       // was actually offered as a slot.
@@ -292,6 +304,31 @@ export class AppointmentsService {
     if (!updated) throw new NotFoundException('Appointment not found');
 
     await this.cache.bumpCompanyVersion(companyId);
+
+    // Fire-and-forget — see create() for why this never blocks/throws
+    // into the caller. Cancel removes the Google event entirely; any
+    // other status change just keeps it in sync (title/time may not have
+    // changed, but this is cheap and keeps the sync logic in one place
+    // rather than special-casing which status changes matter).
+    if (isCancelling) {
+      void this.googleCalendarSync
+        .pushAppointmentCancelled(companyId, updated.storeId, appointmentId)
+        .catch((err) =>
+          console.error(
+            'Failed to remove appointment from Google Calendar:',
+            err,
+          ),
+        );
+    } else {
+      void this.googleCalendarSync
+        .pushAppointmentUpdated(companyId, updated.storeId, appointmentId)
+        .catch((err) =>
+          console.error(
+            'Failed to sync appointment update to Google Calendar:',
+            err,
+          ),
+        );
+    }
 
     if (user && ip) {
       await this.audit.logAction({
@@ -382,6 +419,16 @@ export class AppointmentsService {
       .execute();
 
     await this.cache.bumpCompanyVersion(companyId);
+
+    void this.googleCalendarSync
+      .pushAppointmentCancelled(companyId, updated.storeId, appointmentId)
+      .catch((err) =>
+        console.error(
+          'Failed to remove appointment from Google Calendar:',
+          err,
+        ),
+      );
+
     return updated;
   }
 }

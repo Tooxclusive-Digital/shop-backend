@@ -6,6 +6,7 @@ import { StoresModule } from 'src/domains/commerce/stores/stores.module';
 // templates), in-app/ (the notifications table), push/ (Expo transport
 // and device tokens). See each folder's index.ts for its exports.
 import { ResendProvider } from './email/resend.provider';
+import { EmailSenderService } from './email/services/email-sender.service';
 import { EmailQueueProcessor } from './email/email-queue.processor';
 import { PasswordResetEmailService } from './email/services/password-reset.service';
 import { InvitationService } from './email/services/invitation.service';
@@ -34,6 +35,7 @@ import { DeviceTokensService } from './push/device-tokens.service';
 
 const emailServices = [
   ResendProvider,
+  EmailSenderService,
   EmailQueueProcessor,
   PasswordResetEmailService,
   InvitationService,

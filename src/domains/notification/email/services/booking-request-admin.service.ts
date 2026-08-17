@@ -16,7 +16,7 @@ export class BookingRequestAdminNotificationService {
       await this.resend.client.emails.send({
         to: input.toEmail,
         from: 'noreply@salescenta.com',
-        subject: `New Booking Request — ${input.serviceName}`,
+        subject: `New Booking — ${input.serviceName}`,
         html: bookingRequestAdminHtml({
           serviceName: input.serviceName,
           startAt: input.startAt,

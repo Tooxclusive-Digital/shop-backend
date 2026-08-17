@@ -7,4 +7,22 @@ export type SendBookingConfirmedEmailInput = {
   startAt: string;
   guestName: string;
   storeName?: string;
+
+  endAt?: string;
+  durationMinutes?: number | null;
+  timezone?: string | null;
+  locale?: string | null;
+
+  priceMinor?: number | null;
+  currency?: string | null;
+  depositPercent?: number | null;
+  depositMinor?: number | null;
+
+  addons?: { name: string; priceMinor: number }[];
+
+  termsUrl?: string | null;
+  contactEmail?: string | null;
+  contactPhone?: string | null;
+  notes?: string | null;
+  reference?: string | null;
 };

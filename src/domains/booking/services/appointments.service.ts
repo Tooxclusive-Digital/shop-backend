@@ -245,6 +245,56 @@ export class AppointmentsService {
           console.error('Failed to push appointment to Google Calendar:', err),
         );
 
+      // An appointment created straight into 'confirmed' (storefront booking
+      // with payment handled offline) never passes through updateStatus, so
+      // it would otherwise get no guest confirmation at all. Holds are
+      // excluded: a 'pending' row isn't a booking yet, and its confirmation
+      // fires from updateStatus when the merchant confirms it.
+      // Fire-and-forget for the same reason as the calendar push above.
+      if (!requiresPayment) {
+        void (async () => {
+          const [service, store] = await Promise.all([
+            this.db.query.services.findFirst({
+              where: and(
+                eq(services.companyId, companyId),
+                eq(services.id, created.serviceId),
+              ),
+            }),
+            this.stores.getStoreById(companyId, storeId).catch(() => null),
+          ]);
+
+          const meta = (created.metadata ?? {}) as {
+            addons?: { name: string; priceMinor: number }[];
+          };
+
+          await this.bookingConfirmedEmail
+            .sendBookingConfirmedEmail({
+              toEmail: created.guestEmail,
+              companyId,
+              storeId,
+              appointmentId: created.id,
+              serviceName: service?.name ?? 'your service',
+              startAt: startAt.toISOString(),
+              endAt: endAt.toISOString(),
+              guestName: created.guestName,
+              storeName: store?.name,
+              durationMinutes: service?.durationMinutes ?? null,
+              locale: store?.defaultLocale ?? null,
+              priceMinor: created.priceMinor as number | null,
+              currency: created.currency,
+              depositPercent: created.depositPercent as number | null,
+              depositMinor: created.depositMinor as number | null,
+              addons: meta.addons,
+              contactEmail: store?.storeEmail ?? null,
+              // Short, quotable handle rather than the full UUID.
+              reference: created.id.slice(0, 8).toUpperCase(),
+            })
+            .catch((err) =>
+              console.error('Failed to send booking confirmed email:', err),
+            );
+        })();
+      }
+
       // Return the customer-facing (non-buffered) window, not the
       // internal buffered block, so the confirmation shown matches what
       // was actually offered as a slot.
@@ -361,6 +411,10 @@ export class AppointmentsService {
             .catch(() => null),
         ]);
 
+        const meta = (updated.metadata ?? {}) as {
+          addons?: { name: string; priceMinor: number }[];
+        };
+
         await this.bookingConfirmedEmail
           .sendBookingConfirmedEmail({
             toEmail: updated.guestEmail,
@@ -369,8 +423,18 @@ export class AppointmentsService {
             appointmentId: updated.id,
             serviceName: service?.name ?? 'your service',
             startAt: (updated.startAt as Date).toISOString(),
+            endAt: (updated.endAt as Date).toISOString(),
             guestName: updated.guestName,
             storeName: store?.name,
+            durationMinutes: service?.durationMinutes ?? null,
+            locale: store?.defaultLocale ?? null,
+            priceMinor: updated.priceMinor as number | null,
+            currency: updated.currency,
+            depositPercent: updated.depositPercent as number | null,
+            depositMinor: updated.depositMinor as number | null,
+            addons: meta.addons,
+            contactEmail: store?.storeEmail ?? null,
+            reference: updated.id.slice(0, 8).toUpperCase(),
           })
           .catch((err) =>
             console.error('Failed to send booking confirmed email:', err),

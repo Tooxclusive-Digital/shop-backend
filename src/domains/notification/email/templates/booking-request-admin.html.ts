@@ -25,13 +25,13 @@ export const bookingRequestAdminHtml = (
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>New Booking Request</title>
+    <title>New Booking</title>
   </head>
 
   <body style="margin: 0; padding: 0; background-color: #f5f7f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, Helvetica, sans-serif; color: #0f172a;">
 
     <div style="display: none; max-height: 0; overflow: hidden; opacity: 0; color: transparent;">
-      New booking request from ${d.guestName} for ${d.serviceName}.
+      ${d.guestName} booked ${d.serviceName} — confirmed, nothing to approve.
     </div>
 
     <table width="100%" cellpadding="0" cellspacing="0" style="padding: 28px 16px">
@@ -60,9 +60,9 @@ export const bookingRequestAdminHtml = (
             <!-- Title -->
             <tr>
               <td style="padding: 6px 26px 0 26px">
-                <div style="font-size: 20px; font-weight: 700; letter-spacing: -0.2px;">New Booking Request</div>
+                <div style="font-size: 20px; font-weight: 700; letter-spacing: -0.2px;">New Booking</div>
                 <div style="margin-top: 6px; font-size: 13px; color: #64748b; line-height: 1.6;">
-                  ${d.guestName} just requested a slot for ${d.serviceName}. They've also been sent to WhatsApp to confirm with you directly.
+                  ${d.guestName} booked ${d.serviceName}. The slot is confirmed and blocked out on your calendar — nothing to approve.
                 </div>
               </td>
             </tr>
@@ -164,7 +164,7 @@ export const bookingRequestAdminHtml = (
               <td style="padding: 22px 26px 26px 26px; font-size: 13px; line-height: 1.7; color: #334155;">
                 <div style="height: 1px; background-color: #eef2f6; margin-bottom: 18px;"></div>
                 <p style="margin: 0; font-size: 12px; color: #64748b;">
-                  This slot is held but not yet confirmed — confirm it in your dashboard once you've arranged payment with the guest.
+                  This booking is confirmed and the slot is blocked out — the guest has already been sent a confirmation email. Arrange payment with them directly, and cancel or reschedule from your dashboard if you can't make it.
                 </p>
               </td>
             </tr>

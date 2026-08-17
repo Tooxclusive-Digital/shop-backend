@@ -20,7 +20,6 @@ import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
 import { buildWhatsAppCheckoutUrl } from 'src/domains/commerce/checkout/helpers/whatsapp-message.helper';
 import { BookingRequestAdminNotificationService } from 'src/domains/notification/email/services/booking-request-admin.service';
-import { BookingEmailVerificationService } from './booking-email-verification.service';
 import { StartBookingCheckoutInput } from '../input/start-booking-checkout.type';
 
 // Emergency kill switch, independent of the plan-feature gate — a plan
@@ -32,9 +31,11 @@ function bookingCheckoutEnabled(): boolean {
   return process.env.BOOKING_CHECKOUT_ENABLED !== 'false';
 }
 
-// No online payment is collected for bookings — the merchant confirms and
-// arranges payment manually over WhatsApp. This just bounds how long an
-// unconfirmed hold blocks the slot before sweepExpiredHolds releases it.
+// Storefront bookings auto-confirm (payment/deposits are settled offline),
+// so they no longer set holdExpiresAt and this TTL doesn't apply to them.
+// Kept because create() still takes it, and it remains the bound for any
+// caller that does create a payment-pending hold — sweepExpiredHolds below
+// releases those.
 const HOLD_TTL_MINUTES = 24 * 60;
 
 @Injectable()
@@ -46,7 +47,6 @@ export class BookingCheckoutService {
     private readonly stores: StoresService,
     private readonly paymentMethods: PaymentMethodsService,
     private readonly bookingRequestAdminEmail: BookingRequestAdminNotificationService,
-    private readonly emailVerification: BookingEmailVerificationService,
   ) {}
 
   private async assertEnabled(companyId: string) {
@@ -71,11 +71,15 @@ export class BookingCheckoutService {
   }
 
   /**
-   * Holds the slot (a 'pending' appointment — see AppointmentsService.create's
-   * requiresPayment param) and returns a WhatsApp deep link so the guest can
-   * message the merchant directly to arrange payment/confirmation. No order
-   * or payment record is created here — if the merchant wants one, they
-   * create it manually from the admin dashboard once payment is settled.
+   * Books the slot outright — creates a 'confirmed' appointment (see
+   * AppointmentsService.create's requiresPayment param) and emails the guest
+   * a confirmation. Payment and deposits are settled offline, directly with
+   * the merchant, so nothing blocks confirmation.
+   *
+   * Returns an optional WhatsApp deep link for follow-up questions; it is
+   * null when the store has no WhatsApp number configured. No order or
+   * payment record is created here — if the merchant wants one, they create
+   * it manually from the admin dashboard once payment is settled.
    */
   async start(companyId: string, dto: StartBookingCheckoutInput, ip?: string) {
     await this.assertEnabled(companyId);
@@ -105,24 +109,23 @@ export class BookingCheckoutService {
     const whatsappMerchantNumber =
       (whatsappRow?.config as any)?.phoneNumber ?? null;
 
-    if (!whatsappMerchantNumber) {
-      throw new BadRequestException(
-        'WhatsApp booking is not available for this store',
-      );
-    }
+    // No longer fatal. WhatsApp is an optional follow-up channel now that
+    // booking auto-confirms — a store without a configured number simply
+    // gets no deep link, and the guest relies on the confirmation email.
+    // Previously this threw, which would block booking outright for any
+    // store that hadn't set up WhatsApp.
 
-    // Mandatory — no skip. The storefront wizard verifies the email
-    // (send-code/verify-code below) before letting the guest reach this
-    // final step; re-checked here so the checkout endpoint can't be
-    // called directly to bypass the client-side flow.
-    const emailIsVerified = await this.emailVerification.isVerified(
-      companyId,
-      dto.storeId,
-      dto.guestEmail,
-    );
-    if (!emailIsVerified) {
-      throw new BadRequestException('Please verify your email to continue');
-    }
+    // Email verification is no longer part of the storefront booking flow.
+    // It was the only step that forced the guest out of the page to fetch a
+    // code, and abandoning mid-verification lost the whole booking. Since no
+    // payment is taken here (deposits are settled offline), there is nothing
+    // for a verified address to protect — the merchant confirms or cancels
+    // from the admin, and reachability is proven by the confirmation email
+    // and the optional WhatsApp follow-up.
+    //
+    // The send-verification / verify-email endpoints and
+    // BookingEmailVerificationService are intentionally left in place for
+    // reuse; they are simply not a precondition of checkout.
 
     // Selected add-ons are informational only — no payment is collected
     // for them here (see service-addons.schema.ts); re-fetched server-side
@@ -152,9 +155,11 @@ export class BookingCheckoutService {
           .execute()
       : [];
 
-    // Hold the slot. AppointmentsService.create already does resource
+    // Book the slot. AppointmentsService.create already does resource
     // auto-selection and the EXCLUDE-constraint conflict handling (throws
-    // ConflictException if the slot was just taken) — reused as-is.
+    // ConflictException if the slot was just taken) — reused as-is. The
+    // EXCLUDE predicate covers status IN ('pending','confirmed'), so a
+    // confirmed booking is exactly as race-free as the old hold was.
     const appointment = await this.appointments.create(
       companyId,
       dto.storeId,
@@ -175,7 +180,13 @@ export class BookingCheckoutService {
       },
       ip,
       undefined, // createdByUserId — storefront booking, no acting admin
-      true, // requiresPayment — insert as 'pending', not auto-confirmed
+      // Auto-confirm. Payment and deposits are handled offline, so there is
+      // nothing to wait for: publishing availability is the merchant's
+      // consent to be booked in those slots. Passing false also means no
+      // holdExpiresAt is set, so sweepExpiredHolds can no longer cancel a
+      // real booking, and AppointmentsService.create fires the guest
+      // confirmation email on the transition into 'confirmed'.
+      false, // requiresPayment
       HOLD_TTL_MINUTES,
     );
 
@@ -189,9 +200,25 @@ export class BookingCheckoutService {
       );
 
     const priceMajor = ((appointment.priceMinor as number) ?? 0) / 100;
+
+    // Human-readable, in the store's locale — a raw ISO timestamp in a
+    // WhatsApp message is unreadable to a guest. Timezone is named rather
+    // than assumed so "10:00" is never ambiguous; the resource's own
+    // timezone isn't loaded here, so this uses the booking's UTC instant
+    // rendered in the store's zone via the runtime default.
+    const bookedFor = new Intl.DateTimeFormat(store?.defaultLocale || 'en-GB', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZoneName: 'short',
+    }).format(appointment.startAt as Date);
+
     const message = [
       `Hello! I'd like to book ${service.name} at ${store?.name ?? 'your store'}`,
-      `Preferred time: ${(appointment.startAt as Date).toISOString()}`,
+      `Booked for: ${bookedFor}`,
       priceMajor
         ? `Price: ${new Intl.NumberFormat(undefined, {
             style: 'currency',
@@ -212,16 +239,14 @@ export class BookingCheckoutService {
       .filter(Boolean)
       .join('\n');
 
-    const whatsappUrl = buildWhatsAppCheckoutUrl(
-      whatsappMerchantNumber,
-      message,
-    );
+    const whatsappUrl = whatsappMerchantNumber
+      ? buildWhatsAppCheckoutUrl(whatsappMerchantNumber, message)
+      : null;
 
-    // Parallel channel to the WhatsApp message, not a replacement — a
-    // merchant who misses/loses that chat still has the full request in
-    // their inbox. Fire-and-forget: an email hiccup must not fail a
-    // checkout-start request that already succeeded (the hold is real
-    // regardless of whether this lands).
+    // The merchant's notification that a confirmed booking has landed —
+    // no approval is required of them (see the auto-confirm note above).
+    // Fire-and-forget: an email hiccup must not fail a booking that has
+    // already committed.
     if (store?.storeEmail) {
       void this.bookingRequestAdminEmail
         .sendBookingRequestAdminEmail({

@@ -453,6 +453,7 @@ export class InventoryStockService {
           variantId: productVariants.id,
           variantTitle: productVariants.title,
           sku: productVariants.sku,
+          barcode: productVariants.barcode,
           isVariantActive: productVariants.isActive,
 
           // ✅ only rows that exist in inventory_items for this location will appear

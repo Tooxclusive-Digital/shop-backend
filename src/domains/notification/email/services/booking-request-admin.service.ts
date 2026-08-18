@@ -29,6 +29,7 @@ export class BookingRequestAdminNotificationService {
           customerNote: input.customerNote,
           storeName: input.storeName,
           scheduleUrl,
+          timezone: input.timezone,
         }),
       });
     } catch (error: any) {

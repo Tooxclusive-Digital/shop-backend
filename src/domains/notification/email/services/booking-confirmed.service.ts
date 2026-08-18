@@ -58,6 +58,7 @@ export class BookingConfirmedNotificationService {
         depositPercent: input.depositPercent,
         depositMinor: input.depositMinor,
         addons: input.addons,
+        bankDetails: input.bankDetails,
         termsUrl,
         contactEmail: input.contactEmail,
         contactPhone: input.contactPhone,

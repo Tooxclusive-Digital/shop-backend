@@ -9,9 +9,15 @@ import { AppointmentsService } from './services/appointments.service';
 import { NotificationModule } from 'src/domains/notification/notification.module';
 import { StoresModule } from 'src/domains/commerce/stores/stores.module';
 import { GoogleCalendarModule } from 'src/domains/integration/google-calendar/google-calendar.module';
+import { PaymentModule } from 'src/domains/billing/payment/payment.module';
 
 @Module({
-  imports: [NotificationModule, StoresModule, GoogleCalendarModule],
+  imports: [
+    NotificationModule,
+    StoresModule,
+    GoogleCalendarModule,
+    PaymentModule,
+  ],
   providers: [
     ServiceCategoriesService,
     ServiceAddonsService,

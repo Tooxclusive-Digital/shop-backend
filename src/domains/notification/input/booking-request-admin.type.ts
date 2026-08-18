@@ -11,4 +11,5 @@ export type SendBookingRequestAdminEmailInput = {
   addons?: { name: string; priceMinor: number }[];
   customerNote?: string | null;
   storeName?: string;
+  timezone?: string | null;
 };

@@ -253,7 +253,7 @@ export class AppointmentsService {
       // Fire-and-forget for the same reason as the calendar push above.
       if (!requiresPayment) {
         void (async () => {
-          const [service, store] = await Promise.all([
+          const [service, store, resource] = await Promise.all([
             this.db.query.services.findFirst({
               where: and(
                 eq(services.companyId, companyId),
@@ -261,6 +261,9 @@ export class AppointmentsService {
               ),
             }),
             this.stores.getStoreById(companyId, storeId).catch(() => null),
+            this.resourcesService
+              .findByIdOrThrow(companyId, resourceId)
+              .catch(() => null),
           ]);
 
           const meta = (created.metadata ?? {}) as {
@@ -280,6 +283,11 @@ export class AppointmentsService {
               storeName: store?.name,
               durationMinutes: service?.durationMinutes ?? null,
               locale: store?.defaultLocale ?? null,
+              // Falls back to Intl.DateTimeFormat's own default (the
+              // server's runtime tz) only if neither exists — resources
+              // default to 'Europe/London' and companies default to
+              // 'UTC', so this should always resolve in practice.
+              timezone: resource?.timezone ?? null,
               priceMinor: created.priceMinor as number | null,
               currency: created.currency,
               depositPercent: created.depositPercent as number | null,
@@ -399,7 +407,7 @@ export class AppointmentsService {
     // email hiccup must not affect the status change that already committed.
     if (dto.status === 'confirmed' && existing.status !== 'confirmed') {
       void (async () => {
-        const [service, store] = await Promise.all([
+        const [service, store, resource] = await Promise.all([
           this.db.query.services.findFirst({
             where: and(
               eq(services.companyId, companyId),
@@ -408,6 +416,9 @@ export class AppointmentsService {
           }),
           this.stores
             .getStoreById(companyId, updated.storeId)
+            .catch(() => null),
+          this.resourcesService
+            .findByIdOrThrow(companyId, updated.resourceId)
             .catch(() => null),
         ]);
 
@@ -428,6 +439,7 @@ export class AppointmentsService {
             storeName: store?.name,
             durationMinutes: service?.durationMinutes ?? null,
             locale: store?.defaultLocale ?? null,
+            timezone: resource?.timezone ?? null,
             priceMinor: updated.priceMinor as number | null,
             currency: updated.currency,
             depositPercent: updated.depositPercent as number | null,

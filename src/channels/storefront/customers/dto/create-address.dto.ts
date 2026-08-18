@@ -1,9 +1,5 @@
 // src/modules/customers/dto/create-address.dto.ts
-import { IsBoolean, IsIn, IsOptional, IsString, Length } from 'class-validator';
-import {
-  NG_REGION_CODES,
-  NGRegionCode,
-} from 'src/common/utils/ng-region-codes';
+import { IsBoolean, IsOptional, IsString, Length } from 'class-validator';
 
 export class CreateCustomerAddressDto {
   @IsOptional()
@@ -34,9 +30,12 @@ export class CreateCustomerAddressDto {
   @Length(1, 100)
   city: string;
 
+  // Free-form: the address's country determines valid state/province
+  // names client-side (country-state-city), not a fixed Nigerian enum.
   @IsOptional()
-  @IsIn(NG_REGION_CODES)
-  state?: NGRegionCode;
+  @IsString()
+  @Length(0, 100)
+  state?: string;
 
   @IsOptional()
   @IsString()

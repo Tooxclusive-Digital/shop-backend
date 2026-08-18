@@ -1,5 +1,3 @@
-import { NGRegionCode } from 'src/common/utils/ng-region-codes';
-
 export type CreateCustomerAddressInput = {
   label?: string;
   firstName?: string;
@@ -7,7 +5,7 @@ export type CreateCustomerAddressInput = {
   line1: string;
   line2?: string;
   city: string;
-  state?: NGRegionCode;
+  state?: string;
   postalCode?: string;
   country: string;
   phone?: string;

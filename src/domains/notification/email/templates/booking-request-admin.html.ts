@@ -10,6 +10,7 @@ export interface BookingRequestAdminTemplateData {
   customerNote?: string | null;
   storeName?: string;
   scheduleUrl?: string;
+  timezone?: string | null;
 }
 
 const formatMoney = (amountMinor: number, currency: string) =>
@@ -86,7 +87,7 @@ export const bookingRequestAdminHtml = (
 
                   <tr style="border-top: 1px solid #eef2f6; background-color: #f8fafc;">
                     <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Date &amp; Time</td>
-                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 700; color: #00626F;">${new Date(d.startAt).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })}</td>
+                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 700; color: #00626F;">${new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: d.timezone || undefined }).format(new Date(d.startAt))}</td>
                   </tr>
 
                   ${

@@ -13,6 +13,7 @@ import {
   serviceAddons,
 } from 'src/infrastructure/drizzle/schema';
 import { AppointmentsService } from 'src/domains/booking/services/appointments.service';
+import { BookingResourcesService } from 'src/domains/booking/services/booking-resources.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { isSubscriptionUsable } from 'src/channels/admin/common/guards/subscription-status.util';
 import { planHasFeature } from 'src/channels/admin/common/guards/plan-features.map';
@@ -43,6 +44,7 @@ export class BookingCheckoutService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly appointments: AppointmentsService,
+    private readonly resources: BookingResourcesService,
     private readonly subscriptions: CompanySubscriptionsService,
     private readonly stores: StoresService,
     private readonly paymentMethods: PaymentMethodsService,
@@ -190,9 +192,12 @@ export class BookingCheckoutService {
       HOLD_TTL_MINUTES,
     );
 
-    const store = await this.stores
-      .getStoreById(companyId, dto.storeId)
-      .catch(() => null);
+    const [store, resource] = await Promise.all([
+      this.stores.getStoreById(companyId, dto.storeId).catch(() => null),
+      this.resources
+        .findByIdOrThrow(companyId, appointment.resourceId)
+        .catch(() => null),
+    ]);
 
     const formatMoney = (amountMinor: number, currency: string) =>
       new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(
@@ -203,9 +208,9 @@ export class BookingCheckoutService {
 
     // Human-readable, in the store's locale — a raw ISO timestamp in a
     // WhatsApp message is unreadable to a guest. Timezone is named rather
-    // than assumed so "10:00" is never ambiguous; the resource's own
-    // timezone isn't loaded here, so this uses the booking's UTC instant
-    // rendered in the store's zone via the runtime default.
+    // than assumed so "10:00" is never ambiguous; rendered in the
+    // resource's own timezone (falls back to the runtime default only if
+    // the resource lookup fails).
     const bookedFor = new Intl.DateTimeFormat(store?.defaultLocale || 'en-GB', {
       weekday: 'long',
       day: 'numeric',
@@ -214,6 +219,7 @@ export class BookingCheckoutService {
       hour: '2-digit',
       minute: '2-digit',
       timeZoneName: 'short',
+      ...(resource?.timezone ? { timeZone: resource.timezone } : {}),
     }).format(appointment.startAt as Date);
 
     const message = [
@@ -262,6 +268,7 @@ export class BookingCheckoutService {
           addons: selectedAddons.length ? selectedAddons : undefined,
           customerNote: dto.customerNote,
           storeName: store?.name,
+          timezone: resource?.timezone,
         })
         .catch((err) =>
           console.error('Failed to send booking request admin email:', err),

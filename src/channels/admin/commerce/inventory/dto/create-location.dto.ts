@@ -1,15 +1,10 @@
 import {
   IsBoolean,
-  IsIn,
   IsOptional,
   IsString,
   IsUUID,
   Length,
 } from 'class-validator';
-import {
-  NG_REGION_CODES,
-  NGRegionCode,
-} from 'src/common/utils/ng-region-codes';
 
 export class CreateLocationDto {
   @IsUUID()
@@ -40,9 +35,12 @@ export class CreateLocationDto {
   @IsString()
   city?: string;
 
+  // Free-form: the location's country determines valid state/province
+  // names client-side (country-state-city), not a fixed Nigerian enum.
   @IsOptional()
-  @IsIn(NG_REGION_CODES)
-  region?: NGRegionCode;
+  @IsString()
+  @Length(0, 100)
+  region?: string;
 
   @IsOptional()
   @IsString()

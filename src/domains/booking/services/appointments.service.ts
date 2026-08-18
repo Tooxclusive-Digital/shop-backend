@@ -19,6 +19,7 @@ import { BookingResourcesService } from './booking-resources.service';
 import { BookingConfirmedNotificationService } from 'src/domains/notification/email/services/booking-confirmed.service';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { GoogleCalendarSyncService } from 'src/domains/integration/google-calendar/google-calendar-sync.service';
+import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
 
 // Postgres error code for an EXCLUDE constraint violation (distinct from
 // 23505 unique_violation) — this is what fires when two bookings race for
@@ -44,6 +45,7 @@ export class AppointmentsService {
     private readonly bookingConfirmedEmail: BookingConfirmedNotificationService,
     private readonly stores: StoresService,
     private readonly googleCalendarSync: GoogleCalendarSyncService,
+    private readonly paymentMethods: PaymentMethodsService,
   ) {}
 
   // ----------------- Helpers -----------------
@@ -58,6 +60,24 @@ export class AppointmentsService {
 
     if (!row) throw new NotFoundException('Appointment not found');
     return row;
+  }
+
+  // Only surfaced in the guest confirmation email when bank transfer is
+  // actually enabled for the store — getCheckoutMethods is the same
+  // storefront-safe lookup used at checkout, so this never leaks secrets.
+  private async getBankTransferDetails(companyId: string, storeId: string) {
+    try {
+      const { methods } = await this.paymentMethods.getCheckoutMethods(
+        companyId,
+        storeId,
+      );
+      const bankTransfer = methods.find(
+        (m: any) => m.method === 'bank_transfer',
+      ) as { bankDetails?: unknown } | undefined;
+      return bankTransfer?.bankDetails ?? null;
+    } catch {
+      return null;
+    }
   }
 
   private isExclusionViolation(err: any) {
@@ -253,7 +273,7 @@ export class AppointmentsService {
       // Fire-and-forget for the same reason as the calendar push above.
       if (!requiresPayment) {
         void (async () => {
-          const [service, store, resource] = await Promise.all([
+          const [service, store, resource, bankDetails] = await Promise.all([
             this.db.query.services.findFirst({
               where: and(
                 eq(services.companyId, companyId),
@@ -264,6 +284,7 @@ export class AppointmentsService {
             this.resourcesService
               .findByIdOrThrow(companyId, resourceId)
               .catch(() => null),
+            this.getBankTransferDetails(companyId, storeId),
           ]);
 
           const meta = (created.metadata ?? {}) as {
@@ -293,6 +314,7 @@ export class AppointmentsService {
               depositPercent: created.depositPercent as number | null,
               depositMinor: created.depositMinor as number | null,
               addons: meta.addons,
+              bankDetails: bankDetails as any,
               contactEmail: store?.storeEmail ?? null,
               // Short, quotable handle rather than the full UUID.
               reference: created.id.slice(0, 8).toUpperCase(),
@@ -407,7 +429,7 @@ export class AppointmentsService {
     // email hiccup must not affect the status change that already committed.
     if (dto.status === 'confirmed' && existing.status !== 'confirmed') {
       void (async () => {
-        const [service, store, resource] = await Promise.all([
+        const [service, store, resource, bankDetails] = await Promise.all([
           this.db.query.services.findFirst({
             where: and(
               eq(services.companyId, companyId),
@@ -420,6 +442,7 @@ export class AppointmentsService {
           this.resourcesService
             .findByIdOrThrow(companyId, updated.resourceId)
             .catch(() => null),
+          this.getBankTransferDetails(companyId, updated.storeId),
         ]);
 
         const meta = (updated.metadata ?? {}) as {
@@ -445,6 +468,7 @@ export class AppointmentsService {
             depositPercent: updated.depositPercent as number | null,
             depositMinor: updated.depositMinor as number | null,
             addons: meta.addons,
+            bankDetails: bankDetails as any,
             contactEmail: store?.storeEmail ?? null,
             reference: updated.id.slice(0, 8).toUpperCase(),
           })

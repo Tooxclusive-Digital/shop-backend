@@ -20,6 +20,15 @@ export type SendBookingConfirmedEmailInput = {
 
   addons?: { name: string; priceMinor: number }[];
 
+  /** Only present when bank transfer is enabled on the store. */
+  bankDetails?: {
+    bankName?: string | null;
+    accountName?: string | null;
+    accountNumber?: string | null;
+    sortCode?: string | null;
+    instructions?: string | null;
+  } | null;
+
   termsUrl?: string | null;
   contactEmail?: string | null;
   contactPhone?: string | null;

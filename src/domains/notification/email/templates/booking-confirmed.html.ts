@@ -19,6 +19,15 @@ export interface BookingConfirmedTemplateData {
 
   addons?: { name: string; priceMinor: number }[];
 
+  /** Only present when bank transfer is enabled on the store. */
+  bankDetails?: {
+    bankName?: string | null;
+    accountName?: string | null;
+    accountNumber?: string | null;
+    sortCode?: string | null;
+    instructions?: string | null;
+  } | null;
+
   /** Where the guest can read the booking terms in full. */
   termsUrl?: string | null;
   /** Shown so the guest knows how to reach a human to change/cancel. */
@@ -168,6 +177,43 @@ export const bookingConfirmedHtml = (
     </tr>`
     : '';
 
+  // Only rendered when bank transfer is enabled and an account number is
+  // actually set — a merchant with the method toggled on but no details
+  // filled in yet shouldn't get a blank/broken-looking block.
+  const bankDetailsBlock = d.bankDetails?.accountNumber
+    ? `
+    <tr>
+      <td style="padding:18px 26px 0 26px;">
+        <div style="font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:${MUTED};margin-bottom:10px;">
+          Bank Transfer Details
+        </div>
+        <table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${LINE};border-radius:10px;">
+          ${[
+            d.bankDetails.bankName
+              ? row('Bank', esc(d.bankDetails.bankName))
+              : '',
+            d.bankDetails.accountName
+              ? row('Account name', esc(d.bankDetails.accountName), {
+                  zebra: true,
+                })
+              : '',
+            row('Account number', esc(d.bankDetails.accountNumber), {
+              strong: true,
+            }),
+            d.bankDetails.sortCode
+              ? row('Sort code', esc(d.bankDetails.sortCode), { zebra: true })
+              : '',
+          ].join('')}
+        </table>
+        ${
+          d.bankDetails.instructions
+            ? `<p style="margin:10px 0 0 0;font-size:13px;line-height:1.6;color:${MUTED};">${esc(d.bankDetails.instructions)}</p>`
+            : ''
+        }
+      </td>
+    </tr>`
+    : '';
+
   const contactBits = [
     d.contactEmail
       ? `<a href="mailto:${esc(d.contactEmail)}" style="color:${BRAND};text-decoration:underline;">${esc(d.contactEmail)}</a>`
@@ -244,6 +290,8 @@ export const bookingConfirmedHtml = (
             </tr>
 
             ${paymentBlock}
+
+            ${bankDetailsBlock}
 
             ${
               d.notes

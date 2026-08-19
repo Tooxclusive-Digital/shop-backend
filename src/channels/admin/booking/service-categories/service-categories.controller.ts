@@ -60,6 +60,20 @@ export class ServiceCategoriesController extends BaseController {
     );
   }
 
+  @Patch('service-categories/reorder')
+  @SetMetadata('permissions', ['bookings.services.update'])
+  async reorder(
+    @CurrentUser() user: User,
+    @Query('storeId') storeId: string,
+    @Body() body: { items: { categoryId: string; sortOrder: number }[] },
+  ) {
+    return this.serviceCategoriesService.reorder(
+      user.companyId,
+      storeId,
+      body.items ?? [],
+    );
+  }
+
   @Delete('service-categories/:categoryId')
   @SetMetadata('permissions', ['bookings.services.delete'])
   async delete(

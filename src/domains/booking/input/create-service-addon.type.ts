@@ -7,4 +7,5 @@ export type CreateServiceAddonInput = {
   isActive?: boolean;
   requiresText?: boolean;
   textLabel?: string;
+  requiresAddonId?: string;
 };

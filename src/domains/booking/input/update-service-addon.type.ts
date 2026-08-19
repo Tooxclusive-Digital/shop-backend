@@ -6,4 +6,5 @@ export type UpdateServiceAddonInput = {
   isActive?: boolean;
   requiresText?: boolean;
   textLabel?: string;
+  requiresAddonId?: string;
 };

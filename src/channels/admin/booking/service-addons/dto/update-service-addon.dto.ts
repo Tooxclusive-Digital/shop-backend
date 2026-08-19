@@ -1,4 +1,11 @@
-import { IsBoolean, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Min,
+} from 'class-validator';
 
 export class UpdateServiceAddonDto {
   @IsOptional()
@@ -29,4 +36,8 @@ export class UpdateServiceAddonDto {
   @IsOptional()
   @IsString()
   textLabel?: string;
+
+  @IsOptional()
+  @IsUUID('7')
+  requiresAddonId?: string;
 }

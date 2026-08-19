@@ -219,19 +219,25 @@ export class ServiceCategoriesService {
   ) {
     const existing = await this.findByIdOrThrow(companyId, categoryId);
 
-    // Detach services rather than blocking delete — a service without a
-    // category is valid (categoryId is nullable), unlike product
-    // categories which block on children.
-    await this.db
-      .update(services)
-      .set({ categoryId: null, updatedAt: new Date() })
+    // Blocks delete while any service is still assigned — same rule as
+    // product categories, so a merchant can't silently orphan services.
+    const [{ count }] = await this.db
+      .select({ count: sql<number>`COUNT(*)` })
+      .from(services)
       .where(
         and(
           eq(services.companyId, companyId),
           eq(services.categoryId, categoryId),
+          isNull(services.deletedAt),
         ),
       )
       .execute();
+
+    if (Number(count) > 0) {
+      throw new BadRequestException(
+        'Move or delete the services in this category before deleting it',
+      );
+    }
 
     const [deleted] = await this.db
       .update(serviceCategories)
@@ -260,6 +266,34 @@ export class ServiceCategoriesService {
         changes: { companyId, storeId: existing.storeId, name: existing.name },
       });
     }
+
+    return { success: true };
+  }
+
+  async reorder(
+    companyId: string,
+    storeId: string,
+    items: { categoryId: string; sortOrder: number }[],
+  ) {
+    if (!items.length) return { success: true };
+
+    await this.db.transaction(async (tx) => {
+      for (const item of items) {
+        await tx
+          .update(serviceCategories)
+          .set({ sortOrder: item.sortOrder, updatedAt: new Date() })
+          .where(
+            and(
+              eq(serviceCategories.companyId, companyId),
+              eq(serviceCategories.storeId, storeId),
+              eq(serviceCategories.id, item.categoryId),
+            ),
+          )
+          .execute();
+      }
+    });
+
+    await this.cache.bumpCompanyVersion(companyId);
 
     return { success: true };
   }

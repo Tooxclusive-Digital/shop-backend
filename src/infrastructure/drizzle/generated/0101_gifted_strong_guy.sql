@@ -1,0 +1,2 @@
+ALTER TABLE "service_addons" ADD COLUMN "requires_addon_id" uuid;--> statement-breakpoint
+ALTER TABLE "service_addons" ADD CONSTRAINT "service_addons_requires_addon_id_service_addons_id_fk" FOREIGN KEY ("requires_addon_id") REFERENCES "public"."service_addons"("id") ON DELETE set null ON UPDATE no action;

@@ -1,4 +1,9 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { and, eq, isNull } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -71,6 +76,7 @@ export class ServiceAddonsService {
               isActive: serviceAddons.isActive,
               requiresText: serviceAddons.requiresText,
               textLabel: serviceAddons.textLabel,
+              requiresAddonId: serviceAddons.requiresAddonId,
             })
             .from(serviceAddons)
             .where(and(...clauses))
@@ -84,12 +90,46 @@ export class ServiceAddonsService {
     );
   }
 
+  /** Guards requiresAddonId: must point at another active addon in the same store. */
+  private async assertValidRequiresAddon(
+    companyId: string,
+    storeId: string,
+    requiresAddonId: string,
+    selfId?: string,
+  ) {
+    if (requiresAddonId === selfId) {
+      throw new BadRequestException('An add-on cannot require itself');
+    }
+
+    const target = await this.db.query.serviceAddons.findFirst({
+      where: and(
+        eq(serviceAddons.companyId, companyId),
+        eq(serviceAddons.storeId, storeId),
+        eq(serviceAddons.id, requiresAddonId),
+        isNull(serviceAddons.deletedAt),
+      ),
+      columns: { id: true },
+    });
+
+    if (!target) {
+      throw new BadRequestException('Required add-on not found');
+    }
+  }
+
   async create(
     companyId: string,
     dto: CreateServiceAddonInput,
     user?: User,
     ip?: string,
   ) {
+    if (dto.requiresAddonId) {
+      await this.assertValidRequiresAddon(
+        companyId,
+        dto.storeId,
+        dto.requiresAddonId,
+      );
+    }
+
     const [created] = await this.db
       .insert(serviceAddons)
       .values({
@@ -102,6 +142,7 @@ export class ServiceAddonsService {
         isActive: dto.isActive ?? true,
         requiresText: dto.requiresText ?? false,
         textLabel: dto.textLabel ?? null,
+        requiresAddonId: dto.requiresAddonId ?? null,
       })
       .returning()
       .execute();
@@ -133,6 +174,15 @@ export class ServiceAddonsService {
   ) {
     const existing = await this.findByIdOrThrow(companyId, addonId);
 
+    if (dto.requiresAddonId) {
+      await this.assertValidRequiresAddon(
+        companyId,
+        existing.storeId,
+        dto.requiresAddonId,
+        addonId,
+      );
+    }
+
     const [updated] = await this.db
       .update(serviceAddons)
       .set({
@@ -150,6 +200,10 @@ export class ServiceAddonsService {
             : dto.requiresText,
         textLabel:
           dto.textLabel !== undefined ? dto.textLabel : existing.textLabel,
+        requiresAddonId:
+          dto.requiresAddonId !== undefined
+            ? dto.requiresAddonId
+            : existing.requiresAddonId,
         updatedAt: new Date(),
       })
       .where(
@@ -184,6 +238,21 @@ export class ServiceAddonsService {
   async delete(companyId: string, addonId: string, user?: User, ip?: string) {
     const existing = await this.findByIdOrThrow(companyId, addonId);
 
+    const dependent = await this.db.query.serviceAddons.findFirst({
+      where: and(
+        eq(serviceAddons.companyId, companyId),
+        eq(serviceAddons.requiresAddonId, addonId),
+        isNull(serviceAddons.deletedAt),
+      ),
+      columns: { id: true },
+    });
+
+    if (dependent) {
+      throw new BadRequestException(
+        'Another add-on requires this one — update or delete it first',
+      );
+    }
+
     const [deleted] = await this.db
       .update(serviceAddons)
       .set({ deletedAt: new Date() })
@@ -211,6 +280,34 @@ export class ServiceAddonsService {
         changes: { companyId, storeId: existing.storeId, name: existing.name },
       });
     }
+
+    return { success: true };
+  }
+
+  async reorder(
+    companyId: string,
+    storeId: string,
+    items: { addonId: string; sortOrder: number }[],
+  ) {
+    if (!items.length) return { success: true };
+
+    await this.db.transaction(async (tx) => {
+      for (const item of items) {
+        await tx
+          .update(serviceAddons)
+          .set({ sortOrder: item.sortOrder, updatedAt: new Date() })
+          .where(
+            and(
+              eq(serviceAddons.companyId, companyId),
+              eq(serviceAddons.storeId, storeId),
+              eq(serviceAddons.id, item.addonId),
+            ),
+          )
+          .execute();
+      }
+    });
+
+    await this.cache.bumpCompanyVersion(companyId);
 
     return { success: true };
   }

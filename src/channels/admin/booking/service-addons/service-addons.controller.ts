@@ -58,6 +58,20 @@ export class ServiceAddonsController extends BaseController {
     );
   }
 
+  @Patch('service-addons/reorder')
+  @SetMetadata('permissions', ['bookings.services.update'])
+  async reorder(
+    @CurrentUser() user: User,
+    @Query('storeId') storeId: string,
+    @Body() body: { items: { addonId: string; sortOrder: number }[] },
+  ) {
+    return this.serviceAddonsService.reorder(
+      user.companyId,
+      storeId,
+      body.items ?? [],
+    );
+  }
+
   @Delete('service-addons/:addonId')
   @SetMetadata('permissions', ['bookings.services.delete'])
   async delete(

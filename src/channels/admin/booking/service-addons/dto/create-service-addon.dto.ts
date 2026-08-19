@@ -37,4 +37,8 @@ export class CreateServiceAddonDto {
   @IsOptional()
   @IsString()
   textLabel?: string;
+
+  @IsOptional()
+  @IsUUID('7')
+  requiresAddonId?: string;
 }

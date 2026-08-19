@@ -708,6 +708,13 @@
       "when": 1787174952857,
       "tag": "0100_flawless_captain_midlands",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1787177059359,
+      "tag": "0101_gifted_strong_guy",
+      "breakpoints": true
     }
   ]
 }

@@ -145,6 +145,7 @@ export class BookingCheckoutService {
             priceMinor: serviceAddons.priceMinor,
             requiresText: serviceAddons.requiresText,
             textLabel: serviceAddons.textLabel,
+            requiresAddonId: serviceAddons.requiresAddonId,
           })
           .from(serviceAddons)
           .where(
@@ -158,6 +159,19 @@ export class BookingCheckoutService {
           )
           .execute()
       : [];
+
+    // A dependent addon (e.g. "Croydon Transportation") can only be booked
+    // alongside the addon it requires (e.g. "Home service charge") — the
+    // storefront UI hides dependents until their requirement is checked,
+    // but re-validated here since addonIds is client-supplied.
+    for (const addon of selectedAddons) {
+      if (!addon.requiresAddonId) continue;
+      if (!addonIds.includes(addon.requiresAddonId)) {
+        throw new BadRequestException(
+          `"${addon.name}" requires another add-on to be selected as well`,
+        );
+      }
+    }
 
     // Any addon flagged requiresText must have a non-empty guest response —
     // re-validated server-side rather than trusting the client sent one.
@@ -192,6 +206,10 @@ export class BookingCheckoutService {
         partySize: dto.partySize,
         customerNote: dto.customerNote,
         source: 'storefront',
+        addonsTotalMinor: selectedAddons.reduce(
+          (sum, a) => sum + a.priceMinor,
+          0,
+        ),
         metadata: selectedAddons.length
           ? {
               addons: selectedAddons.map(({ id, name, priceMinor }) => ({

@@ -5,4 +5,6 @@ export type CreateServiceAddonInput = {
   priceMinor: number;
   sortOrder?: number;
   isActive?: boolean;
+  requiresText?: boolean;
+  textLabel?: string;
 };

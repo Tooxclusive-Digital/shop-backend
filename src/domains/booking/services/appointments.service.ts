@@ -289,8 +289,14 @@ export class AppointmentsService {
           ]);
 
           const meta = (created.metadata ?? {}) as {
-            addons?: { name: string; priceMinor: number }[];
+            addons?: { id?: string; name: string; priceMinor: number }[];
+            addonResponses?: Record<string, string>;
           };
+          const addonsWithResponses = meta.addons?.map((a) => ({
+            name: a.name,
+            priceMinor: a.priceMinor,
+            response: a.id ? meta.addonResponses?.[a.id] : undefined,
+          }));
 
           await this.bookingConfirmedEmail
             .sendBookingConfirmedEmail({
@@ -314,7 +320,7 @@ export class AppointmentsService {
               currency: created.currency,
               depositPercent: created.depositPercent as number | null,
               depositMinor: created.depositMinor as number | null,
-              addons: meta.addons,
+              addons: addonsWithResponses,
               bankDetails: bankDetails as any,
               contactEmail: store?.storeEmail ?? null,
               // Short, quotable handle rather than the full UUID.
@@ -447,8 +453,14 @@ export class AppointmentsService {
         ]);
 
         const meta = (updated.metadata ?? {}) as {
-          addons?: { name: string; priceMinor: number }[];
+          addons?: { id?: string; name: string; priceMinor: number }[];
+          addonResponses?: Record<string, string>;
         };
+        const addonsWithResponses = meta.addons?.map((a) => ({
+          name: a.name,
+          priceMinor: a.priceMinor,
+          response: a.id ? meta.addonResponses?.[a.id] : undefined,
+        }));
 
         await this.bookingConfirmedEmail
           .sendBookingConfirmedEmail({
@@ -468,7 +480,7 @@ export class AppointmentsService {
             currency: updated.currency,
             depositPercent: updated.depositPercent as number | null,
             depositMinor: updated.depositMinor as number | null,
-            addons: meta.addons,
+            addons: addonsWithResponses,
             bankDetails: bankDetails as any,
             contactEmail: store?.storeEmail ?? null,
             reference: updated.id.slice(0, 8).toUpperCase(),

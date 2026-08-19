@@ -4,4 +4,6 @@ export type UpdateServiceAddonInput = {
   priceMinor?: number;
   sortOrder?: number;
   isActive?: boolean;
+  requiresText?: boolean;
+  textLabel?: string;
 };

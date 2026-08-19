@@ -3,6 +3,7 @@ import {
   IsDateString,
   IsEmail,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -47,4 +48,11 @@ export class StartBookingCheckoutDto {
   @IsArray()
   @IsUUID('7', { each: true })
   addonIds?: string[];
+
+  // Guest's free-text response per addon id, for addons with requiresText
+  // (e.g. an address for a travel fee). Validated server-side against each
+  // selected addon's requiresText flag in BookingCheckoutService.start.
+  @IsOptional()
+  @IsObject()
+  addonResponses?: Record<string, string>;
 }

@@ -29,4 +29,12 @@ export class CreateServiceAddonDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  requiresText?: boolean;
+
+  @IsOptional()
+  @IsString()
+  textLabel?: string;
 }

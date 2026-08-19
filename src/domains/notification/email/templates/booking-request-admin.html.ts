@@ -6,7 +6,7 @@ export interface BookingRequestAdminTemplateData {
   guestPhone?: string | null;
   priceMinor: number | null;
   currency: string;
-  addons?: { name: string; priceMinor: number }[];
+  addons?: { name: string; priceMinor: number; response?: string }[];
   customerNote?: string | null;
   storeName?: string;
   scheduleUrl?: string;
@@ -106,7 +106,12 @@ export const bookingRequestAdminHtml = (
                   <tr style="border-top: 1px solid #eef2f6; background-color: #f8fafc;">
                     <td style="padding: 12px 16px; font-size: 13px; color: #64748b; vertical-align: top;">Add-ons</td>
                     <td style="padding: 12px 16px; font-size: 13px; font-weight: 600; color: #0f172a;">
-                      ${d.addons.map((a) => `${a.name} (${formatMoney(a.priceMinor, d.currency)})`).join('<br />')}
+                      ${d.addons
+                        .map(
+                          (a) =>
+                            `${a.name} (${formatMoney(a.priceMinor, d.currency)})${a.response ? ` &mdash; ${a.response}` : ''}`,
+                        )
+                        .join('<br />')}
                     </td>
                   </tr>`
                       : ''

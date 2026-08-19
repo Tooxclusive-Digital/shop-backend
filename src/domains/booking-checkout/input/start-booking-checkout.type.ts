@@ -17,4 +17,5 @@ export type StartBookingCheckoutInput = {
   // included in the WhatsApp message only, since no payment is collected
   // here; the merchant confirms/charges for them manually.
   addonIds?: string[];
+  addonResponses?: Record<string, string>;
 };

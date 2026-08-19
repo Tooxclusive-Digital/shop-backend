@@ -14,6 +14,13 @@ export type CreateAppointmentInput = {
 
   source?: 'storefront' | 'admin';
 
+  // Sum of selected service_addons' priceMinor, if any — added to the
+  // service's own priceMinor only for the deposit calculation (deposit is
+  // a % of the full booking, not just the service). Does NOT get stored as
+  // appointments.priceMinor, which stays the service price alone so email/
+  // UI line items can list addons separately without double-counting.
+  addonsTotalMinor?: number;
+
   // Free-form extension point — currently used to snapshot selected
   // service_addons (name + price at booking time) so they survive on the
   // appointment record even if the WhatsApp thread that originally

@@ -18,6 +18,7 @@ import { UpdateAppointmentStatusInput } from '../input/update-appointment-status
 import { UpdateAppointmentPaymentStatusInput } from '../input/update-appointment-payment-status.type';
 import { BookingResourcesService } from './booking-resources.service';
 import { BookingConfirmedNotificationService } from 'src/domains/notification/email/services/booking-confirmed.service';
+import { DepositReceivedNotificationService } from 'src/domains/notification/email/services/deposit-received.service';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { GoogleCalendarSyncService } from 'src/domains/integration/google-calendar/google-calendar-sync.service';
 import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
@@ -44,6 +45,7 @@ export class AppointmentsService {
     private readonly audit: AuditService,
     private readonly resourcesService: BookingResourcesService,
     private readonly bookingConfirmedEmail: BookingConfirmedNotificationService,
+    private readonly depositReceivedEmail: DepositReceivedNotificationService,
     private readonly stores: StoresService,
     private readonly googleCalendarSync: GoogleCalendarSyncService,
     private readonly paymentMethods: PaymentMethodsService,
@@ -201,9 +203,13 @@ export class AppointmentsService {
 
     const priceMinor = service.priceMinor;
     const depositPercent = service.depositPercent ?? null;
+    // Deposit is a % of the full booking total (service + selected
+    // add-ons), not just the service — appointments.priceMinor itself
+    // stays service-only so line items elsewhere don't double-count.
+    const bookingTotalMinor = (priceMinor ?? 0) + (dto.addonsTotalMinor ?? 0);
     const depositMinor =
-      depositPercent && priceMinor
-        ? Math.round((priceMinor * depositPercent) / 100)
+      depositPercent && bookingTotalMinor
+        ? Math.round((bookingTotalMinor * depositPercent) / 100)
         : null;
 
     const store = await this.stores.getStoreById(companyId, storeId);
@@ -546,6 +552,60 @@ export class AppointmentsService {
           after: dto.paymentStatus,
         },
       });
+    }
+
+    // Only on the transition INTO 'succeeded' — a merchant reversing a
+    // deposit, or re-confirming one that was already succeeded, shouldn't
+    // re-notify the guest. Fire-and-forget: an email hiccup must not fail
+    // a payment-status update that has already committed.
+    if (
+      dto.paymentStatus === 'succeeded' &&
+      existing.paymentStatus !== 'succeeded'
+    ) {
+      void (async () => {
+        const [service, store] = await Promise.all([
+          this.db.query.services.findFirst({
+            where: and(
+              eq(services.companyId, companyId),
+              eq(services.id, updated.serviceId),
+            ),
+          }),
+          this.stores
+            .getStoreById(companyId, updated.storeId)
+            .catch(() => null),
+        ]);
+
+        const meta = (updated.metadata ?? {}) as {
+          addons?: { priceMinor: number }[];
+        };
+        const addonsTotalMinor = (meta.addons ?? []).reduce(
+          (sum, a) => sum + (a.priceMinor || 0),
+          0,
+        );
+        const totalMinor = (updated.priceMinor ?? 0) + addonsTotalMinor;
+
+        await this.depositReceivedEmail
+          .sendDepositReceivedEmail({
+            toEmail: updated.guestEmail,
+            companyId,
+            storeId: updated.storeId,
+            appointmentId: updated.id,
+            serviceName: service?.name ?? 'your service',
+            startAt: (updated.startAt as Date).toISOString(),
+            guestName: updated.guestName,
+            storeName: store?.name,
+            locale: store?.defaultLocale ?? null,
+            currency: updated.currency,
+            depositPercent: updated.depositPercent as number | null,
+            depositMinor: updated.depositMinor as number,
+            totalMinor,
+            contactEmail: store?.storeEmail ?? null,
+            reference: updated.id.slice(0, 8).toUpperCase(),
+          })
+          .catch((err) =>
+            console.error('Failed to send deposit received email:', err),
+          );
+      })();
     }
 
     return updated;

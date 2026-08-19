@@ -6,6 +6,7 @@ import {
   boolean,
   timestamp,
   index,
+  AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { companies } from '../companies/companies.schema';
@@ -49,6 +50,17 @@ export const serviceAddons = pgTable(
     // tied to any specific addon or service. See appointments.metadata.addonResponses.
     requiresText: boolean('requires_text').notNull().default(false),
     textLabel: text('text_label'), // e.g. "What's your address?"
+
+    // When set, the guest can only select this addon if the referenced
+    // addon is also selected — e.g. "Croydon Transportation" only makes
+    // sense alongside "Home service charge". Self-referencing FK within
+    // the same store; enforced both in the storefront UI (dependent addons
+    // stay hidden until the required one is checked) and server-side in
+    // BookingCheckoutService.start.
+    requiresAddonId: uuid('requires_addon_id').references(
+      (): AnyPgColumn => serviceAddons.id,
+      { onDelete: 'set null' },
+    ),
 
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { mode: 'date' }).notNull().defaultNow(),

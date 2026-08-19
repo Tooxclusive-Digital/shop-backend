@@ -17,7 +17,11 @@ import { AppointmentsService } from 'src/domains/booking/services/appointments.s
 import { AvailabilitySlotsService } from 'src/domains/booking/services/availability-slots.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
-import { UpdateAppointmentStatusDto, CreateAppointmentAdminDto } from './dto';
+import {
+  UpdateAppointmentStatusDto,
+  UpdateAppointmentPaymentStatusDto,
+  CreateAppointmentAdminDto,
+} from './dto';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -109,6 +113,23 @@ export class AppointmentsController extends BaseController {
     @Ip() ip: string,
   ) {
     return this.appointmentsService.updateStatus(
+      user.companyId,
+      appointmentId,
+      dto,
+      user,
+      ip,
+    );
+  }
+
+  @Patch('appointments/:appointmentId/payment-status')
+  @SetMetadata('permissions', ['bookings.appointments.update'])
+  async updatePaymentStatus(
+    @CurrentUser() user: User,
+    @Param('appointmentId') appointmentId: string,
+    @Body() dto: UpdateAppointmentPaymentStatusDto,
+    @Ip() ip: string,
+  ) {
+    return this.appointmentsService.updatePaymentStatus(
       user.companyId,
       appointmentId,
       dto,

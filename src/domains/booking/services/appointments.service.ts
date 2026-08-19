@@ -15,6 +15,7 @@ import { AuditService } from 'src/domains/audit/audit.service';
 import { User } from 'src/channels/admin/common/types/user.type';
 import { CreateAppointmentInput } from '../input/create-appointment.type';
 import { UpdateAppointmentStatusInput } from '../input/update-appointment-status.type';
+import { UpdateAppointmentPaymentStatusInput } from '../input/update-appointment-payment-status.type';
 import { BookingResourcesService } from './booking-resources.service';
 import { BookingConfirmedNotificationService } from 'src/domains/notification/email/services/booking-confirmed.service';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
@@ -476,6 +477,63 @@ export class AppointmentsService {
             console.error('Failed to send booking confirmed email:', err),
           );
       })();
+    }
+
+    return updated;
+  }
+
+  // ----------------- Update payment status -----------------
+  // Separate from updateStatus deliberately — appointment lifecycle
+  // (confirmed/cancelled/completed) and deposit payment status are two
+  // independent dimensions on the same row (confirmed with deposit still
+  // pending is a normal, common state), not a single state machine.
+  async updatePaymentStatus(
+    companyId: string,
+    appointmentId: string,
+    dto: UpdateAppointmentPaymentStatusInput,
+    user?: User,
+    ip?: string,
+  ) {
+    const existing = await this.findByIdOrThrow(companyId, appointmentId);
+
+    if (!existing.depositMinor) {
+      throw new BadRequestException(
+        'This appointment has no deposit to confirm',
+      );
+    }
+
+    const [updated] = await this.db
+      .update(appointments)
+      .set({
+        paymentStatus: dto.paymentStatus,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(appointments.companyId, companyId),
+          eq(appointments.id, appointmentId),
+        ),
+      )
+      .returning()
+      .execute();
+
+    if (!updated) throw new NotFoundException('Appointment not found');
+
+    await this.cache.bumpCompanyVersion(companyId);
+
+    if (user && ip) {
+      await this.audit.logAction({
+        action: 'update',
+        entity: 'appointment',
+        entityId: updated.id,
+        userId: user.id,
+        ipAddress: ip,
+        details: `Deposit payment status changed to ${dto.paymentStatus}`,
+        changes: {
+          before: existing.paymentStatus,
+          after: dto.paymentStatus,
+        },
+      });
     }
 
     return updated;

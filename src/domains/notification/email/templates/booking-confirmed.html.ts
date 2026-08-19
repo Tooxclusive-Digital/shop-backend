@@ -40,6 +40,12 @@ export interface BookingConfirmedTemplateData {
 }
 
 const BRAND = '#00626F';
+// Amber "action needed" treatment for the deposit-due callout — a plain
+// muted paragraph read as an optional footnote, not a real payment
+// obligation the booking depends on.
+const ALERT_BG = '#fffbeb';
+const ALERT_BORDER = '#fde68a';
+const ALERT_TEXT = '#92400e';
 const INK = '#0f172a';
 const MUTED = '#64748b';
 const LINE = '#eef2f6';
@@ -110,6 +116,10 @@ export const bookingConfirmedHtml = (
 
   const hasDeposit = !!d.depositMinor && d.depositMinor > 0;
   const balanceMinor = hasDeposit ? total - (d.depositMinor as number) : 0;
+  // Lets the deposit alert point straight at the bank details block
+  // below instead of the vaguer "we'll be in touch" when we actually
+  // have somewhere to tell them to pay.
+  const hasBankDetails = !!d.bankDetails?.accountNumber;
 
   const detailRows = [
     row('Service', esc(d.serviceName)),
@@ -169,10 +179,22 @@ export const bookingConfirmedHtml = (
               : ''
           }
         </table>
+        ${
+          hasDeposit
+            ? `
+        <div style="margin-top:10px;padding:12px 14px;background-color:${ALERT_BG};border:1px solid ${ALERT_BORDER};border-radius:8px;font-size:13px;line-height:1.6;color:${ALERT_TEXT};">
+          <strong>A deposit of ${money(d.depositMinor as number, currency, locale)} is required to secure this booking.</strong>
+          Nothing has been charged online yet — ${
+            hasBankDetails
+              ? 'please pay to the bank details below.'
+              : 'we&rsquo;ll be in touch to arrange payment.'
+          } Your booking isn&rsquo;t guaranteed until the deposit is paid.
+        </div>`
+            : `
         <p style="margin:10px 0 0 0;font-size:13px;line-height:1.6;color:${MUTED};">
-          Payment is arranged directly with us — nothing has been charged online.
-          ${hasDeposit ? 'We&rsquo;ll be in touch about the deposit.' : ''}
-        </p>
+          Payment is arranged directly with us — nothing has been charged online, and no deposit is required to book.
+        </p>`
+        }
       </td>
     </tr>`
     : '';
@@ -235,7 +257,7 @@ export const bookingConfirmedHtml = (
   <body style="margin:0;padding:0;background-color:#f5f7f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,Helvetica,sans-serif;color:${INK};">
 
     <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">
-      You&rsquo;re booked — ${esc(d.serviceName)} on ${esc(dateLine)} at ${esc(timeLine)}.
+      ${hasDeposit ? 'Your slot is reserved' : 'You&rsquo;re booked'} — ${esc(d.serviceName)} on ${esc(dateLine)} at ${esc(timeLine)}.
     </div>
 
     <table width="100%" cellpadding="0" cellspacing="0" style="padding:28px 16px">
@@ -254,10 +276,13 @@ export const bookingConfirmedHtml = (
             <!-- Headline: the answer to "am I booked?" -->
             <tr>
               <td style="padding:6px 26px 0 26px">
-                <div style="font-size:24px;font-weight:700;letter-spacing:-0.3px;">You&rsquo;re booked</div>
+                <div style="font-size:24px;font-weight:700;letter-spacing:-0.3px;">${hasDeposit ? 'Your slot is reserved' : 'You&rsquo;re booked'}</div>
                 <div style="margin-top:8px;font-size:15px;color:${MUTED};line-height:1.6;">
-                  Hi ${esc(d.guestName)}, your appointment is confirmed — no further action needed.
-                  We look forward to seeing you.
+                  Hi ${esc(d.guestName)}, your appointment is confirmed${
+                    hasDeposit
+                      ? ` — a deposit is required to secure it, see below`
+                      : ' — no further action needed'
+                  }. We look forward to seeing you.
                 </div>
               </td>
             </tr>

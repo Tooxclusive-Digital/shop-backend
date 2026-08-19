@@ -17,7 +17,7 @@ export interface BookingConfirmedTemplateData {
   depositPercent?: number | null;
   depositMinor?: number | null;
 
-  addons?: { name: string; priceMinor: number }[];
+  addons?: { name: string; priceMinor: number; response?: string }[];
 
   /** Only present when bank transfer is enabled on the store. */
   bankDetails?: {
@@ -137,7 +137,10 @@ export const bookingConfirmedHtml = (
     .map(
       (a) => `
       <tr>
-        <td style="padding:6px 0;font-size:14px;color:${INK};">${esc(a.name)}</td>
+        <td style="padding:6px 0;font-size:14px;color:${INK};">
+          ${esc(a.name)}
+          ${a.response ? `<div style="margin-top:2px;font-size:12px;color:${MUTED};">${esc(a.response)}</div>` : ''}
+        </td>
         <td align="right" style="padding:6px 0;font-size:14px;color:${MUTED};">${money(a.priceMinor, currency, locale)}</td>
       </tr>`,
     )

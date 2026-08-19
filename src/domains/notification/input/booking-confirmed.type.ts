@@ -18,7 +18,7 @@ export type SendBookingConfirmedEmailInput = {
   depositPercent?: number | null;
   depositMinor?: number | null;
 
-  addons?: { name: string; priceMinor: number }[];
+  addons?: { name: string; priceMinor: number; response?: string }[];
 
   /** Only present when bank transfer is enabled on the store. */
   bankDetails?: {

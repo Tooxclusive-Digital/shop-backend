@@ -143,6 +143,8 @@ export class BookingCheckoutService {
             id: serviceAddons.id,
             name: serviceAddons.name,
             priceMinor: serviceAddons.priceMinor,
+            requiresText: serviceAddons.requiresText,
+            textLabel: serviceAddons.textLabel,
           })
           .from(serviceAddons)
           .where(
@@ -156,6 +158,20 @@ export class BookingCheckoutService {
           )
           .execute()
       : [];
+
+    // Any addon flagged requiresText must have a non-empty guest response —
+    // re-validated server-side rather than trusting the client sent one.
+    const addonResponses: Record<string, string> = {};
+    for (const addon of selectedAddons) {
+      if (!addon.requiresText) continue;
+      const response = dto.addonResponses?.[addon.id]?.trim();
+      if (!response) {
+        throw new BadRequestException(
+          `Please provide a response for "${addon.name}"`,
+        );
+      }
+      addonResponses[addon.id] = response;
+    }
 
     // Book the slot. AppointmentsService.create already does resource
     // auto-selection and the EXCLUDE-constraint conflict handling (throws
@@ -177,7 +193,14 @@ export class BookingCheckoutService {
         customerNote: dto.customerNote,
         source: 'storefront',
         metadata: selectedAddons.length
-          ? { addons: selectedAddons }
+          ? {
+              addons: selectedAddons.map(({ id, name, priceMinor }) => ({
+                id,
+                name,
+                priceMinor,
+              })),
+              ...(Object.keys(addonResponses).length ? { addonResponses } : {}),
+            }
           : undefined,
       },
       ip,
@@ -234,10 +257,12 @@ export class BookingCheckoutService {
       selectedAddons.length
         ? [
             'Add-ons:',
-            ...selectedAddons.map(
-              (a) =>
-                `- ${a.name} (${formatMoney(a.priceMinor, appointment.currency)})`,
-            ),
+            ...selectedAddons.map((a) => {
+              const line = `- ${a.name} (${formatMoney(a.priceMinor, appointment.currency)})`;
+              return addonResponses[a.id]
+                ? `${line}: ${addonResponses[a.id]}`
+                : line;
+            }),
           ].join('\n')
         : null,
       `Name: ${dto.guestName}`,
@@ -265,7 +290,13 @@ export class BookingCheckoutService {
           guestPhone: dto.guestPhone,
           priceMinor: appointment.priceMinor as number | null,
           currency: appointment.currency,
-          addons: selectedAddons.length ? selectedAddons : undefined,
+          addons: selectedAddons.length
+            ? selectedAddons.map((a) => ({
+                name: a.name,
+                priceMinor: a.priceMinor,
+                response: addonResponses[a.id],
+              }))
+            : undefined,
           customerNote: dto.customerNote,
           storeName: store?.name,
           timezone: resource?.timezone,

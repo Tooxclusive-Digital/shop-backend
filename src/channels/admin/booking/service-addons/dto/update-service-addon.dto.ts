@@ -21,4 +21,12 @@ export class UpdateServiceAddonDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  requiresText?: boolean;
+
+  @IsOptional()
+  @IsString()
+  textLabel?: string;
 }

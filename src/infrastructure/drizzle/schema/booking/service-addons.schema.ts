@@ -44,6 +44,12 @@ export const serviceAddons = pgTable(
     sortOrder: integer('sort_order').notNull().default(0),
     isActive: boolean('is_active').notNull().default(true),
 
+    // When true, the guest must type a short response when selecting this
+    // addon (e.g. an address for a travel/home-service fee). Generic — not
+    // tied to any specific addon or service. See appointments.metadata.addonResponses.
+    requiresText: boolean('requires_text').notNull().default(false),
+    textLabel: text('text_label'), // e.g. "What's your address?"
+
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { mode: 'date' }).notNull().defaultNow(),
     deletedAt: timestamp('deleted_at', { mode: 'date' }),

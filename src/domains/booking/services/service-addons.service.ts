@@ -69,6 +69,8 @@ export class ServiceAddonsService {
               priceMinor: serviceAddons.priceMinor,
               sortOrder: serviceAddons.sortOrder,
               isActive: serviceAddons.isActive,
+              requiresText: serviceAddons.requiresText,
+              textLabel: serviceAddons.textLabel,
             })
             .from(serviceAddons)
             .where(and(...clauses))
@@ -98,6 +100,8 @@ export class ServiceAddonsService {
         priceMinor: dto.priceMinor,
         sortOrder: dto.sortOrder ?? 0,
         isActive: dto.isActive ?? true,
+        requiresText: dto.requiresText ?? false,
+        textLabel: dto.textLabel ?? null,
       })
       .returning()
       .execute();
@@ -140,6 +144,12 @@ export class ServiceAddonsService {
         priceMinor: dto.priceMinor ?? existing.priceMinor,
         sortOrder: dto.sortOrder ?? existing.sortOrder,
         isActive: dto.isActive === undefined ? existing.isActive : dto.isActive,
+        requiresText:
+          dto.requiresText === undefined
+            ? existing.requiresText
+            : dto.requiresText,
+        textLabel:
+          dto.textLabel !== undefined ? dto.textLabel : existing.textLabel,
         updatedAt: new Date(),
       })
       .where(

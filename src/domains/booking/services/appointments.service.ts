@@ -22,6 +22,8 @@ import { DepositReceivedNotificationService } from 'src/domains/notification/ema
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { GoogleCalendarSyncService } from 'src/domains/integration/google-calendar/google-calendar-sync.service';
 import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
+import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
+import { AppointmentOrdersService } from 'src/domains/commerce/orders/appointment-orders.service';
 
 // Postgres error code for an EXCLUDE constraint violation (distinct from
 // 23505 unique_violation) — this is what fires when two bookings race for
@@ -49,6 +51,8 @@ export class AppointmentsService {
     private readonly stores: StoresService,
     private readonly googleCalendarSync: GoogleCalendarSyncService,
     private readonly paymentMethods: PaymentMethodsService,
+    private readonly paymentService: PaymentService,
+    private readonly appointmentOrders: AppointmentOrdersService,
   ) {}
 
   // ----------------- Helpers -----------------
@@ -520,20 +524,68 @@ export class AppointmentsService {
       );
     }
 
-    const [updated] = await this.db
-      .update(appointments)
-      .set({
-        paymentStatus: dto.paymentStatus,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(appointments.companyId, companyId),
-          eq(appointments.id, appointmentId),
-        ),
-      )
-      .returning()
-      .execute();
+    const isRecordingDeposit =
+      dto.paymentStatus === 'succeeded' &&
+      existing.paymentStatus !== 'succeeded';
+
+    // Recording a deposit creates the order (first time only) and records
+    // a real payment against it, in the same transaction as the
+    // paymentStatus flag flip — see appointments.schema.ts's comment on
+    // paymentStatus: it's a cached rollup, this is the write side of it.
+    // A reversal, or any other transition, is still just the flag — v1
+    // has no payment-reversal logic (see the plan's explicit scope note).
+    const updated = await this.db.transaction(async (tx) => {
+      let orderId = existing.orderId;
+
+      if (isRecordingDeposit) {
+        if (!user?.id) {
+          throw new BadRequestException(
+            'A staff user is required to record a deposit',
+          );
+        }
+
+        const ensured = await this.appointmentOrders.ensureOrderForAppointment(
+          tx,
+          companyId,
+          appointmentId,
+          user,
+          ip,
+        );
+        orderId = ensured.orderId;
+
+        await this.paymentService.recordOrderPayment(
+          {
+            orderId,
+            amount: (existing.depositMinor as number) / 100,
+            currency: existing.currency,
+            method: dto.method ?? 'other',
+            reference: dto.reference ?? null,
+            note: dto.note ?? 'Booking deposit',
+          },
+          companyId,
+          user.id,
+          { tx },
+        );
+      }
+
+      const [row] = await tx
+        .update(appointments)
+        .set({
+          paymentStatus: dto.paymentStatus,
+          orderId,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(appointments.companyId, companyId),
+            eq(appointments.id, appointmentId),
+          ),
+        )
+        .returning()
+        .execute();
+
+      return row;
+    });
 
     if (!updated) throw new NotFoundException('Appointment not found');
 
@@ -550,6 +602,7 @@ export class AppointmentsService {
         changes: {
           before: existing.paymentStatus,
           after: dto.paymentStatus,
+          orderId: updated.orderId,
         },
       });
     }

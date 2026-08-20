@@ -10,6 +10,7 @@ import { NotificationModule } from 'src/domains/notification/notification.module
 import { StoresModule } from 'src/domains/commerce/stores/stores.module';
 import { GoogleCalendarModule } from 'src/domains/integration/google-calendar/google-calendar.module';
 import { PaymentModule } from 'src/domains/billing/payment/payment.module';
+import { OrdersModule } from 'src/domains/commerce/orders/orders.module';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { PaymentModule } from 'src/domains/billing/payment/payment.module';
     StoresModule,
     GoogleCalendarModule,
     PaymentModule,
+    OrdersModule,
   ],
   providers: [
     ServiceCategoriesService,

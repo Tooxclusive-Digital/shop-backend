@@ -65,6 +65,14 @@ export const appointments = pgTable(
     // services.depositPercent at booking time (0/null = no deposit
     // required). paymentStatus reuses the platform's existing payment
     // status enum rather than inventing a parallel one.
+    //
+    // paymentStatus is a CACHED ROLLUP, not the source of truth once
+    // orderId is set — the real ledger is the `payments` rows linked to
+    // that order. It's written by AppointmentOrdersService/AppointmentsService
+    // whenever a linked payment lands, purely so list/badge views can
+    // render without joining into orders/payments. An appointment with no
+    // orderId yet (deposit never recorded) has nothing to derive from, so
+    // it stays 'pending' until the first payment is recorded.
     depositPercent: integer('deposit_percent'),
     depositMinor: integer('deposit_minor'),
     paymentStatus: paymentStatusEnum('payment_status')
@@ -129,5 +137,8 @@ export const appointments = pgTable(
     index('idx_appointments_start_end').on(t.startAt, t.endAt),
     // Sweeper query: pending holds whose expiry has passed.
     index('idx_appointments_hold_expires').on(t.holdExpiresAt),
+    // "Which appointment does this order belong to" — set the first time
+    // a merchant records the deposit (see AppointmentOrdersService).
+    index('idx_appointments_order').on(t.orderId),
   ],
 );

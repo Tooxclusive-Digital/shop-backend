@@ -14,8 +14,12 @@ export type CreateManualOrderInput = {
    * - quote    -> converted from quote
    * - pos      -> created from POS flow
    * - checkout -> created from storefront checkout
+   * - booking  -> created lazily from a service appointment's deposit —
+   *               PaymentService.recordOrderPayment/handlePaystackSuccess
+   *               specifically check for this value to allow a deposit as
+   *               a legitimate partial payment (see isBookingOrder there).
    */
-  sourceType?: 'manual' | 'quote' | 'pos' | 'checkout';
+  sourceType?: 'manual' | 'quote' | 'pos' | 'checkout' | 'booking';
 
   originInventoryLocationId: string;
   shippingAddress?: Record<string, any> | null;

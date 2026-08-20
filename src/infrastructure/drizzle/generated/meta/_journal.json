@@ -715,6 +715,13 @@
       "when": 1787177059359,
       "tag": "0101_gifted_strong_guy",
       "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1787210174596,
+      "tag": "0102_fixed_dreadnoughts",
+      "breakpoints": true
     }
   ]
 }

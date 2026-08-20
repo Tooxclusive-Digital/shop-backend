@@ -1984,8 +1984,9 @@ export class PaymentService {
     dto: RecordOrderPaymentInput,
     companyId: string,
     userId: string,
+    ctx?: { tx?: any },
   ) {
-    return this.db.transaction(async (tx) => {
+    const run = async (tx: any) => {
       const [order] = await tx
         .select()
         .from(orders)
@@ -2143,6 +2144,8 @@ export class PaymentService {
         fullyPaid,
         remainingMinor: Math.max(orderTotalMinor - newPaidMinor, 0),
       };
-    });
+    };
+
+    return ctx?.tx ? run(ctx.tx) : this.db.transaction(run);
   }
 }

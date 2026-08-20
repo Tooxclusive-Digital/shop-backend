@@ -28,6 +28,7 @@ import {
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { CreateManualOrderInput } from './input/create-manual-order.type';
 import { AddManualOrderItemInput } from './input/add-manual-order-item.type';
+import { AddManualOrderServiceItemInput } from './input/add-manual-order-service-item.type';
 import { UpdateManualOrderItemInput } from './input/update-manual-order-item.type';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
@@ -797,6 +798,119 @@ export class ManualOrdersService {
             regularPrice,
             finalName,
             derivedSku,
+          },
+        });
+      }
+
+      return createdItem;
+    };
+
+    const result = outerTx
+      ? await run(outerTx)
+      : await this.db.transaction(run);
+    await this.cache.bumpCompanyVersion(companyId);
+    return result;
+  }
+
+  /**
+   * Add a service line item — the booking equivalent of addItem. No
+   * variant/stock concerns (services never reserve inventory); the
+   * appointment itself is the "thing" being sold, referenced via
+   * appointmentId. Always a fresh row, never merged with an existing
+   * line — each appointment is its own line item, unlike a variant which
+   * can be added again to bump quantity.
+   */
+  async addServiceItem(
+    companyId: string,
+    input: AddManualOrderServiceItemInput,
+    actor?: User,
+    ip?: string,
+    ctx?: { tx?: TxOrDb },
+  ) {
+    const outerTx = ctx?.tx;
+
+    const run = async (tx: TxOrDb) => {
+      const [ord] = await tx
+        .select()
+        .from(orders)
+        .where(
+          and(eq(orders.companyId, companyId), eq(orders.id, input.orderId)),
+        )
+        .for('update')
+        .execute();
+
+      if (!ord) throw new NotFoundException('Order not found');
+
+      if (this.isLockedStatus(ord.status)) {
+        throw new BadRequestException(
+          `Cannot modify items on a ${ord.status} order`,
+        );
+      }
+
+      const qty = Math.trunc(Number(input.quantity ?? 1));
+      if (qty <= 0) throw new BadRequestException('Quantity must be > 0');
+
+      const unitPrice = Number(input.unitPrice);
+      if (!Number.isFinite(unitPrice) || unitPrice < 0) {
+        throw new BadRequestException(
+          'unitPrice must be a non-negative number',
+        );
+      }
+
+      const lineTotal = unitPrice * qty;
+
+      const [createdItem] = await tx
+        .insert(orderItems)
+        .values({
+          companyId,
+          orderId: input.orderId,
+          itemType: 'service',
+          serviceId: input.serviceId ?? null,
+          appointmentId: input.appointmentId,
+          variantId: null,
+          productId: null,
+          sku: null,
+          name: input.name,
+          quantity: qty,
+          unitPrice: unitPrice.toFixed(2),
+          lineTotal: lineTotal.toFixed(2),
+          unitPriceMinor: this.toMinor(unitPrice),
+          lineTotalMinor: this.toMinor(lineTotal),
+          attributes: input.attributes ?? null,
+          metadata: input.metadata ?? null,
+          createdAt: new Date(),
+        } as any)
+        .returning()
+        .execute();
+
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId: input.orderId,
+        type: 'item_added',
+        fromStatus: ord.status,
+        toStatus: ord.status,
+        actorUserId: actor?.id ?? null,
+        ipAddress: ip ?? null,
+        message: `Added service ${createdItem.name}`,
+      });
+
+      await this.recalculateTotalsInTx(tx, companyId, input.orderId);
+
+      if (actor?.id) {
+        await this.audit.logAction({
+          action: 'create',
+          entity: 'order_item',
+          entityId: createdItem.id,
+          userId: actor.id,
+          details: 'Added service item to order',
+          ipAddress: ip,
+          changes: {
+            companyId,
+            orderId: input.orderId,
+            itemId: createdItem.id,
+            serviceId: input.serviceId ?? null,
+            appointmentId: input.appointmentId,
+            unitPrice,
           },
         });
       }

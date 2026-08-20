@@ -4,6 +4,7 @@ import { InventoryStockService } from '../inventory/services/inventory-stock.ser
 import { InventoryLocationsService } from '../inventory/services/inventory-locations.service';
 import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
 import { ManualOrdersService } from './manual-orders.service';
+import { AppointmentOrdersService } from './appointment-orders.service';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
 import { ApiKeysService } from 'src/domains/iam/api-keys/api-keys.service';
@@ -29,6 +30,7 @@ import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
     InventoryLocationsService,
     InventoryLedgerService,
     ManualOrdersService,
+    AppointmentOrdersService,
     InvoiceService,
     InvoiceTotalsService,
     ApiKeysService,
@@ -42,6 +44,7 @@ import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
   exports: [
     OrdersService,
     ManualOrdersService,
+    AppointmentOrdersService,
     OrderDispatchService,
     POSService,
   ],

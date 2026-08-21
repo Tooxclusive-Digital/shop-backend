@@ -1,5 +1,6 @@
 // src/domains/subscriptions/services/subscription-cron.service.ts
 import { Injectable, Logger } from '@nestjs/common';
+import { SubscriptionInvoicingService } from '../invoices/subscription-invoicing.service';
 import { Cron } from '@nestjs/schedule';
 import { Inject } from '@nestjs/common';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
@@ -24,6 +25,7 @@ export class SubscriptionCronService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly subscriptions: CompanySubscriptionsService,
     private readonly notifications: SubscriptionNotificationService,
+    private readonly invoicing: SubscriptionInvoicingService,
   ) {}
 
   // ── Run daily at midnight ─────────────────────────────────
@@ -161,6 +163,21 @@ export class SubscriptionCronService {
     this.logger.log(
       `[SubscriptionCron] Done — ${overdueActive.length} active→past_due, ${expiredTrials.length} trials expired, ${expiredPastDue.length} past_due expired`,
     );
+  }
+
+  /**
+   * Issues invoices for periods about to begin.
+   *
+   * Runs alongside the reminders because it answers the same question at
+   * the same moment — a merchant told their renewal is coming needs the
+   * invoice for it, not just the date.
+   */
+  @Cron('0 9 * * *')
+  async issueUpcomingInvoices() {
+    const issued = await this.invoicing.issueUpcoming();
+    if (issued) {
+      this.logger.log(`[SubscriptionCron] Issued ${issued} invoice(s)`);
+    }
   }
 
   // ── Run daily at 9am WAT (8am UTC) ───────────────────────

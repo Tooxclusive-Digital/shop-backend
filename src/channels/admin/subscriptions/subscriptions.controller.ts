@@ -5,14 +5,18 @@ import {
   Controller,
   Get,
   Post,
+  Param,
   RawBodyRequest,
   Req,
+  Res,
   Headers,
   UseGuards,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
+import { SubscriptionInvoicePdfService } from 'src/domains/subscriptions/invoices/subscription-invoice-pdf.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { User } from 'src/channels/admin/common/types/user.type';
@@ -42,6 +46,7 @@ export class SubscriptionsController extends BaseController {
     private readonly invoices: SubscriptionInvoicesService,
     private readonly subscriptionPayment: SubscriptionPaymentService,
     private readonly billingSummary: BillingSummaryService,
+    private readonly invoicePdf: SubscriptionInvoicePdfService,
   ) {
     super();
   }
@@ -60,7 +65,7 @@ export class SubscriptionsController extends BaseController {
 
   // ── Cancel subscription ───────────────────────────────────
   @Post('cancel')
-  @SetMetadata('permissions', ['credits.manage'])
+  @SetMetadata('permissions', ['subscription.manage'])
   cancelSubscription(
     @CurrentUser() user: User,
     @Body() body: CancelSubscriptionDto,
@@ -70,7 +75,7 @@ export class SubscriptionsController extends BaseController {
 
   // ── Initiate plan subscription ────────────────────────────
   @Post('initiate')
-  @SetMetadata('permissions', ['credits.manage'])
+  @SetMetadata('permissions', ['subscription.manage'])
   initiateSubscription(
     @CurrentUser() user: User,
     @Body() body: InitiateSubscriptionDto,
@@ -88,7 +93,7 @@ export class SubscriptionsController extends BaseController {
   // Returns the fresh billing summary so clients can update their cache
   // directly instead of firing a follow-up fetch.
   @Post('verify')
-  @SetMetadata('permissions', ['credits.manage'])
+  @SetMetadata('permissions', ['subscription.manage'])
   async verifySubscription(
     @CurrentUser() user: User,
     @Body() body: VerifyTopupDto, // reuse same DTO — just needs reference
@@ -101,7 +106,7 @@ export class SubscriptionsController extends BaseController {
   }
 
   @Post('renew')
-  @SetMetadata('permissions', ['credits.manage'])
+  @SetMetadata('permissions', ['subscription.manage'])
   renewSubscription(
     @CurrentUser() user: User,
     @Body() body: RenewSubscriptionDto,
@@ -115,9 +120,36 @@ export class SubscriptionsController extends BaseController {
 
   // ── Invoices ──────────────────────────────────────────────
   @Get('invoices')
-  @SetMetadata('permissions', ['credits.read'])
+  @SetMetadata('permissions', ['subscription.read'])
   getInvoices(@CurrentUser() user: User) {
     return this.invoices.getByCompany(user.companyId);
+  }
+
+  /**
+   * The invoice for one payment, as a PDF.
+   *
+   * Rendered on demand rather than stored: it is a few rows and a page of
+   * HTML, so generating one costs less than tracking a file — and every
+   * historical payment gets an invoice without a backfill.
+   */
+  @Get('invoices/:invoiceId/pdf')
+  @SetMetadata('permissions', ['subscription.read'])
+  async getInvoicePdf(
+    @CurrentUser() user: User,
+    @Param('invoiceId') invoiceId: string,
+    // FastifyReply, not Express Response — this app runs on the Fastify
+    // adapter, so header/send helpers differ.
+    @Res() reply: FastifyReply,
+  ) {
+    const pdf = await this.invoicePdf.render(user.companyId, invoiceId);
+    return reply
+      .header('Content-Type', 'application/pdf')
+      .header(
+        'Content-Disposition',
+        `attachment; filename="invoice-SC-${invoiceId.slice(0, 8).toUpperCase()}.pdf"`,
+      )
+      .header('Content-Length', pdf.length)
+      .send(pdf);
   }
 
   // ── Credit bundles ────────────────────────────────────────
@@ -157,7 +189,7 @@ export class SubscriptionsController extends BaseController {
   }
 
   @Get('billing-summary')
-  @SetMetadata('permissions', ['credits.read'])
+  @SetMetadata('permissions', ['subscription.read'])
   getBillingSummary(@CurrentUser() user: User) {
     return this.billingSummary.get(user.companyId);
   }

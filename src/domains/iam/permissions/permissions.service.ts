@@ -1,5 +1,9 @@
 // src/domains/iam/permissions/permissions.service.ts
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
+import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { db } from 'src/infrastructure/drizzle/types/drizzle';
+import { companies, users } from 'src/infrastructure/drizzle/schema';
 import { PermissionsRegistryService } from './permissions-registry.service';
 import { CompanyAccessService } from './company-access.service';
 import { User } from 'src/channels/admin/common/types/user.type';
@@ -15,7 +19,37 @@ export class PermissionsService {
   constructor(
     private readonly registry: PermissionsRegistryService,
     private readonly access: CompanyAccessService,
+    @Inject(DRIZZLE) private readonly db: db,
   ) {}
+
+  /**
+   * The effective permissions for a signed-in user, looked up by id.
+   *
+   * The JWT carries only sub and email, so the role, plan and trial dates
+   * this depends on are read here rather than trusted from the request.
+   */
+  async getEffectivePermissionsForCurrentUser(
+    userId: string,
+  ): Promise<string[]> {
+    const [row] = await this.db
+      .select({
+        roleId: users.companyRoleId,
+        plan: companies.plan,
+        trialEndsAt: companies.trialEndsAt,
+      })
+      .from(users)
+      .leftJoin(companies, eq(companies.id, users.companyId))
+      .where(eq(users.id, userId))
+      .limit(1);
+
+    if (!row?.roleId) throw new UnauthorizedException('User has no role');
+
+    return this.getEffectivePermissionsForUser({
+      roleId: row.roleId,
+      plan: row.plan,
+      trialEndsAt: row.trialEndsAt,
+    });
+  }
 
   // -----------------------------
   // Global permissions
@@ -96,6 +130,45 @@ export class PermissionsService {
 
   getPermissionKeysForUser(roleId: string) {
     return this.access.getPermissionKeysForUser(roleId);
+  }
+
+  /**
+   * The permission list the admin UI works from: the role's own keys plus
+   * plan and trial tags.
+   *
+   * Shared with login rather than duplicated, because the two must agree.
+   * If a session is issued with one list and the client later fetches a
+   * different one, plan-gated UI silently disagrees with itself.
+   */
+  async getEffectivePermissionsForUser(input: {
+    roleId: string;
+    plan?: string | null;
+    trialEndsAt?: Date | string | null;
+  }): Promise<string[]> {
+    const keys = await this.getPermissionKeysForUser(input.roleId);
+
+    const now = Date.now();
+    const MS_IN_DAY = 24 * 60 * 60 * 1000;
+
+    const trialEndsAtMs = input.trialEndsAt
+      ? new Date(input.trialEndsAt).getTime()
+      : null;
+
+    const trialDaysLeft = trialEndsAtMs
+      ? Math.max(0, Math.ceil((trialEndsAtMs - now) / MS_IN_DAY))
+      : null;
+
+    const trialActive = !!trialEndsAtMs && trialEndsAtMs > now;
+
+    const tags = [
+      input.plan ? `plan.${input.plan}` : 'plan.free',
+      trialActive ? 'trial.active' : 'trial.expired',
+      ...(typeof trialDaysLeft === 'number'
+        ? [`trial.days_left:${trialDaysLeft}`]
+        : []),
+    ];
+
+    return Array.from(new Set([...keys, ...tags]));
   }
 
   getCompanyPermissionsSummary(companyId: string) {

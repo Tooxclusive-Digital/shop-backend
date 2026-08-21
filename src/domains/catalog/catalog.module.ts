@@ -13,7 +13,7 @@ import { InventoryLedgerService } from '../commerce/inventory/services/inventory
 import { StoresService } from '../commerce/stores/stores.service';
 import { ProductDiscoveryService } from './services/product-discovery.service';
 import { MediaService } from '../media/media.service';
-import { ProductsReportService } from './reports/products-report.service';
+import { ProductsReportService } from 'src/domains/reports/services/products-report.service';
 import { BarcodeService } from './services/barcode.service';
 import { BundleAvailabilityService } from './services/bundle-availability.service';
 import { BundleComponentsService } from './services/bundle-components.service';

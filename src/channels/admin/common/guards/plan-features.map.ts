@@ -41,7 +41,7 @@ export const FEATURE_MIN_PLAN: Record<PlanFeatureKey, PlanName> = {
   customerGroups: 'Growth',
   shippingIntegrations: 'Growth',
   productReviews: 'Growth',
-  revenueReports: 'Growth',
+  revenueReports: 'Pro',
   staffActivityLogs: 'Growth',
   googleAnalytics: 'Growth',
   facebookPixel: 'Growth',

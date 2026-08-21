@@ -30,9 +30,11 @@ import { AssistantAdminModule } from './assistant/assistant-admin.module';
 import { NudgesAdminModule } from './nudges/nudges-admin.module';
 import { AdminSeoModule } from './seo/seo.module';
 import { AdminBookingModule } from './booking/booking.module';
+import { AdminReportsModule } from './reports/reports.module';
 
 @Module({
   imports: [
+    AdminReportsModule,
     GuardsModule,
     AdminAnalyticsModule,
     AdminCompanySettingsModule,

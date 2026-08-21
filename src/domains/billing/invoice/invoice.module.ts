@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { InvoiceService } from './invoice.service';
-import { InvoiceReportService } from './invoice-report.service';
+import { InvoiceReportService } from 'src/domains/reports/services/invoice-report.service';
 import { InvoiceTemplatesModule } from './invoice-templates/invoice-templates.module';
 import { InvoicePdfService } from './invoice-templates/invoice-pdf.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';

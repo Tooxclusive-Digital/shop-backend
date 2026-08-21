@@ -219,6 +219,7 @@ export const ManagerPermissions = [
   // Analytics
   'analytics.write',
   'analytics.read',
+  'reports.read',
 
   // Quotes
   'quotes.read',

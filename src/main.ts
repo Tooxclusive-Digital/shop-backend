@@ -21,6 +21,12 @@ async function bootstrap() {
       logger: false,
       bodyLimit: 10 * 1024 * 1024,
       trustProxy: true,
+      // Headroom above Node's 8KB default. A request that exceeds it is
+      // rejected by the HTTP parser before any middleware runs, so no
+      // CORS headers are attached and the browser reports it as a CORS
+      // failure rather than the 431 it actually is — an hour of looking
+      // in the wrong place. Session cookies are the usual cause.
+      http: { maxHeaderSize: 32 * 1024 },
     }),
     {
       bufferLogs: true,

@@ -98,39 +98,15 @@ export class AuthService {
       expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 30), // 30 days
     });
 
-    // Fetch permission keys for this role
-    const permissionKeys =
-      await this.permissionsService.getPermissionKeysForUser(
-        updatedUser.roleId,
-      );
-
-    // Plan / trial tags
-    const now = Date.now();
-    const MS_IN_DAY = 24 * 60 * 60 * 1000;
-
-    const trialEndsAtMs = updatedUser.trialEndsAt
-      ? new Date(updatedUser.trialEndsAt).getTime()
-      : null;
-
-    const trialDaysLeft = trialEndsAtMs
-      ? Math.max(0, Math.ceil((trialEndsAtMs - now) / MS_IN_DAY))
-      : null;
-
-    const trialActive = !!trialEndsAtMs && trialEndsAtMs > now;
-
-    const planTag = updatedUser.plan
-      ? `plan.${updatedUser.plan}` // e.g. plan.free | plan.pro | plan.enterprise
-      : 'plan.free';
-
-    const tags = [
-      planTag,
-      trialActive ? 'trial.active' : 'trial.expired',
-      ...(typeof trialDaysLeft === 'number'
-        ? [`trial.days_left:${trialDaysLeft}`]
-        : []),
-    ];
-
-    const permissions = Array.from(new Set([...permissionKeys, ...tags]));
+    // Role keys plus plan/trial tags. Shared with GET /permissions/me so
+    // the list issued at login and the list the client refetches are
+    // always the same.
+    const permissions =
+      await this.permissionsService.getEffectivePermissionsForUser({
+        roleId: updatedUser.roleId,
+        plan: updatedUser.plan,
+        trialEndsAt: updatedUser.trialEndsAt,
+      });
 
     const onboardingCompleted = !!user.onboardingCompleted;
 

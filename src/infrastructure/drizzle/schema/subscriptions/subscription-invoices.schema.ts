@@ -49,7 +49,30 @@ export const subscriptionInvoices = pgTable(
     amountNGN: integer('amount_ngn').notNull(),
     paystackReference: text('paystack_reference'),
 
+    /**
+     * Human-facing invoice number, e.g. SC-2026-0007.
+     *
+     * Allocated once at issue and never recomputed. Deriving it from the
+     * id gave something that reads as a hash and, more importantly, has
+     * no sequence — a finance team cannot tell whether an invoice is
+     * missing, which is half of what a number is for.
+     *
+     * Nullable so existing rows survive the migration until backfilled.
+     */
+    number: text('number'),
+
     paidAt: timestamp('paid_at', { withTimezone: true }),
+
+    /**
+     * The service period this invoice covers, and when it falls due.
+     *
+     * Stored rather than derived: an invoice issued before payment has no
+     * paidAt to infer from, and reading the period off the subscription
+     * gives every historical invoice today's dates.
+     */
+    periodStart: timestamp('period_start', { withTimezone: true }),
+    periodEnd: timestamp('period_end', { withTimezone: true }),
+    dueAt: timestamp('due_at', { withTimezone: true }),
   },
   (t) => [
     index('subscription_invoices_company_idx').on(t.companyId),

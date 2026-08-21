@@ -141,7 +141,11 @@ export const subscriptionInvoiceTypeEnum = pgEnum('subscription_invoice_type', [
 
 export const subscriptionInvoiceStatusEnum = pgEnum(
   'subscription_invoice_status',
-  ['paid', 'failed', 'refunded'],
+  // 'open' is an invoice issued ahead of payment — the state a finance
+  // team needs to raise a purchase order against. Without it every row
+  // had to be written 'paid', so the table could only ever record
+  // history and never state what was owed.
+  ['open', 'paid', 'failed', 'refunded'],
 );
 
 // ── Types ─────────────────────────────────────────────────────

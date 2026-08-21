@@ -37,11 +37,13 @@ import { AssistantModule } from './assistant/assistant.module';
 import { DiscountsModule } from './commerce/discounts/discounts.module';
 import { BookingModule } from './booking/booking.module';
 import { BookingCheckoutModule } from './booking-checkout/booking-checkout.module';
+import { ReportsModule } from './reports/reports.module';
 
 @Global()
 @Module({
   providers: [ExportCleanupService],
   imports: [
+    ReportsModule,
     AuditModule,
     AuthModule,
     DrizzleModule,

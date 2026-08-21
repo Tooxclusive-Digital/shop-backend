@@ -7,13 +7,11 @@ export interface SubscriptionPastDueTemplateData {
   daysUntilExpiry: number;
 }
 
-const BANK = {
-  name: 'Guaranty Trust Bank',
-  branch: 'Allen Avenue Ikeja',
-  accountName: 'TOOXCLUSIVE NIGERIA LIMITED',
-  accountNumber: '0156675553',
-  tin: '17811613-0',
-};
+/**
+ * Enterprise pays by transfer against an invoice; every other plan
+ * self-serves through Paystack. Same email, different action.
+ */
+const ENTERPRISE_PLAN_NAME = 'Enterprise';
 
 export const subscriptionPastDueHtml = (
   d: SubscriptionPastDueTemplateData,
@@ -105,38 +103,21 @@ export const subscriptionPastDueHtml = (
                     </td>
                   </tr>
 
-                  <!-- Payment details (bank transfer) -->
+                  <!-- Download the invoice -->
                   <tr>
                     <td class="px" style="padding: 16px 24px 24px 24px;">
-                      <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:10px; padding:18px 20px;">
-                        <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:12px; font-weight:700; color:#15803d; text-transform:uppercase; letter-spacing:0.06em; margin-bottom:12px;">
-                          Or pay by bank transfer
+                      <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:10px; padding:18px 20px;">
+                        <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:12px; font-weight:700; color:#b91c1c; text-transform:uppercase; letter-spacing:0.06em; margin-bottom:10px;">
+                          ${d.planName === ENTERPRISE_PLAN_NAME ? 'Your invoice' : 'Renew your subscription'}
                         </div>
-                        <table role="presentation" width="100%">
-                          <tr>
-                            <td style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; color:#6b7280; padding-bottom:6px; width:40%;">Bank</td>
-                            <td style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; color:#111827; font-weight:600; padding-bottom:6px;">${BANK.name}</td>
-                          </tr>
-                          <tr>
-                            <td style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; color:#6b7280; padding-bottom:6px;">Branch</td>
-                            <td style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; color:#111827; font-weight:600; padding-bottom:6px;">${BANK.branch}</td>
-                          </tr>
-                          <tr>
-                            <td style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; color:#6b7280; padding-bottom:6px;">Account Name</td>
-                            <td style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; color:#111827; font-weight:600; padding-bottom:6px;">${BANK.accountName}</td>
-                          </tr>
-                          <tr>
-                            <td style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; color:#6b7280; padding-bottom:6px;">Account No</td>
-                            <td style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:20px; color:#111827; font-weight:800; letter-spacing:0.04em; padding-bottom:6px;">${BANK.accountNumber}</td>
-                          </tr>
-                          <tr>
-                            <td style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; color:#6b7280;">TIN</td>
-                            <td style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; color:#111827; font-weight:600;">${BANK.tin}</td>
-                          </tr>
-                        </table>
-                        <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:12px; color:#166534; line-height:1.5; margin-top:14px;">
-                          Use <strong>${d.companyName}</strong> as the payment narration and reply to this email with your receipt to confirm.
+                        <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:14px; color:#111827; line-height:1.6; margin-bottom:14px;">
+                          ${
+                            d.planName === ENTERPRISE_PLAN_NAME
+                              ? 'Download your invoice from Billing &amp; Subscription. It carries the payment details, our TIN and the VAT breakdown your finance team needs.'
+                              : 'Renew from Billing &amp; Subscription to restore your account.'
+                          }
                         </div>
+                        <a href="${d.fixPaymentUrl}" style="display:inline-block; background:#b91c1c; color:#ffffff; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:14px; font-weight:600; text-decoration:none; padding:10px 18px; border-radius:8px;">${d.planName === ENTERPRISE_PLAN_NAME ? 'Download invoice' : 'Renew now'}</a>
                       </div>
                     </td>
                   </tr>

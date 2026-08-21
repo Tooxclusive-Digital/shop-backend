@@ -75,7 +75,7 @@ export class SubscriptionNotificationService {
         to: input.email,
         from: FROM,
         subject: `Invoice: ${input.planName} subscription — ${input.period}`,
-        html: subscriptionInvoiceHtml(input),
+        html: subscriptionInvoiceHtml({ ...input, billingUrl: BILLING_URL }),
       });
 
       this.logger.log(

@@ -22,6 +22,7 @@ export const AccountantPermissions = [
   'billing.invoiceTemplates.preview',
   'billing.invoiceBranding.read',
   'billing.invoices.read',
+  'reports.read',
   'billing.invoices.create',
   'billing.invoices.createFromOrder',
   'billing.invoices.updateDraft',

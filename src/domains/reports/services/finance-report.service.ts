@@ -1,0 +1,603 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { db } from 'src/infrastructure/drizzle/types/drizzle';
+import {
+  customers,
+  invoiceLines,
+  invoices,
+  paymentAllocations,
+  payments,
+} from 'src/infrastructure/drizzle/schema';
+import type { ReportData, ReportQuery } from '../report-data.types';
+import { humanLabel } from '../report-labels';
+
+/** Money is stored in minor units; reports present major units. */
+const toMajor = (minor: unknown): number => Number(minor ?? 0) / 100;
+
+/** Basis points to a percent label: 750 -> "7.50%". */
+const bpsToPercent = (bps: unknown): string =>
+  `${(Number(bps ?? 0) / 100).toFixed(2)}%`;
+
+const isoDay = (d: Date | string | null | undefined): string =>
+  d ? new Date(d).toISOString().slice(0, 10) : '';
+
+/**
+ * Statuses that represent a real, issued document. Drafts are excluded
+ * everywhere: they are not yet a claim on anyone, and including them
+ * would overstate both revenue and tax owed. Voids are excluded for the
+ * same reason.
+ */
+/**
+ * How a customer is labelled in reports.
+ *
+ * The issuance-time snapshot comes first, then the live customer record.
+ * Invoices are frequently written with customer_id null (every invoice in
+ * production at time of writing), while customerSnapshot is always
+ * populated — joining first would label every row "Unknown customer".
+ * Analytics resolves names the same way, so the two agree.
+ */
+const CUSTOMER_LABEL = sql<string>`coalesce(nullif(trim(${invoices.customerSnapshot} ->> 'name'), ''), nullif(trim(${invoices.customerSnapshot} ->> 'companyName'), ''), nullif(trim(${customers.displayName}), ''), nullif(trim(${customers.companyName}), ''), nullif(trim(concat_ws(' ', ${customers.firstName}, ${customers.lastName})), ''), 'Unknown customer')`;
+
+/**
+ * The timezone, safe to inline into SQL.
+ *
+ * It has to be inlined rather than bound as a parameter: Postgres matches
+ * GROUP BY against SELECT by expression text, and a bound value produces
+ * $1 in one and $2 in the other, so it rejects them as different
+ * expressions. Inlining means validating — an IANA zone is letters,
+ * digits and /+_- only, and anything else falls back to UTC rather than
+ * reaching the query.
+ */
+function safeZone(zone: string | undefined): string {
+  if (!zone || !/^[A-Za-z0-9/_+-]{1,64}$/.test(zone)) return 'UTC';
+  return zone;
+}
+
+
+const LIVE_INVOICE_STATUSES = ['issued', 'partially_paid', 'paid'] as const;
+
+/**
+ * Finance reporting: tax, sales, payments, credit notes and discounts.
+ *
+ * These are period reports — each takes a from/to window and answers a
+ * question about what happened inside it.
+ *
+ * Invoices are counted by issue date rather than fulfilment date. That is
+ * the tax point, so it is the basis a filing has to agree with, and it is
+ * why these figures will not tie back to Gross Sales in Analytics.
+ */
+@Injectable()
+export class FinanceReportService {
+  constructor(@Inject(DRIZZLE) private readonly drizzle: db) {}
+
+  /** Shared predicate: live invoices for a company in a window. */
+  private invoiceWindow(q: ReportQuery, type: 'invoice' | 'credit_note') {
+    const clauses = [
+      eq(invoices.companyId, q.companyId),
+      eq(invoices.type, type),
+      inArray(invoices.status, [...LIVE_INVOICE_STATUSES]),
+    ];
+    if (q.from) clauses.push(gte(invoices.issuedAt, new Date(q.from)));
+    if (q.to) clauses.push(lte(invoices.issuedAt, new Date(q.to)));
+    if (q.storeId) clauses.push(eq(invoices.storeId, q.storeId));
+    if (q.customerId) clauses.push(eq(invoices.customerId, q.customerId));
+    return and(...clauses);
+  }
+
+  /**
+   * A day expression in the report's own timezone.
+   *
+   * Timestamps are stored as absolute instants (timestamptz), so grouping
+   * them raw buckets by UTC day. A sale at 00:30 in Lagos would be
+   * reported under the previous day while still sitting inside a range
+   * that starts at local midnight — the filter and the grouping have to
+   * agree about when a day begins.
+   */
+  private day(column: unknown, q: ReportQuery) {
+    return sql`date(${column} at time zone ${sql.raw(`'${safeZone(q.timezone)}'`)})`;
+  }
+
+  private period(q: ReportQuery) {
+    return q.from && q.to ? { from: q.from, to: q.to } : null;
+  }
+
+  // ---------------------------------------------------------------- tax
+
+  /**
+   * VAT per rate, from issued invoice lines.
+   *
+   * Grouped per rate rather than read off the invoice-level tax total so
+   * that standard-rated and zero-rated bases stay separable — a filing
+   * needs them apart, and an invoice-level sum cannot be split back out.
+   *
+   * Reads the tax columns on invoice_lines rather than the dedicated
+   * invoice_line_taxes table: that table is empty in production, so
+   * joining it would report zero VAT on invoices that plainly charged it.
+   */
+  async taxSummary(q: ReportQuery): Promise<ReportData> {
+    const rows = await this.drizzle
+      .select({
+        name: sql<string>`coalesce(nullif(${invoiceLines.taxName}, ''), 'Zero-rated')`,
+        rateBps: invoiceLines.taxRateBps,
+        base: sql<string>`sum(${invoiceLines.lineNetMinor})`,
+        amount: sql<string>`sum(${invoiceLines.taxMinor})`,
+      })
+      .from(invoiceLines)
+      .innerJoin(invoices, eq(invoiceLines.invoiceId, invoices.id))
+      .where(this.invoiceWindow(q, 'invoice'))
+      .groupBy(invoiceLines.taxName, invoiceLines.taxRateBps)
+      .orderBy(desc(invoiceLines.taxRateBps));
+
+    const mapped = rows.map((r) => ({
+      name: r.name,
+      rate: bpsToPercent(r.rateBps),
+      base: toMajor(r.base),
+      amount: toMajor(r.amount),
+    }));
+
+    return {
+      columns: [
+        { field: 'name', title: 'Tax' },
+        { field: 'rate', title: 'Rate', align: 'right' },
+        { field: 'base', title: 'Taxable base', align: 'right', money: true },
+        { field: 'amount', title: 'VAT', align: 'right', money: true },
+      ],
+      rows: mapped,
+      totals: {
+        name: 'Total',
+        rate: '',
+        base: mapped.reduce((s, r) => s + r.base, 0),
+        amount: mapped.reduce((s, r) => s + r.amount, 0),
+      },
+      period: this.period(q),
+      emptyMessage: 'No tax was charged on invoices issued in this period.',
+    };
+  }
+
+  // -------------------------------------------------------------- sales
+
+  /** Totals per day, so a period can be read as a trend. */
+  async salesSummary(q: ReportQuery): Promise<ReportData> {
+    const rows = await this.drizzle
+      .select({
+        day: sql<string>`${this.day(invoices.issuedAt, q)}`,
+        count: sql<string>`count(*)`,
+        gross: sql<string>`sum(${invoices.subtotalMinor})`,
+        // Invoice-level discount, which is not the same thing as a
+        // discount code redemption — an invoice can be discounted by
+        // hand with no code involved. Shown as its own column so the
+        // two are never conflated.
+        discount: sql<string>`sum(${invoices.discountMinor})`,
+        net: sql<string>`sum(${invoices.subtotalMinor} - ${invoices.discountMinor})`,
+        tax: sql<string>`sum(${invoices.taxMinor})`,
+        total: sql<string>`sum(${invoices.totalMinor})`,
+      })
+      .from(invoices)
+      .where(this.invoiceWindow(q, 'invoice'))
+      .groupBy(this.day(invoices.issuedAt, q))
+      .orderBy(this.day(invoices.issuedAt, q));
+
+    const mapped = rows.map((r) => ({
+      day: r.day,
+      count: Number(r.count),
+      gross: toMajor(r.gross),
+      discount: toMajor(r.discount),
+      net: toMajor(r.net),
+      tax: toMajor(r.tax),
+      total: toMajor(r.total),
+    }));
+
+    return {
+      columns: [
+        { field: 'day', title: 'Date' },
+        { field: 'count', title: 'Invoices', align: 'right' },
+        { field: 'gross', title: 'Gross', align: 'right', money: true },
+        { field: 'discount', title: 'Discount', align: 'right', money: true },
+        { field: 'net', title: 'Net', align: 'right', money: true },
+        { field: 'tax', title: 'Tax', align: 'right', money: true },
+        { field: 'total', title: 'Total', align: 'right', money: true },
+      ],
+      rows: mapped,
+      totals: {
+        day: 'Total',
+        count: mapped.reduce((s, r) => s + r.count, 0),
+        gross: mapped.reduce((s, r) => s + r.gross, 0),
+        discount: mapped.reduce((s, r) => s + r.discount, 0),
+        net: mapped.reduce((s, r) => s + r.net, 0),
+        tax: mapped.reduce((s, r) => s + r.tax, 0),
+        total: mapped.reduce((s, r) => s + r.total, 0),
+      },
+      period: this.period(q),
+      emptyMessage: 'No invoices were issued in this period.',
+    };
+  }
+
+  /**
+   * What sold, by line. Ranked by revenue since that is the question.
+   *
+   * No discount column: discounts are recorded on the invoice, not the
+   * line (invoice_lines.discount_minor is zero throughout), so there is
+   * no honest way to attribute a discount to an individual item. The
+   * discount appears on Sales Summary and Sales by Customer instead.
+   */
+  async salesByItem(q: ReportQuery): Promise<ReportData> {
+    const rows = await this.drizzle
+      .select({
+        description: invoiceLines.description,
+        qty: sql<string>`sum(${invoiceLines.quantity})`,
+        net: sql<string>`sum(${invoiceLines.lineNetMinor})`,
+        tax: sql<string>`sum(${invoiceLines.taxMinor})`,
+        total: sql<string>`sum(${invoiceLines.lineTotalMinor})`,
+      })
+      .from(invoiceLines)
+      .innerJoin(invoices, eq(invoiceLines.invoiceId, invoices.id))
+      .where(this.invoiceWindow(q, 'invoice'))
+      .groupBy(invoiceLines.description)
+      .orderBy(desc(sql`sum(${invoiceLines.lineTotalMinor})`));
+
+    const mapped = rows.map((r) => ({
+      description: r.description,
+      qty: Number(r.qty ?? 0),
+      net: toMajor(r.net),
+      tax: toMajor(r.tax),
+      total: toMajor(r.total),
+    }));
+
+    return {
+      columns: [
+        { field: 'description', title: 'Item' },
+        { field: 'qty', title: 'Qty', align: 'right' },
+        { field: 'net', title: 'Net', align: 'right', money: true },
+        { field: 'tax', title: 'Tax', align: 'right', money: true },
+        { field: 'total', title: 'Total', align: 'right', money: true },
+      ],
+      rows: mapped,
+      totals: {
+        description: 'Total',
+        qty: mapped.reduce((s, r) => s + r.qty, 0),
+        net: mapped.reduce((s, r) => s + r.net, 0),
+        tax: mapped.reduce((s, r) => s + r.tax, 0),
+        total: mapped.reduce((s, r) => s + r.total, 0),
+      },
+      period: this.period(q),
+      emptyMessage: 'Nothing was invoiced in this period.',
+    };
+  }
+
+  /** Who bought, ranked by spend. */
+  async salesByCustomer(q: ReportQuery): Promise<ReportData> {
+    const rows = await this.drizzle
+      .select({
+        customer: sql<string>`max(${CUSTOMER_LABEL})`,
+        count: sql<string>`count(*)`,
+        gross: sql<string>`sum(${invoices.subtotalMinor})`,
+        // Invoice-level discount, which is not the same thing as a
+        // discount code redemption — an invoice can be discounted by
+        // hand with no code involved. Shown as its own column so the
+        // two are never conflated.
+        discount: sql<string>`sum(${invoices.discountMinor})`,
+        net: sql<string>`sum(${invoices.subtotalMinor} - ${invoices.discountMinor})`,
+        tax: sql<string>`sum(${invoices.taxMinor})`,
+        total: sql<string>`sum(${invoices.totalMinor})`,
+      })
+      .from(invoices)
+      .leftJoin(customers, eq(invoices.customerId, customers.id))
+      .where(this.invoiceWindow(q, 'invoice'))
+      // Must repeat the whole label expression: Postgres cannot group by
+      // a select alias. Grouping on the resolved name rather than the raw
+      // snapshot jsonb keeps one row per customer even when two invoices
+      // carry different snapshot details.
+      // Grouped by customer id where there is one, falling back to the
+      // resolved name. Name-only grouping split the same customer across
+      // rows whenever the snapshot spelling differed ("MARY UDOH" vs
+      // "Mary Udoh"), which divided their balance in two. Some invoices
+      // still have a null customer_id (their customer was deleted), so
+      // the name remains the fallback rather than the primary key.
+      .groupBy(sql`coalesce(${invoices.customerId}::text, ${CUSTOMER_LABEL})`)
+      .orderBy(desc(sql`sum(${invoices.totalMinor})`));
+
+    const mapped = rows.map((r) => ({
+      customer: r.customer,
+      count: Number(r.count),
+      gross: toMajor(r.gross),
+      discount: toMajor(r.discount),
+      net: toMajor(r.net),
+      tax: toMajor(r.tax),
+      total: toMajor(r.total),
+    }));
+
+    return {
+      columns: [
+        { field: 'customer', title: 'Customer' },
+        { field: 'count', title: 'Invoices', align: 'right' },
+        { field: 'gross', title: 'Gross', align: 'right', money: true },
+        { field: 'discount', title: 'Discount', align: 'right', money: true },
+        { field: 'net', title: 'Net', align: 'right', money: true },
+        { field: 'tax', title: 'Tax', align: 'right', money: true },
+        { field: 'total', title: 'Total', align: 'right', money: true },
+      ],
+      rows: mapped,
+      totals: {
+        customer: 'Total',
+        count: mapped.reduce((s, r) => s + r.count, 0),
+        gross: mapped.reduce((s, r) => s + r.gross, 0),
+        discount: mapped.reduce((s, r) => s + r.discount, 0),
+        net: mapped.reduce((s, r) => s + r.net, 0),
+        tax: mapped.reduce((s, r) => s + r.tax, 0),
+        total: mapped.reduce((s, r) => s + r.total, 0),
+      },
+      period: this.period(q),
+      emptyMessage: 'No customer was invoiced in this period.',
+    };
+  }
+
+  // ----------------------------------------------------------- payments
+
+  /**
+   * Money actually received, by payment date.
+   *
+   * Dated on receivedAt rather than the invoice date: this report answers
+   * "what came in this month", which is a cash question, not a sales one.
+   */
+  async paymentsReceived(q: ReportQuery): Promise<ReportData> {
+    const clauses = [
+      eq(payments.companyId, q.companyId),
+      // 'succeeded' is the enum's settled state — there is no 'confirmed'.
+      eq(payments.status, 'succeeded' as never),
+    ];
+    if (q.from) clauses.push(gte(payments.receivedAt, new Date(q.from)));
+    if (q.to) clauses.push(lte(payments.receivedAt, new Date(q.to)));
+    if (q.storeId) {
+      // Scoped through the invoice, not payments.storeId: that column is
+      // null on almost every payment in production (81 of 85), so
+      // filtering on it directly returns nothing. The invoice a payment
+      // settles does carry the store, and that is the store the money
+      // belongs to anyway.
+      clauses.push(eq(invoices.storeId, q.storeId));
+    }
+
+    const rows = await this.drizzle
+      .select({
+        date: sql<string>`${this.day(payments.receivedAt, q)}`,
+        method: payments.method,
+        customer: CUSTOMER_LABEL,
+        invoiceNumber: sql<string>`coalesce(${invoices.number}, '—')`,
+        amount: payments.amountMinor,
+      })
+      .from(payments)
+      .leftJoin(invoices, eq(payments.invoiceId, invoices.id))
+      .leftJoin(customers, eq(invoices.customerId, customers.id))
+      .where(and(...clauses))
+      .orderBy(desc(payments.receivedAt));
+
+    const mapped = rows.map((r) => ({
+      date: String(r.date ?? ''),
+      method: humanLabel(r.method),
+      customer: r.customer,
+      invoiceNumber: r.invoiceNumber,
+      amount: toMajor(r.amount),
+    }));
+
+    return {
+      columns: [
+        { field: 'date', title: 'Date' },
+        { field: 'method', title: 'Method' },
+        { field: 'customer', title: 'Customer' },
+        { field: 'invoiceNumber', title: 'Invoice' },
+        { field: 'amount', title: 'Amount', align: 'right', money: true },
+      ],
+      rows: mapped,
+      totals: {
+        date: 'Total',
+        method: '',
+        customer: '',
+        invoiceNumber: '',
+        amount: mapped.reduce((s, r) => s + r.amount, 0),
+      },
+      period: this.period(q),
+      emptyMessage: 'No payments were received in this period.',
+    };
+  }
+
+  /**
+   * How long invoices take to be paid.
+   *
+   * Measured from issue to the allocation that settled the invoice, over
+   * invoices fully paid within the window. Invoices still outstanding are
+   * excluded rather than counted as zero — they have no answer yet, and
+   * including them would flatter the average.
+   */
+  async timeToGetPaid(q: ReportQuery): Promise<ReportData> {
+    const clauses = [
+      eq(invoices.companyId, q.companyId),
+      eq(invoices.type, 'invoice' as never),
+      eq(invoices.status, 'paid' as never),
+    ];
+    if (q.from) clauses.push(gte(invoices.issuedAt, new Date(q.from)));
+    if (q.to) clauses.push(lte(invoices.issuedAt, new Date(q.to)));
+    if (q.storeId) clauses.push(eq(invoices.storeId, q.storeId));
+    if (q.customerId) clauses.push(eq(invoices.customerId, q.customerId));
+
+    const rows = await this.drizzle
+      .select({
+        number: invoices.number,
+        customer: CUSTOMER_LABEL,
+        issued: sql<string>`${this.day(invoices.issuedAt, q)}`,
+        settled: sql<string>`date(max(${paymentAllocations.createdAt}) at time zone ${sql.raw(`'${safeZone(q.timezone)}'`)})`,
+        total: invoices.totalMinor,
+        days: sql<string>`date_part('day', max(${paymentAllocations.createdAt}) - ${invoices.issuedAt})`,
+      })
+      .from(invoices)
+      .innerJoin(paymentAllocations, eq(paymentAllocations.invoiceId, invoices.id))
+      .leftJoin(customers, eq(invoices.customerId, customers.id))
+      .where(and(...clauses))
+      .groupBy(
+        invoices.id,
+        invoices.number,
+        invoices.issuedAt,
+        invoices.totalMinor,
+        customers.displayName,
+        customers.companyName,
+        customers.firstName,
+        customers.lastName,
+      )
+      .orderBy(desc(sql`date_part('day', max(${paymentAllocations.createdAt}) - ${invoices.issuedAt})`));
+
+    const mapped = rows.map((r) => ({
+      number: r.number ?? '—',
+      customer: r.customer,
+      issued: String(r.issued ?? ''),
+      settled: String(r.settled ?? ''),
+      total: toMajor(r.total),
+      days: Math.max(0, Math.round(Number(r.days ?? 0))),
+    }));
+
+    // An average is the point of this report, so the footer carries the
+    // mean rather than a sum of days, which would be meaningless.
+    const avg = mapped.length
+      ? Math.round(mapped.reduce((s, r) => s + r.days, 0) / mapped.length)
+      : 0;
+
+    return {
+      columns: [
+        { field: 'number', title: 'Invoice' },
+        { field: 'customer', title: 'Customer' },
+        { field: 'issued', title: 'Issued' },
+        { field: 'settled', title: 'Settled' },
+        { field: 'total', title: 'Total', align: 'right', money: true },
+        { field: 'days', title: 'Days to pay', align: 'right' },
+      ],
+      rows: mapped,
+      totals: {
+        number: 'Average',
+        customer: '',
+        issued: '',
+        settled: '',
+        total: mapped.reduce((s, r) => s + r.total, 0),
+        days: avg,
+      },
+      period: this.period(q),
+      emptyMessage: 'No invoices were fully paid in this period.',
+    };
+  }
+
+  // ------------------------------------------------------- credit notes
+
+  async creditNoteDetails(q: ReportQuery): Promise<ReportData> {
+    const rows = await this.drizzle
+      .select({
+        number: invoices.number,
+        date: sql<string>`${this.day(invoices.issuedAt, q)}`,
+        customer: CUSTOMER_LABEL,
+        status: invoices.status,
+        total: invoices.totalMinor,
+      })
+      .from(invoices)
+      .leftJoin(customers, eq(invoices.customerId, customers.id))
+      .where(this.invoiceWindow(q, 'credit_note'))
+      .orderBy(desc(invoices.issuedAt));
+
+    const mapped = rows.map((r) => ({
+      number: r.number ?? '—',
+      date: String(r.date ?? ''),
+      customer: r.customer,
+      status: humanLabel(r.status),
+      total: toMajor(r.total),
+    }));
+
+    return {
+      columns: [
+        { field: 'number', title: 'Credit note' },
+        { field: 'date', title: 'Date' },
+        { field: 'customer', title: 'Customer' },
+        { field: 'status', title: 'Status' },
+        { field: 'total', title: 'Total', align: 'right', money: true },
+      ],
+      rows: mapped,
+      totals: {
+        number: 'Total',
+        date: '',
+        customer: '',
+        status: '',
+        total: mapped.reduce((s, r) => s + r.total, 0),
+      },
+      period: this.period(q),
+      emptyMessage: 'No credit notes were issued in this period.',
+    };
+  }
+
+  // ---------------------------------------------------------- discounts
+
+  /**
+   * Discounts actually given, per invoice.
+   *
+   * Reads invoices.discountMinor rather than discount_code_redemptions:
+   * the redemptions table only knows about storefront code usage, while
+   * an invoice can be discounted directly with no code involved. In
+   * production the codes account for a small fraction of the money
+   * actually discounted, so reporting redemptions understated it badly.
+   */
+  async discountUsage(q: ReportQuery): Promise<ReportData> {
+    const rows = await this.drizzle
+      .select({
+        number: invoices.number,
+        date: sql<string>`${this.day(invoices.issuedAt, q)}`,
+        customer: CUSTOMER_LABEL,
+        subtotal: invoices.subtotalMinor,
+        discount: invoices.discountMinor,
+        total: invoices.totalMinor,
+      })
+      .from(invoices)
+      .leftJoin(customers, eq(invoices.customerId, customers.id))
+      .where(
+        and(this.invoiceWindow(q, 'invoice'), sql`${invoices.discountMinor} > 0`),
+      )
+      .orderBy(desc(invoices.discountMinor));
+
+    const mapped = rows.map((r) => {
+      const subtotal = toMajor(r.subtotal);
+      const discount = toMajor(r.discount);
+      return {
+        number: r.number ?? '—',
+        date: String(r.date ?? ''),
+        customer: r.customer,
+        subtotal,
+        discount,
+        // How deep the discount was, which is the question a merchant is
+        // really asking when reviewing what was given away.
+        rate: subtotal ? `${((discount / subtotal) * 100).toFixed(1)}%` : '—',
+        total: toMajor(r.total),
+      };
+    });
+
+    const totalSubtotal = mapped.reduce((s, r) => s + r.subtotal, 0);
+    const totalDiscount = mapped.reduce((s, r) => s + r.discount, 0);
+
+    return {
+      columns: [
+        { field: 'customer', title: 'Customer' },
+        { field: 'discount', title: 'Discount', align: 'right', money: true },
+        { field: 'rate', title: 'Rate', align: 'right' },
+        { field: 'number', title: 'Invoice' },
+        { field: 'date', title: 'Date' },
+        { field: 'subtotal', title: 'Before discount', align: 'right', money: true },
+        { field: 'total', title: 'Invoiced', align: 'right', money: true },
+      ],
+      rows: mapped,
+      totals: {
+        customer: 'Total',
+        number: '',
+        date: '',
+        subtotal: totalSubtotal,
+        discount: totalDiscount,
+        rate: totalSubtotal
+          ? `${((totalDiscount / totalSubtotal) * 100).toFixed(1)}%`
+          : '—',
+        total: mapped.reduce((s, r) => s + r.total, 0),
+      },
+      period: this.period(q),
+      emptyMessage: 'No invoices were discounted in this period.',
+    };
+  }
+}

@@ -127,12 +127,37 @@ export class InvoiceService {
         ? Number((ord as any).discountTotalMinor)
         : Math.round(Number((ord as any)?.discountTotal ?? 0) * 100);
 
+    // The order's customer may have been deleted since the order was
+    // placed — production has orders pointing at a customer row that no
+    // longer exists. Writing that id would violate the foreign key and
+    // fail invoice creation outright, so it is verified first and left
+    // null when the customer is gone. customerSnapshot still carries the
+    // name for the printed document.
+    const rawCustomerId =
+      (ord as any).customerId ?? (ord as any).customer_id ?? null;
+    let resolvedCustomerId: string | null = null;
+    if (rawCustomerId) {
+      const [existingCustomer] = await tx
+        .select({ id: customers.id })
+        .from(customers)
+        .where(
+          and(eq(customers.id, rawCustomerId), eq(customers.companyId, companyId)),
+        )
+        .limit(1);
+      resolvedCustomerId = existingCustomer?.id ?? null;
+    }
+
     const [inv] = await tx
       .insert(invoices)
       .values({
         companyId,
         storeId: params.storeId ?? (ord as any).storeId ?? null,
         orderId,
+        // Carried from the order. Without this the column stays null and
+        // every report that groups or filters by customer has nothing to
+        // work with — the customerSnapshot below is a point-in-time copy
+        // for the printed document, not a usable foreign key.
+        customerId: resolvedCustomerId,
         type,
         status: 'draft',
         currency,

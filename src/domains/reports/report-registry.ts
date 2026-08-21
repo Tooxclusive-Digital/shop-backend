@@ -1,0 +1,268 @@
+/**
+ * The catalogue of available reports.
+ *
+ * Exists so the admin UI can enumerate reports rather than hardcoding a
+ * menu that drifts from what the backend actually implements, and so a
+ * new report is one entry plus a service method rather than changes in
+ * three places.
+ *
+ * Grouped the way a finance team thinks, not the way the code is
+ * organised — a merchant looking for AR aging does not care that it
+ * lives in the billing domain.
+ */
+
+export type ReportGroup =
+  | 'sales'
+  | 'receivables'
+  | 'payments'
+  | 'catalog'
+  | 'inventory'
+  | 'tax';
+
+/**
+ * Period reports cover a date range and require from/to. Snapshot reports
+ * describe a moment — stock on hand, balances as of today — and a date
+ * range is meaningless for them. The UI uses this to decide whether to
+ * show a date picker at all.
+ */
+export type ReportKind = 'period' | 'snapshot';
+
+export type ReportDefinition = {
+  key: string;
+  title: string;
+  description: string;
+  group: ReportGroup;
+  kind: ReportKind;
+  /** Extra filters this report accepts, beyond company/store/date. */
+  filters?: ReadonlyArray<'customerId' | 'locationId' | 'discountCodeId'>;
+
+  /**
+   * What the figures are measured against, shown under the report title.
+   *
+   * Two reports over the same dates can disagree legitimately — sales by
+   * issue date will not match sales by fulfilment date — so the basis is
+   * stated on the report rather than left for the reader to assume.
+   *
+   * Phrased as a bare noun ("Invoice Issue Date"), not a sentence
+   * fragment: it is rendered as a labelled field, so a leading "By"
+   * would read twice.
+   */
+  basis?: string;
+
+  /**
+   * False while a report is defined but not yet implemented.
+   *
+   * The registry doubles as the roadmap, so entries land here before the
+   * service exists. Without this the UI advertised reports that threw
+   * "not available yet" on click — the definition is useful, offering it
+   * as runnable is not.
+   */
+  available?: boolean;
+};
+
+export const REPORT_REGISTRY: readonly ReportDefinition[] = [
+  // ---- Receivables -------------------------------------------------
+  {
+    key: 'ar_aging_summary',
+    basis: 'Invoice Due Date',
+    title: 'AR Aging Summary',
+    description:
+      'Outstanding balances per customer, bucketed by how overdue they are.',
+    group: 'receivables',
+    kind: 'snapshot',
+  },
+  {
+    key: 'ar_aging_details',
+    basis: 'Invoice Due Date',
+    title: 'AR Aging Details',
+    description: 'Every unpaid invoice with its age and outstanding balance.',
+    group: 'receivables',
+    kind: 'snapshot',
+    filters: ['customerId'],
+  },
+  {
+    key: 'customer_balance_summary',
+    basis: 'Outstanding Balances',
+    title: 'Customer Balance Summary',
+    description: 'Invoiced, paid and outstanding totals per customer.',
+    group: 'receivables',
+    kind: 'snapshot',
+  },
+  {
+    key: 'invoice_details',
+    basis: 'Invoice Issue Date',
+    title: 'Invoice Details',
+    description: 'Every invoice issued in the period, with status and totals.',
+    group: 'receivables',
+    kind: 'period',
+    filters: ['customerId'],
+  },
+  {
+    key: 'credit_note_details',
+    basis: 'Credit Note Issue Date',
+    title: 'Credit Note Details',
+    description: 'Credit notes issued in the period and what they offset.',
+    group: 'receivables',
+    kind: 'period',
+    filters: ['customerId'],
+  },
+
+  // ---- Payments ----------------------------------------------------
+  {
+    key: 'payments_received',
+    basis: 'Payment Received Date',
+    title: 'Payments Received',
+    description: 'Payments in the period and the invoices they were applied to.',
+    group: 'payments',
+    kind: 'period',
+    filters: ['customerId'],
+  },
+  {
+    key: 'time_to_get_paid',
+    basis: 'Invoice Issue Date',
+    title: 'Time to Get Paid',
+    description:
+      'Average days between issuing an invoice and being paid in full.',
+    group: 'payments',
+    kind: 'period',
+  },
+
+  // ---- Sales -------------------------------------------------------
+  {
+    key: 'sales_summary',
+    basis: 'Invoice Issue Date',
+    title: 'Sales Summary',
+    description: 'Orders, revenue, discount and tax totals for the period.',
+    group: 'sales',
+    kind: 'period',
+  },
+  {
+    key: 'sales_by_item',
+    basis: 'Invoice Issue Date',
+    title: 'Sales by Item',
+    description: 'Units and revenue per product, ranked.',
+    group: 'sales',
+    kind: 'period',
+  },
+  {
+    key: 'sales_by_customer',
+    basis: 'Invoice Issue Date',
+    title: 'Sales by Customer',
+    description: 'Orders and revenue per customer, ranked.',
+    group: 'sales',
+    kind: 'period',
+    filters: ['customerId'],
+  },
+  {
+    key: 'discount_usage',
+    basis: 'Invoice Issue Date',
+    title: 'Discounts Given',
+    description:
+      'Every discounted invoice, how much came off, and how deep the discount went.',
+    group: 'sales',
+    kind: 'period',
+  },
+
+  // ---- Tax ---------------------------------------------------------
+  {
+    key: 'tax_summary',
+    basis: 'Invoice Issue Date — the tax point',
+    title: 'Tax Summary',
+    description: 'Tax collected per rate for the period.',
+    group: 'tax',
+    kind: 'period',
+  },
+
+  // ---- Existing services, surfaced here so the UI lists everything --
+  {
+    key: 'stock_snapshot',
+    basis: 'Current Stock on Hand',
+    title: 'Stock on Hand',
+    description: 'Current quantity and value per variant and location.',
+    group: 'inventory',
+    kind: 'snapshot',
+    filters: ['locationId'],
+  },
+  {
+    key: 'low_stock',
+    basis: 'Against Safety Stock Levels',
+    title: 'Low Stock',
+    description: 'Variants at or below their reorder threshold.',
+    group: 'inventory',
+    kind: 'snapshot',
+    filters: ['locationId'],
+  },
+  {
+    key: 'stock_movements',
+    basis: 'Movement Date',
+    title: 'Stock Movements',
+    description: 'Every inventory movement in the period.',
+    group: 'inventory',
+    kind: 'period',
+    filters: ['locationId'],
+  },
+  {
+    key: 'stock_valuation',
+    basis: 'Current Stock on Hand',
+    title: 'Stock Valuation',
+    description: 'What the stock on hand is worth, per variant and location.',
+    group: 'inventory',
+    kind: 'snapshot',
+    filters: ['locationId'],
+  },
+  {
+    key: 'dead_stock',
+    basis: 'No Movement in the Period',
+    title: 'Dead Stock',
+    description: 'Stock holding value that has not moved and is tying up cash.',
+    group: 'inventory',
+    kind: 'snapshot',
+  },
+  {
+    key: 'stock_period',
+    basis: 'Movement Date',
+    title: 'Stock Period Summary',
+    description: 'Opening and closing stock either side of a period.',
+    group: 'inventory',
+    kind: 'period',
+  },
+  {
+    key: 'transfer_summary',
+    basis: 'Transfer Created Date',
+    title: 'Transfer Summary',
+    description: 'Stock transfers between locations and their status.',
+    group: 'inventory',
+    kind: 'period',
+  },
+  {
+    key: 'dispatch_summary',
+    basis: 'Dispatch Date',
+    title: 'Dispatch Summary',
+    description: 'Orders dispatched in the period and where they went.',
+    group: 'inventory',
+    kind: 'period',
+  },
+  {
+    key: 'products_export',
+    basis: 'Current Catalogue',
+    title: 'Product Export',
+    description: 'Full product and variant catalogue.',
+    group: 'catalog',
+    kind: 'snapshot',
+  },
+] as const;
+
+export const REPORT_KEYS = REPORT_REGISTRY.map((r) => r.key);
+
+/**
+ * Look up a report, accepting either spelling of its key.
+ *
+ * Keys are snake_case internally (they map to service methods), but URLs
+ * read better hyphenated — /reports/ar-aging-summary. Normalising here
+ * rather than renaming the keys means one lookup understands both, so
+ * links that already use underscores keep resolving.
+ */
+export function findReport(key: string): ReportDefinition | undefined {
+  const normalised = key.replace(/-/g, '_');
+  return REPORT_REGISTRY.find((r) => r.key === normalised);
+}

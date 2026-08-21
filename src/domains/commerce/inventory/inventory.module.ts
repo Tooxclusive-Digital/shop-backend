@@ -8,7 +8,7 @@ import { InventoryStockService } from './services/inventory-stock.service';
 import { InventoryTransfersService } from './services/inventory-transfers.service';
 import { InventoryLedgerService } from './services/inventory-ledger.service';
 import { InventoryAvailabilityService } from './services/inventory-availability.service';
-import { InventoryReportService } from './reports/inventory-report.service';
+import { InventoryReportService } from 'src/domains/reports/services/inventory-report.service';
 import { InventoryReservationExpiryCronService } from './services/inventory-reservation-expiry.cron.service';
 
 @Module({

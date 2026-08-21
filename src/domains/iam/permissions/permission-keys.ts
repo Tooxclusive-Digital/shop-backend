@@ -242,6 +242,12 @@ export const PermissionKeys = [
   'analytics.write',
   'analytics.read',
 
+  // Reports — separate from analytics.read because they are different
+  // jobs: analytics is reading figures on screen, reports is generating
+  // a file of underlying records to send on. A finance role may need one
+  // without the other.
+  'reports.read',
+
   // Quotes
   'quotes.read',
   'quotes.create',

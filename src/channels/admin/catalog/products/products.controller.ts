@@ -20,7 +20,7 @@ import { ProductQueryDto } from './dto/product-query.dto';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { mapProductToDetailResponse } from 'src/domains/catalog/mappers/product.mapper';
 import { CreateProductDto, UpdateProductDto } from './dto';
-import { ProductsReportService } from 'src/domains/catalog/reports/products-report.service';
+import { ProductsReportService } from 'src/domains/reports/services/products-report.service';
 import { BundleComponentsService } from 'src/domains/catalog/services/bundle-components.service';
 import { UpdateBundleComponentsDto } from './dto/update-bundle-components.dto';
 import { PlanGuard } from '../../common/guards/plan.guard';

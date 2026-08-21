@@ -25,7 +25,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PlanGuard } from '../../common/guards/plan.guard';
 import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
-import { InvoiceReportService } from 'src/domains/billing/invoice/invoice-report.service';
+import { InvoiceReportService } from 'src/domains/reports/services/invoice-report.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 

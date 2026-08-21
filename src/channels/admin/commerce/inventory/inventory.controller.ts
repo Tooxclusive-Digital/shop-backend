@@ -32,7 +32,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PlanGuard } from '../../common/guards/plan.guard';
 import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { ListInventoryMovementsDto } from './dto/list-invertory-movements.dto';
-import { InventoryReportService } from 'src/domains/commerce/inventory/reports/inventory-report.service';
+import { InventoryReportService } from 'src/domains/reports/services/inventory-report.service';
 import { UpdateTransferItemsDto } from './dto/update-transfer-items.dto';
 
 @Controller('inventory')

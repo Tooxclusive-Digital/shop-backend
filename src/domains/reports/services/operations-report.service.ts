@@ -323,6 +323,7 @@ export class OperationsReportService {
         due: this.day(invoices.dueAt, q),
         // Snapshot first: invoices are written with customer_id null in
         // production, so joining first labels every row "Unknown".
+        customerId: invoices.customerId,
         customer: sql<string>`coalesce(nullif(trim(${invoices.customerSnapshot} ->> 'name'), ''), nullif(trim(${customers.displayName}), ''), 'Unknown customer')`,
         status: invoices.status,
         total: invoices.totalMinor,
@@ -338,6 +339,7 @@ export class OperationsReportService {
       number: r.number ?? '—',
       issued: String(r.issued ?? ''),
       due: r.due ? String(r.due) : '—',
+      customerId: r.customerId ?? '',
       customer: r.customer,
       status: humanLabel(r.status),
       total: toMajor(r.total),
@@ -350,7 +352,11 @@ export class OperationsReportService {
         { field: 'number', title: 'Invoice' },
         { field: 'issued', title: 'Issued' },
         { field: 'due', title: 'Due' },
-        { field: 'customer', title: 'Customer' },
+        {
+          field: 'customer',
+          title: 'Customer',
+          linkTo: { hrefBase: '/customers', idField: 'customerId' },
+        },
         { field: 'status', title: 'Status' },
         { field: 'total', title: 'Total', align: 'right', money: true },
         { field: 'paid', title: 'Paid', align: 'right', money: true },

@@ -82,7 +82,12 @@ export class ReceivablesReportService {
         ? await ExportUtil.exportToExcel(rows, columns, filenameBase)
         : ExportUtil.exportToCSV(rows, columns, filenameBase);
 
-    return this.aws.uploadFilePath(filePath, companyId, 'report', 'receivables');
+    return this.aws.uploadFilePath(
+      filePath,
+      companyId,
+      'report',
+      'receivables',
+    );
   }
 
   /**
@@ -182,7 +187,10 @@ export class ReceivablesReportService {
   ) {
     const format = opts?.format ?? 'csv';
     const asOf = new Date();
-    const invoiceRows = await this.outstandingInvoices(companyId, opts?.storeId);
+    const invoiceRows = await this.outstandingInvoices(
+      companyId,
+      opts?.storeId,
+    );
 
     const byCustomer = new Map<string, Record<string, any>>();
 
@@ -389,7 +397,9 @@ export class ReceivablesReportService {
         return {
           customer: this.customerLabel(r),
           number: r.number ?? '—',
-          issued: r.issuedAt ? new Date(r.issuedAt).toISOString().slice(0, 10) : '',
+          issued: r.issuedAt
+            ? new Date(r.issuedAt).toISOString().slice(0, 10)
+            : '',
           due: r.dueAt ? new Date(r.dueAt).toISOString().slice(0, 10) : '—',
           total: Number(r.totalMinor ?? 0) / 100,
           paid: Number(r.paidMinor ?? 0) / 100,
@@ -436,7 +446,13 @@ export class ReceivablesReportService {
 
     const byCustomer = new Map<
       string,
-      { customer: string; invoices: number; invoiced: number; paid: number; balance: number }
+      {
+        customer: string;
+        invoices: number;
+        invoiced: number;
+        paid: number;
+        balance: number;
+      }
     >();
 
     for (const r of rows) {
@@ -458,7 +474,9 @@ export class ReceivablesReportService {
       byCustomer.set(key, entry);
     }
 
-    const mapped = [...byCustomer.values()].sort((a, b) => b.balance - a.balance);
+    const mapped = [...byCustomer.values()].sort(
+      (a, b) => b.balance - a.balance,
+    );
 
     return {
       columns: [
@@ -481,5 +499,4 @@ export class ReceivablesReportService {
       emptyMessage: 'No customer has an outstanding balance.',
     };
   }
-
 }

@@ -112,7 +112,8 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     key: 'payments_received',
     basis: 'Payment Received Date',
     title: 'Payments Received',
-    description: 'Payments in the period and the invoices they were applied to.',
+    description:
+      'Payments in the period and the invoices they were applied to.',
     group: 'payments',
     kind: 'period',
     filters: ['customerId'],

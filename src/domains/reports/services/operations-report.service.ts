@@ -19,9 +19,6 @@ import { humanLabel } from '../report-labels';
 
 const toMajor = (minor: unknown): number => Number(minor ?? 0) / 100;
 
-const isoDay = (d: Date | string | null | undefined): string =>
-  d ? new Date(d).toISOString().slice(0, 10) : '';
-
 /**
  * The timezone, safe to inline into SQL.
  *
@@ -184,7 +181,8 @@ export class OperationsReportService {
   /** Every stock change in the period, newest first. */
   async stockMovementsData(q: ReportQuery): Promise<ReportData> {
     const clauses = [eq(inventoryMovements.companyId, q.companyId)];
-    if (q.from) clauses.push(gte(inventoryMovements.createdAt, new Date(q.from)));
+    if (q.from)
+      clauses.push(gte(inventoryMovements.createdAt, new Date(q.from)));
     if (q.to) clauses.push(lte(inventoryMovements.createdAt, new Date(q.to)));
     if (q.storeId) clauses.push(eq(inventoryMovements.storeId, q.storeId));
     if (q.locationId)
@@ -289,7 +287,12 @@ export class OperationsReportService {
         { field: 'barcode', title: 'Barcode' },
         { field: 'status', title: 'Status' },
         { field: 'price', title: 'Price', align: 'right', money: true },
-        { field: 'salePrice', title: 'Sale price', align: 'right', money: true },
+        {
+          field: 'salePrice',
+          title: 'Sale price',
+          align: 'right',
+          money: true,
+        },
       ],
       rows: mapped,
       totals: null,
@@ -421,7 +424,12 @@ export class OperationsReportService {
         { field: 'sku', title: 'SKU' },
         { field: 'location', title: 'Location' },
         { field: 'available', title: 'Available', align: 'right' },
-        { field: 'unitPrice', title: 'Unit price', align: 'right', money: true },
+        {
+          field: 'unitPrice',
+          title: 'Unit price',
+          align: 'right',
+          money: true,
+        },
         { field: 'value', title: 'Retail value', align: 'right', money: true },
       ],
       rows: mapped,
@@ -446,7 +454,9 @@ export class OperationsReportService {
    * stock are excluded since there is nothing to free up.
    */
   async deadStockData(q: ReportQuery): Promise<ReportData> {
-    const since = q.from ? new Date(q.from) : new Date(Date.now() - 30 * 86_400_000);
+    const since = q.from
+      ? new Date(q.from)
+      : new Date(Date.now() - 30 * 86_400_000);
 
     const clauses = [
       eq(inventoryItems.companyId, q.companyId),
@@ -476,7 +486,11 @@ export class OperationsReportService {
         eq(inventoryItems.locationId, inventoryLocations.id),
       )
       .where(and(...clauses))
-      .orderBy(desc(sql`${inventoryItems.available} * coalesce(${productVariants.regularPrice}, 0)`));
+      .orderBy(
+        desc(
+          sql`${inventoryItems.available} * coalesce(${productVariants.regularPrice}, 0)`,
+        ),
+      );
 
     const mapped = rows.map((r) => {
       const qty = Number(r.available ?? 0);
@@ -514,7 +528,8 @@ export class OperationsReportService {
   /** Net stock change per item across the period. */
   async stockPeriodData(q: ReportQuery): Promise<ReportData> {
     const clauses = [eq(inventoryMovements.companyId, q.companyId)];
-    if (q.from) clauses.push(gte(inventoryMovements.createdAt, new Date(q.from)));
+    if (q.from)
+      clauses.push(gte(inventoryMovements.createdAt, new Date(q.from)));
     if (q.to) clauses.push(lte(inventoryMovements.createdAt, new Date(q.to)));
     if (q.storeId) clauses.push(eq(inventoryMovements.storeId, q.storeId));
 
@@ -572,7 +587,8 @@ export class OperationsReportService {
   /** Stock transfers between locations. */
   async transferSummaryData(q: ReportQuery): Promise<ReportData> {
     const clauses = [eq(inventoryTransfers.companyId, q.companyId)];
-    if (q.from) clauses.push(gte(inventoryTransfers.createdAt, new Date(q.from)));
+    if (q.from)
+      clauses.push(gte(inventoryTransfers.createdAt, new Date(q.from)));
     if (q.to) clauses.push(lte(inventoryTransfers.createdAt, new Date(q.to)));
 
     const from = alias(inventoryLocations, 'from_location');
@@ -653,5 +669,4 @@ export class OperationsReportService {
       emptyMessage: 'Nothing was dispatched in this period.',
     };
   }
-
 }

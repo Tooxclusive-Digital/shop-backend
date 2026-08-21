@@ -201,6 +201,7 @@ export class ReceivablesReportService {
       const key = this.customerKey(r);
       if (!byCustomer.has(key)) {
         byCustomer.set(key, {
+          customerId: r.customerId ?? '',
           customer: this.customerLabel(r),
           email: r.customerEmail ?? '',
           currency: r.currency,
@@ -279,6 +280,7 @@ export class ReceivablesReportService {
         return {
           _sort: overdue,
           number: r.number ?? '',
+          customerId: r.customerId ?? '',
           customer: this.customerLabel(r),
           issuedAt: fmtDate(r.issuedAt),
           dueAt: fmtDate(r.dueAt),
@@ -341,7 +343,12 @@ export class ReceivablesReportService {
       const key = this.customerKey(r);
       let entry = byCustomer.get(key);
       if (!entry) {
-        entry = { customer: this.customerLabel(r), invoices: 0, owing: 0 };
+        entry = {
+          customerId: r.customerId ?? '',
+          customer: this.customerLabel(r),
+          invoices: 0,
+          owing: 0,
+        };
         for (const b of BUCKETS) entry[b.key] = 0;
         byCustomer.set(key, entry);
       }
@@ -367,7 +374,11 @@ export class ReceivablesReportService {
 
     return {
       columns: [
-        { field: 'customer', title: 'Customer' },
+        {
+          field: 'customer',
+          title: 'Customer',
+          linkTo: { hrefBase: '/customers', idField: 'customerId' },
+        },
         { field: 'invoices', title: 'Invoices', align: 'right' },
         { field: 'owing', title: 'Owing', align: 'right', money: true },
         ...BUCKETS.map((b) => ({
@@ -395,6 +406,7 @@ export class ReceivablesReportService {
       .map((r) => {
         const days = this.daysOverdue(r.dueAt, asOf);
         return {
+          customerId: r.customerId ?? '',
           customer: this.customerLabel(r),
           number: r.number ?? '—',
           issued: r.issuedAt
@@ -412,7 +424,11 @@ export class ReceivablesReportService {
 
     return {
       columns: [
-        { field: 'customer', title: 'Customer' },
+        {
+          field: 'customer',
+          title: 'Customer',
+          linkTo: { hrefBase: '/customers', idField: 'customerId' },
+        },
         { field: 'number', title: 'Invoice' },
         { field: 'issued', title: 'Issued' },
         { field: 'due', title: 'Due' },
@@ -461,6 +477,7 @@ export class ReceivablesReportService {
       // collapse every customer into a single "unknown" row.
       const key = this.customerKey(r);
       const entry = byCustomer.get(key) ?? {
+        customerId: r.customerId ?? '',
         customer: this.customerLabel(r),
         invoices: 0,
         invoiced: 0,
@@ -480,7 +497,11 @@ export class ReceivablesReportService {
 
     return {
       columns: [
-        { field: 'customer', title: 'Customer' },
+        {
+          field: 'customer',
+          title: 'Customer',
+          linkTo: { hrefBase: '/customers', idField: 'customerId' },
+        },
         { field: 'invoices', title: 'Invoices', align: 'right' },
         { field: 'invoiced', title: 'Invoiced', align: 'right', money: true },
         { field: 'paid', title: 'Paid', align: 'right', money: true },

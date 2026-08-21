@@ -51,6 +51,18 @@ function safeZone(zone: string | undefined): string {
   return zone;
 }
 
+/**
+ * The customer column, linking to the customer record.
+ *
+ * Defined once so every report that names a customer links the same way,
+ * and so the id field they must emit is stated in one place.
+ */
+const CUSTOMER_COLUMN = {
+  field: 'customer',
+  title: 'Customer',
+  linkTo: { hrefBase: '/customers', idField: 'customerId' },
+} as const;
+
 const LIVE_INVOICE_STATUSES = ['issued', 'partially_paid', 'paid'] as const;
 
 /**
@@ -265,6 +277,10 @@ export class FinanceReportService {
   async salesByCustomer(q: ReportQuery): Promise<ReportData> {
     const rows = await this.drizzle
       .select({
+        // Aggregated because the grouping key is the coalesce below, not
+        // this column — Postgres rejects a bare reference to it. Every row
+        // in a group shares the same id, so max() is just a way to read it.
+        customerId: sql<string | null>`max(${invoices.customerId}::text)`,
         customer: sql<string>`max(${CUSTOMER_LABEL})`,
         count: sql<string>`count(*)`,
         gross: sql<string>`sum(${invoices.subtotalMinor})`,
@@ -294,6 +310,7 @@ export class FinanceReportService {
       .orderBy(desc(sql`sum(${invoices.totalMinor})`));
 
     const mapped = rows.map((r) => ({
+      customerId: r.customerId ?? '',
       customer: r.customer,
       count: Number(r.count),
       gross: toMajor(r.gross),
@@ -305,7 +322,7 @@ export class FinanceReportService {
 
     return {
       columns: [
-        { field: 'customer', title: 'Customer' },
+        CUSTOMER_COLUMN,
         { field: 'count', title: 'Invoices', align: 'right' },
         { field: 'gross', title: 'Gross', align: 'right', money: true },
         { field: 'discount', title: 'Discount', align: 'right', money: true },
@@ -357,6 +374,7 @@ export class FinanceReportService {
       .select({
         date: sql<string>`${this.day(payments.receivedAt, q)}`,
         method: payments.method,
+        customerId: invoices.customerId,
         customer: CUSTOMER_LABEL,
         invoiceNumber: sql<string>`coalesce(${invoices.number}, '—')`,
         amount: payments.amountMinor,
@@ -370,6 +388,7 @@ export class FinanceReportService {
     const mapped = rows.map((r) => ({
       date: String(r.date ?? ''),
       method: humanLabel(r.method),
+      customerId: r.customerId ?? '',
       customer: r.customer,
       invoiceNumber: r.invoiceNumber,
       amount: toMajor(r.amount),
@@ -379,7 +398,7 @@ export class FinanceReportService {
       columns: [
         { field: 'date', title: 'Date' },
         { field: 'method', title: 'Method' },
-        { field: 'customer', title: 'Customer' },
+        CUSTOMER_COLUMN,
         { field: 'invoiceNumber', title: 'Invoice' },
         { field: 'amount', title: 'Amount', align: 'right', money: true },
       ],
@@ -418,6 +437,7 @@ export class FinanceReportService {
     const rows = await this.drizzle
       .select({
         number: invoices.number,
+        customerId: invoices.customerId,
         customer: CUSTOMER_LABEL,
         issued: sql<string>`${this.day(invoices.issuedAt, q)}`,
         settled: sql<string>`date(max(${paymentAllocations.createdAt}) at time zone ${sql.raw(`'${safeZone(q.timezone)}'`)})`,
@@ -449,6 +469,7 @@ export class FinanceReportService {
 
     const mapped = rows.map((r) => ({
       number: r.number ?? '—',
+      customerId: r.customerId ?? '',
       customer: r.customer,
       issued: String(r.issued ?? ''),
       settled: String(r.settled ?? ''),
@@ -465,7 +486,7 @@ export class FinanceReportService {
     return {
       columns: [
         { field: 'number', title: 'Invoice' },
-        { field: 'customer', title: 'Customer' },
+        CUSTOMER_COLUMN,
         { field: 'issued', title: 'Issued' },
         { field: 'settled', title: 'Settled' },
         { field: 'total', title: 'Total', align: 'right', money: true },
@@ -492,6 +513,7 @@ export class FinanceReportService {
       .select({
         number: invoices.number,
         date: sql<string>`${this.day(invoices.issuedAt, q)}`,
+        customerId: invoices.customerId,
         customer: CUSTOMER_LABEL,
         status: invoices.status,
         total: invoices.totalMinor,
@@ -504,6 +526,7 @@ export class FinanceReportService {
     const mapped = rows.map((r) => ({
       number: r.number ?? '—',
       date: String(r.date ?? ''),
+      customerId: r.customerId ?? '',
       customer: r.customer,
       status: humanLabel(r.status),
       total: toMajor(r.total),
@@ -513,7 +536,7 @@ export class FinanceReportService {
       columns: [
         { field: 'number', title: 'Credit note' },
         { field: 'date', title: 'Date' },
-        { field: 'customer', title: 'Customer' },
+        CUSTOMER_COLUMN,
         { field: 'status', title: 'Status' },
         { field: 'total', title: 'Total', align: 'right', money: true },
       ],
@@ -546,6 +569,7 @@ export class FinanceReportService {
       .select({
         number: invoices.number,
         date: sql<string>`${this.day(invoices.issuedAt, q)}`,
+        customerId: invoices.customerId,
         customer: CUSTOMER_LABEL,
         subtotal: invoices.subtotalMinor,
         discount: invoices.discountMinor,
@@ -567,6 +591,7 @@ export class FinanceReportService {
       return {
         number: r.number ?? '—',
         date: String(r.date ?? ''),
+        customerId: r.customerId ?? '',
         customer: r.customer,
         subtotal,
         discount,
@@ -582,7 +607,7 @@ export class FinanceReportService {
 
     return {
       columns: [
-        { field: 'customer', title: 'Customer' },
+        CUSTOMER_COLUMN,
         { field: 'discount', title: 'Discount', align: 'right', money: true },
         { field: 'rate', title: 'Rate', align: 'right' },
         { field: 'number', title: 'Invoice' },

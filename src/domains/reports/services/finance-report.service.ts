@@ -19,9 +19,6 @@ const toMajor = (minor: unknown): number => Number(minor ?? 0) / 100;
 const bpsToPercent = (bps: unknown): string =>
   `${(Number(bps ?? 0) / 100).toFixed(2)}%`;
 
-const isoDay = (d: Date | string | null | undefined): string =>
-  d ? new Date(d).toISOString().slice(0, 10) : '';
-
 /**
  * Statuses that represent a real, issued document. Drafts are excluded
  * everywhere: they are not yet a claim on anyone, and including them
@@ -53,7 +50,6 @@ function safeZone(zone: string | undefined): string {
   if (!zone || !/^[A-Za-z0-9/_+-]{1,64}$/.test(zone)) return 'UTC';
   return zone;
 }
-
 
 const LIVE_INVOICE_STATUSES = ['issued', 'partially_paid', 'paid'] as const;
 
@@ -429,7 +425,10 @@ export class FinanceReportService {
         days: sql<string>`date_part('day', max(${paymentAllocations.createdAt}) - ${invoices.issuedAt})`,
       })
       .from(invoices)
-      .innerJoin(paymentAllocations, eq(paymentAllocations.invoiceId, invoices.id))
+      .innerJoin(
+        paymentAllocations,
+        eq(paymentAllocations.invoiceId, invoices.id),
+      )
       .leftJoin(customers, eq(invoices.customerId, customers.id))
       .where(and(...clauses))
       .groupBy(
@@ -442,7 +441,11 @@ export class FinanceReportService {
         customers.firstName,
         customers.lastName,
       )
-      .orderBy(desc(sql`date_part('day', max(${paymentAllocations.createdAt}) - ${invoices.issuedAt})`));
+      .orderBy(
+        desc(
+          sql`date_part('day', max(${paymentAllocations.createdAt}) - ${invoices.issuedAt})`,
+        ),
+      );
 
     const mapped = rows.map((r) => ({
       number: r.number ?? '—',
@@ -551,7 +554,10 @@ export class FinanceReportService {
       .from(invoices)
       .leftJoin(customers, eq(invoices.customerId, customers.id))
       .where(
-        and(this.invoiceWindow(q, 'invoice'), sql`${invoices.discountMinor} > 0`),
+        and(
+          this.invoiceWindow(q, 'invoice'),
+          sql`${invoices.discountMinor} > 0`,
+        ),
       )
       .orderBy(desc(invoices.discountMinor));
 
@@ -581,7 +587,12 @@ export class FinanceReportService {
         { field: 'rate', title: 'Rate', align: 'right' },
         { field: 'number', title: 'Invoice' },
         { field: 'date', title: 'Date' },
-        { field: 'subtotal', title: 'Before discount', align: 'right', money: true },
+        {
+          field: 'subtotal',
+          title: 'Before discount',
+          align: 'right',
+          money: true,
+        },
         { field: 'total', title: 'Invoiced', align: 'right', money: true },
       ],
       rows: mapped,

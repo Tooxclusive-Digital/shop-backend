@@ -1,9 +1,6 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { findReport } from '../report-registry';
-import {
-  resolveDateRange,
-  type ReportDatePreset,
-} from '../report-date-range';
+import { resolveDateRange, type ReportDatePreset } from '../report-date-range';
 import { ProductsReportService } from './products-report.service';
 import { FinanceReportService } from './finance-report.service';
 import { OperationsReportService } from './operations-report.service';
@@ -203,9 +200,9 @@ export class ReportRunnerService {
    * Upload helpers return { key, url }; callers only need the URL, and
    * exposing the S3 key would leak internal storage layout.
    */
-  private static url(
-    result: { url: string } | string | null | undefined,
-  ): { url: string } {
+  private static url(result: { url: string } | string | null | undefined): {
+    url: string;
+  } {
     if (!result) {
       throw new BadRequestException('No data available for this report');
     }
@@ -234,34 +231,42 @@ export class ReportRunnerService {
     switch (definition.key) {
       // ---- receivables ---------------------------------------------
       case 'ar_aging_summary':
-        return ReportRunnerService.url(await this.receivables.exportArAgingSummary(companyId, {
+        return ReportRunnerService.url(
+          await this.receivables.exportArAgingSummary(companyId, {
             storeId,
             format,
-          }));
+          }),
+        );
 
       case 'ar_aging_details':
-        return ReportRunnerService.url(await this.receivables.exportArAgingDetails(companyId, {
+        return ReportRunnerService.url(
+          await this.receivables.exportArAgingDetails(companyId, {
             storeId,
             customerId,
             format,
-          }));
+          }),
+        );
 
       // ---- billing --------------------------------------------------
       case 'invoice_details':
-        return ReportRunnerService.url(await this.invoices.exportMonthlyStatement(companyId, {
+        return ReportRunnerService.url(
+          await this.invoices.exportMonthlyStatement(companyId, {
             from: range!.from,
             to: range!.to,
             storeId,
             format,
-          }));
+          }),
+        );
 
       // ---- inventory ------------------------------------------------
       case 'stock_snapshot':
-        return ReportRunnerService.url(await this.inventory.exportStockSnapshot(companyId, {
+        return ReportRunnerService.url(
+          await this.inventory.exportStockSnapshot(companyId, {
             storeId,
             locationId,
             format,
-          }));
+          }),
+        );
 
       case 'low_stock':
         return ReportRunnerService.url(
@@ -269,13 +274,15 @@ export class ReportRunnerService {
         );
 
       case 'stock_movements':
-        return ReportRunnerService.url(await this.inventory.exportMovements(companyId, {
+        return ReportRunnerService.url(
+          await this.inventory.exportMovements(companyId, {
             storeId,
             locationId,
             from: range!.from.toISOString(),
             to: range!.to.toISOString(),
             format,
-          }));
+          }),
+        );
 
       // ---- catalog --------------------------------------------------
       case 'stock_valuation':
@@ -321,10 +328,12 @@ export class ReportRunnerService {
         );
 
       case 'products_export':
-        return ReportRunnerService.url(await this.products.exportProductsToS3(companyId, {
+        return ReportRunnerService.url(
+          await this.products.exportProductsToS3(companyId, {
             storeId,
             format,
-          }));
+          }),
+        );
 
       default:
         // Everything else exports from the same ReportData the table

@@ -29,6 +29,8 @@ export function humanLabel(value: string | null | undefined): string {
 
   return key
     .split(/[_\s-]+/)
-    .map((word) => SPECIAL[word] ?? word.charAt(0).toUpperCase() + word.slice(1))
+    .map(
+      (word) => SPECIAL[word] ?? word.charAt(0).toUpperCase() + word.slice(1),
+    )
     .join(' ');
 }

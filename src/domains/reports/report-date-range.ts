@@ -62,7 +62,10 @@ export function resolveDateRange(
     case 'this_week':
       // Monday start: the ISO convention, and how a business week reads
       // in the markets this platform serves.
-      return { from: startOfDay(subDays(now, (now.getDay() + 6) % 7)), to: endOfDay(now) };
+      return {
+        from: startOfDay(subDays(now, (now.getDay() + 6) % 7)),
+        to: endOfDay(now),
+      };
 
     case 'this_month':
       return { from: startOfMonth(now), to: endOfDay(now) };

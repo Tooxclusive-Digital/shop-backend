@@ -141,7 +141,10 @@ export class InvoiceService {
         .select({ id: customers.id })
         .from(customers)
         .where(
-          and(eq(customers.id, rawCustomerId), eq(customers.companyId, companyId)),
+          and(
+            eq(customers.id, rawCustomerId),
+            eq(customers.companyId, companyId),
+          ),
         )
         .limit(1);
       resolvedCustomerId = existingCustomer?.id ?? null;

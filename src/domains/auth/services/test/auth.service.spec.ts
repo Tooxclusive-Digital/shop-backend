@@ -319,7 +319,7 @@ describe('AuthService', () => {
       });
       permissionsService.getPermissionKeysForUser.mockResolvedValue([]);
       permissionsService.getEffectivePermissionsForUser.mockResolvedValue([]);
-    permissionsService.getEffectivePermissionsForUser.mockResolvedValue([]);
+      permissionsService.getEffectivePermissionsForUser.mockResolvedValue([]);
 
       const result = await service.verifyCode(
         'temp-token',

@@ -47,6 +47,26 @@ export class PermissionsController extends BaseController {
   //   return this.permissionsService.syncAllCompanyPermissions();
   // }
 
+  /**
+   * The signed-in user's own permissions, including plan and trial tags.
+   *
+   * Exists so the session cookie does not have to carry them. An owner
+   * holds 716 permissions — about 16KB of JSON, ~22KB once signed — which
+   * next-auth splits across six cookie chunks sent on every request, and
+   * that overflows the 8KB header limit Fastify and most proxies impose.
+   *
+   * Deliberately ungated: every authenticated user may read their own
+   * permission list, and gating it on 'permissions.read' would make the
+   * UI unable to discover what the user can do.
+   */
+  @Get('me')
+  @UseGuards(JwtAuthGuard)
+  async myPermissions(@CurrentUser() user: User) {
+    return this.permissionsService.getEffectivePermissionsForCurrentUser(
+      user.id,
+    );
+  }
+
   @Get()
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['permissions.read'])

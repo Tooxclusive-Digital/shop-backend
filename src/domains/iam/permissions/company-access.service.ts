@@ -19,11 +19,6 @@ import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { DefaultRolePermissions } from './roles';
 import { User } from 'src/channels/admin/common/types/user.type';
-import { WarehouseStaffPermissions } from './roles/warehouse-staff.permissions';
-import { InventoryManagerPermissions } from './roles/inventory-manager.permission';
-import { SalesPermissions } from './roles/sales.permissions';
-import { MarketingPermissions } from './roles/marketing.permissions';
-import { AccountantPermissions } from './roles/accountant.permissions';
 
 @Injectable()
 export class CompanyAccessService {
@@ -80,10 +75,15 @@ export class CompanyAccessService {
 
   /**
    * Seed default roles for a new company.
-   * Canonical role set: owner, manager, staff, support.
+   *
+   * Derived from DefaultRolePermissions rather than listed here: the two
+   * had drifted, leaving new companies with four roles while nine were
+   * defined, so accountant, sales, marketing, inventory_manager and
+   * warehouse_staff could never be assigned. Reading the map means adding
+   * a role there seeds it everywhere.
    */
   async createDefaultRoles(companyId: string) {
-    const defaultRoles = ['owner', 'manager', 'staff', 'support'] as const;
+    const defaultRoles = Object.keys(DefaultRolePermissions);
 
     const insertedRoles = await this.db
       .insert(companyRoles)
@@ -582,34 +582,26 @@ export class CompanyAccessService {
     return { success: true };
   }
 
+  /**
+   * Create any system role a company is missing.
+   *
+   * Derived from DefaultRolePermissions rather than a hardcoded list —
+   * that list had already drifted once, and a second copy would drift
+   * again the next time a role is added.
+   */
   async seedMissingSystemRolesForCompany(companyId: string) {
-    const systemRolesToEnsure = [
-      {
-        name: 'warehouse_staff',
-        displayName: 'Warehouse Staff',
-        permissions: WarehouseStaffPermissions,
-      },
-      {
-        name: 'inventory_manager',
-        displayName: 'Inventory Manager',
-        permissions: InventoryManagerPermissions,
-      },
-      {
-        name: 'sales',
-        displayName: 'Sales',
-        permissions: SalesPermissions,
-      },
-      {
-        name: 'marketing',
-        displayName: 'Marketing',
-        permissions: MarketingPermissions,
-      },
-      {
-        name: 'accountant',
-        displayName: 'Accountant',
-        permissions: AccountantPermissions,
-      },
-    ];
+    const systemRolesToEnsure = Object.entries(DefaultRolePermissions)
+      // Owner is created with the company; re-seeding it would be a no-op
+      // at best and could reset a deliberately customised role.
+      .filter(([name]) => name !== 'owner')
+      .map(([name, permissions]) => ({
+        name,
+        displayName: name
+          .split('_')
+          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+          .join(' '),
+        permissions,
+      }));
 
     for (const roleDef of systemRolesToEnsure) {
       await this.ensureSystemRoleWithPermissions(companyId, roleDef);

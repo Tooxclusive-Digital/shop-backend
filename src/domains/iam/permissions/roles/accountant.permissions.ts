@@ -1,48 +1,20 @@
-import { BASE } from './constant';
+import { ManagerPermissions } from './manager.permissions';
 
+/**
+ * Everything a manager can do, plus the company's own billing.
+ *
+ * Accountant is deliberately a superset of manager rather than a
+ * narrower finance role: the person handling the books here also runs
+ * the business day to day, and needs to reconcile against orders,
+ * inventory and customers rather than only see invoices.
+ *
+ * What it adds is subscription.* — reading and settling what the company
+ * owes us. That is the whole reason the role is distinct: managers run
+ * the store, accountants also handle the bill for it.
+ */
 export const AccountantPermissions = [
-  ...BASE,
+  ...ManagerPermissions,
 
-  // Orders — visibility only, to reconcile payments against sales
-  'orders.read',
-
-  // Inventory — visibility only, for valuation/reporting
-  'inventory.read',
-  'inventory.items.read',
-  'inventory.transfers.read',
-
-  // Locations — needed to view/filter inventory by location
-  'locations.read',
-
-  // Products — context for orders/invoices
-  'products.read',
-
-  // Invoices — full management
-  'billing.invoiceTemplates.read',
-  'billing.invoiceTemplates.preview',
-  'billing.invoiceBranding.read',
-  'billing.invoices.read',
-  'reports.read',
-  'billing.invoices.create',
-  'billing.invoices.createFromOrder',
-  'billing.invoices.updateDraft',
-  'billing.invoices.recalculate',
-  'billing.invoices.issue',
-  'billing.invoices.void',
-  'billing.invoices.pdf.preview',
-  'billing.invoices.pdf.generate',
-  'billing.invoices.documents.read',
-
-  // Payments — full management
-  'billing.payments.read',
-  'billing.payments.create',
-  'billing.payments.confirm',
-  'billing.payments.allocate',
-  'billing.payments.refund',
-
-  // Taxes — full management (accounting-adjacent config)
-  'billing.taxes.read',
-  'billing.taxes.create',
-  'billing.taxes.update',
-  'billing.taxes.delete',
+  'subscription.read',
+  'subscription.manage',
 ];

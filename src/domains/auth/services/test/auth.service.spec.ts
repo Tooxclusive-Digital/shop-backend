@@ -138,6 +138,7 @@ describe('AuthService', () => {
           provide: PermissionsService,
           useValue: {
             getPermissionKeysForUser: jest.fn().mockResolvedValue([]),
+            getEffectivePermissionsForUser: jest.fn().mockResolvedValue([]),
           },
         },
         {
@@ -193,6 +194,7 @@ describe('AuthService', () => {
       refreshToken: 'refresh-token',
     });
     permissionsService.getPermissionKeysForUser.mockResolvedValue([]);
+    permissionsService.getEffectivePermissionsForUser.mockResolvedValue([]);
 
     return user;
   }
@@ -316,6 +318,8 @@ describe('AuthService', () => {
         refreshToken: 'refresh-token',
       });
       permissionsService.getPermissionKeysForUser.mockResolvedValue([]);
+      permissionsService.getEffectivePermissionsForUser.mockResolvedValue([]);
+      permissionsService.getEffectivePermissionsForUser.mockResolvedValue([]);
 
       const result = await service.verifyCode(
         'temp-token',

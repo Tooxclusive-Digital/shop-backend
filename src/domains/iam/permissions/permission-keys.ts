@@ -110,6 +110,13 @@ export const PermissionKeys = [
   'credits.read',
   'credits.manage',
 
+  // Subscription — our own billing relationship with the merchant.
+  // Split from credits.* because that key names message credits, and
+  // granting someone the ability to top those up should not also let
+  // them renew or cancel the company's subscription.
+  'subscription.read',
+  'subscription.manage',
+
   // Loyalty program
   'loyalty.read',
   'loyalty.manage',

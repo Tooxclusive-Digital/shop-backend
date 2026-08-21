@@ -1,5 +1,7 @@
 // src/domains/subscriptions/subscriptions.module.ts
 import { Module } from '@nestjs/common';
+import { SubscriptionInvoicePdfService } from './invoices/subscription-invoice-pdf.service';
+import { SubscriptionInvoicingService } from './invoices/subscription-invoicing.service';
 import { HttpModule } from '@nestjs/axios';
 import { CreditModule } from 'src/domains/credits/credits.module';
 import { SubscriptionPlansService } from './services/subscription-plans.service';
@@ -16,6 +18,8 @@ import { NotificationModule } from '../notification/notification.module';
 @Module({
   imports: [HttpModule, CreditModule, NotificationModule],
   providers: [
+    SubscriptionInvoicePdfService,
+    SubscriptionInvoicingService,
     SubscriptionPlansService,
     CompanySubscriptionsService,
     CreditTopupService,
@@ -27,6 +31,8 @@ import { NotificationModule } from '../notification/notification.module';
     BillingSummaryService,
   ],
   exports: [
+    SubscriptionInvoicePdfService,
+    SubscriptionInvoicingService,
     SubscriptionPlansService,
     CompanySubscriptionsService,
     CreditTopupService,

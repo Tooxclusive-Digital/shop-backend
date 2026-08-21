@@ -194,3 +194,5 @@ export * from './schema/assistant/assistant-logs.schema';
 
 // Nudges (proactive merchant insights)
 export * from './schema/nudges/nudges.schema';
+export * from './schema/subscriptions/subscription-addons.schema';
+export * from './schema/subscriptions/subscription-invoice-counters.schema';

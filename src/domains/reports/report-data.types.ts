@@ -15,6 +15,17 @@ export type ReportColumn = {
   align?: ReportColumnAlign;
   /** Marks money columns so the client can style them consistently. */
   money?: boolean;
+
+  /**
+   * Renders this cell as a link to an admin record.
+   *
+   * `hrefBase` is the route prefix and `idField` names the column on the
+   * row holding the record id — kept separate from the displayed value so
+   * the cell can show a name while linking by id. Rows whose id field is
+   * empty render as plain text, which matters because not every invoice
+   * has a customer to link to.
+   */
+  linkTo?: { hrefBase: string; idField: string };
 };
 
 export type ReportRow = Record<string, string | number | null>;

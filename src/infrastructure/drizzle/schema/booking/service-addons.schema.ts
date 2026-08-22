@@ -8,6 +8,7 @@ import {
   index,
   AnyPgColumn,
 } from 'drizzle-orm/pg-core';
+import { addonResponseTypeEnum } from './booking.enums';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { companies } from '../companies/companies.schema';
 import { stores } from '../commerce/stores/stores.schema';
@@ -50,6 +51,16 @@ export const serviceAddons = pgTable(
     // tied to any specific addon or service. See appointments.metadata.addonResponses.
     requiresText: boolean('requires_text').notNull().default(false),
     textLabel: text('text_label'), // e.g. "What's your address?"
+
+    /**
+     * What the answer is, so the booking flow and the calendar can act on
+     * it rather than treating every response as opaque text. 'address'
+     * additionally marks the booking as taking place at the client's
+     * place, not the merchant's.
+     */
+    responseType: addonResponseTypeEnum('response_type')
+      .notNull()
+      .default('text'),
 
     // When set, the guest can only select this addon if the referenced
     // addon is also selected — e.g. "Croydon Transportation" only makes

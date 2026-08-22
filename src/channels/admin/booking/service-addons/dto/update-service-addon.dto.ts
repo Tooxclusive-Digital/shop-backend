@@ -1,5 +1,6 @@
 import {
   IsBoolean,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -32,6 +33,10 @@ export class UpdateServiceAddonDto {
   @IsOptional()
   @IsBoolean()
   requiresText?: boolean;
+
+  @IsOptional()
+  @IsIn(['text', 'address', 'notes'])
+  responseType?: 'text' | 'address' | 'notes';
 
   @IsOptional()
   @IsString()

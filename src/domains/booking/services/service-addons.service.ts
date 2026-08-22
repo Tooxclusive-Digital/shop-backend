@@ -75,6 +75,7 @@ export class ServiceAddonsService {
               sortOrder: serviceAddons.sortOrder,
               isActive: serviceAddons.isActive,
               requiresText: serviceAddons.requiresText,
+              responseType: serviceAddons.responseType,
               textLabel: serviceAddons.textLabel,
               requiresAddonId: serviceAddons.requiresAddonId,
             })
@@ -141,6 +142,7 @@ export class ServiceAddonsService {
         sortOrder: dto.sortOrder ?? 0,
         isActive: dto.isActive ?? true,
         requiresText: dto.requiresText ?? false,
+        responseType: dto.responseType ?? 'text',
         textLabel: dto.textLabel ?? null,
         requiresAddonId: dto.requiresAddonId ?? null,
       })
@@ -198,6 +200,10 @@ export class ServiceAddonsService {
           dto.requiresText === undefined
             ? existing.requiresText
             : dto.requiresText,
+        responseType:
+          dto.responseType === undefined
+            ? existing.responseType
+            : dto.responseType,
         textLabel:
           dto.textLabel !== undefined ? dto.textLabel : existing.textLabel,
         requiresAddonId:

@@ -15,6 +15,18 @@ export const PaymentMethods = [
 export type PaymentMethod = (typeof PaymentMethods)[number];
 
 const PaymentMethodEnum = z.enum(PaymentMethods);
+
+/**
+ * A logo location: either an absolute URL (a CDN) or a root-relative
+ * path (an asset served from /public, which is how andrea ships
+ * Emilia's logo). z.string().url() rejects the second, so every save
+ * from a theme using a local asset failed on a value that was correct.
+ */
+const LogoUrlSchema = z
+  .string()
+  .refine((v) => v.startsWith('/') || /^https?:\/\//.test(v), {
+    message: 'Must be an absolute http(s) URL or a root-relative path',
+  });
 const PaymentsOverrideSchema = z
   .object({
     enabled: z.boolean().optional(),
@@ -103,7 +115,7 @@ export const StorefrontOverridesV1Schema = z
       .object({
         assets: z
           .object({
-            logoUrl: z.string().url().optional(),
+            logoUrl: LogoUrlSchema.optional(),
           })
           .strict() // 🔥 catches logoUr
           .optional(),
@@ -185,7 +197,7 @@ export const StorefrontOverridesV1Schema = z
       .object({
         brand: z
           .object({
-            logoUrl: z.string().url().optional(),
+            logoUrl: LogoUrlSchema.optional(),
             blurb: z.string().optional(),
           })
           .optional(),
@@ -204,7 +216,60 @@ export const StorefrontOverridesV1Schema = z
             payments: PaymentsOverrideSchema.optional(),
           })
           .optional(),
+
+        // Edited by the customiser's footer panel. These were missing,
+        // so every save from that panel was rejected: the editor spreads
+        // the whole resolved footer into its payload, and .strict() at
+        // the root turns any unlisted key into a hard failure rather
+        // than dropping it.
+        social: z
+          .array(
+            z
+              .object({
+                platform: z.string().min(1),
+                href: z.string().optional(),
+              })
+              .passthrough(),
+          )
+          .optional(),
+
+        contacts: z
+          .object({
+            title: z.string().optional(),
+            lines: z.array(z.string()).optional(),
+          })
+          .passthrough()
+          .optional(),
+
+        whatsapp: z
+          .object({
+            enabled: z.boolean().optional(),
+            agents: z
+              .array(
+                z
+                  .object({
+                    phone: z.string().optional(),
+                  })
+                  .passthrough(),
+              )
+              .optional(),
+          })
+          .passthrough()
+          .optional(),
+
+        // Theme-owned layout the footer panel does not edit, but does
+        // resend because of that same spread. Accepted as passthrough
+        // rather than modelled: these belong to the theme, and a schema
+        // that described them would have to track every theme's footer
+        // shape to stay correct.
+        variant: z.string().optional(),
+        columns: z.array(z.unknown()).optional(),
+        appFooter: z.record(z.unknown()).optional(),
       })
+      // Strict now that the list is wide enough to be usable: without it
+      // a widened schema silently accepts typos (footer.brnad) that the
+      // old three-key whitelist rejected by accident.
+      .strict()
       .optional(),
     pages: z
       .object({

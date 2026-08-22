@@ -1,10 +1,15 @@
 // src/domains/integration/google-calendar/google-calendar-sync.service.ts
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { inArray, and, eq } from 'drizzle-orm';
 import axios from 'axios';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import type { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { appointments } from 'src/infrastructure/drizzle/schema';
+import {
+  appointments,
+  bookingLocations,
+  serviceAddons,
+  services,
+} from 'src/infrastructure/drizzle/schema';
 import { GoogleCalendarService } from './google-calendar.service';
 import { getGoogleCalendarApiBase } from './google-calendar.oauth';
 
@@ -20,6 +25,39 @@ import { getGoogleCalendarApiBase } from './google-calendar.oauth';
 // down booking creation/cancellation, so callers should not await these
 // on the request's critical path (matches the existing non-blocking
 // confirmation-email pattern already in AppointmentsService).
+
+/**
+ * The address as a calendar or map expects to read it.
+ *
+ * Parts are stored separately so they can be composed in order; empty
+ * ones drop out rather than leaving stray commas.
+ */
+function composeAddress(loc: {
+  addressLine?: string | null;
+  city?: string | null;
+  region?: string | null;
+  postalCode?: string | null;
+  country?: string | null;
+}): string {
+  return [loc.addressLine, loc.city, loc.region, loc.postalCode, loc.country]
+    .map((p) => p?.trim())
+    .filter(Boolean)
+    .join(', ');
+}
+
+/** Minor units to a readable amount, e.g. 4500000 -> ₦45,000.00. */
+function formatMoneyMinor(minor: number, currency: string | null): string {
+  const code = currency || 'NGN';
+  try {
+    return new Intl.NumberFormat('en-NG', {
+      style: 'currency',
+      currency: code,
+    }).format(minor / 100);
+  } catch {
+    return `${code} ${(minor / 100).toFixed(2)}`;
+  }
+}
+
 @Injectable()
 export class GoogleCalendarSyncService {
   private readonly logger = new Logger(GoogleCalendarSyncService.name);
@@ -190,18 +228,164 @@ export class GoogleCalendarSyncService {
   /* Google Calendar API calls           */
   /* ---------------------------------- */
 
-  private buildEventPayload(appointment: typeof appointments.$inferSelect) {
+  /**
+   * Where the booking happens.
+   *
+   * The client's own address wins when present: that is a travel booking,
+   * and sending the studio address would send them to the wrong place.
+   * Falls back to the named premises, then the store default, then
+   * nothing.
+   */
+  /**
+   * Where the booking happens.
+   *
+   * A travel booking must never show the merchant's own address. That is
+   * the merchant's home in most cases, and the appointment is not there —
+   * so falling back to it would both misdirect the client and hand out an
+   * address for no reason.
+   *
+   * The client's address arrives as the text response on an add-on that
+   * asks for it ("Home service charge" → "What's your address"). When
+   * such an add-on is selected the booking is a travel one, and the
+   * merchant's premises are not a valid fallback: better no location at
+   * all than the wrong one.
+   */
+  private async resolveLocation(
+    appointment: typeof appointments.$inferSelect,
+  ): Promise<string | null> {
+    const meta = (appointment.metadata ?? {}) as {
+      location?: { address?: string };
+      addons?: { id?: string; name: string }[];
+      addonResponses?: Record<string, string>;
+    };
+
+    // Explicit override wins, whatever else is selected.
+    if (meta.location?.address?.trim()) return meta.location.address.trim();
+
+    // Any selected add-on that asked for an address makes this a travel
+    // booking.
+    const selectedIds = (meta.addons ?? [])
+      .map((a) => a.id)
+      .filter((id): id is string => Boolean(id));
+
+    if (selectedIds.length) {
+      // Declared type, not a guess from the label. requiresText alone
+      // would also match "any allergies?", whose answer is not a place.
+      const addressAddons = await this.db
+        .select({ id: serviceAddons.id })
+        .from(serviceAddons)
+        .where(
+          and(
+            eq(serviceAddons.companyId, appointment.companyId),
+            eq(serviceAddons.responseType, 'address'),
+            inArray(serviceAddons.id, selectedIds),
+          ),
+        );
+
+      for (const a of addressAddons) {
+        const answer = meta.addonResponses?.[a.id]?.trim();
+        if (answer) return answer;
+      }
+
+      // An address add-on was selected but left unanswered. It is still a
+      // travel booking, so the merchant's premises stay hidden.
+      if (addressAddons.length) return null;
+    }
+
+    const [loc] = appointment.locationId
+      ? await this.db
+          .select()
+          .from(bookingLocations)
+          .where(eq(bookingLocations.id, appointment.locationId))
+          .limit(1)
+      : await this.db
+          .select()
+          .from(bookingLocations)
+          .where(
+            and(
+              eq(bookingLocations.storeId, appointment.storeId),
+              eq(bookingLocations.isDefault, true),
+              eq(bookingLocations.isActive, true),
+            ),
+          )
+          .limit(1);
+
+    return loc ? composeAddress(loc) || null : null;
+  }
+
+  /** The booked service's name, for the event title and description. */
+  private async serviceName(serviceId: string | null): Promise<string | null> {
+    if (!serviceId) return null;
+    const [row] = await this.db
+      .select({ name: services.name })
+      .from(services)
+      .where(eq(services.id, serviceId))
+      .limit(1);
+    return row?.name ?? null;
+  }
+
+  private buildEventPayload(
+    appointment: typeof appointments.$inferSelect,
+    location?: string | null,
+    serviceName?: string | null,
+  ) {
+    // Deposit paid, so what is left is what they bring on the day. The
+    // calendar entry is what a client opens that morning; the
+    // confirmation email is three weeks old by then.
+    const meta = (appointment.metadata ?? {}) as {
+      addons?: { name: string; priceMinor: number }[];
+    };
+
+    // priceMinor is the service alone. The add-ons are what the client
+    // also owes, so leaving them out understated the balance — a £120
+    // booking with a £60 deposit read as £10 due.
+    const addonsTotalMinor = (meta.addons ?? []).reduce(
+      (sum, a) => sum + (a.priceMinor || 0),
+      0,
+    );
+    const outstanding =
+      (appointment.priceMinor ?? 0) +
+      addonsTotalMinor -
+      (appointment.depositMinor ?? 0);
+    const balanceLine =
+      outstanding > 0
+        ? `Balance due on the day: ${formatMoneyMinor(outstanding, appointment.currency)}`
+        : null;
+
+    const lines = [
+      // The service first — it is what was booked. Add-ons follow as
+      // qualifiers rather than standing in for it.
+      serviceName ? `1x ${serviceName}` : null,
+      ...(meta.addons?.map((a) => `1x ${a.name}`) ?? []),
+      appointment.customerNote ? `Notes:\n${appointment.customerNote}` : null,
+      // Short and quotable: the reference a client reads back over the
+      // phone, not the full uuid.
+      balanceLine,
+      `Booking reference:\n${appointment.id.slice(-6).toUpperCase()}`,
+      // Attribution, not organiser: the event stays on the merchant's
+      // calendar under their name, so their client relationship is
+      // untouched. A line at the foot of the description is visible
+      // without claiming the booking is ours.
+      `Booked with SalesCenta — ${process.env.LANDING_PAGE_URL ?? 'https://salescenta.com'}`,
+    ];
+
     return {
-      summary: `${appointment.guestName}`.trim() || 'Booking',
-      description: [
-        appointment.customerNote,
-        appointment.guestEmail ? `Guest: ${appointment.guestEmail}` : null,
-        appointment.guestPhone ? `Phone: ${appointment.guestPhone}` : null,
-      ]
-        .filter(Boolean)
-        .join('\n'),
+      summary: serviceName
+        ? `Booking reserved — ${serviceName}`
+        : `${appointment.guestName}`.trim() || 'Booking',
+      description: lines.filter(Boolean).join('\n\n'),
       start: { dateTime: new Date(appointment.startAt).toISOString() },
       end: { dateTime: new Date(appointment.endAt).toISOString() },
+      // Omitted entirely when unknown — Google renders a blank location
+      // field as nothing, which beats showing a placeholder.
+      ...(location ? { location } : {}),
+      // Without attendees nobody is invited, and without sendUpdates
+      // Google will not email them. Together these are what turn a
+      // private calendar entry into the invitation a client receives —
+      // and what makes a reschedule show the struck-out old time.
+      ...(appointment.guestEmail
+        ? { attendees: [{ email: appointment.guestEmail }] }
+        : {}),
     };
   }
 
@@ -213,8 +397,12 @@ export class GoogleCalendarSyncService {
     const res = await axios.post(
       `${getGoogleCalendarApiBase()}/calendars/${encodeURIComponent(
         calendarId,
-      )}/events`,
-      this.buildEventPayload(appointment),
+      )}/events?sendUpdates=all`,
+      this.buildEventPayload(
+        appointment,
+        await this.resolveLocation(appointment),
+        await this.serviceName(appointment.serviceId),
+      ),
       { headers: { Authorization: `Bearer ${accessToken}` } },
     );
     return res.data as { id: string };
@@ -229,8 +417,12 @@ export class GoogleCalendarSyncService {
     const res = await axios.patch(
       `${getGoogleCalendarApiBase()}/calendars/${encodeURIComponent(
         calendarId,
-      )}/events/${encodeURIComponent(googleEventId)}`,
-      this.buildEventPayload(appointment),
+      )}/events/${encodeURIComponent(googleEventId)}?sendUpdates=all`,
+      this.buildEventPayload(
+        appointment,
+        await this.resolveLocation(appointment),
+        await this.serviceName(appointment.serviceId),
+      ),
       { headers: { Authorization: `Bearer ${accessToken}` } },
     );
     return res.data as { id: string };
@@ -245,7 +437,7 @@ export class GoogleCalendarSyncService {
       await axios.delete(
         `${getGoogleCalendarApiBase()}/calendars/${encodeURIComponent(
           calendarId,
-        )}/events/${encodeURIComponent(googleEventId)}`,
+        )}/events/${encodeURIComponent(googleEventId)}?sendUpdates=all`,
         { headers: { Authorization: `Bearer ${accessToken}` } },
       );
     } catch (err: any) {

@@ -5,6 +5,7 @@ export type UpdateServiceAddonInput = {
   sortOrder?: number;
   isActive?: boolean;
   requiresText?: boolean;
+  responseType?: 'text' | 'address' | 'notes';
   textLabel?: string;
   requiresAddonId?: string;
 };

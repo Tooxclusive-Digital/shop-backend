@@ -196,3 +196,4 @@ export * from './schema/assistant/assistant-logs.schema';
 export * from './schema/nudges/nudges.schema';
 export * from './schema/subscriptions/subscription-addons.schema';
 export * from './schema/subscriptions/subscription-invoice-counters.schema';
+export * from './schema/booking/booking-locations.schema';

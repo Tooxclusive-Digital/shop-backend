@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ServiceCategoriesService } from './services/service-categories.service';
+import { BookingLocationsService } from './services/booking-locations.service';
 import { ServiceAddonsService } from './services/service-addons.service';
 import { ServicesService } from './services/services.service';
 import { BookingResourcesService } from './services/booking-resources.service';
@@ -22,6 +23,7 @@ import { OrdersModule } from 'src/domains/commerce/orders/orders.module';
   ],
   providers: [
     ServiceCategoriesService,
+    BookingLocationsService,
     ServiceAddonsService,
     ServicesService,
     BookingResourcesService,
@@ -31,6 +33,7 @@ import { OrdersModule } from 'src/domains/commerce/orders/orders.module';
   ],
   exports: [
     ServiceCategoriesService,
+    BookingLocationsService,
     ServiceAddonsService,
     ServicesService,
     BookingResourcesService,

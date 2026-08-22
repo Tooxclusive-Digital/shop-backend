@@ -12,6 +12,7 @@ import { companies } from '../companies/companies.schema';
 import { stores } from '../commerce/stores/stores.schema';
 import { customers } from '../customers/customers.schema';
 import { services } from './services.schema';
+import { bookingLocations } from './booking-locations.schema';
 import { bookingResources } from './booking-resources.schema';
 import { paymentStatusEnum } from '../enum.schema';
 import { appointmentStatusEnum, appointmentSourceEnum } from './booking.enums';
@@ -31,6 +32,15 @@ export const appointments = pgTable(
     serviceId: uuid('service_id')
       .notNull()
       .references(() => services.id, { onDelete: 'restrict' }),
+    /**
+     * Which of the merchant's premises this booking is at. Null when the
+     * merchant travels — the client's address is on metadata.location
+     * instead — or when the merchant has set no locations at all.
+     */
+    locationId: uuid('location_id').references(() => bookingLocations.id, {
+      onDelete: 'set null',
+    }),
+
     resourceId: uuid('resource_id')
       .notNull()
       .references(() => bookingResources.id, { onDelete: 'restrict' }),

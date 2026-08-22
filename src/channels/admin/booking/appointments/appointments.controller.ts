@@ -12,6 +12,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { User } from 'src/channels/admin/common/types/user.type';
+import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { AppointmentsService } from 'src/domains/booking/services/appointments.service';
 import { AvailabilitySlotsService } from 'src/domains/booking/services/availability-slots.service';
@@ -113,6 +114,27 @@ export class AppointmentsController extends BaseController {
     @Ip() ip: string,
   ) {
     return this.appointmentsService.updateStatus(
+      user.companyId,
+      appointmentId,
+      dto,
+      user,
+      ip,
+    );
+  }
+
+  /**
+   * Move an appointment to a new time, and optionally a new staff member.
+   * Merchant-initiated only.
+   */
+  @Patch('appointments/:appointmentId/reschedule')
+  @SetMetadata('permissions', ['bookings.appointments.update'])
+  async reschedule(
+    @CurrentUser() user: User,
+    @Param('appointmentId') appointmentId: string,
+    @Body() dto: RescheduleAppointmentDto,
+    @Ip() ip: string,
+  ) {
+    return this.appointmentsService.reschedule(
       user.companyId,
       appointmentId,
       dto,

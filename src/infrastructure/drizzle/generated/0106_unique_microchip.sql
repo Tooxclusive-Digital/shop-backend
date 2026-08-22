@@ -1,0 +1,2 @@
+CREATE TYPE "public"."addon_response_type" AS ENUM('text', 'address', 'notes');--> statement-breakpoint
+ALTER TABLE "service_addons" ADD COLUMN "response_type" "addon_response_type" DEFAULT 'text' NOT NULL;

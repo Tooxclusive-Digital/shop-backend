@@ -736,6 +736,20 @@
       "when": 1787327794167,
       "tag": "0104_oval_kronos",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1787354328274,
+      "tag": "0105_graceful_magma",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1787360144824,
+      "tag": "0106_unique_microchip",
+      "breakpoints": true
     }
   ]
 }

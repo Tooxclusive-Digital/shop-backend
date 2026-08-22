@@ -17,6 +17,8 @@ import { CreateAppointmentInput } from '../input/create-appointment.type';
 import { UpdateAppointmentStatusInput } from '../input/update-appointment-status.type';
 import { UpdateAppointmentPaymentStatusInput } from '../input/update-appointment-payment-status.type';
 import { BookingResourcesService } from './booking-resources.service';
+import { AvailabilitySlotsService } from './availability-slots.service';
+import type { RescheduleAppointmentInput } from '../input/reschedule-appointment.type';
 import { BookingConfirmedNotificationService } from 'src/domains/notification/email/services/booking-confirmed.service';
 import { DepositReceivedNotificationService } from 'src/domains/notification/email/services/deposit-received.service';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
@@ -46,6 +48,7 @@ export class AppointmentsService {
     private readonly cache: CacheService,
     private readonly audit: AuditService,
     private readonly resourcesService: BookingResourcesService,
+    private readonly availability: AvailabilitySlotsService,
     private readonly bookingConfirmedEmail: BookingConfirmedNotificationService,
     private readonly depositReceivedEmail: DepositReceivedNotificationService,
     private readonly stores: StoresService,
@@ -266,15 +269,12 @@ export class AppointmentsService {
         });
       }
 
-      // Fire-and-forget, same philosophy as the confirmation email below —
-      // a Google API hiccup must never fail or slow down booking creation.
-      // No-ops internally if the store has no active Google Calendar
-      // connection.
-      void this.googleCalendarSync
-        .pushAppointmentCreated(companyId, storeId, created.id)
-        .catch((err) =>
-          console.error('Failed to push appointment to Google Calendar:', err),
-        );
+      // The calendar invite is deliberately NOT sent here. It carries the
+      // merchant's address, and a booking is only reserved until the
+      // deposit clears — sending it at creation gives out the address for
+      // an appointment that may never be paid for. It fires from the
+      // deposit-succeeded branch below instead, where the slot is
+      // genuinely locked.
 
       // An appointment created straight into 'confirmed' (storefront booking
       // with payment handled offline) never passes through updateStatus, so
@@ -616,7 +616,7 @@ export class AppointmentsService {
       existing.paymentStatus !== 'succeeded'
     ) {
       void (async () => {
-        const [service, store] = await Promise.all([
+        const [service, store, resource] = await Promise.all([
           this.db.query.services.findFirst({
             where: and(
               eq(services.companyId, companyId),
@@ -626,6 +626,14 @@ export class AppointmentsService {
           this.stores
             .getStoreById(companyId, updated.storeId)
             .catch(() => null),
+          // The staff member's timezone, as the other booking emails
+          // use. Without it toLocaleString falls back to the server's
+          // zone and a 14:00 booking is confirmed as 13:00.
+          updated.resourceId
+            ? this.resourcesService
+                .findByIdOrThrow(companyId, updated.resourceId)
+                .catch(() => null)
+            : Promise.resolve(null),
         ]);
 
         const meta = (updated.metadata ?? {}) as {
@@ -636,6 +644,17 @@ export class AppointmentsService {
           0,
         );
         const totalMinor = (updated.priceMinor ?? 0) + addonsTotalMinor;
+
+        // The slot is paid for, so the address can go out. This is the
+        // point the appointment is actually locked.
+        void this.googleCalendarSync
+          .pushAppointmentCreated(companyId, updated.storeId, updated.id)
+          .catch((err) =>
+            console.error(
+              'Failed to push appointment to Google Calendar:',
+              err,
+            ),
+          );
 
         await this.depositReceivedEmail
           .sendDepositReceivedEmail({
@@ -654,6 +673,7 @@ export class AppointmentsService {
             totalMinor,
             contactEmail: store?.storeEmail ?? null,
             reference: updated.id.slice(0, 8).toUpperCase(),
+            timezone: resource?.timezone ?? null,
           })
           .catch((err) =>
             console.error('Failed to send deposit received email:', err),
@@ -710,6 +730,122 @@ export class AppointmentsService {
           'Failed to remove appointment from Google Calendar:',
           err,
         ),
+      );
+
+    return updated;
+  }
+
+  /**
+   * Move an appointment to a new time, and optionally a new staff member.
+   *
+   * Merchant-initiated only. A client rescheduling themselves needs a
+   * tokenised link and a cutoff policy, which is a separate feature.
+   *
+   * Staff can change in the same call: a new time often means a different
+   * person is free, and splitting it into two operations would fail the
+   * availability check in between.
+   */
+  async reschedule(
+    companyId: string,
+    appointmentId: string,
+    dto: RescheduleAppointmentInput,
+    user?: User,
+    ip?: string,
+  ) {
+    const existing = await this.findByIdOrThrow(companyId, appointmentId);
+
+    if (existing.status === 'cancelled' || existing.status === 'completed') {
+      throw new BadRequestException(
+        `A ${existing.status} appointment cannot be rescheduled.`,
+      );
+    }
+
+    const service = await this.db.query.services.findFirst({
+      where: and(
+        eq(services.companyId, companyId),
+        eq(services.id, existing.serviceId),
+      ),
+    });
+    if (!service) throw new NotFoundException('Service not found');
+
+    const startAt = new Date(dto.startAt);
+    if (Number.isNaN(startAt.getTime())) {
+      throw new BadRequestException('startAt is not a valid date');
+    }
+
+    // Derived, never taken from the caller: the duration belongs to the
+    // service, and trusting a supplied end would let a booking silently
+    // change length.
+    const endAt = new Date(
+      startAt.getTime() + (service.durationMinutes ?? 0) * 60_000,
+    );
+
+    const resourceId = dto.resourceId ?? existing.resourceId;
+
+    // Reuses the same availability the booking flow uses, so working
+    // hours, closures, lead time and buffers are all honoured by code
+    // that already handles them rather than a second implementation.
+    if (!dto.force) {
+      const day = startAt.toISOString().slice(0, 10);
+      const slots = await this.availability.getAvailableSlots(
+        companyId,
+        existing.storeId,
+        existing.serviceId,
+        day,
+      );
+      const wanted = startAt.toISOString();
+      const free = slots.some(
+        (sl) =>
+          new Date(sl.startAt).toISOString() === wanted &&
+          (!resourceId || !sl.resourceId || sl.resourceId === resourceId),
+      );
+      if (!free) {
+        throw new BadRequestException(
+          'That slot is not available. Choose another time, or force the change.',
+        );
+      }
+    }
+
+    // The no_overlapping_appointments constraint is the real guard: the
+    // availability check above can be raced by a booking landing between
+    // the two queries.
+    const [updated] = await this.db
+      .update(appointments)
+      .set({ startAt, endAt, resourceId, updatedAt: new Date() })
+      .where(
+        and(
+          eq(appointments.companyId, companyId),
+          eq(appointments.id, appointmentId),
+        ),
+      )
+      .returning();
+
+    // Every other mutation bumps this; without it the schedule view
+    // keeps serving the old time from cache.
+    await this.cache.bumpCompanyVersion(companyId);
+
+    if (user && ip) {
+      await this.audit.logAction({
+        action: 'update',
+        entity: 'appointment',
+        entityId: updated.id,
+        userId: user.id,
+        ipAddress: ip,
+        details: `Appointment rescheduled to ${startAt.toISOString()}`,
+        changes: {
+          before: (existing.startAt as Date).toISOString(),
+          after: startAt.toISOString(),
+        },
+      });
+    }
+
+    // Google patches the existing event and emails attendees showing the
+    // old time struck through — the behaviour merchants expect, and why
+    // this updates rather than recreating.
+    void this.googleCalendarSync
+      .pushAppointmentUpdated(companyId, updated.storeId, updated.id)
+      .catch((err) =>
+        console.error('Failed to update appointment in Google Calendar:', err),
       );
 
     return updated;

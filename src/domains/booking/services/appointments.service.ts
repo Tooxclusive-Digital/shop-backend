@@ -648,7 +648,7 @@ export class AppointmentsService {
     companyId: string,
     appointment: typeof appointments.$inferSelect,
   ) {
-    const [service, store] = await Promise.all([
+    const [service, store, resource] = await Promise.all([
       this.db.query.services.findFirst({
         where: and(
           eq(services.companyId, companyId),
@@ -657,6 +657,9 @@ export class AppointmentsService {
       }),
       this.stores
         .getStoreById(companyId, appointment.storeId)
+        .catch(() => null),
+      this.resourcesService
+        .findByIdOrThrow(companyId, appointment.resourceId)
         .catch(() => null),
     ]);
 
@@ -671,6 +674,10 @@ export class AppointmentsService {
       guestName: appointment.guestName,
       storeName: store?.name,
       locale: store?.defaultLocale ?? null,
+      // Same resolution as every other booking email — omitting this
+      // silently falls back to the server's runtime timezone instead of
+      // the resource's, showing the wrong start/end time to the guest.
+      timezone: resource?.timezone ?? null,
       cancellationReason: appointment.cancellationReason,
       contactEmail: store?.storeEmail ?? null,
       reference: appointment.id.slice(0, 8).toUpperCase(),

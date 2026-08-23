@@ -22,6 +22,8 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { PlanGuard } from '../../common/guards/plan.guard';
 import { CategoryContentGenerationService } from 'src/domains/assistant/services/category-content-generation.service';
+import { AI_GENERATION_CREDIT_COST } from 'src/domains/assistant/ai-credit-cost';
+import { CreditService } from 'src/domains/credits/credits.service';
 import {
   AssignCategoriesDto,
   CreateCategoryDto,
@@ -36,6 +38,7 @@ export class CategoriesController extends BaseController {
     private readonly categoriesService: CategoriesService,
     private readonly planGuard: PlanGuard,
     private readonly categoryContentGeneration: CategoryContentGenerationService,
+    private readonly credits: CreditService,
   ) {
     super();
   }
@@ -54,7 +57,30 @@ export class CategoriesController extends BaseController {
     @Body() dto: GenerateCategoryContentDto,
   ) {
     await this.planGuard.assertFeature(user.companyId, 'seoGeneration');
-    return this.categoryContentGeneration.generate(dto);
+
+    // Debit before the call, refund if it fails — same pattern as
+    // campaign sends, SeoController, and ProductsController.
+    await this.credits.debit(
+      user.companyId,
+      AI_GENERATION_CREDIT_COST,
+      'ai',
+      'category_content_generation',
+      dto.name,
+    );
+
+    try {
+      return await this.categoryContentGeneration.generate(dto);
+    } catch (err) {
+      await this.credits.refund(
+        user.companyId,
+        AI_GENERATION_CREDIT_COST,
+        'ai',
+        'category_content_generation',
+        dto.name,
+        `Generation failed: ${(err as Error).message}`,
+      );
+      throw err;
+    }
   }
 
   @Get('categories')

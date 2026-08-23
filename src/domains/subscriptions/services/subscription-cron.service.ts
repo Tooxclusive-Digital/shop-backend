@@ -16,6 +16,7 @@ import { and, eq, inArray, lte, gte, ne, sql } from 'drizzle-orm';
 import { CompanySubscriptionsService } from './company-subscriptions.service';
 import { SubscriptionNotificationService } from 'src/domains/notification/email/services/subscription-notification.service';
 import { format } from 'date-fns';
+import { priceForCycle, BILLING_CYCLES } from '../billing-cycle';
 
 @Injectable()
 export class SubscriptionCronService {
@@ -43,6 +44,8 @@ export class SubscriptionCronService {
         billingCycle: companySubscriptions.billingCycle,
         planName: subscriptionPlans.name,
         monthlyPriceNGN: subscriptionPlans.monthlyPriceNGN,
+        quarterlyPriceNGN: subscriptionPlans.quarterlyPriceNGN,
+        semiannualPriceNGN: subscriptionPlans.semiannualPriceNGN,
         annualPriceNGN: subscriptionPlans.annualPriceNGN,
       })
       .from(companySubscriptions)
@@ -63,12 +66,15 @@ export class SubscriptionCronService {
         const recipients = await this.getBillingRecipients(row.companyId);
         if (!recipients.length) continue;
 
-        const amountNGN =
-          row.billingCycle === 'annual'
-            ? row.annualPriceNGN
-            : row.monthlyPriceNGN;
+        const amountNGN = priceForCycle(row, row.billingCycle);
 
-        const period = format(now, 'MMMM yyyy');
+        // Cycle-aware label: a single "Month Year" is only accurate for
+        // the monthly cycle — a quarterly/semiannual/annual invoice
+        // covers more than one calendar month.
+        const period =
+          row.billingCycle === 'monthly'
+            ? format(now, 'MMMM yyyy')
+            : `${BILLING_CYCLES[row.billingCycle].label} — ${format(now, 'MMMM yyyy')}`;
 
         for (const recipient of recipients) {
           await this.notifications.sendSubscriptionInvoice({

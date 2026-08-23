@@ -12,6 +12,7 @@ import { StoresModule } from 'src/domains/commerce/stores/stores.module';
 import { GoogleCalendarModule } from 'src/domains/integration/google-calendar/google-calendar.module';
 import { PaymentModule } from 'src/domains/billing/payment/payment.module';
 import { OrdersModule } from 'src/domains/commerce/orders/orders.module';
+import { CompanySettingsModule } from 'src/domains/company-settings/company-settings.module';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { OrdersModule } from 'src/domains/commerce/orders/orders.module';
     GoogleCalendarModule,
     PaymentModule,
     OrdersModule,
+    CompanySettingsModule,
   ],
   providers: [
     ServiceCategoriesService,

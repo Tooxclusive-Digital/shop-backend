@@ -11,6 +11,8 @@ export interface BookingRequestAdminTemplateData {
   storeName?: string;
   scheduleUrl?: string;
   timezone?: string | null;
+  /** True when this booking is awaiting the merchant's accept/decline decision. */
+  requiresApproval?: boolean;
 }
 
 const formatMoney = (amountMinor: number, currency: string) =>
@@ -32,7 +34,11 @@ export const bookingRequestAdminHtml = (
   <body style="margin: 0; padding: 0; background-color: #f5f7f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, Helvetica, sans-serif; color: #0f172a;">
 
     <div style="display: none; max-height: 0; overflow: hidden; opacity: 0; color: transparent;">
-      ${d.guestName} booked ${d.serviceName} — confirmed, nothing to approve.
+      ${
+        d.requiresApproval
+          ? `${d.guestName} requested ${d.serviceName} — accept or decline to notify them.`
+          : `${d.guestName} booked ${d.serviceName} — confirmed, nothing to approve.`
+      }
     </div>
 
     <table width="100%" cellpadding="0" cellspacing="0" style="padding: 28px 16px">
@@ -61,9 +67,13 @@ export const bookingRequestAdminHtml = (
             <!-- Title -->
             <tr>
               <td style="padding: 6px 26px 0 26px">
-                <div style="font-size: 20px; font-weight: 700; letter-spacing: -0.2px;">New Booking</div>
+                <div style="font-size: 20px; font-weight: 700; letter-spacing: -0.2px;">${d.requiresApproval ? 'New Booking Request' : 'New Booking'}</div>
                 <div style="margin-top: 6px; font-size: 13px; color: #64748b; line-height: 1.6;">
-                  ${d.guestName} booked ${d.serviceName}. The slot is confirmed and blocked out on your calendar — nothing to approve.
+                  ${
+                    d.requiresApproval
+                      ? `${d.guestName} requested ${d.serviceName}. The slot is held for them — accept to confirm and take payment, or decline to release it.`
+                      : `${d.guestName} booked ${d.serviceName}. The slot is confirmed and blocked out on your calendar — nothing to approve.`
+                  }
                 </div>
               </td>
             </tr>
@@ -158,7 +168,7 @@ export const bookingRequestAdminHtml = (
             <tr>
               <td style="padding: 22px 26px 0 26px;" align="center">
                 <a href="${d.scheduleUrl}" style="display: inline-block; padding: 12px 28px; background-color: #00626F; color: #ffffff; font-size: 13px; font-weight: 600; text-decoration: none; border-radius: 8px;">
-                  View in dashboard
+                  ${d.requiresApproval ? 'Review request' : 'View in dashboard'}
                 </a>
               </td>
             </tr>`
@@ -170,7 +180,11 @@ export const bookingRequestAdminHtml = (
               <td style="padding: 22px 26px 26px 26px; font-size: 13px; line-height: 1.7; color: #334155;">
                 <div style="height: 1px; background-color: #eef2f6; margin-bottom: 18px;"></div>
                 <p style="margin: 0; font-size: 12px; color: #64748b;">
-                  This booking is confirmed and the slot is blocked out — the guest has already been sent a confirmation email. Arrange payment with them directly, and cancel or reschedule from your dashboard if you can't make it.
+                  ${
+                    d.requiresApproval
+                      ? "This request holds the slot temporarily. The guest has been told you'll confirm shortly — accept or decline from your dashboard before the hold expires."
+                      : "This booking is confirmed and the slot is blocked out — the guest has already been sent a confirmation email. Arrange payment with them directly, and cancel or reschedule from your dashboard if you can't make it."
+                  }
                 </p>
               </td>
             </tr>

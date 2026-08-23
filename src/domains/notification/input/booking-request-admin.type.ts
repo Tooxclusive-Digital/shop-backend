@@ -12,4 +12,5 @@ export type SendBookingRequestAdminEmailInput = {
   customerNote?: string | null;
   storeName?: string;
   timezone?: string | null;
+  requiresApproval?: boolean;
 };

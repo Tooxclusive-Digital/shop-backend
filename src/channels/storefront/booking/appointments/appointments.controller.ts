@@ -37,18 +37,26 @@ export class StorefrontAppointmentsController extends BaseController {
     super();
   }
 
-  // Free/no-payment booking flow — unaffected by booking-checkout,
-  // auto-confirms immediately as it always has.
+  // Free/no-payment booking flow — unaffected by booking-checkout.
+  // Auto-confirms immediately unless the store has opted into
+  // booking.require_merchant_approval, in which case it becomes a
+  // pending approval request instead (see AppointmentsService.create).
   @Post()
   async create(
     @CurrentCompanyId() companyId: string,
     @CurrentStoreId() storeId: string,
     @Body() dto: CreateAppointmentDto,
   ) {
-    return this.appointmentsService.create(companyId, storeId, {
-      ...dto,
-      source: 'storefront',
-    });
+    return this.appointmentsService.create(
+      companyId,
+      storeId,
+      { ...dto, source: 'storefront' },
+      undefined,
+      undefined,
+      false, // requiresPayment
+      undefined,
+      true, // checkApprovalSetting — storefront-facing booking
+    );
   }
 
   // Holds the slot (appointment status 'pending', no order/payment created)

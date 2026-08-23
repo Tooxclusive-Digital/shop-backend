@@ -1,0 +1,1 @@
+ALTER TYPE "public"."credit_channel" ADD VALUE 'ai';

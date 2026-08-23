@@ -16,7 +16,9 @@ export class BookingRequestAdminNotificationService {
       await this.resend.client.emails.send({
         to: input.toEmail,
         from: 'noreply@salescenta.com',
-        subject: `New Booking — ${input.serviceName}`,
+        subject: input.requiresApproval
+          ? `Booking Request — ${input.serviceName}`
+          : `New Booking — ${input.serviceName}`,
         html: bookingRequestAdminHtml({
           serviceName: input.serviceName,
           startAt: input.startAt,
@@ -30,6 +32,7 @@ export class BookingRequestAdminNotificationService {
           storeName: input.storeName,
           scheduleUrl,
           timezone: input.timezone,
+          requiresApproval: input.requiresApproval,
         }),
       });
     } catch (error: any) {

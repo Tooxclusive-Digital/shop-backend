@@ -17,47 +17,55 @@ const PLAN_RANK: Record<PlanName, number> = {
   [ENTERPRISE_PLAN_NAME]: 99,
 };
 
-// Minimum plan required per feature
+// Minimum plan required per feature.
+// Self-serve tiers (Starter/Growth/Pro) are differentiated by quota, not
+// features — nearly everything ships to every self-serve tier. Only the
+// handful of genuinely negotiated/infrastructure items below are reserved
+// for Enterprise.
 export const FEATURE_MIN_PLAN: Record<PlanFeatureKey, PlanName> = {
-  // ── Free ──────────────────────────────────────────────────
-  analyticsBasic: 'Free',
-  orders: 'Free',
-  // ── Starter ───────────────────────────────────────────────
+  analyticsBasic: 'Starter',
+  orders: 'Starter',
   taxSettings: 'Starter',
   shippingZones: 'Starter',
   customOrders: 'Starter',
   subscriberManagement: 'Starter',
   emailCampaigns: 'Starter',
-  dispatch: 'Starter',
   bookings: 'Starter',
-  invoicing: 'Pro',
-  // ── Growth ────────────────────────────────────────────────
-  analyticsDeep: 'Growth',
-  multiLocation: 'Growth',
-  pos: 'Growth',
-  barcodes: 'Growth',
-  bundles: 'Growth',
-  bulkActions: 'Growth',
-  customerGroups: 'Growth',
-  shippingIntegrations: 'Growth',
-  productReviews: 'Growth',
-  revenueReports: 'Pro',
-  staffActivityLogs: 'Growth',
-  googleAnalytics: 'Growth',
-  facebookPixel: 'Growth',
-  sms: 'Growth',
-  // ── Growth ────────────────────────────────────────────────
-  loyaltyProgram: 'Growth',
-  paymentLinks: 'Growth',
-  discountCodes: 'Growth',
-  seoGeneration: 'Growth',
-  // ── Pro ───────────────────────────────────────────────────
-  abandonedCarts: 'Pro',
-  customDomain: 'Pro',
-  apiAccess: 'Growth',
-  webhooks: 'Pro',
-  zohoIntegration: 'Pro',
-  blogPosts: 'Pro',
+  invoicing: 'Starter',
+  analyticsDeep: 'Starter',
+  pos: 'Starter',
+  barcodes: 'Starter',
+  bundles: 'Starter',
+  bulkActions: 'Starter',
+  customerGroups: 'Starter',
+  shippingIntegrations: 'Starter',
+  productReviews: 'Starter',
+  revenueReports: 'Starter',
+  googleAnalytics: 'Starter',
+  facebookPixel: 'Starter',
+  sms: 'Starter',
+  loyaltyProgram: 'Starter',
+  paymentLinks: 'Starter',
+  discountCodes: 'Starter',
+  seoGeneration: 'Starter',
+  abandonedCarts: 'Starter',
+  blogPosts: 'Starter',
+  // multiLocation is multiple warehouses within ONE store (see
+  // inventory_locations.storeId — a location always belongs to exactly
+  // one store), not multiple storefronts. Doesn't assume a dedicated
+  // staff role the way dispatch does, so it stays Starter+ like most
+  // features rather than sitting with the genuine Enterprise-only group.
+  multiLocation: 'Starter',
+  // ── Enterprise-only ─────────────────────────────────────────
+  // These assume staff/scale a self-serve merchant doesn't have: dispatch
+  // splits order-taking from a warehouse-handler role, staffActivityLogs
+  // is an audit trail for staff you don't have yet on a solo/small team.
+  dispatch: ENTERPRISE_PLAN_NAME,
+  staffActivityLogs: ENTERPRISE_PLAN_NAME,
+  customDomain: ENTERPRISE_PLAN_NAME,
+  apiAccess: ENTERPRISE_PLAN_NAME,
+  webhooks: ENTERPRISE_PLAN_NAME,
+  zohoIntegration: ENTERPRISE_PLAN_NAME,
 };
 
 export function planHasFeature(

@@ -4,9 +4,11 @@ import { eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { companySubscriptions } from 'src/infrastructure/drizzle/schema';
+import { BillingCycle } from 'src/infrastructure/drizzle/schema/enum.schema';
 import { SubscriptionPlansService } from './subscription-plans.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { ENTERPRISE_PLAN_NAME } from '../plan-tier';
+import { addBillingCycle } from '../billing-cycle';
 
 const SUB_CACHE_KEY = 'subscription:with-plan';
 const SUB_TTL = 60 * 5; // 5 minutes
@@ -95,7 +97,7 @@ export class CompanySubscriptionsService {
   async activate(
     companyId: string,
     planId: string,
-    billingCycle: 'monthly' | 'annual',
+    billingCycle: BillingCycle,
     paystackSubscriptionCode?: string,
     paystackCustomerCode?: string,
     paystackEmailToken?: string,
@@ -104,22 +106,31 @@ export class CompanySubscriptionsService {
 
     // ── Get existing sub to check original period end ─────────
     const existing = await this.getByCompany(companyId);
+    const existingEnd = existing?.currentPeriodEnd
+      ? new Date(existing.currentPeriodEnd)
+      : null;
+    const isSamePlanAndCycle =
+      existing?.planId === planId && existing?.billingCycle === billingCycle;
 
-    // ── Calculate next period end from original due date ──────
-    // If they paid late, next billing is still from the original date
-    // e.g. due June 1, paid June 19 → next due July 1
+    // ── Calculate next period end ──────────────────────────────
+    // - Past due (existingEnd < now): next billing is still from the
+    //   original due date, e.g. due June 1, paid June 19 → next due July 1.
+    // - Re-purchasing the SAME plan+cycle while still active (existingEnd
+    //   >= now): extend from that end date instead of stamping from today
+    //   — otherwise a company that pays again mid-cycle loses whatever
+    //   time was already paid for. Previously this branch didn't exist:
+    //   any future existingEnd fell through to "now", silently discarding
+    //   remaining days on every re-purchase.
+    // - Switching plan or cycle while still active, or a genuinely new
+    //   subscription: stamp from today. No proration support today, so
+    //   carrying over leftover time from a DIFFERENT plan/cycle would be
+    //   more surprising than losing it — this matches the prior behavior
+    //   for switches, only the same-plan-and-cycle case changes.
     const baseDate =
-      existing?.currentPeriodEnd && new Date(existing.currentPeriodEnd) < now
-        ? new Date(existing.currentPeriodEnd) // ← use original due date
-        : now; // ← new sub, use today
-
-    const periodEnd = new Date(baseDate);
-
-    if (billingCycle === 'annual') {
-      periodEnd.setFullYear(periodEnd.getFullYear() + 1);
-    } else {
-      periodEnd.setMonth(periodEnd.getMonth() + 1);
-    }
+      existingEnd && (existingEnd < now || isSamePlanAndCycle)
+        ? existingEnd
+        : now;
+    const periodEnd = addBillingCycle(baseDate, billingCycle);
 
     await this.db
       .update(companySubscriptions)
@@ -150,19 +161,15 @@ export class CompanySubscriptionsService {
     const sub = await this.getByCompanyOrThrow(companyId);
     const now = new Date();
 
-    // ── Base from original period end, not today ──────────────
-    const baseDate =
-      sub.currentPeriodEnd && new Date(sub.currentPeriodEnd) < now
-        ? new Date(sub.currentPeriodEnd)
-        : now;
+    // ── Base from the existing period end, whether past due or still
+    // active — a renewal is always the same plan+cycle, so extending
+    // from the current end date is always correct here (unlike activate,
+    // which may be a plan/cycle switch).
+    const baseDate = sub.currentPeriodEnd
+      ? new Date(sub.currentPeriodEnd)
+      : now;
 
-    const periodEnd = new Date(baseDate);
-
-    if (sub.billingCycle === 'annual') {
-      periodEnd.setFullYear(periodEnd.getFullYear() + 1);
-    } else {
-      periodEnd.setMonth(periodEnd.getMonth() + 1);
-    }
+    const periodEnd = addBillingCycle(baseDate, sub.billingCycle);
 
     await this.db
       .update(companySubscriptions)

@@ -10,6 +10,7 @@ import {
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
 import { sql } from 'drizzle-orm';
+import { priceForCycle, addBillingCycle } from '../billing-cycle';
 
 export type InvoiceLine = {
   description: string;
@@ -65,6 +66,8 @@ export class SubscriptionInvoicingService {
         plan: subscriptionPlans.name,
         cycle: companySubscriptions.billingCycle,
         monthly: subscriptionPlans.monthlyPriceNGN,
+        quarterly: subscriptionPlans.quarterlyPriceNGN,
+        semiannual: subscriptionPlans.semiannualPriceNGN,
         annual: subscriptionPlans.annualPriceNGN,
       })
       .from(companySubscriptions)
@@ -76,8 +79,14 @@ export class SubscriptionInvoicingService {
       .limit(1);
 
     if (sub) {
-      const amount = Number(
-        (sub.cycle === 'annual' ? sub.annual : sub.monthly) ?? 0,
+      const amount = priceForCycle(
+        {
+          monthlyPriceNGN: sub.monthly ?? 0,
+          quarterlyPriceNGN: sub.quarterly ?? 0,
+          semiannualPriceNGN: sub.semiannual ?? 0,
+          annualPriceNGN: sub.annual ?? 0,
+        },
+        sub.cycle,
       );
       lines.push({
         description: `${sub.plan ?? 'Subscription'} plan`,
@@ -192,10 +201,7 @@ export class SubscriptionInvoicingService {
 
       // The period this invoice covers begins when the current one ends.
       const periodStart = new Date(s.periodEnd);
-      const periodEnd = new Date(periodStart);
-      if (s.cycle === 'annual')
-        periodEnd.setFullYear(periodEnd.getFullYear() + 1);
-      else periodEnd.setMonth(periodEnd.getMonth() + 1);
+      const periodEnd = addBillingCycle(periodStart, s.cycle);
       periodEnd.setDate(periodEnd.getDate() - 1);
 
       const [existing] = await this.drizzle

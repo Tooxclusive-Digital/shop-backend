@@ -32,7 +32,11 @@ import { AddManualOrderServiceItemInput } from './input/add-manual-order-service
 import { UpdateManualOrderItemInput } from './input/update-manual-order-item.type';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
-import { planHasFeature } from 'src/channels/admin/common/guards/plan-features.map';
+import {
+  isInvoicingEnabled,
+  INVOICING_ENABLED_SETTING_KEY,
+} from 'src/domains/billing/invoice/invoicing-enabled';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 
 type TxOrDb = DbType | any;
 
@@ -44,6 +48,7 @@ export class ManualOrdersService {
     private readonly audit: AuditService,
     private readonly stock: InventoryStockService,
     private readonly invoiceService: InvoiceService,
+    private readonly companySettings: CompanySettingsService,
   ) {}
 
   // Counters are seeded per store, at store-creation time (see
@@ -1793,10 +1798,15 @@ export class ManualOrdersService {
         });
       }
 
-      // Invoicing requires the 'invoicing' plan feature (Pro+) — this must
-      // match invoice.controller.ts's @RequirePlanFeature('invoicing')
-      // gate exactly, or a Pro-plan company can see/manage invoices via
-      // the API but never get one auto-created here.
+      // Enterprise always gets real invoicing (major module for existing
+      // Enterprise clients). Every other tier is opt-in via the
+      // billing.invoicing_enabled company setting — off by default, so a
+      // self-serve merchant who hasn't opted in gets recordOrderPayment's
+      // simpler no-invoice path instead of a silent invoice record they
+      // never asked for. See isInvoicingEnabled for the single source of
+      // truth this must always match (invoice.controller.ts's route
+      // access isn't gated on this — it's just empty for a company with
+      // no invoices, which is already correct without a 403).
       const [planRow] = await this.db
         .select({ planName: subscriptionPlans.name })
         .from(companySubscriptions)
@@ -1808,9 +1818,14 @@ export class ManualOrdersService {
         .limit(1)
         .execute();
 
+      const invoicingSetting = await this.companySettings.getSetting(
+        companyId,
+        INVOICING_ENABLED_SETTING_KEY,
+      );
+
       if (
         ctx?.skipInvoice ||
-        !planHasFeature(planRow?.planName ?? '', 'invoicing')
+        !isInvoicingEnabled(planRow?.planName, invoicingSetting)
       ) {
         return { order: after, invoice: null };
       }
@@ -1860,9 +1875,9 @@ export class ManualOrdersService {
     ctx?: { tx?: TxOrDb; skipPlanGate?: boolean },
   ) {
     // POS checkout uses the invoice as its internal payment backbone on
-    // every plan (skipPlanGate: true) — only customer-facing invoicing
-    // requires the 'invoicing' plan feature (Pro+), matching
-    // invoice.controller.ts's @RequirePlanFeature('invoicing') gate.
+    // every plan (skipPlanGate: true) — separate from customer-facing
+    // invoicing, which is Enterprise-always / opt-in-via-setting for
+    // everyone else. See isInvoicingEnabled.
     if (!ctx?.skipPlanGate) {
       const [sub] = await this.db
         .select({ planName: subscriptionPlans.name })
@@ -1875,7 +1890,12 @@ export class ManualOrdersService {
         .limit(1)
         .execute();
 
-      if (!planHasFeature(sub?.planName ?? '', 'invoicing')) return null;
+      const invoicingSetting = await this.companySettings.getSetting(
+        companyId,
+        INVOICING_ENABLED_SETTING_KEY,
+      );
+
+      if (!isInvoicingEnabled(sub?.planName, invoicingSetting)) return null;
     }
 
     const tx = ctx?.tx ?? this.db;

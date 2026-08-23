@@ -73,6 +73,25 @@ export class PaymentLinksService {
     return link;
   }
 
+  // Usage signal for the admin nav's progressive disclosure — "has this
+  // merchant ever created a payment link" — not a full listing, just a
+  // cheap count.
+  async count(companyId: string, storeId?: string): Promise<number> {
+    const [{ count }] = await this.db
+      .select({ count: sql<number>`count(*)` })
+      .from(paymentLinks)
+      .where(
+        storeId
+          ? and(
+              eq(paymentLinks.companyId, companyId),
+              eq(paymentLinks.storeId, storeId),
+            )
+          : eq(paymentLinks.companyId, companyId),
+      );
+
+    return Number(count ?? 0);
+  }
+
   async list(companyId: string, storeId?: string) {
     const rows = await this.db
       .select()

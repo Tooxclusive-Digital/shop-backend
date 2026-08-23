@@ -25,6 +25,8 @@ import { BundleComponentsService } from 'src/domains/catalog/services/bundle-com
 import { UpdateBundleComponentsDto } from './dto/update-bundle-components.dto';
 import { PlanGuard } from '../../common/guards/plan.guard';
 import { ProductContentGenerationService } from 'src/domains/assistant/services/product-content-generation.service';
+import { AI_GENERATION_CREDIT_COST } from 'src/domains/assistant/ai-credit-cost';
+import { CreditService } from 'src/domains/credits/credits.service';
 import { GenerateProductContentDto } from './dto/generate-product-content.dto';
 
 @Controller('catalog/products')
@@ -36,6 +38,7 @@ export class ProductsController extends BaseController {
     private readonly bundleComponentsService: BundleComponentsService,
     private readonly planGuard: PlanGuard,
     private readonly productContentGeneration: ProductContentGenerationService,
+    private readonly credits: CreditService,
   ) {
     super();
   }
@@ -137,7 +140,30 @@ export class ProductsController extends BaseController {
     @Body() dto: GenerateProductContentDto,
   ) {
     await this.planGuard.assertFeature(user.companyId, 'seoGeneration');
-    return this.productContentGeneration.generate(dto);
+
+    // Debit before the call, refund if it fails — same pattern as
+    // campaign sends and SeoController.
+    await this.credits.debit(
+      user.companyId,
+      AI_GENERATION_CREDIT_COST,
+      'ai',
+      'product_content_generation',
+      dto.name,
+    );
+
+    try {
+      return await this.productContentGeneration.generate(dto);
+    } catch (err) {
+      await this.credits.refund(
+        user.companyId,
+        AI_GENERATION_CREDIT_COST,
+        'ai',
+        'product_content_generation',
+        dto.name,
+        `Generation failed: ${(err as Error).message}`,
+      );
+      throw err;
+    }
   }
 
   // ----------------- Create Product (draft) -----------------
@@ -227,36 +253,29 @@ export class ProductsController extends BaseController {
     @Param('productId') productId: string,
     @Ip() ip: string,
   ) {
-    return this.productsService.deleteProduct(
+    await this.productsService.deleteProduct(
       user.companyId,
       productId,
       user,
       ip,
     );
+    return { success: true };
   }
 
-  // Reports
-
+  // ----------------- Reports -----------------
   @Get('export-products')
-  @UseGuards(JwtAuthGuard)
-  @SetMetadata('permissions', ['products.update'])
+  @SetMetadata('permissions', ['products.catalog.read'])
   async exportProducts(
     @CurrentUser() user: User,
     @Query('format') format: 'csv' | 'excel' = 'csv',
     @Query('storeId') storeId?: string,
-    @Query('status') status?: 'active' | 'draft' | 'archived',
+    @Query('status') status?: string,
     @Query('includeMetaJson') includeMetaJson?: string,
   ) {
-    const url = await this.productsReportService.exportProductsToS3(
+    const res = await this.productsReportService.exportProductsToS3(
       user.companyId,
-      {
-        format,
-        storeId,
-        status,
-        includeMetaJson: includeMetaJson === 'true',
-      },
+      { format, storeId, status, includeMetaJson: includeMetaJson === 'true' },
     );
-
-    return { url };
+    return { url: res?.url ?? null };
   }
 }

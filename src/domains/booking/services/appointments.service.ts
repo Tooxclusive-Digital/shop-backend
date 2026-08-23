@@ -20,12 +20,16 @@ import { BookingResourcesService } from './booking-resources.service';
 import { AvailabilitySlotsService } from './availability-slots.service';
 import type { RescheduleAppointmentInput } from '../input/reschedule-appointment.type';
 import { BookingConfirmedNotificationService } from 'src/domains/notification/email/services/booking-confirmed.service';
+import { BookingCancelledNotificationService } from 'src/domains/notification/email/services/booking-cancelled.service';
 import { DepositReceivedNotificationService } from 'src/domains/notification/email/services/deposit-received.service';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { GoogleCalendarSyncService } from 'src/domains/integration/google-calendar/google-calendar-sync.service';
 import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { AppointmentOrdersService } from 'src/domains/commerce/orders/appointment-orders.service';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
+import { BookingRequestReceivedNotificationService } from 'src/domains/notification/email/services/booking-request-received.service';
+import { BookingRequestAdminNotificationService } from 'src/domains/notification/email/services/booking-request-admin.service';
 
 // Postgres error code for an EXCLUDE constraint violation (distinct from
 // 23505 unique_violation) — this is what fires when two bookings race for
@@ -41,6 +45,18 @@ const EXCLUSION_VIOLATION = '23P01';
 // checkout/payment flow including a slow gateway redirect.
 const HOLD_TTL_MINUTES = 30;
 
+// Per-store opt-in: merchant must accept/decline a booking before the
+// guest is asked to pay. Stored via CompanySettingsService rather than a
+// dedicated table — this is a single boolean, the same pattern as
+// billing.invoicing_enabled.
+export const REQUIRE_MERCHANT_APPROVAL_SETTING_KEY =
+  'booking.require_merchant_approval';
+
+// An approval request holds the slot much longer than a payment hold —
+// the merchant needs to actually notice and act on it (may be checking a
+// calendar once a day), not just complete a checkout flow in one sitting.
+const APPROVAL_HOLD_TTL_MINUTES = 60 * 24; // 24 hours
+
 @Injectable()
 export class AppointmentsService {
   constructor(
@@ -50,12 +66,16 @@ export class AppointmentsService {
     private readonly resourcesService: BookingResourcesService,
     private readonly availability: AvailabilitySlotsService,
     private readonly bookingConfirmedEmail: BookingConfirmedNotificationService,
+    private readonly bookingCancelledEmail: BookingCancelledNotificationService,
     private readonly depositReceivedEmail: DepositReceivedNotificationService,
     private readonly stores: StoresService,
     private readonly googleCalendarSync: GoogleCalendarSyncService,
     private readonly paymentMethods: PaymentMethodsService,
     private readonly paymentService: PaymentService,
     private readonly appointmentOrders: AppointmentOrdersService,
+    private readonly companySettings: CompanySettingsService,
+    private readonly bookingRequestReceivedEmail: BookingRequestReceivedNotificationService,
+    private readonly bookingRequestAdminEmail: BookingRequestAdminNotificationService,
   ) {}
 
   // ----------------- Helpers -----------------
@@ -131,9 +151,10 @@ export class AppointmentsService {
 
   // ----------------- Create -----------------
 
-  // Auto-confirms on success (v1 has no manual-approval step) — a slot
-  // that passes the availability check and doesn't collide at insert
-  // time (guarded by the DB EXCLUDE constraint) is booked immediately.
+  // Auto-confirms on success unless requiresPayment or a store-level
+  // merchant-approval opt-in applies — otherwise a slot that passes the
+  // availability check and doesn't collide at insert time (guarded by the
+  // DB EXCLUDE constraint) is booked immediately.
   async create(
     companyId: string,
     storeId: string,
@@ -158,6 +179,15 @@ export class AppointmentsService {
     // instant, so a hold started for one of those needs much longer than
     // a gateway hold to realistically survive until payment lands.
     holdTtlMinutes?: number,
+    // Set true by storefront-facing callers only (plain create + booking
+    // checkout) — admin's own manual-booking call site never passes this,
+    // since a merchant approving their own booking makes no sense. When
+    // true AND the store has opted into booking.require_merchant_approval,
+    // the row goes into the same 'pending'/holdExpiresAt shape as a
+    // payment hold (reusing the sweeper and the overlap guard) but marked
+    // requiresApproval so the admin UI knows to show Confirm/Decline
+    // rather than nothing, and the sweep/guest copy differ accordingly.
+    checkApprovalSetting?: boolean,
   ) {
     const service = await this.db.query.services.findFirst({
       where: and(
@@ -222,6 +252,16 @@ export class AppointmentsService {
     const store = await this.stores.getStoreById(companyId, storeId);
     const currency = store.defaultCurrency ?? 'USD';
 
+    // requiresPayment already forces a hold, so an approval check would be
+    // redundant — payment must clear before there's anything to approve.
+    const requiresApproval =
+      !!checkApprovalSetting &&
+      !requiresPayment &&
+      !!(await this.companySettings.getSetting(
+        companyId,
+        REQUIRE_MERCHANT_APPROVAL_SETTING_KEY,
+      ));
+
     try {
       const [created] = await this.db
         .insert(appointments)
@@ -242,12 +282,19 @@ export class AppointmentsService {
           depositPercent,
           depositMinor,
           paymentStatus: 'pending',
-          status: requiresPayment ? 'pending' : 'confirmed',
+          status: requiresPayment || requiresApproval ? 'pending' : 'confirmed',
           source: dto.source ?? 'storefront',
           customerNote: dto.customerNote ?? null,
-          holdExpiresAt: requiresPayment
-            ? addMinutes(new Date(), holdTtlMinutes ?? HOLD_TTL_MINUTES)
-            : null,
+          holdExpiresAt:
+            requiresPayment || requiresApproval
+              ? addMinutes(
+                  new Date(),
+                  requiresApproval
+                    ? APPROVAL_HOLD_TTL_MINUTES
+                    : (holdTtlMinutes ?? HOLD_TTL_MINUTES),
+                )
+              : null,
+          requiresApproval,
           ...(dto.metadata ? { metadata: dto.metadata } : {}),
         })
         .returning()
@@ -264,7 +311,9 @@ export class AppointmentsService {
           ipAddress: ip,
           details: requiresPayment
             ? 'Created appointment hold (awaiting payment)'
-            : 'Created appointment',
+            : requiresApproval
+              ? 'Created appointment request (awaiting merchant approval)'
+              : 'Created appointment',
           changes: { companyId, storeId, serviceId: dto.serviceId, resourceId },
         });
       }
@@ -282,7 +331,7 @@ export class AppointmentsService {
       // excluded: a 'pending' row isn't a booking yet, and its confirmation
       // fires from updateStatus when the merchant confirms it.
       // Fire-and-forget for the same reason as the calendar push above.
-      if (!requiresPayment) {
+      if (!requiresPayment && !requiresApproval) {
         void (async () => {
           const [service, store, resource, bankDetails] = await Promise.all([
             this.db.query.services.findFirst({
@@ -340,6 +389,66 @@ export class AppointmentsService {
               console.error('Failed to send booking confirmed email:', err),
             );
         })();
+      }
+
+      // Approval-mode guest gets a distinct "request received" email
+      // instead of a confirmation — nothing is booked yet, so telling
+      // them it's confirmed would be wrong. The merchant's accept/decline
+      // outcome fires later from updateStatus (accept reuses the existing
+      // bookingConfirmedEmail branch; decline reuses sendCancellationEmail
+      // via the ordinary cancel path).
+      if (requiresApproval) {
+        void this.bookingRequestReceivedEmail
+          .sendBookingRequestReceivedEmail({
+            toEmail: created.guestEmail,
+            companyId,
+            storeId,
+            appointmentId: created.id,
+            serviceName: service.name,
+            startAt: startAt.toISOString(),
+            endAt: endAt.toISOString(),
+            guestName: created.guestName,
+            storeName: store?.name,
+            contactEmail: store?.storeEmail ?? null,
+            reference: created.id.slice(0, 8).toUpperCase(),
+          })
+          .catch((err) =>
+            console.error(
+              'Failed to send booking request received email:',
+              err,
+            ),
+          );
+
+        if (store?.storeEmail) {
+          const meta = (created.metadata ?? {}) as {
+            addons?: { id?: string; name: string; priceMinor: number }[];
+            addonResponses?: Record<string, string>;
+          };
+          void this.bookingRequestAdminEmail
+            .sendBookingRequestAdminEmail({
+              toEmail: store.storeEmail,
+              appointmentId: created.id,
+              serviceName: service.name,
+              startAt: startAt.toISOString(),
+              guestName: created.guestName,
+              guestEmail: created.guestEmail,
+              guestPhone: created.guestPhone,
+              priceMinor: created.priceMinor as number | null,
+              currency: created.currency,
+              addons: meta.addons?.map((a) => ({
+                name: a.name,
+                priceMinor: a.priceMinor,
+                response: a.id ? meta.addonResponses?.[a.id] : undefined,
+              })),
+              customerNote: created.customerNote,
+              storeName: store?.name,
+              timezone: null,
+              requiresApproval: true,
+            })
+            .catch((err) =>
+              console.error('Failed to send booking request admin email:', err),
+            );
+        }
       }
 
       // Return the customer-facing (non-buffered) window, not the
@@ -416,6 +525,15 @@ export class AppointmentsService {
             err,
           ),
         );
+
+      // The guest previously got no notification at all on a
+      // merchant-initiated cancellation — the cancellationReason was
+      // stored on the row but never left it. Fire-and-forget for the
+      // same reason as the confirmation email: an email hiccup must not
+      // affect the status change that already committed.
+      void this.sendCancellationEmail(companyId, updated).catch((err) =>
+        console.error('Failed to send booking cancelled email:', err),
+      );
     } else {
       void this.googleCalendarSync
         .pushAppointmentUpdated(companyId, updated.storeId, appointmentId)
@@ -502,6 +620,45 @@ export class AppointmentsService {
     }
 
     return updated;
+  }
+
+  /**
+   * Sends the guest their cancellation notice — shared by updateStatus
+   * (merchant cancels) and cancelByGuest (guest cancels their own
+   * booking). Not fire-and-forget itself; callers wrap it so an email
+   * failure never affects the already-committed status change.
+   */
+  private async sendCancellationEmail(
+    companyId: string,
+    appointment: typeof appointments.$inferSelect,
+  ) {
+    const [service, store] = await Promise.all([
+      this.db.query.services.findFirst({
+        where: and(
+          eq(services.companyId, companyId),
+          eq(services.id, appointment.serviceId),
+        ),
+      }),
+      this.stores
+        .getStoreById(companyId, appointment.storeId)
+        .catch(() => null),
+    ]);
+
+    await this.bookingCancelledEmail.sendBookingCancelledEmail({
+      toEmail: appointment.guestEmail,
+      companyId,
+      storeId: appointment.storeId,
+      appointmentId: appointment.id,
+      serviceName: service?.name ?? 'your service',
+      startAt: (appointment.startAt as Date).toISOString(),
+      endAt: (appointment.endAt as Date).toISOString(),
+      guestName: appointment.guestName,
+      storeName: store?.name,
+      locale: store?.defaultLocale ?? null,
+      cancellationReason: appointment.cancellationReason,
+      contactEmail: store?.storeEmail ?? null,
+      reference: appointment.id.slice(0, 8).toUpperCase(),
+    });
   }
 
   // ----------------- Update payment status -----------------
@@ -731,6 +888,12 @@ export class AppointmentsService {
           err,
         ),
       );
+
+    // A receipt of their own cancellation — they already know why (they
+    // typed the reason), but this confirms it actually went through.
+    void this.sendCancellationEmail(companyId, updated).catch((err) =>
+      console.error('Failed to send booking cancelled email:', err),
+    );
 
     return updated;
   }

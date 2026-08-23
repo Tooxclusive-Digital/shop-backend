@@ -38,6 +38,15 @@ import { AuditService } from 'src/domains/audit/audit.service';
 import { RecordInvoicePaymentInput } from '../inputs/record-invoice-payment.type';
 import { FinalizePendingOrderBankTransferPaymentInput } from '../inputs/finalize-bank-transfer.type';
 import { RecordOrderPaymentInput } from '../inputs/record-order-payment.type';
+import {
+  isInvoicingEnabled,
+  INVOICING_ENABLED_SETTING_KEY,
+} from '../../invoice/invoicing-enabled';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
+import {
+  companySubscriptions,
+  subscriptionPlans,
+} from 'src/infrastructure/drizzle/schema';
 
 function sanitizeFileName(name: string) {
   return (name || 'upload')
@@ -67,6 +76,7 @@ export class PaymentService {
     private readonly paymentConfirmedEmail: OrderPaymentConfirmedNotificationService,
     private readonly evidenceUploadedEmail: BankTransferEvidenceUploadedNotificationService,
     private readonly auditService: AuditService,
+    private readonly companySettings: CompanySettingsService,
   ) {}
 
   // ── Email helpers ─────────────────────────────────────────────────────────
@@ -557,7 +567,106 @@ export class PaymentService {
             .returning()
             .execute();
 
-      // Create draft invoice + issue (your current behavior)
+      const amountMinor = Math.trunc(Number(dto.amountMinor));
+      if (!Number.isFinite(amountMinor) || amountMinor <= 0) {
+        throw new BadRequestException('Invalid amountMinor');
+      }
+
+      // Enterprise always gets real invoicing; every other tier is
+      // opt-in via billing.invoicing_enabled (see isInvoicingEnabled) —
+      // off by default, matching the admin order-flow's own gate in
+      // ManualOrdersService.
+      const [sub] = await tx
+        .select({ planName: subscriptionPlans.name })
+        .from(companySubscriptions)
+        .innerJoin(
+          subscriptionPlans,
+          eq(companySubscriptions.planId, subscriptionPlans.id),
+        )
+        .where(eq(companySubscriptions.companyId, companyId))
+        .limit(1)
+        .execute();
+
+      const invoicingSetting = await this.companySettings.getSetting(
+        companyId,
+        INVOICING_ENABLED_SETTING_KEY,
+      );
+
+      const invoicingEnabled = isInvoicingEnabled(
+        sub?.planName,
+        invoicingSetting,
+      );
+
+      if (!invoicingEnabled) {
+        // No-invoice path — mirrors PaymentService.recordOrderPayment's
+        // shape: payment linked directly to the order, no invoice row.
+        const [order] = await tx
+          .select({ orderNumber: orders.orderNumber })
+          .from(orders)
+          .where(
+            and(eq(orders.id, dto.orderId), eq(orders.companyId, companyId)),
+          )
+          .execute();
+
+        if (!order) throw new BadRequestException('Order not found');
+
+        const [p] = await tx
+          .insert(payments)
+          .values({
+            companyId,
+            orderId: dto.orderId,
+            invoiceId: null,
+            method: 'gateway',
+            status: 'succeeded',
+            currency: dto.currency,
+            amountMinor,
+            reference: providerRef,
+            meta: dto.meta ?? null,
+            receivedAt: new Date(),
+            confirmedAt: new Date(),
+            createdByUserId: userId,
+            confirmedByUserId: userId,
+          } as any)
+          .returning({ id: payments.id })
+          .execute();
+
+        const receipt = await this.createReceiptForPaymentTx(tx, {
+          companyId,
+          paymentId: p.id,
+          invoiceId: null,
+          orderId: dto.orderId,
+          orderNumber: order.orderNumber ?? null,
+          currency: dto.currency,
+          amountMinor,
+          method: 'gateway',
+          reference: providerRef,
+          meta: dto.meta ?? null,
+          createdByUserId: userId,
+        });
+
+        await tx
+          .update(paymentProviderEvents)
+          .set({ paymentId: p.id } as any)
+          .where(eq(paymentProviderEvents.id, evt.id))
+          .execute();
+
+        await tx
+          .update(orders)
+          .set({ status: 'paid', paidAt: new Date(), updatedAt: new Date() })
+          .where(
+            and(eq(orders.id, dto.orderId), eq(orders.companyId, companyId)),
+          )
+          .execute();
+
+        return {
+          invoice: null,
+          paymentId: p.id,
+          receipt,
+          alreadyProcessed: false,
+        };
+      }
+
+      // Create draft invoice + issue (existing invoicing-enabled behavior)
       const inv = await this.invoiceService.createDraftFromOrder(
         {
           orderId: dto.orderId,
@@ -576,11 +685,6 @@ export class PaymentService {
         userId,
         { tx },
       );
-
-      const amountMinor = Math.trunc(Number(dto.amountMinor));
-      if (!Number.isFinite(amountMinor) || amountMinor <= 0) {
-        throw new BadRequestException('Invalid amountMinor');
-      }
 
       const [p] = await tx
         .insert(payments)

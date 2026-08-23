@@ -1,0 +1,2 @@
+DROP INDEX "uq_customers_company_billing_email";--> statement-breakpoint
+CREATE UNIQUE INDEX "uq_customers_company_store_billing_email" ON "customers" USING btree ("company_id","store_id","billing_email");

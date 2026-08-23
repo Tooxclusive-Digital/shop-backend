@@ -36,13 +36,17 @@ export class SeoController extends BaseController {
   async generate(@CurrentUser() user: User, @Body() dto: GenerateSeoDto) {
     // Debit before the call, refund if it fails — same pattern as
     // campaign sends (see CampaignSendService), so a merchant is never
-    // charged for a generation that didn't actually happen.
+    // charged for a generation that didn't actually happen. referenceId
+    // is a uuid column and there's no real entity id at this point (SEO
+    // suggestions are generated before anything is saved), so it's left
+    // null rather than passing dto.entityType — referenceType already
+    // records which flow this transaction is for.
     await this.credits.debit(
       user.companyId,
       AI_GENERATION_CREDIT_COST,
       'ai',
       'seo_generation',
-      dto.entityType,
+      null,
     );
 
     try {
@@ -53,7 +57,7 @@ export class SeoController extends BaseController {
         AI_GENERATION_CREDIT_COST,
         'ai',
         'seo_generation',
-        dto.entityType,
+        null,
         `Generation failed: ${(err as Error).message}`,
       );
       throw err;

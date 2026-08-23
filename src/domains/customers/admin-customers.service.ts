@@ -565,6 +565,61 @@ export class AdminCustomersService {
     return { customer: created, created: true };
   }
 
+  /**
+   * Find-or-create keyed on email alone — for guest flows (bookings,
+   * eventually checkout) where there's no admin operator picking an
+   * existing customer, just a name/email/phone the guest typed in.
+   * Unlike createWalkInCustomer, this never matches on phone (a guest
+   * booking always has an email; phone is optional and less reliable as
+   * a dedupe key on its own).
+   */
+  async findOrCreateByEmail(
+    companyId: string,
+    storeId: string,
+    input: { email: string; guestName: string; phone?: string | null },
+  ) {
+    const email = input.email.trim().toLowerCase();
+    const phone = input.phone?.trim() || null;
+
+    const [existing] = await this.db
+      .select({ id: customers.id })
+      .from(customers)
+      .where(
+        and(
+          eq(customers.companyId, companyId),
+          eq(customers.billingEmail, email),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    if (existing) return existing.id;
+
+    const nameParts = input.guestName.trim().split(/\s+/);
+    const firstName = nameParts[0] || input.guestName.trim();
+    const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : null;
+
+    const [created] = await this.db
+      .insert(customers)
+      .values({
+        companyId,
+        storeId,
+        displayName: input.guestName.trim(),
+        type: 'individual',
+        firstName,
+        lastName,
+        billingEmail: email,
+        phone,
+        marketingOptIn: false,
+        isActive: true,
+      } as any)
+      .returning({ id: customers.id })
+      .execute();
+
+    await this.cache.bumpCompanyVersion(companyId);
+    return created.id;
+  }
+
   async adminCreateCustomer(
     companyId: string,
     dto: CreateCustomerInput,

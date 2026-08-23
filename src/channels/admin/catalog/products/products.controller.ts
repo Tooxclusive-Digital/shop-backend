@@ -142,13 +142,16 @@ export class ProductsController extends BaseController {
     await this.planGuard.assertFeature(user.companyId, 'seoGeneration');
 
     // Debit before the call, refund if it fails — same pattern as
-    // campaign sends and SeoController.
+    // campaign sends and SeoController. referenceId is a uuid column and
+    // there's no real entity id yet at this point (the product hasn't
+    // been created), so it's left null rather than passing dto.name —
+    // referenceType already records which flow this transaction is for.
     await this.credits.debit(
       user.companyId,
       AI_GENERATION_CREDIT_COST,
       'ai',
       'product_content_generation',
-      dto.name,
+      null,
     );
 
     try {
@@ -159,7 +162,7 @@ export class ProductsController extends BaseController {
         AI_GENERATION_CREDIT_COST,
         'ai',
         'product_content_generation',
-        dto.name,
+        null,
         `Generation failed: ${(err as Error).message}`,
       );
       throw err;

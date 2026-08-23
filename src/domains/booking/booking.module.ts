@@ -13,6 +13,7 @@ import { GoogleCalendarModule } from 'src/domains/integration/google-calendar/go
 import { PaymentModule } from 'src/domains/billing/payment/payment.module';
 import { OrdersModule } from 'src/domains/commerce/orders/orders.module';
 import { CompanySettingsModule } from 'src/domains/company-settings/company-settings.module';
+import { CustomersModule } from 'src/domains/customers/customers.module';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { CompanySettingsModule } from 'src/domains/company-settings/company-sett
     PaymentModule,
     OrdersModule,
     CompanySettingsModule,
+    CustomersModule,
   ],
   providers: [
     ServiceCategoriesService,

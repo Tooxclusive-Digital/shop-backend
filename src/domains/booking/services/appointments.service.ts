@@ -30,6 +30,7 @@ import { AppointmentOrdersService } from 'src/domains/commerce/orders/appointmen
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { BookingRequestReceivedNotificationService } from 'src/domains/notification/email/services/booking-request-received.service';
 import { BookingRequestAdminNotificationService } from 'src/domains/notification/email/services/booking-request-admin.service';
+import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
 
 // Postgres error code for an EXCLUDE constraint violation (distinct from
 // 23505 unique_violation) — this is what fires when two bookings race for
@@ -76,6 +77,7 @@ export class AppointmentsService {
     private readonly companySettings: CompanySettingsService,
     private readonly bookingRequestReceivedEmail: BookingRequestReceivedNotificationService,
     private readonly bookingRequestAdminEmail: BookingRequestAdminNotificationService,
+    private readonly adminCustomers: AdminCustomersService,
   ) {}
 
   // ----------------- Helpers -----------------
@@ -262,6 +264,24 @@ export class AppointmentsService {
         REQUIRE_MERCHANT_APPROVAL_SETTING_KEY,
       ));
 
+    // A guest booking still deserves a real customer record — otherwise a
+    // repeat guest never accumulates history and never shows up in the
+    // customer list. Only runs when the caller hasn't already resolved one
+    // (an admin manually linking a booking to an existing customer keeps
+    // that explicit link; nothing here overrides it).
+    const customerId =
+      dto.customerId ??
+      (await this.adminCustomers
+        .findOrCreateByEmail(companyId, storeId, {
+          email: dto.guestEmail,
+          guestName: dto.guestName,
+          phone: dto.guestPhone,
+        })
+        .catch((err) => {
+          console.error('Failed to find-or-create customer for booking:', err);
+          return null;
+        }));
+
     try {
       const [created] = await this.db
         .insert(appointments)
@@ -270,7 +290,7 @@ export class AppointmentsService {
           storeId,
           serviceId: dto.serviceId,
           resourceId,
-          customerId: dto.customerId ?? null,
+          customerId,
           guestName: dto.guestName,
           guestEmail: dto.guestEmail,
           guestPhone: dto.guestPhone ?? null,

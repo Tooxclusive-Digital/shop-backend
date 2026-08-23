@@ -15,6 +15,8 @@ import {
 import type { User } from 'src/channels/admin/common/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PlanGuard } from '../../common/guards/plan.guard';
+import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { ZohoService } from 'src/domains/integration/zoho/zoho.service';
 import { CreateZohoDto } from './dto/create-zoho.dto';
@@ -23,6 +25,12 @@ import { SetZohoEnabledDto } from './dto/set-enabled.dto';
 import { ZohoOAuthService } from 'src/domains/integration/zoho/zoho-oauth.service';
 import { FastifyReply } from 'fastify';
 
+// zohoIntegration is Enterprise-only per plan-features.map.ts, but until
+// now nothing here actually checked that — every route below was reachable
+// on any plan. callback isn't gated: it's an OAuth redirect target, not
+// something a self-serve merchant could reach without first calling
+// connect (which is gated), and it has no user session to check a plan
+// against anyway.
 @Controller('integrations/zoho')
 export class ZohoController extends BaseController {
   constructor(
@@ -37,7 +45,8 @@ export class ZohoController extends BaseController {
    * returns { url }
    */
   @Get('connect')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PlanGuard)
+  @RequirePlanFeature('zohoIntegration')
   @SetMetadata('permissions', ['integrations.zoho.update'])
   async connect(
     @CurrentUser() user: User,
@@ -91,14 +100,16 @@ export class ZohoController extends BaseController {
    * GET /integrations/zoho/admin?storeId=xxx
    */
   @Get('admin')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PlanGuard)
+  @RequirePlanFeature('zohoIntegration')
   @SetMetadata('permissions', ['integrations.zoho.read'])
   getAdmin(@CurrentUser() user: User, @Query('storeId') storeId: string) {
     return this.zohoService.findForStore(user.companyId, storeId);
   }
 
   @Get('admin/enabled')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PlanGuard)
+  @RequirePlanFeature('zohoIntegration')
   @SetMetadata('permissions', ['integrations.zoho.read'])
   isEnabled(@CurrentUser() user: User, @Query('storeId') storeId: string) {
     return this.zohoService.isEnabled(user.companyId, storeId);
@@ -109,7 +120,8 @@ export class ZohoController extends BaseController {
    * POST /integrations/zoho/admin?storeId=xxx
    */
   @Post('admin')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PlanGuard)
+  @RequirePlanFeature('zohoIntegration')
   @SetMetadata('permissions', ['integrations.zoho.update'])
   upsertAdmin(
     @CurrentUser() user: User,
@@ -131,7 +143,8 @@ export class ZohoController extends BaseController {
    * PATCH /integrations/zoho/admin?storeId=xxx
    */
   @Patch('admin')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PlanGuard)
+  @RequirePlanFeature('zohoIntegration')
   @SetMetadata('permissions', ['integrations.zoho.update'])
   updateAdmin(
     @CurrentUser() user: User,
@@ -153,7 +166,8 @@ export class ZohoController extends BaseController {
    * PATCH /integrations/zoho/admin/enabled?storeId=xxx
    */
   @Patch('admin/enabled')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PlanGuard)
+  @RequirePlanFeature('zohoIntegration')
   @SetMetadata('permissions', ['integrations.zoho.update'])
   setEnabledAdmin(
     @CurrentUser() user: User,

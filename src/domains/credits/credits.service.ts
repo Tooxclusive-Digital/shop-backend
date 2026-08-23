@@ -197,7 +197,7 @@ export class CreditService {
     amount: number,
     channel: CreditChannel,
     referenceType: string,
-    referenceId: string,
+    referenceId: string | null,
   ) {
     if (amount <= 0) {
       throw new BadRequestException('Debit amount must be greater than zero');
@@ -278,7 +278,7 @@ export class CreditService {
     amount: number,
     channel: CreditChannel,
     referenceType: string,
-    referenceId: string,
+    referenceId: string | null,
     note?: string,
   ) {
     if (amount <= 0) {

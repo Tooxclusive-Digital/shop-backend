@@ -52,7 +52,7 @@ export class ApiConsumptionGuard implements CanActivate {
         CREDITS_PER_API_CALL,
         'api',
         'api-call',
-        req.apiKey?.id ?? 'unknown',
+        req.apiKey?.id ?? null,
       );
       res.header('X-Credits-Remaining', String(balance));
     } catch (error: any) {

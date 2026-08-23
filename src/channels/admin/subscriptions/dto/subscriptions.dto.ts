@@ -9,6 +9,10 @@ import {
   Matches,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import {
+  BillingCycle,
+  billingCycleEnum,
+} from 'src/infrastructure/drizzle/schema/enum.schema';
 
 // callbackUrl is only ever passed by the mobile apps (app/, pos/) — they
 // need Paystack to redirect back to an app-scheme deep link (e.g.
@@ -30,8 +34,8 @@ export class InitiateSubscriptionDto {
   planId!: string;
 
   @IsString()
-  @IsIn(['monthly', 'annual'])
-  billingCycle!: 'monthly' | 'annual';
+  @IsIn(billingCycleEnum.enumValues)
+  billingCycle!: BillingCycle;
 
   @IsOptional()
   @Matches(CALLBACK_URL_PATTERN, {

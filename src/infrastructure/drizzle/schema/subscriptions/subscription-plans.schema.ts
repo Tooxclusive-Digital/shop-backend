@@ -37,7 +37,13 @@ export const subscriptionPlans = pgTable(
     name: text('name').notNull(), // e.g. "Starter"
     description: text('description'), // shown in UI
     monthlyPriceNGN: integer('monthly_price_ngn').notNull().default(0),
+    quarterlyPriceNGN: integer('quarterly_price_ngn').notNull().default(0),
+    semiannualPriceNGN: integer('semiannual_price_ngn').notNull().default(0),
     annualPriceNGN: integer('annual_price_ngn').notNull().default(0),
+    // Denominated per month — multiplied by the billing cycle's month count
+    // at activation/renewal time (see billing-cycle.ts), so a quarterly
+    // subscriber gets 3x this, annual gets 12x, etc. Do not read this
+    // directly as "credits granted this cycle."
     monthlyCredits: integer('monthly_credits').notNull().default(0),
 
     // Feature flags — flexible jsonb so we can add features without migrations

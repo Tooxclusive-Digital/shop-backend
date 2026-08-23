@@ -107,6 +107,7 @@ export const creditChannelEnum = pgEnum('credit_channel', [
   'email',
   'sms',
   'api',
+  'ai',
 ]);
 
 export const creditTransactionTypeEnum = pgEnum('credit_transaction_type', [
@@ -125,7 +126,12 @@ export const subscriptionStatusEnum = pgEnum('subscription_status', [
   'expired',
 ]);
 
-export const billingCycleEnum = pgEnum('billing_cycle', ['monthly', 'annual']);
+export const billingCycleEnum = pgEnum('billing_cycle', [
+  'monthly',
+  'quarterly',
+  'semiannual',
+  'annual',
+]);
 
 export const topupStatusEnum = pgEnum('topup_status', [
   'pending',

@@ -1,5 +1,5 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -79,6 +79,24 @@ export class DiscountCodesService {
       .execute();
 
     return created;
+  }
+
+  // Usage signal for the admin nav's progressive disclosure — "has this
+  // merchant ever created a discount code" anywhere across the company, not
+  // a full listing and not scoped to one store (unlike `list`, which is
+  // store-scoped for the actual discounts UI) — just a cheap count.
+  async count(companyId: string): Promise<number> {
+    const [{ count }] = await this.db
+      .select({ count: sql<number>`count(*)` })
+      .from(discountCodes)
+      .where(
+        and(
+          eq(discountCodes.companyId, companyId),
+          isNull(discountCodes.deletedAt),
+        ),
+      );
+
+    return Number(count ?? 0);
   }
 
   async list(

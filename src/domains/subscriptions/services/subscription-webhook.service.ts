@@ -6,6 +6,17 @@ import { CreditService } from 'src/domains/credits/credits.service';
 import { SubscriptionPlansService } from './subscription-plans.service';
 import { BillingPaystackService } from './billing-paystack.service';
 import { SubscriptionPaymentService } from './subscription-payment.service';
+import {
+  BillingCycle,
+  billingCycleEnum,
+} from 'src/infrastructure/drizzle/schema/enum.schema';
+import { creditsForCycle } from '../billing-cycle';
+
+function toBillingCycle(value: unknown): BillingCycle {
+  return billingCycleEnum.enumValues.includes(value as BillingCycle)
+    ? (value as BillingCycle)
+    : 'monthly';
+}
 
 @Injectable()
 export class SubscriptionWebhookService {
@@ -46,7 +57,7 @@ export class SubscriptionWebhookService {
         if (meta?.type === 'subscription_payment') {
           const companyId = meta?.companyId;
           const planId = meta?.planId;
-          const billingCycle = meta?.billingCycle ?? 'monthly';
+          const billingCycle = toBillingCycle(meta?.billingCycle);
           const amountNGN =
             typeof data?.amount === 'number' ? data.amount / 100 : 0;
           const paystackCustomerCode =
@@ -81,7 +92,7 @@ export class SubscriptionWebhookService {
       case 'subscription.create': {
         const companyId = data?.metadata?.companyId;
         const planId = data?.metadata?.planId;
-        const billingCycle = data?.metadata?.billingCycle ?? 'monthly';
+        const billingCycle = toBillingCycle(data?.metadata?.billingCycle);
 
         if (!companyId || !planId) {
           this.logger.warn(
@@ -99,7 +110,7 @@ export class SubscriptionWebhookService {
           data?.email_token,
         );
 
-        await this.topUpPlanCredits(companyId, planId);
+        await this.topUpPlanCredits(companyId, planId, billingCycle);
         break;
       }
 
@@ -155,7 +166,7 @@ export class SubscriptionWebhookService {
 
     const sub = await this.subscriptions.getByCompany(companyId);
     if (sub) {
-      await this.topUpPlanCredits(companyId, sub.planId);
+      await this.topUpPlanCredits(companyId, sub.planId, sub.billingCycle);
     }
   }
 
@@ -163,19 +174,23 @@ export class SubscriptionWebhookService {
   private async topUpPlanCredits(
     companyId: string,
     planId: string,
+    billingCycle: BillingCycle,
   ): Promise<void> {
     const plan = await this.plans.getById(planId);
-    if (!plan || plan.monthlyCredits === 0) return;
+    if (!plan) return;
+
+    const creditsGranted = creditsForCycle(plan, billingCycle);
+    if (creditsGranted === 0) return;
 
     await this.credits.topUp(
       companyId,
-      plan.monthlyCredits,
+      creditsGranted,
       'email',
-      `Monthly plan credits — ${plan.name}`,
+      `Plan credits — ${plan.name}`,
     );
 
     this.logger.log(
-      `[SubscriptionWebhook] Topped up ${plan.monthlyCredits} credits for company ${companyId} — plan: ${plan.name}`,
+      `[SubscriptionWebhook] Topped up ${creditsGranted} credits for company ${companyId} — plan: ${plan.name}`,
     );
   }
 }

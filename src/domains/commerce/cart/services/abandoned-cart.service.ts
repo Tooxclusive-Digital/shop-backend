@@ -112,6 +112,30 @@ export class AbandonedCartService {
 
   // ── Admin: list abandoned carts ───────────────────────────────────────────
 
+  // Usage signal for the admin nav's progressive disclosure — "has this
+  // merchant ever had an abandoned cart" — not a full listing, just a
+  // cheap count.
+  async countAbandonedCarts(
+    companyId: string,
+    storeId?: string | null,
+  ): Promise<number> {
+    const cacheKey = ['abandoned-carts', 'count', storeId ?? 'all'];
+    return this.cache.getOrSetVersioned(companyId, cacheKey, async () => {
+      const where = and(
+        eq(carts.companyId, companyId),
+        sql`${carts.abandonedAt} IS NOT NULL`,
+        storeId ? eq(carts.storeId, storeId) : undefined,
+      );
+
+      const [{ count }] = await this.db
+        .select({ count: sql<number>`count(*)` })
+        .from(carts)
+        .where(where);
+
+      return Number(count ?? 0);
+    });
+  }
+
   async listAbandonedCarts(
     companyId: string,
     opts: { limit: number; offset: number; storeId?: string | null },

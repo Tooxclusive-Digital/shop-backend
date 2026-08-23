@@ -231,6 +231,7 @@ export class BookingCheckoutService {
       // confirmation email on the transition into 'confirmed'.
       false, // requiresPayment
       HOLD_TTL_MINUTES,
+      true, // checkApprovalSetting — storefront-facing booking
     );
 
     const [store, resource] = await Promise.all([
@@ -295,8 +296,10 @@ export class BookingCheckoutService {
     // The merchant's notification that a confirmed booking has landed —
     // no approval is required of them (see the auto-confirm note above).
     // Fire-and-forget: an email hiccup must not fail a booking that has
-    // already committed.
-    if (store?.storeEmail) {
+    // already committed. Skipped when the appointment came back as an
+    // approval request — AppointmentsService.create already sent the
+    // merchant their own (accept/decline) notification for that case.
+    if (store?.storeEmail && !appointment.requiresApproval) {
       void this.bookingRequestAdminEmail
         .sendBookingRequestAdminEmail({
           toEmail: store.storeEmail,
@@ -347,6 +350,7 @@ export class BookingCheckoutService {
       .where(
         and(
           eq(appointments.status, 'pending'),
+          eq(appointments.requiresApproval, false),
           isNull(appointments.orderId),
           lt(appointments.holdExpiresAt, new Date()),
         ),
@@ -354,6 +358,29 @@ export class BookingCheckoutService {
       .returning({ id: appointments.id })
       .execute();
 
-    return expired.length;
+    // Approval requests the merchant never acted on — a distinct reason
+    // from a payment hold, since nothing was ever expected of the guest
+    // here; it was the merchant who didn't respond in time. Cancelled
+    // (not deleted) for the same EXCLUDE-constraint reason as above.
+    const expiredApprovals = await this.db
+      .update(appointments)
+      .set({
+        status: 'cancelled',
+        cancelledAt: new Date(),
+        cancellationReason:
+          'Booking request expired — the merchant did not respond in time',
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(appointments.status, 'pending'),
+          eq(appointments.requiresApproval, true),
+          lt(appointments.holdExpiresAt, new Date()),
+        ),
+      )
+      .returning({ id: appointments.id })
+      .execute();
+
+    return expired.length + expiredApprovals.length;
   }
 }

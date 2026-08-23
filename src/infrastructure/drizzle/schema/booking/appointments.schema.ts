@@ -5,6 +5,7 @@ import {
   integer,
   timestamp,
   jsonb,
+  boolean,
   index,
 } from 'drizzle-orm/pg-core';
 import { defaultId } from 'src/infrastructure/drizzle/id';
@@ -89,10 +90,9 @@ export const appointments = pgTable(
       .notNull()
       .default('pending'),
 
-    // Bookings auto-confirm once a slot passes availability checks (no
-    // merchant approval step in v1) — 'pending' is reserved for the
-    // brief window between "slot check passed" and "row committed", and
-    // for any future manual-approval mode.
+    // Bookings auto-confirm once a slot passes availability checks, unless
+    // a payment hold or the store's merchant-approval opt-in (see
+    // requiresApproval below) applies — those insert as 'pending' instead.
     status: appointmentStatusEnum('status').notNull().default('pending'),
     source: appointmentSourceEnum('source').notNull().default('storefront'),
 
@@ -118,6 +118,15 @@ export const appointments = pgTable(
       mode: 'date',
       withTimezone: true,
     }),
+
+    // True when this 'pending' row is a merchant-approval request (see
+    // booking.require_merchant_approval company setting), not a
+    // payment-pending hold — both share status='pending' and
+    // holdExpiresAt (same sweeper, same overlap guard), so this is what
+    // tells them apart: the sweeper's cancellationReason and the guest
+    // email differ depending on which one timed out, and the admin UI
+    // needs to know whether to show Confirm/Decline or nothing at all.
+    requiresApproval: boolean('requires_approval').notNull().default(false),
 
     // Free-form extension point (form field answers beyond the fixed
     // columns above, UTM/referrer tracking, etc.) without a migration.

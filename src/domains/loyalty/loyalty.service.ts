@@ -527,6 +527,21 @@ export class LoyaltyService {
     await this.cache.bumpCompanyVersion(companyId);
   }
 
+  // ── Usage signal for admin nav progressive disclosure ─────────────────────
+  // Settings.enabled means "configured", not "used" — this counts actual
+  // ledger activity (points ever earned/redeemed/adjusted) so Loyalty stays
+  // hidden in the sidebar until the merchant has real usage, not just a
+  // toggle flipped on.
+
+  async countLedgerActivity(companyId: string): Promise<number> {
+    const [{ count }] = await this.db
+      .select({ count: sql<number>`count(*)` })
+      .from(loyaltyLedger)
+      .where(eq(loyaltyLedger.companyId, companyId));
+
+    return Number(count ?? 0);
+  }
+
   // ── Top customers by points (leaderboard) ─────────────────────────────────
 
   async getTopCustomers(companyId: string, limit = 10) {

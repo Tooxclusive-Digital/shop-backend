@@ -50,6 +50,19 @@ export class ResponseInterceptor implements NestInterceptor {
             typeof errorMessage === 'object'
               ? (errorMessage as any)?.code
               : undefined;
+          // Any other fields the thrown exception's response object
+          // carried (quota, current, limit, currentPlan, feature,
+          // requiredPlan, ...) — previously silently dropped here, so a
+          // structured error like QUOTA_LIMIT/PLAN_LIMIT never actually
+          // reached the frontend as anything but a plain message string.
+          const extra =
+            typeof errorMessage === 'object' && errorMessage !== null
+              ? Object.fromEntries(
+                  Object.entries(
+                    errorMessage as Record<string, unknown>,
+                  ).filter(([key]) => key !== 'message' && key !== 'code'),
+                )
+              : undefined;
 
           // log as warn for 4xx
           this.logWithPino('warn', request, statusCode, message, err);
@@ -57,7 +70,7 @@ export class ResponseInterceptor implements NestInterceptor {
           return throwError(
             () =>
               new HttpException(
-                this.getErrorResponse(statusCode, message, code),
+                this.getErrorResponse(statusCode, message, code, extra),
                 statusCode,
               ),
           );
@@ -75,8 +88,21 @@ export class ResponseInterceptor implements NestInterceptor {
           typeof responseBody === 'object'
             ? (responseBody as any)?.code
             : undefined;
+        const extra =
+          typeof responseBody === 'object' && responseBody !== null
+            ? Object.fromEntries(
+                Object.entries(responseBody as Record<string, unknown>).filter(
+                  ([key]) => key !== 'message' && key !== 'code',
+                ),
+              )
+            : undefined;
 
-        const errorResponse = this.getErrorResponse(status, message, code);
+        const errorResponse = this.getErrorResponse(
+          status,
+          message,
+          code,
+          extra,
+        );
 
         // structured log with correlation id
         this.logWithPino(
@@ -96,9 +122,14 @@ export class ResponseInterceptor implements NestInterceptor {
     status: HttpStatus,
     errorMessage: string,
     code?: string,
+    extra?: Record<string, unknown>,
   ): CustomHttpExceptionResponse => ({
     status: 'error',
-    error: { message: errorMessage, ...(code ? { code } : {}) },
+    error: {
+      message: errorMessage,
+      ...(code ? { code } : {}),
+      ...(extra ?? {}),
+    },
   });
 
   private logWithPino(

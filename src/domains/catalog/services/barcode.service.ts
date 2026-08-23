@@ -1,5 +1,5 @@
 import { Injectable, Inject, NotFoundException } from '@nestjs/common';
-import { and, eq, or } from 'drizzle-orm';
+import { and, eq, isNotNull, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -29,6 +29,23 @@ export class BarcodeService {
   // 1. Generate barcode value for a variant
   //    Uses existing barcode → existing SKU → auto-generate
   // ─────────────────────────────────────────────────────────────
+
+  // Usage signal for the admin nav's progressive disclosure — "has this
+  // merchant ever generated a barcode" (i.e. any variant with a barcode
+  // value set), not a full listing, just a cheap count.
+  async countGenerated(companyId: string): Promise<number> {
+    const [{ count }] = await this.db
+      .select({ count: sql<number>`count(*)` })
+      .from(productVariants)
+      .where(
+        and(
+          eq(productVariants.companyId, companyId),
+          isNotNull(productVariants.barcode),
+        ),
+      );
+
+    return Number(count ?? 0);
+  }
 
   private generateBarcodeValue(variant: any): string {
     if (variant.barcode?.trim()) return variant.barcode.trim();

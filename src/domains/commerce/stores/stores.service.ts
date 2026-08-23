@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, inArray, isNull, ne } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
@@ -22,6 +22,8 @@ import { User } from 'src/channels/admin/common/types/user.type';
 import { CreateStoreInput } from './input/create-store.type';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { UpdateStoreInput } from './input/update-store.type';
+import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
+import { assertWithinQuota } from 'src/domains/subscriptions/quota-limit';
 
 @Injectable()
 export class StoresService {
@@ -30,6 +32,7 @@ export class StoresService {
     private readonly cache: CacheService,
     private readonly auditService: AuditService,
     private readonly aws: AwsService,
+    private readonly subscriptions: CompanySubscriptionsService,
   ) {}
 
   // --------------------------------------------------------------------------
@@ -80,6 +83,33 @@ export class StoresService {
     ip?: string,
   ) {
     await this.ensureSlugUniqueForCompany(companyId, payload.slug);
+
+    // Same policy as team-member quota (see InvitationsService.verifyInvite):
+    // reads the real underlying plan's numbers even while trialing —
+    // quota is about actual resource usage, not which features are
+    // unlocked, so a trial doesn't inflate it to Pro's store count.
+    const sub = await this.subscriptions.getWithPlan(companyId);
+    if (sub?.plan) {
+      const [{ count: currentCount }] = await this.db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(stores)
+        .where(
+          and(
+            eq(stores.companyId, companyId),
+            eq(stores.isActive, true),
+            isNull(stores.deletedAt),
+          ),
+        )
+        .execute();
+
+      assertWithinQuota({
+        quota: 'maxStores',
+        current: currentCount,
+        limit: sub.plan.features.maxStores,
+        currentPlan: sub.plan.name,
+        message: `Your ${sub.plan.name} plan is limited to ${sub.plan.features.maxStores} store${sub.plan.features.maxStores === 1 ? '' : 's'}. Upgrade to add more.`,
+      });
+    }
 
     const created = await this.db.transaction(async (tx) => {
       const [store] = await tx

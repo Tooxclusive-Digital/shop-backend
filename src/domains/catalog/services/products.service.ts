@@ -767,6 +767,23 @@ export class ProductsService {
     return { all, byStatus };
   }
 
+  // Usage signal for the admin nav's progressive disclosure — "has this
+  // merchant ever created a bundle" — not a full listing, just a cheap count.
+  async countBundles(companyId: string): Promise<number> {
+    const [{ count }] = await this.db
+      .select({ count: sql<number>`count(*)` })
+      .from(products)
+      .where(
+        and(
+          eq(products.companyId, companyId),
+          eq(products.productType, 'bundle'),
+          isNull(products.deletedAt),
+        ),
+      );
+
+    return Number(count ?? 0);
+  }
+
   async listProductsAdmin(companyId: string, query: ProductQueryInput) {
     const {
       search,

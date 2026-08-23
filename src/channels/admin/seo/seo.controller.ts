@@ -4,14 +4,21 @@ import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PlanGuard } from '../common/guards/plan.guard';
 import { RequirePlanFeature } from '../common/decorator/require-plan-feature.decorator';
+import { CurrentUser } from '../common/decorator/current-user.decorator';
+import { User } from '../common/types/user.type';
 import { SeoGenerationService } from 'src/domains/assistant/services/seo-generation.service';
+import { AI_GENERATION_CREDIT_COST } from 'src/domains/assistant/ai-credit-cost';
+import { CreditService } from 'src/domains/credits/credits.service';
 import { GenerateSeoDto } from './dto/generate-seo.dto';
 
 @Controller('admin/seo')
 @UseGuards(JwtAuthGuard, PlanGuard)
 @RequirePlanFeature('seoGeneration')
 export class SeoController extends BaseController {
-  constructor(private readonly seoGeneration: SeoGenerationService) {
+  constructor(
+    private readonly seoGeneration: SeoGenerationService,
+    private readonly credits: CreditService,
+  ) {
     super();
   }
 
@@ -26,7 +33,30 @@ export class SeoController extends BaseController {
   // note on AssistantController).
   @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
-  generate(@Body() dto: GenerateSeoDto) {
-    return this.seoGeneration.generate(dto);
+  async generate(@CurrentUser() user: User, @Body() dto: GenerateSeoDto) {
+    // Debit before the call, refund if it fails — same pattern as
+    // campaign sends (see CampaignSendService), so a merchant is never
+    // charged for a generation that didn't actually happen.
+    await this.credits.debit(
+      user.companyId,
+      AI_GENERATION_CREDIT_COST,
+      'ai',
+      'seo_generation',
+      dto.entityType,
+    );
+
+    try {
+      return await this.seoGeneration.generate(dto);
+    } catch (err) {
+      await this.credits.refund(
+        user.companyId,
+        AI_GENERATION_CREDIT_COST,
+        'ai',
+        'seo_generation',
+        dto.entityType,
+        `Generation failed: ${(err as Error).message}`,
+      );
+      throw err;
+    }
   }
 }

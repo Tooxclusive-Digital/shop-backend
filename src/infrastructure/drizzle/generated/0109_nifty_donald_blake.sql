@@ -1,0 +1,1 @@
+ALTER TABLE "appointments" ADD COLUMN "requires_approval" boolean DEFAULT false NOT NULL;

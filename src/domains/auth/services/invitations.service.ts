@@ -6,7 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
@@ -21,6 +21,8 @@ import { PermissionsService } from 'src/domains/iam/permissions/permissions.serv
 import { InviteUserInput } from '../inputs';
 import { User } from 'src/channels/admin/common/types/user.type';
 import { UserStoreAccessService } from './user-store-access.service';
+import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
+import { assertWithinQuota } from 'src/domains/subscriptions/quota-limit';
 
 @Injectable()
 export class InvitationsService {
@@ -31,6 +33,7 @@ export class InvitationsService {
     private readonly invitationService: InvitationService,
     private readonly permissionsService: PermissionsService,
     private readonly userStoreAccessService: UserStoreAccessService,
+    private readonly subscriptions: CompanySubscriptionsService,
   ) {}
 
   /**
@@ -204,6 +207,34 @@ export class InvitationsService {
     let userId: string;
 
     if (!existingUser) {
+      // Only a genuinely new team member counts against the quota — an
+      // existing user re-accepting (role/name update, see the else
+      // branch below) adds no headcount, so it isn't gated.
+      //
+      // Deliberately reads the real underlying plan's numbers even while
+      // trialing — unlike PlanGuard's "trial gets everything" for feature
+      // *access*, quota is about actual resource usage, not which
+      // features are unlocked, so a trial doesn't inflate it to Pro's
+      // numbers. A trialing company sits on the Free plan row underneath
+      // (see CompanySubscriptionsService.startTrial), so this naturally
+      // caps at Free's maxTeamMembers during trial too.
+      const sub = await this.subscriptions.getWithPlan(companyId);
+      if (sub?.plan) {
+        const [{ count: currentCount }] = await this.db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(users)
+          .where(and(eq(users.companyId, companyId), eq(users.isActive, true)))
+          .execute();
+
+        assertWithinQuota({
+          quota: 'maxTeamMembers',
+          current: currentCount,
+          limit: sub.plan.features.maxTeamMembers,
+          currentPlan: sub.plan.name,
+          message: `Your ${sub.plan.name} plan is limited to ${sub.plan.features.maxTeamMembers} team members. Upgrade to add more.`,
+        });
+      }
+
       const [newUser] = await this.db
         .insert(users)
         .values({

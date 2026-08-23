@@ -2,6 +2,17 @@ import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { and, eq } from 'drizzle-orm';
 import { chromium } from 'playwright-chromium';
+import { addBillingCycle } from '../billing-cycle';
+import {
+  BillingCycle,
+  billingCycleEnum,
+} from 'src/infrastructure/drizzle/schema/enum.schema';
+
+function toBillingCycle(value: unknown): BillingCycle {
+  return billingCycleEnum.enumValues.includes(value as BillingCycle)
+    ? (value as BillingCycle)
+    : 'monthly';
+}
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -133,9 +144,7 @@ export class SubscriptionInvoicePdfService {
    */
   private periodFor(paidAt: Date | string, cycle: string | null) {
     const from = new Date(paidAt);
-    const to = new Date(from);
-    if (cycle === 'annual') to.setFullYear(to.getFullYear() + 1);
-    else to.setMonth(to.getMonth() + 1);
+    const to = addBillingCycle(from, toBillingCycle(cycle));
     // Inclusive end: a month bought on the 1st runs to the last day of
     // that month, not into the next one.
     to.setDate(to.getDate() - 1);

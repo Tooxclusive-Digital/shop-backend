@@ -12,12 +12,23 @@ import {
   subscriptionPlans,
   subscriptionInvoices,
 } from 'src/infrastructure/drizzle/schema';
+import {
+  BillingCycle,
+  billingCycleEnum,
+} from 'src/infrastructure/drizzle/schema/enum.schema';
 import { BillingPaystackService } from './billing-paystack.service';
 import { isEnterprisePlan } from '../plan-tier';
 import { CompanySubscriptionsService } from './company-subscriptions.service';
 import { SubscriptionPlansService } from './subscription-plans.service';
 import { CreditService } from 'src/domains/credits/credits.service';
+import { priceForCycle, creditsForCycle } from '../billing-cycle';
 import { nanoid } from 'nanoid';
+
+function toBillingCycle(value: unknown): BillingCycle {
+  return billingCycleEnum.enumValues.includes(value as BillingCycle)
+    ? (value as BillingCycle)
+    : 'monthly';
+}
 
 @Injectable()
 export class SubscriptionPaymentService {
@@ -36,7 +47,7 @@ export class SubscriptionPaymentService {
     companyId: string,
     userEmail: string,
     planId: string,
-    billingCycle: 'monthly' | 'annual',
+    billingCycle: BillingCycle,
     callbackUrl?: string,
   ) {
     const [plan] = await this.db
@@ -52,8 +63,7 @@ export class SubscriptionPaymentService {
       throw new BadRequestException('This plan cannot be purchased online.');
     }
 
-    const amountNGN =
-      billingCycle === 'annual' ? plan.annualPriceNGN : plan.monthlyPriceNGN;
+    const amountNGN = priceForCycle(plan, billingCycle);
 
     if (amountNGN <= 0) {
       throw new BadRequestException('Invalid plan amount.');
@@ -95,7 +105,7 @@ export class SubscriptionPaymentService {
   async confirm(
     companyId: string,
     planId: string,
-    billingCycle: 'monthly' | 'annual',
+    billingCycle: BillingCycle,
     paystackReference: string,
     amountNGN: number,
     paystackCustomerCode?: string, // ← add
@@ -138,10 +148,11 @@ export class SubscriptionPaymentService {
     );
 
     const plan = await this.plans.getById(planId);
-    if (plan.monthlyCredits > 0) {
+    const creditsGranted = creditsForCycle(plan, billingCycle);
+    if (creditsGranted > 0) {
       await this.credits.topUp(
         companyId,
-        plan.monthlyCredits,
+        creditsGranted,
         'email',
         `Plan credits — ${plan.name}`,
       );
@@ -163,7 +174,7 @@ export class SubscriptionPaymentService {
 
     const meta = result.metadata as any;
     const planId = meta?.planId;
-    const billingCycle = meta?.billingCycle ?? 'monthly';
+    const billingCycle = toBillingCycle(meta?.billingCycle);
     const amountNGN = result.amountNGN ?? 0;
     const paystackCustomerCode = result.customer?.customer_code ?? undefined; // ← extract
 
@@ -195,10 +206,7 @@ export class SubscriptionPaymentService {
       throw new BadRequestException('This plan cannot be renewed online.');
     }
 
-    const amountNGN =
-      sub.billingCycle === 'annual'
-        ? plan.annualPriceNGN
-        : plan.monthlyPriceNGN;
+    const amountNGN = priceForCycle(plan, sub.billingCycle);
 
     if (amountNGN <= 0) {
       throw new BadRequestException('Invalid plan amount.');

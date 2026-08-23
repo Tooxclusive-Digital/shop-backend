@@ -29,6 +29,20 @@ export class CreditService {
   }
 
   // -----------------------
+  // Usage signal for the admin nav's progressive disclosure — "ever had a
+  // transaction" (count > 0), not "currently has balance > 0" (balance can
+  // be topped up then spent to zero, which shouldn't re-hide the section).
+  // -----------------------
+  async countTransactions(companyId: string): Promise<number> {
+    const [{ count }] = await this.db
+      .select({ count: sql<number>`count(*)` })
+      .from(creditTransactions)
+      .where(eq(creditTransactions.companyId, companyId));
+
+    return Number(count ?? 0);
+  }
+
+  // -----------------------
   // GET balance
   // -----------------------
   async getBalance(companyId: string) {
@@ -190,17 +204,34 @@ export class CreditService {
     }
 
     const result = await this.db.transaction(async (tx) => {
-      const [row] = await tx
+      let [row] = await tx
         .select()
         .from(creditBalance)
         .where(eq(creditBalance.companyId, companyId))
         .for('update')
         .execute();
 
+      // A company with no prior top-up has no row yet — treat that as a
+      // zero balance (falls through to the normal insufficient-credits
+      // error below) rather than a hard "no balance found" failure, which
+      // would otherwise block every never-topped-up company from any
+      // credit-metered feature on their very first attempt.
       if (!row) {
-        throw new BadRequestException(
-          'No credit balance found for this company',
-        );
+        [row] = await tx
+          .insert(creditBalance)
+          .values({ companyId, balance: 0, lifetimeCredits: 0 })
+          .onConflictDoNothing()
+          .returning()
+          .execute();
+
+        if (!row) {
+          [row] = await tx
+            .select()
+            .from(creditBalance)
+            .where(eq(creditBalance.companyId, companyId))
+            .for('update')
+            .execute();
+        }
       }
 
       if (row.balance < amount) {

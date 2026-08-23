@@ -41,6 +41,7 @@ import { NotificationsService } from 'src/domains/notification/in-app/notificati
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { RecordOrderPaymentInput } from './input/record-order-payment.type';
+import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
 
 @Injectable()
 export class OrdersService {
@@ -753,8 +754,8 @@ export class OrdersService {
   }
 
   // ─────────────────────────────────────────────
-  // Direct fulfillment (Free / Starter / Growth / Pro plans only)
-  // Custom plan must use the two-step dispatch workflow.
+  // Direct fulfillment (self-serve tiers only — Starter/Growth/Pro).
+  // Enterprise accounts must use the two-step dispatch workflow.
   // ─────────────────────────────────────────────
   async fulfillOrder(
     companyId: string,
@@ -762,7 +763,10 @@ export class OrdersService {
     user?: User,
     ip?: string,
   ) {
-    // Plan guard — Custom plan must go through dispatch
+    // Plan guard — Enterprise accounts must go through dispatch. Was
+    // previously checking planName === 'Custom', a string that matched no
+    // real plan (the actual Enterprise plan name is 'Enterprise' — see
+    // ENTERPRISE_PLAN_NAME), so this gate never actually fired.
     const [sub] = await this.db
       .select({ planName: subscriptionPlans.name })
       .from(companySubscriptions)
@@ -774,9 +778,9 @@ export class OrdersService {
       .limit(1)
       .execute();
 
-    if (sub?.planName === 'Custom') {
+    if (isEnterprisePlan(sub?.planName)) {
       throw new BadRequestException(
-        'Custom plan accounts use the dispatch workflow. Ask your warehouse team to confirm the dispatch.',
+        'Enterprise plan accounts use the dispatch workflow. Ask your warehouse team to confirm the dispatch.',
       );
     }
 

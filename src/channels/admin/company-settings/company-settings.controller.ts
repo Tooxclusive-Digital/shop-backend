@@ -1,4 +1,12 @@
-import { Controller, Get, Post, Body, UseGuards, Patch } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  UseGuards,
+  Patch,
+  Query,
+} from '@nestjs/common';
 import { MarkOnboardingStepDto } from './dto/mark-onboarding-step.dto';
 import { User } from 'src/channels/admin/common/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
@@ -50,6 +58,19 @@ export class CompanySettingsController extends BaseController {
   @Get('checkout')
   async getCheckoutSettings(@CurrentUser() user: User) {
     return this.companySettingsService.getCheckoutSettings(user.companyId);
+  }
+
+  // Generic single-key read — the four prefix-based endpoints above
+  // (onboarding/payments/security/checkout) predate this; a key like
+  // billing.invoicing_enabled doesn't have its own dedicated bundle
+  // worth building, so this covers it and any future one-off flag.
+  @Get('key')
+  async getSettingByKey(@CurrentUser() user: User, @Query('key') key: string) {
+    const value = await this.companySettingsService.getSetting(
+      user.companyId,
+      key,
+    );
+    return { key, value };
   }
 
   @Patch()

@@ -398,57 +398,73 @@ export class AppointmentsService {
       // bookingConfirmedEmail branch; decline reuses sendCancellationEmail
       // via the ordinary cancel path).
       if (requiresApproval) {
-        void this.bookingRequestReceivedEmail
-          .sendBookingRequestReceivedEmail({
-            toEmail: created.guestEmail,
-            companyId,
-            storeId,
-            appointmentId: created.id,
-            serviceName: service.name,
-            startAt: startAt.toISOString(),
-            endAt: endAt.toISOString(),
-            guestName: created.guestName,
-            storeName: store?.name,
-            contactEmail: store?.storeEmail ?? null,
-            reference: created.id.slice(0, 8).toUpperCase(),
-          })
-          .catch((err) =>
-            console.error(
-              'Failed to send booking request received email:',
-              err,
-            ),
-          );
+        void (async () => {
+          // Same resolution as the confirmed-email branch above — the
+          // resource's timezone (falling back to the company's locale)
+          // is what every other booking email renders start/end times
+          // in, so this must match or the guest/merchant sees the wrong
+          // time despite the row itself being correct.
+          const resource = await this.resourcesService
+            .findByIdOrThrow(companyId, resourceId)
+            .catch(() => null);
 
-        if (store?.storeEmail) {
-          const meta = (created.metadata ?? {}) as {
-            addons?: { id?: string; name: string; priceMinor: number }[];
-            addonResponses?: Record<string, string>;
-          };
-          void this.bookingRequestAdminEmail
-            .sendBookingRequestAdminEmail({
-              toEmail: store.storeEmail,
+          await this.bookingRequestReceivedEmail
+            .sendBookingRequestReceivedEmail({
+              toEmail: created.guestEmail,
+              companyId,
+              storeId,
               appointmentId: created.id,
               serviceName: service.name,
               startAt: startAt.toISOString(),
+              endAt: endAt.toISOString(),
               guestName: created.guestName,
-              guestEmail: created.guestEmail,
-              guestPhone: created.guestPhone,
-              priceMinor: created.priceMinor as number | null,
-              currency: created.currency,
-              addons: meta.addons?.map((a) => ({
-                name: a.name,
-                priceMinor: a.priceMinor,
-                response: a.id ? meta.addonResponses?.[a.id] : undefined,
-              })),
-              customerNote: created.customerNote,
               storeName: store?.name,
-              timezone: null,
-              requiresApproval: true,
+              locale: store?.defaultLocale ?? null,
+              timezone: resource?.timezone ?? null,
+              contactEmail: store?.storeEmail ?? null,
+              reference: created.id.slice(0, 8).toUpperCase(),
             })
             .catch((err) =>
-              console.error('Failed to send booking request admin email:', err),
+              console.error(
+                'Failed to send booking request received email:',
+                err,
+              ),
             );
-        }
+
+          if (store?.storeEmail) {
+            const meta = (created.metadata ?? {}) as {
+              addons?: { id?: string; name: string; priceMinor: number }[];
+              addonResponses?: Record<string, string>;
+            };
+            await this.bookingRequestAdminEmail
+              .sendBookingRequestAdminEmail({
+                toEmail: store.storeEmail,
+                appointmentId: created.id,
+                serviceName: service.name,
+                startAt: startAt.toISOString(),
+                guestName: created.guestName,
+                guestEmail: created.guestEmail,
+                guestPhone: created.guestPhone,
+                priceMinor: created.priceMinor as number | null,
+                currency: created.currency,
+                addons: meta.addons?.map((a) => ({
+                  name: a.name,
+                  priceMinor: a.priceMinor,
+                  response: a.id ? meta.addonResponses?.[a.id] : undefined,
+                })),
+                customerNote: created.customerNote,
+                storeName: store?.name,
+                timezone: resource?.timezone ?? null,
+                requiresApproval: true,
+              })
+              .catch((err) =>
+                console.error(
+                  'Failed to send booking request admin email:',
+                  err,
+                ),
+              );
+          }
+        })();
       }
 
       // Return the customer-facing (non-buffered) window, not the

@@ -86,15 +86,23 @@ export const customers = pgTable(
     index('customers_company_created_idx').on(t.companyId, t.createdAt),
 
     /**
-     * Optional uniqueness for billing email (only when present).
+     * Uniqueness for billing email, scoped per store rather than per
+     * company — a customer is a per-store record; the same person
+     * emailing/booking at two different stores under one company gets
+     * two separate customer rows, one per store (see
+     * AdminCustomersService.findOrCreateByEmail, and the hard
+     * "customer does not belong to this store" check in
+     * orders.service.ts, which this now genuinely matches).
+     *
      * Enforce via SQL partial unique index:
      *
-     * CREATE UNIQUE INDEX uq_customers_company_billing_email_not_null
-     * ON customers(company_id, billing_email)
+     * CREATE UNIQUE INDEX uq_customers_company_store_billing_email_not_null
+     * ON customers(company_id, store_id, billing_email)
      * WHERE billing_email IS NOT NULL;
      */
-    uniqueIndex('uq_customers_company_billing_email').on(
+    uniqueIndex('uq_customers_company_store_billing_email').on(
       t.companyId,
+      t.storeId,
       t.billingEmail,
     ),
   ],

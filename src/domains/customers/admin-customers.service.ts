@@ -342,8 +342,17 @@ export class AdminCustomersService {
           })),
         )
         .onConflictDoUpdate({
-          target: [customers.companyId, customers.billingEmail],
-          set: { storeId: sql`excluded.store_id`, updatedAt: sql`now()` },
+          // Matches uq_customers_company_store_billing_email — a bulk
+          // re-import always targets one storeId (this method's own
+          // param), so the upsert is naturally already scoped per-store;
+          // no more need to overwrite storeId on conflict since a
+          // conflict now only happens for the same store.
+          target: [
+            customers.companyId,
+            customers.storeId,
+            customers.billingEmail,
+          ],
+          set: { updatedAt: sql`now()` },
         })
         .returning({
           id: customers.id,
@@ -513,6 +522,11 @@ export class AdminCustomersService {
     const email = dto.email?.trim().toLowerCase() || null;
 
     if (phone || email) {
+      // Scoped by storeId too — a customer is a per-store record (see
+      // uq_customers_company_store_billing_email and
+      // findOrCreateByEmail's identical scoping). A walk-in at this
+      // store shouldn't match a customer created at a different store
+      // in the same company.
       const [existing] = await this.db
         .select({
           id: customers.id,
@@ -524,6 +538,7 @@ export class AdminCustomersService {
         .where(
           and(
             eq(customers.companyId, companyId),
+            eq(customers.storeId, dto.storeId),
             phone
               ? eq(customers.phone, phone)
               : eq(customers.billingEmail, email!),
@@ -581,12 +596,19 @@ export class AdminCustomersService {
     const email = input.email.trim().toLowerCase();
     const phone = input.phone?.trim() || null;
 
+    // Scoped by storeId too — a customer is a per-store record (see
+    // uq_customers_company_store_billing_email and the hard
+    // "customer does not belong to this store" check in
+    // orders.service.ts). The same guest booking at two different
+    // stores under one company gets two separate customer rows, one
+    // per store, rather than one row that appears to "jump" stores.
     const [existing] = await this.db
       .select({ id: customers.id })
       .from(customers)
       .where(
         and(
           eq(customers.companyId, companyId),
+          eq(customers.storeId, storeId),
           eq(customers.billingEmail, email),
         ),
       )

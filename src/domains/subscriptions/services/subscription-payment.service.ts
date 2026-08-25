@@ -142,9 +142,12 @@ export class SubscriptionPaymentService {
       companyId,
       planId,
       billingCycle,
-      undefined, // paystackSubscriptionCode — not available on one-time charge
-      paystackCustomerCode, // ← save customer code
-      undefined, // paystackEmailToken — not available on one-time charge
+      'paystack',
+      {
+        // paystackSubscriptionCode not available on a one-time charge
+        paystackCustomerCode, // ← save customer code
+        // paystackEmailToken not available on a one-time charge
+      },
     );
 
     const plan = await this.plans.getById(planId);

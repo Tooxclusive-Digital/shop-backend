@@ -105,9 +105,12 @@ export class SubscriptionWebhookService {
           companyId,
           planId,
           billingCycle,
-          data?.subscription_code,
-          data?.customer?.customer_code,
-          data?.email_token,
+          'paystack',
+          {
+            paystackSubscriptionCode: data?.subscription_code,
+            paystackCustomerCode: data?.customer?.customer_code,
+            paystackEmailToken: data?.email_token,
+          },
         );
 
         await this.topUpPlanCredits(companyId, planId, billingCycle);

@@ -48,6 +48,7 @@ export const subscriptionInvoices = pgTable(
 
     amountNGN: integer('amount_ngn').notNull(),
     paystackReference: text('paystack_reference'),
+    appleTransactionId: text('apple_transaction_id'),
 
     /**
      * Human-facing invoice number, e.g. SC-2026-0007.
@@ -86,6 +87,12 @@ export const subscriptionInvoices = pgTable(
     // race can never double-credit. NULLs (manual invoices) are exempt.
     uniqueIndex('subscription_invoices_paystack_ref_unique').on(
       t.paystackReference,
+    ),
+    // Same idempotency gate, mirrored for Apple — confirmPurchase() and
+    // the App Store Server Notifications webhook can both observe the
+    // same transaction; only the first insert wins.
+    uniqueIndex('subscription_invoices_apple_txn_unique').on(
+      t.appleTransactionId,
     ),
   ],
 );

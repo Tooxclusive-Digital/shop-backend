@@ -6,11 +6,16 @@ import {
   timestamp,
   boolean,
   index,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { subscriptionPlans } from './subscription-plans.schema';
 import { companies } from '../companies/companies.schema';
-import { subscriptionStatusEnum, billingCycleEnum } from '../enum.schema';
+import {
+  subscriptionStatusEnum,
+  billingCycleEnum,
+  billingProviderEnum,
+} from '../enum.schema';
 
 export const companySubscriptions = pgTable(
   'company_subscriptions',
@@ -59,6 +64,22 @@ export const companySubscriptions = pgTable(
     paystackSubscriptionCode: text('paystack_subscription_code'),
     paystackEmailToken: text('paystack_email_token'), // for managing sub via Paystack
 
+    // Which rail owns this row's billing lifecycle — governs whether
+    // cron/renewal/cancel code should call Paystack's API or defer to
+    // Apple's own auto-renewal. Never inferred from which reference
+    // columns happen to be populated.
+    billingProvider: billingProviderEnum('billing_provider')
+      .notNull()
+      .default('paystack'),
+
+    // Apple references. originalTransactionId is the durable identifier
+    // for "this subscription" — stable across renewals and in-group
+    // upgrades/downgrades, and what App Store Server Notifications key
+    // off. transactionId is the most recent individual transaction,
+    // mirroring paystackReference's role in subscription_invoices.
+    appleOriginalTransactionId: text('apple_original_transaction_id'),
+    appleTransactionId: text('apple_transaction_id'),
+
     // Per-company entitlement, independent of plan tier and storefront theme.
     // null/false = off; set explicitly per company to grant access.
     bookingsEnabled: boolean('bookings_enabled'),
@@ -68,6 +89,13 @@ export const companySubscriptions = pgTable(
     index('company_subscriptions_status_idx').on(t.status),
     index('company_subscriptions_plan_idx').on(t.planId),
     index('company_subscriptions_period_end_idx').on(t.currentPeriodEnd),
+    // Plain unique index, not partial — Postgres already treats multiple
+    // NULLs as non-conflicting, so every Paystack-only row (NULL here)
+    // coexists fine while still guaranteeing one company per Apple
+    // subscription.
+    uniqueIndex('company_subscriptions_apple_original_txn_uq').on(
+      t.appleOriginalTransactionId,
+    ),
   ],
 );
 

@@ -53,6 +53,17 @@ export const subscriptionPlans = pgTable(
     paystackMonthlyPlanCode: text('paystack_monthly_plan_code'),
     paystackAnnualPlanCode: text('paystack_annual_plan_code'),
 
+    // Apple App Store product IDs — one per billing cycle, created once in
+    // App Store Connect (e.g. "com.salescenta.app.sub.starter.monthly").
+    // All four cycles get a real Apple product, unlike Paystack (which
+    // only needs plan codes for monthly/annual since quarterly/semiannual
+    // there are one-time transactions re-charged by the cron, not a
+    // recurring "plan").
+    appleMonthlyProductId: text('apple_monthly_product_id'),
+    appleQuarterlyProductId: text('apple_quarterly_product_id'),
+    appleSemiannualProductId: text('apple_semiannual_product_id'),
+    appleAnnualProductId: text('apple_annual_product_id'),
+
     isActive: boolean('is_active').notNull().default(true),
     sortOrder: integer('sort_order').notNull().default(0),
   },

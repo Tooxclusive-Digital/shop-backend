@@ -212,7 +212,7 @@ describe('CompanySubscriptionsService', () => {
     it('updates status to active', async () => {
       mockDb.execute.mockResolvedValue([]);
 
-      await service.activate(COMPANY_ID, PLAN_ID, 'monthly');
+      await service.activate(COMPANY_ID, PLAN_ID, 'monthly', 'paystack');
 
       expect(mockDb.update).toHaveBeenCalled();
       expect(mockDb.set).toHaveBeenCalledWith(
@@ -226,7 +226,7 @@ describe('CompanySubscriptionsService', () => {
       mockDb.execute.mockResolvedValueOnce([sub]);
       mockDb.execute.mockResolvedValue([]);
 
-      await service.activate(COMPANY_ID, PLAN_ID, 'monthly');
+      await service.activate(COMPANY_ID, PLAN_ID, 'monthly', 'paystack');
 
       const setArgs = mockDb.set.mock.calls[0][0];
       const expectedPeriodEnd = new Date(pastPeriodEnd);
@@ -242,7 +242,7 @@ describe('CompanySubscriptionsService', () => {
       mockDb.execute.mockResolvedValue([]);
 
       const before = Date.now();
-      await service.activate(COMPANY_ID, PLAN_ID, 'monthly');
+      await service.activate(COMPANY_ID, PLAN_ID, 'monthly', 'paystack');
       const after = Date.now();
 
       const setArgs = mockDb.set.mock.calls[0][0];
@@ -267,7 +267,7 @@ describe('CompanySubscriptionsService', () => {
       mockDb.execute.mockResolvedValueOnce([sub]);
       mockDb.execute.mockResolvedValue([]);
 
-      await service.activate(COMPANY_ID, PLAN_ID, 'annual');
+      await service.activate(COMPANY_ID, PLAN_ID, 'annual', 'paystack');
 
       const setArgs = mockDb.set.mock.calls[0][0];
       const expectedPeriodEnd = new Date(pastPeriodEnd);
@@ -284,7 +284,7 @@ describe('CompanySubscriptionsService', () => {
       mockDb.execute.mockResolvedValueOnce([sub]);
       mockDb.execute.mockResolvedValue([]);
 
-      await service.activate(COMPANY_ID, PLAN_ID, 'monthly');
+      await service.activate(COMPANY_ID, PLAN_ID, 'monthly', 'paystack');
 
       const setArgs = mockDb.set.mock.calls[0][0];
       const expectedPeriodEnd = new Date(pastPeriodEnd);
@@ -298,7 +298,7 @@ describe('CompanySubscriptionsService', () => {
     it('busts cache after activation', async () => {
       mockDb.execute.mockResolvedValue([]);
 
-      await service.activate(COMPANY_ID, PLAN_ID, 'monthly');
+      await service.activate(COMPANY_ID, PLAN_ID, 'monthly', 'paystack');
 
       expect(mockCache.bumpCompanyVersion).toHaveBeenCalledWith(COMPANY_ID);
     });

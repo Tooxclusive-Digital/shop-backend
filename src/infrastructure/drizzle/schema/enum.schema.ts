@@ -133,6 +133,15 @@ export const billingCycleEnum = pgEnum('billing_cycle', [
   'annual',
 ]);
 
+// Which rail owns a subscription's billing lifecycle. Determines whether
+// cron/renewal code should call Paystack's API, defer to Apple's own
+// auto-renewal, or (in future) another store's equivalent — never inferred
+// from which fields happen to be populated.
+export const billingProviderEnum = pgEnum('billing_provider', [
+  'paystack',
+  'apple',
+]);
+
 export const topupStatusEnum = pgEnum('topup_status', [
   'pending',
   'paid',
@@ -162,6 +171,7 @@ export type CompanyRoleName = (typeof companyRoleEnum.enumValues)[number];
 export type SubscriptionStatus =
   (typeof subscriptionStatusEnum.enumValues)[number];
 export type BillingCycle = (typeof billingCycleEnum.enumValues)[number];
+export type BillingProvider = (typeof billingProviderEnum.enumValues)[number];
 export type TopupStatus = (typeof topupStatusEnum.enumValues)[number];
 export type SubscriptionInvoiceType =
   (typeof subscriptionInvoiceTypeEnum.enumValues)[number];

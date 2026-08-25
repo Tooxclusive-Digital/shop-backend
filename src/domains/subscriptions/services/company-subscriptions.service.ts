@@ -4,7 +4,10 @@ import { eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { companySubscriptions } from 'src/infrastructure/drizzle/schema';
-import { BillingCycle } from 'src/infrastructure/drizzle/schema/enum.schema';
+import {
+  BillingCycle,
+  BillingProvider,
+} from 'src/infrastructure/drizzle/schema/enum.schema';
 import { SubscriptionPlansService } from './subscription-plans.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { ENTERPRISE_PLAN_NAME } from '../plan-tier';
@@ -78,6 +81,28 @@ export class CompanySubscriptionsService {
     return sub;
   }
 
+  // ── Lookup by Apple's durable subscription identifier ─────
+  // App Store Server Notifications identify the subscriber only by
+  // originalTransactionId, never by companyId — this is how the Apple
+  // webhook maps a notification back to a row. Only resolves rows whose
+  // initial purchase went through the Apple confirm flow (which is what
+  // writes this column in the first place).
+  async getByAppleOriginalTransactionId(originalTransactionId: string) {
+    const [sub] = await this.db
+      .select()
+      .from(companySubscriptions)
+      .where(
+        eq(
+          companySubscriptions.appleOriginalTransactionId,
+          originalTransactionId,
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    return sub ?? null;
+  }
+
   // ── Get with plan — cached ────────────────────────────────
   async getWithPlan(companyId: string) {
     return this.cache.getOrSetVersioned(
@@ -98,9 +123,14 @@ export class CompanySubscriptionsService {
     companyId: string,
     planId: string,
     billingCycle: BillingCycle,
-    paystackSubscriptionCode?: string,
-    paystackCustomerCode?: string,
-    paystackEmailToken?: string,
+    provider: BillingProvider,
+    providerRefs?: {
+      paystackSubscriptionCode?: string;
+      paystackCustomerCode?: string;
+      paystackEmailToken?: string;
+      appleOriginalTransactionId?: string;
+      appleTransactionId?: string;
+    },
   ): Promise<void> {
     const now = new Date();
 
@@ -138,12 +168,17 @@ export class CompanySubscriptionsService {
         planId,
         status: 'active',
         billingCycle,
+        billingProvider: provider,
         currentPeriodStart: now, // ← when they actually paid
         currentPeriodEnd: periodEnd, // ← next due from original date
         trialEndsAt: null,
-        paystackSubscriptionCode: paystackSubscriptionCode ?? null,
-        paystackCustomerCode: paystackCustomerCode ?? null,
-        paystackEmailToken: paystackEmailToken ?? null,
+        paystackSubscriptionCode:
+          providerRefs?.paystackSubscriptionCode ?? null,
+        paystackCustomerCode: providerRefs?.paystackCustomerCode ?? null,
+        paystackEmailToken: providerRefs?.paystackEmailToken ?? null,
+        appleOriginalTransactionId:
+          providerRefs?.appleOriginalTransactionId ?? null,
+        appleTransactionId: providerRefs?.appleTransactionId ?? null,
         updatedAt: now,
       })
       .where(eq(companySubscriptions.companyId, companyId))

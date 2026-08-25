@@ -58,3 +58,6 @@ dist/
 
 # scratch SQL/one-off scripts — never committed
 scratch/
+
+# e2e local test env
+.env.test

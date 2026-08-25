@@ -69,8 +69,12 @@ export class PrimaryGuard implements CanActivate {
 
     const user = usersArray[0];
 
+    // Must throw, not return: a returned exception is a truthy object that
+    // canActivate would assign to request['user'], authenticating a token
+    // whose user no longer exists and leaving request.user.companyId
+    // undefined for every tenant-scoped query downstream.
     if (!user) {
-      return new UnauthorizedException('Invalid token or user does not exist');
+      throw new UnauthorizedException('Invalid token or user does not exist');
     }
 
     const permissionKeys =

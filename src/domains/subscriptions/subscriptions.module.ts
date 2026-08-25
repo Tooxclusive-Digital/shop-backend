@@ -14,6 +14,9 @@ import { SubscriptionInvoicesService } from './services/subscription-invoices.se
 import { SubscriptionPaymentService } from './services/subscription-payment.service';
 import { BillingSummaryService } from './services/billing-summary.service';
 import { NotificationModule } from '../notification/notification.module';
+import { AppleIapService } from './services/apple-iap.service';
+import { AppleSubscriptionPaymentService } from './services/apple-subscription-payment.service';
+import { AppleWebhookService } from './services/apple-webhook.service';
 
 @Module({
   imports: [HttpModule, CreditModule, NotificationModule],
@@ -27,8 +30,11 @@ import { NotificationModule } from '../notification/notification.module';
     SubscriptionCronService,
     BillingPaystackService,
     SubscriptionInvoicesService,
-    SubscriptionPaymentService, // ← new
+    SubscriptionPaymentService,
     BillingSummaryService,
+    AppleIapService,
+    AppleSubscriptionPaymentService,
+    AppleWebhookService, // ← new
   ],
   exports: [
     SubscriptionInvoicePdfService,
@@ -39,8 +45,11 @@ import { NotificationModule } from '../notification/notification.module';
     SubscriptionWebhookService,
     BillingPaystackService,
     SubscriptionInvoicesService,
-    SubscriptionPaymentService, // ← new
+    SubscriptionPaymentService,
     BillingSummaryService,
+    AppleIapService,
+    AppleSubscriptionPaymentService,
+    AppleWebhookService, // ← new
   ],
 })
 export class SubscriptionsModule {}

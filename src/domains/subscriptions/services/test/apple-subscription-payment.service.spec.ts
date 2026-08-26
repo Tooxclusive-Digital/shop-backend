@@ -20,7 +20,12 @@ const plan = { id: 'plan-1', name: 'Growth', monthlyCredits: 500 };
 
 describe('AppleSubscriptionPaymentService', () => {
   let appleIap: { verifyTransaction: jest.Mock; mapProductIdToPlan: jest.Mock };
-  let subscriptions: { getByCompany: jest.Mock; activate: jest.Mock };
+  let subscriptions: {
+    getByCompany: jest.Mock;
+    activate: jest.Mock;
+    cancel: jest.Mock;
+  };
+  let billingPaystack: { cancelSubscription: jest.Mock };
   let credits: { topUp: jest.Mock };
   let insertedRows: unknown[];
   let db: any;
@@ -36,6 +41,10 @@ describe('AppleSubscriptionPaymentService', () => {
     subscriptions = {
       getByCompany: jest.fn().mockResolvedValue(null),
       activate: jest.fn().mockResolvedValue(undefined),
+      cancel: jest.fn().mockResolvedValue(undefined),
+    };
+    billingPaystack = {
+      cancelSubscription: jest.fn().mockResolvedValue({ success: true }),
     };
     credits = { topUp: jest.fn().mockResolvedValue(undefined) };
 
@@ -52,6 +61,7 @@ describe('AppleSubscriptionPaymentService', () => {
       db,
       appleIap as any,
       subscriptions as any,
+      billingPaystack as any,
       credits as any,
     );
   };
@@ -90,22 +100,71 @@ describe('AppleSubscriptionPaymentService', () => {
     );
   });
 
-  describe('conflict guard', () => {
+  describe('cross-rail switch-over', () => {
+    // StoreKit has already charged the user by the time confirmPurchase()
+    // runs — there is no "reject and refund" available to us, so an
+    // active Paystack subscription can no longer be a hard block (that
+    // left a paying customer with nothing activated). Apple wins:
+    // activate it, and best-effort cancel the old Paystack subscription
+    // so it doesn't keep billing too.
     it.each(['trialing', 'active'])(
-      'blocks when an active paystack subscription exists (%s)',
+      'activates on Apple and cancels the Paystack subscription (%s)',
       async (status) => {
         const svc = build();
         subscriptions.getByCompany.mockResolvedValue({
           billingProvider: 'paystack',
           status,
+          paystackSubscriptionCode: 'SUB_123',
+          paystackEmailToken: 'tok_abc',
         });
 
-        await expect(svc.confirmPurchase('company-a', 'jws')).rejects.toThrow(
-          BadRequestException,
+        await svc.confirmPurchase('company-a', 'jws');
+
+        expect(billingPaystack.cancelSubscription).toHaveBeenCalledWith(
+          'SUB_123',
+          'tok_abc',
         );
-        expect(subscriptions.activate).not.toHaveBeenCalled();
+        expect(subscriptions.cancel).toHaveBeenCalledWith(
+          'company-a',
+          'Switched to Apple In-App Purchase',
+        );
+        expect(subscriptions.activate).toHaveBeenCalled();
       },
     );
+
+    it('skips the Paystack API call when there is no subscription code (quarterly/semiannual one-time charges)', async () => {
+      const svc = build();
+      subscriptions.getByCompany.mockResolvedValue({
+        billingProvider: 'paystack',
+        status: 'active',
+        paystackSubscriptionCode: null,
+        paystackEmailToken: null,
+      });
+
+      await svc.confirmPurchase('company-a', 'jws');
+
+      expect(billingPaystack.cancelSubscription).not.toHaveBeenCalled();
+      expect(subscriptions.cancel).toHaveBeenCalled();
+      expect(subscriptions.activate).toHaveBeenCalled();
+    });
+
+    it('still activates on Apple even when the Paystack cancel call fails', async () => {
+      const svc = build();
+      subscriptions.getByCompany.mockResolvedValue({
+        billingProvider: 'paystack',
+        status: 'active',
+        paystackSubscriptionCode: 'SUB_123',
+        paystackEmailToken: 'tok_abc',
+      });
+      billingPaystack.cancelSubscription.mockRejectedValue(
+        new Error('Paystack API down'),
+      );
+
+      await expect(
+        svc.confirmPurchase('company-a', 'jws'),
+      ).resolves.toBeUndefined();
+      expect(subscriptions.activate).toHaveBeenCalled();
+    });
 
     it('allows when the existing paystack subscription is not active', async () => {
       const svc = build();
@@ -116,14 +175,16 @@ describe('AppleSubscriptionPaymentService', () => {
 
       await svc.confirmPurchase('company-a', 'jws');
       expect(subscriptions.activate).toHaveBeenCalled();
+      expect(subscriptions.cancel).not.toHaveBeenCalled();
     });
 
     /**
      * An existing ACTIVE apple subscription is a legitimate re-confirm
-     * (Restore Purchases, retried confirm) and must not be rejected —
-     * the idempotency gate below decides whether side effects re-run.
+     * (Restore Purchases, retried confirm) and must not be treated as a
+     * conflict — the idempotency gate below decides whether side
+     * effects re-run.
      */
-    it('does NOT block on an existing active apple subscription', async () => {
+    it('does NOT cancel or block on an existing active apple subscription', async () => {
       const svc = build();
       subscriptions.getByCompany.mockResolvedValue({
         billingProvider: 'apple',
@@ -133,6 +194,40 @@ describe('AppleSubscriptionPaymentService', () => {
       await expect(
         svc.confirmPurchase('company-a', 'jws'),
       ).resolves.toBeUndefined();
+      expect(subscriptions.cancel).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Tapping a different tier while already subscribed via Apple (e.g.
+     * Pro -> Growth) is not a conflict to block and not a Paystack
+     * switch-over — StoreKit itself already replaced the entitlement on
+     * Apple's side by the time this runs. The only local responsibility
+     * is to activate the new plan (never call `cancel` — there is
+     * nothing local to cancel, Apple already did it) while still logging
+     * that this was a same-rail plan switch, not a fresh purchase.
+     */
+    it('activates the new plan without cancelling anything on an Apple-to-Apple plan switch', async () => {
+      const svc = build();
+      subscriptions.getByCompany.mockResolvedValue({
+        billingProvider: 'apple',
+        status: 'active',
+        planId: 'plan-old-pro',
+      });
+
+      await svc.confirmPurchase('company-a', 'jws');
+
+      expect(subscriptions.cancel).not.toHaveBeenCalled();
+      expect(billingPaystack.cancelSubscription).not.toHaveBeenCalled();
+      expect(subscriptions.activate).toHaveBeenCalledWith(
+        'company-a',
+        'plan-1',
+        'monthly',
+        'apple',
+        {
+          appleOriginalTransactionId: 'orig-123',
+          appleTransactionId: 'txn-456',
+        },
+      );
     });
   });
 
@@ -179,11 +274,16 @@ describe('AppleSubscriptionPaymentService', () => {
 
     /**
      * The critical double-charge guard: when the unique index on
-     * appleTransactionId rejects the insert, no side effects may run.
+     * appleTransactionId rejects the insert AND the subscription is
+     * already active for that exact transaction, no side effects re-run.
      */
-    it('skips activation and credits when the transaction was already confirmed', async () => {
+    it('skips activation and credits when the transaction was already confirmed and activated', async () => {
       const svc = build();
       insertedRows = []; // onConflictDoNothing produced no row
+      subscriptions.getByCompany.mockResolvedValue({
+        status: 'active',
+        appleTransactionId: 'txn-456',
+      });
 
       await expect(
         svc.confirmPurchase('company-a', 'jws'),
@@ -191,6 +291,36 @@ describe('AppleSubscriptionPaymentService', () => {
 
       expect(subscriptions.activate).not.toHaveBeenCalled();
       expect(credits.topUp).not.toHaveBeenCalled();
+    });
+
+    /**
+     * The bug this was built to fix: a prior attempt inserted the paid
+     * invoice (winning the unique index) but crashed/errored before
+     * activate() ran — leaving the subscription NOT active for this
+     * transaction forever, with the unique index blocking every retry.
+     * Must retry activation rather than silently skip it.
+     */
+    it('retries activation when the invoice exists but the subscription was never actually activated for it', async () => {
+      const svc = build();
+      insertedRows = []; // onConflictDoNothing produced no row
+      subscriptions.getByCompany.mockResolvedValue({
+        status: 'cancelled',
+        appleTransactionId: null,
+      });
+
+      await svc.confirmPurchase('company-a', 'jws');
+
+      expect(subscriptions.activate).toHaveBeenCalledWith(
+        'company-a',
+        'plan-1',
+        'monthly',
+        'apple',
+        {
+          appleOriginalTransactionId: 'orig-123',
+          appleTransactionId: 'txn-456',
+        },
+      );
+      expect(credits.topUp).toHaveBeenCalled();
     });
 
     it('keys idempotency on the transactionId', async () => {

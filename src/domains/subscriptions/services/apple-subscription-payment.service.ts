@@ -10,6 +10,7 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { subscriptionInvoices } from 'src/infrastructure/drizzle/schema';
 import { AppleIapService } from './apple-iap.service';
 import { CompanySubscriptionsService } from './company-subscriptions.service';
+import { BillingPaystackService } from './billing-paystack.service';
 import { CreditService } from 'src/domains/credits/credits.service';
 import { creditsForCycle } from '../billing-cycle';
 
@@ -31,6 +32,7 @@ export class AppleSubscriptionPaymentService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly appleIap: AppleIapService,
     private readonly subscriptions: CompanySubscriptionsService,
+    private readonly billingPaystack: BillingPaystackService,
     private readonly credits: CreditService,
   ) {}
 
@@ -51,26 +53,72 @@ export class AppleSubscriptionPaymentService {
       );
     }
 
-    // ── Conflict guard ──────────────────────────────────────
-    // Only block on an active PAYSTACK subscription — an existing active
-    // APPLE subscription just means this is a legitimate re-confirm
-    // (Restore Purchases, or a retried confirm after a dropped network
-    // response) and must succeed idempotently, not be rejected.
+    // ── Cross-rail conflict ──────────────────────────────────
+    // By the time this runs, StoreKit has already charged the user —
+    // there is no "reject and refund" option available to us, so an
+    // existing active Paystack subscription can no longer be treated as
+    // a hard block (it was, until this was caught in testing: blocking
+    // here left a paying customer with nothing activated). Instead,
+    // Apple wins — activate it below — and we best-effort cancel the
+    // old Paystack subscription so it doesn't also keep billing.
+    // An existing active APPLE subscription is not a conflict at all:
+    // it just means this is a legitimate re-confirm (Restore Purchases,
+    // or a retried confirm after a dropped network response), which
+    // must succeed idempotently regardless.
     const existing = await this.subscriptions.getByCompany(companyId);
     const hasActivePaystackSub =
       existing &&
       existing.billingProvider === 'paystack' &&
       ['trialing', 'active'].includes(existing.status);
 
-    if (hasActivePaystackSub) {
-      throw new BadRequestException(
-        'You already have an active plan — manage it from the web dashboard.',
+    // ── Same-rail plan switch (e.g. Pro -> Growth, both via Apple) ──
+    // Within one App Store Connect subscription group, StoreKit itself
+    // auto-cancels/replaces the old product entitlement the instant the
+    // user buys a different product in the group — there is no server
+    // API to "cancel" it ourselves, nor is one needed. The only gap is
+    // visibility: without this, a merchant tapping the wrong tier while
+    // already subscribed silently overwrites their plan with no trace
+    // that it was a switch rather than a fresh purchase.
+    const { plan, billingCycle } =
+      await this.appleIap.mapProductIdToPlan(productId);
+
+    const isAppleToAppleSwitch =
+      existing &&
+      existing.billingProvider === 'apple' &&
+      existing.status === 'active' &&
+      existing.planId !== plan.id;
+
+    if (isAppleToAppleSwitch) {
+      this.logger.log(
+        `[AppleSubscriptionPayment] Plan switch via Apple for company ${companyId}: ${existing.planId} -> ${plan.id} (txn ${transactionId})`,
       );
     }
 
-    // ── Resolve which plan/cycle this product maps to ──────────
-    const { plan, billingCycle } =
-      await this.appleIap.mapProductIdToPlan(productId);
+    if (hasActivePaystackSub) {
+      // Only real Paystack recurring plans (monthly/annual) carry a
+      // subscription code — quarterly/semiannual are periodic one-time
+      // charges with nothing to cancel via Paystack's API, so local
+      // status alone is sufficient there.
+      if (existing.paystackSubscriptionCode && existing.paystackEmailToken) {
+        try {
+          await this.billingPaystack.cancelSubscription(
+            existing.paystackSubscriptionCode,
+            existing.paystackEmailToken,
+          );
+        } catch (e: any) {
+          // Do not let a failed Paystack cancel block the Apple
+          // activation the user already paid for — log for manual
+          // follow-up (support needs to cancel it by hand) instead.
+          this.logger.error(
+            `[AppleSubscriptionPayment] Failed to auto-cancel Paystack subscription for company ${companyId} during Apple switch-over — needs manual cancellation: ${e?.message}`,
+          );
+        }
+      }
+      await this.subscriptions.cancel(
+        companyId,
+        'Switched to Apple In-App Purchase',
+      );
+    }
 
     // ── Idempotency gate ────────────────────────────────────
     // Mirrors subscription-payment.service.ts::confirm exactly: insert
@@ -97,10 +145,29 @@ export class AppleSubscriptionPaymentService {
       .execute();
 
     if (inserted.length === 0) {
+      // The invoice row only proves Apple's charge was recorded once —
+      // it does NOT prove activate() ever ran to completion (a crash,
+      // deploy, or thrown error between the insert and activate() below
+      // leaves exactly this state: "paid" forever, nothing ever
+      // activated, and the unique index blocking every future retry of
+      // this transaction). Re-check the subscription itself before
+      // bailing — only skip if this transaction is genuinely already
+      // reflected as the active subscription.
+      const current = await this.subscriptions.getByCompany(companyId);
+      const alreadyActivatedForThisTxn =
+        current?.appleTransactionId === transactionId &&
+        current?.status === 'active';
+
+      if (alreadyActivatedForThisTxn) {
+        this.logger.warn(
+          `[AppleSubscriptionPayment] Already confirmed and activated, skipping: ${transactionId}`,
+        );
+        return;
+      }
+
       this.logger.warn(
-        `[AppleSubscriptionPayment] Already confirmed, skipping: ${transactionId}`,
+        `[AppleSubscriptionPayment] Invoice existed but activation never completed for ${transactionId} — retrying activation now`,
       );
-      return;
     }
 
     await this.subscriptions.activate(

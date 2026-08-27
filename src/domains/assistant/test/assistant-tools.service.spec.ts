@@ -11,6 +11,12 @@ import { AbandonedCartService } from 'src/domains/commerce/cart/services/abandon
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { CampaignService } from 'src/domains/campaigns/services/campaigns.service';
 import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
+import { ProductContentGenerationService } from 'src/domains/assistant/services/product-content-generation.service';
+import { SeoGenerationService } from 'src/domains/assistant/services/seo-generation.service';
+import { ProductsService } from 'src/domains/catalog/services/products.service';
+import { DiscountCodesService } from 'src/domains/commerce/discounts/services/discount-codes.service';
+import { ShippingOptionsService } from 'src/domains/fulfillment/shipping/services/shipping-options.service';
+import { TaxService } from 'src/domains/billing/tax/tax.service';
 
 const COMPANY_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
 const STORE_ID = 'b2c3d4e5-0000-4000-8000-000000000002';
@@ -34,6 +40,7 @@ const mockExtendedAnalytics = {
 
 const mockInventoryStock = {
   getLowStockItems: jest.fn(),
+  getInventoryOverview: jest.fn(),
 };
 
 const mockBillingSummary = {
@@ -61,6 +68,17 @@ const mockLoyalty = {
 const mockCampaigns = {
   list: jest.fn(),
 };
+
+const mockProducts = {
+  listProductsAdmin: jest.fn(),
+  getStatusCounts: jest.fn(),
+};
+const mockDiscountCodes = { list: jest.fn() };
+const mockShippingOptions = { list: jest.fn() };
+const mockTax = { list: jest.fn() };
+
+const mockProductContent = { generate: jest.fn() };
+const mockSeoGeneration = { generate: jest.fn() };
 
 const mockAdminCustomers = {
   getTopSpendingCustomers: jest.fn(),
@@ -94,6 +112,15 @@ describe('AssistantToolsService', () => {
         { provide: LoyaltyService, useValue: mockLoyalty },
         { provide: CampaignService, useValue: mockCampaigns },
         { provide: AdminCustomersService, useValue: mockAdminCustomers },
+        {
+          provide: ProductContentGenerationService,
+          useValue: mockProductContent,
+        },
+        { provide: SeoGenerationService, useValue: mockSeoGeneration },
+        { provide: ProductsService, useValue: mockProducts },
+        { provide: DiscountCodesService, useValue: mockDiscountCodes },
+        { provide: ShippingOptionsService, useValue: mockShippingOptions },
+        { provide: TaxService, useValue: mockTax },
       ],
     }).compile();
 
@@ -678,6 +705,193 @@ describe('AssistantToolsService', () => {
       expect(result.found).toBe(true);
       expect(result.route).toBe('/marketing/campaigns/new');
       expect(Array.isArray(result.steps)).toBe(true);
+    });
+
+    // Retrieval regressions, all observed for real: the matcher used to
+    // return a confidently WRONG guide for each of these. Handing a merchant
+    // verified-looking steps for a different task is worse than admitting
+    // no guide exists, so each case asserts either the right guide or
+    // found: false — never a plausible-looking neighbour.
+    it.each([
+      // [topic, expected guide title or null for found:false]
+      ['make changes to inventories', 'Adjust or correct stock quantity'],
+      ['update stock', 'Adjust or correct stock quantity'],
+      ['add a product', 'Add a new product'],
+      ['create a product', 'Add a new product'],
+      ['refund an order', 'Cancel an order or refund a customer'],
+      ['cancel an order', 'Cancel an order or refund a customer'],
+      ['dispatch an order', 'Dispatch/ship an order'],
+      ['fulfill an order', 'Fulfill an order'],
+      ['edit a product', 'Edit, archive or delete a product'],
+      ['delete a product', 'Edit, archive or delete a product'],
+      [
+        'booking schedule',
+        'Set booking working hours, closures and appointments',
+      ],
+      ['buy credits', 'Buy or top up marketing credits'],
+      ['lay buy', 'Convert an order to lay-buy (goods now, pay later)'],
+      ['audit logs', 'See who changed something (audit logs)'],
+      ['upload logo', 'Change business details, store name or logo'],
+      // Regression: the credits guide's old 'email credits' keyword hijacked
+      // every email-related question.
+      ['sender email', 'Start an email marketing campaign'],
+      ['change my password', 'Reset or change your password'],
+      ['2fa', 'Set up two-factor authentication (2FA)'],
+      ['export a report', 'View and export a report'],
+      ['custom domain', 'Connect a custom domain or change your subdomain'],
+      ['create a new store', 'Create or switch between stores'],
+      [
+        'contact form submissions',
+        'Read and reply to contact form submissions',
+      ],
+      ['onboarding', 'Finish store setup (onboarding checklist)'],
+      // Not admin features at all — POS is a separate app and customer store
+      // credit does not exist here, so not-found is the correct answer.
+      ['pos', null],
+      ['customer store credit', null],
+      [
+        'cancel subscription',
+        'Change, upgrade or cancel your subscription plan',
+      ],
+      ['set up a booking', 'Create a bookable service'],
+    ])('resolves %s correctly', async (topic, expectedTitle) => {
+      const result = (await service.runTool(
+        'get_how_to_guide',
+        { topic },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      )) as Record<string, unknown>;
+
+      if (expectedTitle === null) {
+        expect(result).toEqual({ found: false });
+      } else {
+        expect(result.found).toBe(true);
+        expect(result.title).toBe(expectedTitle);
+      }
+    });
+
+    it.each([
+      ['get_products', () => mockProducts.listProductsAdmin],
+      ['get_product_status_counts', () => mockProducts.getStatusCounts],
+      ['get_discount_codes', () => mockDiscountCodes.list],
+      ['get_shipping_options', () => mockShippingOptions.list],
+      ['get_tax_rates', () => mockTax.list],
+    ])(
+      '%s ignores model-supplied companyId/storeId and uses the authenticated scope',
+      async (tool, getMock) => {
+        getMock().mockResolvedValue([]);
+
+        await service.runTool(
+          tool,
+          { companyId: OTHER_COMPANY_ID, storeId: OTHER_STORE_ID },
+          { companyId: COMPANY_ID, storeId: STORE_ID },
+        );
+
+        const call = getMock().mock.calls[0];
+        const serialized = JSON.stringify(call);
+        expect(serialized).toContain(COMPANY_ID);
+        expect(serialized).not.toContain(OTHER_COMPANY_ID);
+        expect(serialized).not.toContain(OTHER_STORE_ID);
+      },
+    );
+
+    it('caps get_products limit at 50 however large the model asks for', async () => {
+      mockProducts.listProductsAdmin.mockResolvedValue([]);
+
+      await service.runTool(
+        'get_products',
+        { limit: 5000 },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockProducts.listProductsAdmin).toHaveBeenCalledWith(
+        COMPANY_ID,
+        expect.objectContaining({ limit: 50 }),
+      );
+    });
+
+    it('searches stock by SKU through the inventory overview', async () => {
+      mockInventoryStock.getInventoryOverview.mockResolvedValue([]);
+
+      await service.runTool(
+        'get_stock_by_sku',
+        { search: 'TSHIRT-RED-M' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      );
+
+      expect(mockInventoryStock.getInventoryOverview).toHaveBeenCalledWith(
+        COMPANY_ID,
+        expect.objectContaining({
+          storeId: STORE_ID,
+          search: 'TSHIRT-RED-M',
+        }),
+      );
+    });
+
+    it('generates product copy and flags it as an unsaved suggestion', async () => {
+      mockProductContent.generate.mockResolvedValue({
+        description: '<p>A soft cotton tee.</p>',
+        details: '<ul><li>100% cotton</li></ul>',
+        howItFeelsAndLooks: 'Soft.',
+        whyYouWillLoveIt: 'Comfortable.',
+      });
+
+      const result = (await service.runTool(
+        'generate_product_copy',
+        { name: 'Classic T-Shirt', categoryNames: ['Tops'] },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      )) as Record<string, unknown>;
+
+      // storeId comes from the authenticated scope, never the model args.
+      expect(mockProductContent.generate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          storeId: STORE_ID,
+          name: 'Classic T-Shirt',
+          categoryNames: ['Tops'],
+        }),
+      );
+      // The flags are what stop the model claiming it saved the copy.
+      expect(result.suggestion).toBe(true);
+      expect(result.savedToProduct).toBe(false);
+      expect(result.description).toBe('<p>A soft cotton tee.</p>');
+    });
+
+    it('asks for a product name instead of generating copy without one', async () => {
+      const result = (await service.runTool(
+        'generate_product_copy',
+        { name: '   ' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      )) as Record<string, unknown>;
+
+      expect(result.error).toEqual(expect.any(String));
+      expect(mockProductContent.generate).not.toHaveBeenCalled();
+    });
+
+    it('generates SEO content and flags it as an unsaved suggestion', async () => {
+      mockSeoGeneration.generate.mockResolvedValue({
+        seoTitle: 'Classic T-Shirt',
+        seoDescription: 'A soft cotton tee.',
+      });
+
+      const result = (await service.runTool(
+        'generate_seo_content',
+        { entityType: 'product', name: 'Classic T-Shirt' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      )) as Record<string, unknown>;
+
+      expect(result.suggestion).toBe(true);
+      expect(result.savedToPage).toBe(false);
+      expect(result.seoTitle).toBe('Classic T-Shirt');
+    });
+
+    it('rejects an unknown entityType for generate_seo_content', async () => {
+      const result = (await service.runTool(
+        'generate_seo_content',
+        { entityType: 'invoice' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      )) as Record<string, unknown>;
+
+      expect(result.error).toEqual(expect.any(String));
+      expect(mockSeoGeneration.generate).not.toHaveBeenCalled();
     });
 
     it('returns found: false for get_how_to_guide when no guide matches', async () => {

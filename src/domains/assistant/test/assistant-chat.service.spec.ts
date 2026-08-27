@@ -472,6 +472,9 @@ describe('AssistantChatService', () => {
         ],
       });
       mockTools.runTool.mockResolvedValue({ totalOrders: 12 });
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'answer', tool_calls: undefined } }],
+      });
       mockCreate.mockResolvedValueOnce(
         fakeStream(['Hello', ' ', 'there', undefined]),
       );
@@ -531,6 +534,9 @@ describe('AssistantChatService', () => {
             },
           ],
         })
+        .mockResolvedValueOnce({
+          choices: [{ message: { content: 'answer', tool_calls: undefined } }],
+        })
         .mockResolvedValueOnce(fakeStream(['You made 12 sales.', undefined]));
       mockTools.runTool.mockResolvedValue({ totalOrders: 12 });
 
@@ -573,6 +579,9 @@ describe('AssistantChatService', () => {
         ],
       });
       mockTools.runTool.mockResolvedValue({ totalOrders: 12 });
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'answer', tool_calls: undefined } }],
+      });
       mockCreate.mockResolvedValueOnce(
         fakeStream(['Full', ' reply', undefined]),
       );
@@ -636,6 +645,9 @@ describe('AssistantChatService', () => {
             },
           ],
         })
+        .mockResolvedValueOnce({
+          choices: [{ message: { content: 'answer', tool_calls: undefined } }],
+        })
         .mockResolvedValueOnce(fakeStream(['tool-backed answer', undefined]));
       mockTools.runTool.mockResolvedValue({ totalOrders: 3 });
 
@@ -660,6 +672,185 @@ describe('AssistantChatService', () => {
           ],
         }),
       );
+    });
+  });
+
+  describe('multi-round tool calling', () => {
+    it('lets the model call more tools after seeing the first results', async () => {
+      mockCreate
+        .mockResolvedValueOnce({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_1',
+                    type: 'function',
+                    function: {
+                      name: 'get_sales_summary',
+                      arguments: JSON.stringify({ range: '7d' }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_2',
+                    type: 'function',
+                    function: {
+                      name: 'get_orders_by_channel',
+                      arguments: JSON.stringify({ range: '7d' }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          choices: [
+            {
+              message: {
+                content: 'Sales fell 18%, likely the paid channel.',
+                tool_calls: undefined,
+              },
+            },
+          ],
+        });
+      mockTools.runTool.mockResolvedValue({ total: 1 });
+
+      const result = await service.chat(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        'why did sales drop',
+      );
+
+      expect(result.message).toBe('Sales fell 18%, likely the paid channel.');
+      expect(mockTools.runTool).toHaveBeenCalledTimes(2);
+      expect(mockTools.runTool.mock.calls.map((c) => c[0])).toEqual([
+        'get_sales_summary',
+        'get_orders_by_channel',
+      ]);
+    });
+
+    it('stops offering tools on the final round so a reply is always produced', async () => {
+      const wantsTool = {
+        choices: [
+          {
+            message: {
+              content: null,
+              tool_calls: [
+                {
+                  id: 'call_x',
+                  type: 'function',
+                  function: {
+                    name: 'get_sales_summary',
+                    arguments: '{}',
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      };
+      // The model asks for a tool on every round it is allowed to.
+      mockCreate
+        .mockResolvedValueOnce(wantsTool)
+        .mockResolvedValueOnce(wantsTool)
+        .mockResolvedValueOnce({
+          choices: [{ message: { content: 'Capped answer.' } }],
+        });
+      mockTools.runTool.mockResolvedValue({ total: 1 });
+
+      const result = await service.chat(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        'why did sales drop',
+      );
+
+      expect(result.message).toBe('Capped answer.');
+      // Three model calls max, and the last one was made with tools disabled.
+      expect(mockCreate).toHaveBeenCalledTimes(3);
+      expect(mockCreate.mock.calls[2][0].tool_choice).toBe('none');
+      // Only the two rounds that were allowed to request tools ran any.
+      expect(mockTools.runTool).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('page context', () => {
+    it('injects the current page as a system message when the client sends one', async () => {
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'ok', tool_calls: undefined } }],
+      });
+
+      await service.chat(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        'what is this?',
+        'web',
+        {
+          page: 'dashboard_overview',
+        },
+      );
+
+      const sent = mockCreate.mock.calls[0][0].messages;
+      const injected = sent.filter(
+        (m: { role: string; content?: string }) =>
+          m.role === 'system' && m.content?.includes('dashboard_overview'),
+      );
+      expect(injected).toHaveLength(1);
+    });
+
+    it('includes the entity id when the page is showing a specific record', async () => {
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'ok', tool_calls: undefined } }],
+      });
+
+      await service.chat(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        'why is this late?',
+        'web',
+        {
+          page: 'order_detail',
+          entityId: STORE_ID,
+        },
+      );
+
+      const sent = mockCreate.mock.calls[0][0].messages;
+      const injected = sent.find(
+        (m: { role: string; content?: string }) =>
+          m.role === 'system' && m.content?.includes('order_detail'),
+      );
+      expect(injected.content).toContain(STORE_ID);
+    });
+
+    it('sends no page-context message at all when the client omits it', async () => {
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'ok', tool_calls: undefined } }],
+      });
+
+      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'hi');
+
+      const sent = mockCreate.mock.calls[0][0].messages;
+      const injected = sent.filter(
+        (m: { role: string; content?: string }) =>
+          m.role === 'system' && m.content?.includes('currently on the'),
+      );
+      expect(injected).toHaveLength(0);
     });
   });
 });

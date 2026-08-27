@@ -3,9 +3,10 @@ import {
   Controller,
   Delete,
   Get,
+  Param,
+  ParseUUIDPipe,
   Patch,
   Post,
-  Param,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -17,6 +18,7 @@ import { NotificationsService } from 'src/domains/notification/in-app/notificati
 import { DeviceTokensService } from 'src/domains/notification/push/device-tokens.service';
 import { RegisterDeviceTokenDto } from './dto/register-device-token.dto';
 import { UnregisterDeviceTokenDto } from './dto/unregister-device-token.dto';
+import { AnnouncementsService } from 'src/domains/platform/services/announcements.service';
 
 @Controller('notifications')
 @UseGuards(JwtAuthGuard)
@@ -24,8 +26,33 @@ export class NotificationsController extends BaseController {
   constructor(
     private readonly notifications: NotificationsService,
     private readonly deviceTokens: DeviceTokensService,
+    private readonly announcements: AnnouncementsService,
   ) {
     super();
+  }
+
+  // --- Platform announcements -------------------------------------------
+  // Read side of platform-wide announcements. They live alongside
+  // notifications for the merchant even though they are stored separately:
+  // notifications are per-company operational events, announcements are one
+  // message sent to everyone (see announcements.schema.ts).
+
+  @Get('announcements')
+  async listAnnouncements(@CurrentUser() user: User) {
+    return this.announcements.listForUser(user.id);
+  }
+
+  @Get('announcements/unread-count')
+  async announcementsUnreadCount(@CurrentUser() user: User) {
+    return this.announcements.unreadCount(user.id);
+  }
+
+  @Patch('announcements/:id/read')
+  async markAnnouncementRead(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.announcements.markAsRead(id, user.id);
   }
 
   @Get()

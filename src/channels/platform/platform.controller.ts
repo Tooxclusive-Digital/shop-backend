@@ -22,6 +22,8 @@ import {
 } from './dto/platform-post.dto';
 import { VerifyCredentialsDto } from './dto/verify-credentials.dto';
 import { UploadUrlDto } from './dto/upload-url.dto';
+import { CreateAnnouncementDto } from './dto/create-announcement.dto';
+import { AnnouncementsService } from 'src/domains/platform/services/announcements.service';
 
 /**
  * Platform-operator endpoints, called server-to-server by landing-app. Every
@@ -38,6 +40,7 @@ export class PlatformController extends BaseController {
     private readonly posts: PlatformPostsService,
     private readonly auth: PlatformAuthService,
     private readonly uploads: PlatformUploadsService,
+    private readonly announcements: AnnouncementsService,
   ) {
     super();
   }
@@ -89,6 +92,34 @@ export class PlatformController extends BaseController {
   @Delete('posts/:id')
   deletePost(@Param('id', ParseUUIDPipe) id: string) {
     return this.posts.delete(id);
+  }
+
+  // --- Announcements ----------------------------------------------------
+
+  @Get('announcements')
+  listAnnouncements() {
+    return this.announcements.list();
+  }
+
+  /**
+   * How many devices a send would currently reach. The admin UI shows this
+   * before sending, because the send cannot be undone.
+   */
+  @Get('announcements/recipient-count')
+  recipientCount() {
+    return this.announcements.recipientCount();
+  }
+
+  /**
+   * Sends immediately to every merchant. There is no scheduling, targeting
+   * or unsend — throttled hard because a mistake here reaches every
+   * merchant's phone and cannot be taken back.
+   */
+  @Post('announcements')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 3_600_000 } })
+  sendAnnouncement(@Body() dto: CreateAnnouncementDto) {
+    return this.announcements.send(dto);
   }
 
   // --- Uploads ----------------------------------------------------------

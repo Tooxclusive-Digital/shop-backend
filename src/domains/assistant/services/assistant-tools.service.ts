@@ -11,6 +11,12 @@ import { AbandonedCartService } from 'src/domains/commerce/cart/services/abandon
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { CampaignService } from 'src/domains/campaigns/services/campaigns.service';
 import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
+import { ProductsService } from 'src/domains/catalog/services/products.service';
+import { DiscountCodesService } from 'src/domains/commerce/discounts/services/discount-codes.service';
+import { ShippingOptionsService } from 'src/domains/fulfillment/shipping/services/shipping-options.service';
+import { TaxService } from 'src/domains/billing/tax/tax.service';
+import { ProductContentGenerationService } from './product-content-generation.service';
+import { SeoGenerationService } from './seo-generation.service';
 import { HOW_TO_GUIDES } from '../data/how-to-guides';
 
 // Every tool call is scoped by companyId/storeId taken from the
@@ -333,6 +339,177 @@ export const ASSISTANT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[
         },
       },
     },
+    {
+      type: 'function',
+      function: {
+        name: 'generate_product_copy',
+        description:
+          "Write marketing copy for a product — description, details, how it feels and looks, and why you will love it. Use this when a merchant asks you to write, draft, improve or rewrite a product description or product page copy. Returns SUGGESTED text only; it does NOT save anything to the product. Always tell the merchant they need to paste it in and save it themselves on the product's edit page.",
+        parameters: {
+          type: 'object',
+          properties: {
+            name: {
+              type: 'string',
+              description:
+                'The product name to write copy for, exactly as the merchant gave it.',
+            },
+            description: {
+              type: 'string',
+              description:
+                'Any existing description or notes the merchant supplied, to build on. Omit if they gave none.',
+            },
+            categoryNames: {
+              type: 'array',
+              items: { type: 'string' },
+              description:
+                'Categories the product belongs to, if the merchant mentioned any.',
+            },
+          },
+          required: ['name'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'generate_seo_content',
+        description:
+          "Write an SEO title and meta description for a product, category or blog post. Use this when a merchant asks for SEO copy, meta tags, or help ranking a page. Returns SUGGESTED text only; it does NOT save anything. Always tell the merchant to paste it into the page's SEO fields and save.",
+        parameters: {
+          type: 'object',
+          properties: {
+            entityType: {
+              type: 'string',
+              enum: ['product', 'category', 'blogPost'],
+              description: 'What the SEO copy is for.',
+            },
+            name: {
+              type: 'string',
+              description:
+                'Name of the product or category. Use for entityType product or category.',
+            },
+            description: {
+              type: 'string',
+              description: 'Existing description, if the merchant gave one.',
+            },
+            title: {
+              type: 'string',
+              description: 'Blog post title. Use for entityType blogPost.',
+            },
+            excerpt: {
+              type: 'string',
+              description: 'Blog post excerpt. Use for entityType blogPost.',
+            },
+          },
+          required: ['entityType'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_products',
+        description:
+          "List or search the merchant's product catalogue. Use for questions about what products exist, how many, which are draft/active/archived, or to find a specific product by name. Returns product names, status, type and price — not full descriptions.",
+        parameters: {
+          type: 'object',
+          properties: {
+            search: {
+              type: 'string',
+              description: 'Filter by product name. Omit to list everything.',
+            },
+            status: {
+              type: 'string',
+              enum: ['active', 'draft', 'archived', 'all'],
+              description: 'Product status filter. Defaults to all.',
+            },
+            limit: {
+              type: 'number',
+              description: 'Max products to return (default 20, max 50).',
+            },
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_product_status_counts',
+        description:
+          'Get how many products the merchant has, broken down by status (active, draft, archived). Use for "how many products do I have" questions instead of listing them all.',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_stock_by_sku',
+        description:
+          'Look up current stock levels per product/variant, searchable by product name, variant title or SKU. Use for "how much stock of X do I have", "what is the stock level for SKU Y", or to list stock at a location. This is the detailed per-SKU view; get_low_stock_items is the separate low-stock alert list.',
+        parameters: {
+          type: 'object',
+          properties: {
+            search: {
+              type: 'string',
+              description:
+                'Product name, variant title or SKU to search for. Omit to list stock generally.',
+            },
+            limit: {
+              type: 'number',
+              description: 'Max rows to return (default 20, max 50).',
+            },
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_discount_codes',
+        description:
+          'List the discount and coupon codes for this store, including whether each is active. Use for questions about current discounts, promo codes or coupons.',
+        parameters: {
+          type: 'object',
+          properties: {
+            status: {
+              type: 'string',
+              enum: ['active', 'inactive'],
+              description: 'Filter by whether the code is active.',
+            },
+            search: {
+              type: 'string',
+              description: 'Filter by code or name.',
+            },
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_shipping_options',
+        description:
+          "List the store's configured shipping zones, options and rates. Use for questions about delivery fees, shipping rates, or where the merchant ships to.",
+        parameters: { type: 'object', properties: {} },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_tax_rates',
+        description:
+          "List the store's configured tax rates (including VAT). Use for questions about what tax is charged, tax rates, or VAT setup. This is the merchant's own tax configuration, not tax owed or filed.",
+        parameters: {
+          type: 'object',
+          properties: {
+            activeOnly: {
+              type: 'boolean',
+              description: 'Only return active tax rates.',
+            },
+          },
+        },
+      },
+    },
   ];
 
 @Injectable()
@@ -348,6 +525,12 @@ export class AssistantToolsService {
     private readonly loyalty: LoyaltyService,
     private readonly campaigns: CampaignService,
     private readonly adminCustomers: AdminCustomersService,
+    private readonly productContent: ProductContentGenerationService,
+    private readonly seoGeneration: SeoGenerationService,
+    private readonly products: ProductsService,
+    private readonly discountCodes: DiscountCodesService,
+    private readonly shippingOptions: ShippingOptionsService,
+    private readonly tax: TaxService,
   ) {}
 
   private toRange(range?: string) {
@@ -737,6 +920,117 @@ export class AssistantToolsService {
         return rows;
       }
 
+      case 'get_products': {
+        const limit = Math.min(Number(args.limit) || 20, 50);
+        const status =
+          args.status === 'active' ||
+          args.status === 'draft' ||
+          args.status === 'archived'
+            ? args.status
+            : 'all';
+
+        const rows = await this.products.listProductsAdmin(scope.companyId, {
+          storeId: scope.storeId,
+          search: args.search ? String(args.search) : undefined,
+          status,
+          limit,
+        });
+
+        return rows;
+      }
+
+      case 'get_product_status_counts': {
+        return this.products.getStatusCounts(scope.companyId, {
+          storeId: scope.storeId,
+        });
+      }
+
+      case 'get_stock_by_sku': {
+        const limit = Math.min(Number(args.limit) || 20, 50);
+        return this.inventoryStock.getInventoryOverview(scope.companyId, {
+          storeId: scope.storeId,
+          search: args.search ? String(args.search) : undefined,
+          limit,
+        });
+      }
+
+      case 'get_discount_codes': {
+        return this.discountCodes.list(scope.companyId, scope.storeId, {
+          status:
+            args.status === 'active' || args.status === 'inactive'
+              ? args.status
+              : undefined,
+          search: args.search ? String(args.search) : undefined,
+        });
+      }
+
+      case 'get_shipping_options': {
+        return this.shippingOptions.list(scope.companyId, scope.storeId);
+      }
+
+      case 'get_tax_rates': {
+        return this.tax.list(scope.companyId, {
+          active: args.activeOnly === true ? true : undefined,
+          storeId: scope.storeId,
+        });
+      }
+
+      case 'generate_product_copy': {
+        const name = String(args.name ?? '').trim();
+        if (!name) {
+          return {
+            error:
+              'A product name is required to write copy. Ask the merchant which product this is for.',
+          };
+        }
+
+        const generated = await this.productContent.generate({
+          storeId: scope.storeId,
+          name,
+          description: args.description ? String(args.description) : undefined,
+          categoryNames: Array.isArray(args.categoryNames)
+            ? args.categoryNames.map((c) => String(c))
+            : undefined,
+        });
+
+        // Flagged as a suggestion so the model never implies it saved
+        // anything — these generators return text and write nothing.
+        return {
+          suggestion: true,
+          savedToProduct: false,
+          ...generated,
+        };
+      }
+
+      case 'generate_seo_content': {
+        const entityType = String(args.entityType ?? '');
+        if (
+          entityType !== 'product' &&
+          entityType !== 'category' &&
+          entityType !== 'blogPost'
+        ) {
+          return {
+            error:
+              'entityType must be one of product, category or blogPost. Ask the merchant what the SEO copy is for.',
+          };
+        }
+
+        const generated = await this.seoGeneration.generate({
+          entityType,
+          storeId: scope.storeId,
+          name: args.name ? String(args.name) : undefined,
+          description: args.description ? String(args.description) : undefined,
+          title: args.title ? String(args.title) : undefined,
+          excerpt: args.excerpt ? String(args.excerpt) : undefined,
+        });
+
+        return {
+          suggestion: true,
+          savedToPage: false,
+          ...generated,
+        };
+      }
+
       case 'get_how_to_guide': {
         const STOPWORDS = new Set([
           'a',
@@ -754,17 +1048,60 @@ export class AssistantToolsService {
           'in',
           'is',
           'up',
-          'new',
-          'add',
-          'set',
           'and',
         ]);
+        // Action words that describe WHAT a merchant wants to do, not WHICH
+        // feature they mean. Kept out of the stopword list because they are
+        // still useful signal when the nouns already agree ("cancel order"
+        // vs "dispatch order") — they just can't carry a match on their own.
+        const VERBS = new Set([
+          'add',
+          'set',
+          'new',
+          'create',
+          'make',
+          'edit',
+          'change',
+          'update',
+          'delete',
+          'remove',
+          'cancel',
+          'view',
+          'see',
+          'get',
+          'find',
+          'manage',
+          'send',
+          'start',
+          'upload',
+          'connect',
+          'setup',
+          'configure',
+          'enable',
+          'disable',
+          'turn',
+        ]);
+        // Crude singular-ising so "inventories"/"inventory",
+        // "products"/"product", "zones"/"zone" all collapse to one form —
+        // without it a merchant asking about "inventories" matches no
+        // keyword at all, even though a guide for it exists.
+        const stem = (w: string) => {
+          if (w.length > 4 && w.endsWith('ies')) return `${w.slice(0, -3)}y`;
+          if (w.length > 3 && w.endsWith('es') && !w.endsWith('ses')) {
+            return w.slice(0, -2);
+          }
+          if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) {
+            return w.slice(0, -1);
+          }
+          return w;
+        };
         const tokenize = (s: string) =>
           new Set(
             s
               .toLowerCase()
               .split(/[^a-z0-9]+/)
-              .filter((w) => w.length > 1 && !STOPWORDS.has(w)),
+              .filter((w) => w.length > 1 && !STOPWORDS.has(w))
+              .map(stem),
           );
 
         const topic = String(args.topic ?? '').trim();
@@ -772,6 +1109,7 @@ export class AssistantToolsService {
 
         const topicWords = tokenize(topic);
         const topicLower = topic.toLowerCase();
+        if (topicWords.size === 0) return { found: false };
 
         let best: (typeof HOW_TO_GUIDES)[number] | null = null;
         let bestScore = 0;
@@ -782,22 +1120,79 @@ export class AssistantToolsService {
 
           for (const h of haystacks) {
             const hLower = h.toLowerCase();
-            // Whole-phrase substring match (either direction) is the
-            // strongest signal — e.g. topic "loyalty program" vs keyword
-            // "loyalty program".
-            if (topicLower.includes(hLower) || hLower.includes(topicLower)) {
-              score = Math.max(score, hLower.length * 10);
+            const hWords = tokenize(h);
+            if (hWords.size === 0) continue;
+
+            // Guards, applied to EVERY scoring tier below rather than only
+            // to word overlap — a candidate that fails them is about a
+            // different task, however much raw text it happens to share.
+            const hSubjects = new Set([...hWords].filter((w) => !VERBS.has(w)));
+            const topicSubjects = new Set(
+              [...topicWords].filter((w) => !VERBS.has(w)),
+            );
+            if (hSubjects.size > 0 && topicSubjects.size > 0) {
+              // A phrase is identified by its NOUNS, not its verb. "edit a
+              // product" and "edit review" share only the verb, and matching
+              // on that alone is how a merchant asking to edit a product got
+              // handed the review-moderation guide.
+              let subjectOverlap = 0;
+              for (const w of hSubjects) {
+                if (topicSubjects.has(w)) subjectOverlap++;
+              }
+              if (subjectOverlap === 0) continue;
+            }
+
+            const hVerbs = new Set([...hWords].filter((w) => VERBS.has(w)));
+            const topicVerbs = new Set(
+              [...topicWords].filter((w) => VERBS.has(w)),
+            );
+            if (hVerbs.size > 0 && topicVerbs.size > 0) {
+              // Nouns agreeing is not enough when the VERBS disagree.
+              // "delete a product" and "add product" share the subject but
+              // describe opposite actions, and handing over the add-product
+              // steps is a confidently wrong answer.
+              let verbOverlap = 0;
+              for (const w of hVerbs) if (topicVerbs.has(w)) verbOverlap++;
+              if (verbOverlap === 0) continue;
+            }
+
+            // Tiers, all on one 0..200 scale so they are comparable.
+            if (topicLower === hLower) {
+              score = Math.max(score, 200);
               continue;
             }
-            // Otherwise fall back to word overlap, so phrasing like "start
-            // an order" still matches a "manual order" keyword/title even
-            // though neither is a substring of the other.
-            const hWords = tokenize(h);
+
+            // Containment is asymmetric. A keyword contained in the topic
+            // ("payment link" inside "how do I send a payment link") means
+            // the guide covers what was asked. The reverse — the topic
+            // sitting inside a LONGER keyword — means the guide is about
+            // something more specific: "create a product" is a substring of
+            // "Create a product bundle". Either way it is scored by how much
+            // of the longer string the match explains, never by raw length,
+            // which is what let that bundle title outrank add_product's own
+            // exact "create product" keyword.
+            if (topicLower.includes(hLower)) {
+              score = Math.max(score, 60 * (hLower.length / topicLower.length));
+              continue;
+            }
+            if (hLower.includes(topicLower)) {
+              score = Math.max(score, 60 * (topicLower.length / hLower.length));
+              continue;
+            }
+
             let overlap = 0;
             for (const w of hWords) if (topicWords.has(w)) overlap++;
-            if (overlap > 0 && hWords.size > 0) {
-              score = Math.max(score, (overlap / hWords.size) * 5);
-            }
+            if (overlap === 0) continue;
+
+            // Scored against BOTH sides. One-sided scoring is what let
+            // "change my password" match "Adjust or correct stock quantity":
+            // a single shared word covering most of a short keyword looked
+            // like a strong hit while explaining almost nothing of the ask.
+            // Matching every word of a keyword ("create product") must also
+            // beat merely being a substring of a longer, more specific title.
+            const coverageOfKeyword = overlap / hWords.size;
+            const coverageOfTopic = overlap / topicWords.size;
+            score = Math.max(score, coverageOfKeyword * coverageOfTopic * 100);
           }
 
           if (score > bestScore) {
@@ -806,10 +1201,11 @@ export class AssistantToolsService {
           }
         }
 
-        // Require at least one real word-overlap hit — otherwise an
-        // unrelated topic could still get a nonzero score from stray
-        // short-string containment and return a misleading guide.
-        if (bestScore < 1) best = null;
+        // A partial word-overlap hit must explain a real share of BOTH the
+        // topic and the keyword to count. Returning the steps for the wrong
+        // task is worse for a merchant than admitting there's no guide, so
+        // this floor deliberately errs toward found: false.
+        if (bestScore < 25) best = null;
 
         if (!best) return { found: false };
 

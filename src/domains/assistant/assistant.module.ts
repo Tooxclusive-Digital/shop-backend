@@ -7,6 +7,10 @@ import { CartModule } from 'src/domains/commerce/cart/cart.module';
 import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
 import { CampaignsModule } from 'src/domains/campaigns/campaigns.module';
 import { CustomersModule } from 'src/domains/customers/customers.module';
+import { CatalogModule } from 'src/domains/catalog/catalog.module';
+import { DiscountsModule } from 'src/domains/commerce/discounts/discounts.module';
+import { ShippingModule } from 'src/domains/fulfillment/shipping/shipping.module';
+import { TaxModule } from 'src/domains/billing/tax/tax.module';
 import { CacheModule } from 'src/infrastructure/cache/cache.module';
 import { AssistantToolsService } from './services/assistant-tools.service';
 import { AssistantChatService } from './services/assistant-chat.service';
@@ -26,6 +30,10 @@ import { CategoryContentGenerationService } from './services/category-content-ge
     LoyaltyModule,
     CampaignsModule,
     CustomersModule,
+    CatalogModule,
+    DiscountsModule,
+    ShippingModule,
+    TaxModule,
     CacheModule,
   ],
   providers: [

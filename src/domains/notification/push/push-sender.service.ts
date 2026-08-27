@@ -50,33 +50,85 @@ export class PushSenderService {
         )
         .execute();
 
-      const tokens = rows
-        .map((r) => r.token)
-        .filter((t) => Expo.isExpoPushToken(t));
-
-      if (tokens.length === 0) return;
-
-      const messages: ExpoPushMessage[] = tokens.map((to) => ({
-        to,
-        sound: 'default',
-        title: params.title,
-        body: params.body ?? undefined,
-        data: params.data ?? undefined,
-      }));
-
-      const tickets: ExpoPushTicket[] = [];
-      for (const chunk of this.expo.chunkPushNotifications(messages)) {
-        try {
-          tickets.push(...(await this.expo.sendPushNotificationsAsync(chunk)));
-        } catch (err) {
-          this.logger.warn({ err }, 'Push chunk failed to send');
-        }
-      }
-
-      await this.pruneInvalidTokens(tokens, tickets);
+      await this.deliver(
+        rows.map((r) => r.token),
+        params,
+      );
     } catch (err) {
       this.logger.warn({ err }, 'Push send failed');
     }
+  }
+
+  /**
+   * Fan a notification out to EVERY registered device on the platform,
+   * across all companies — for platform-wide announcements.
+   *
+   * Unlike send(), this is not tenant-scoped, so it deliberately takes no
+   * companyId. Returns how many devices it addressed so the caller can
+   * record reach at send time.
+   *
+   * Also unlike send(), a failure here is worth surfacing: an announcement
+   * is an explicit, one-shot action a human just took, not a side effect of
+   * a business operation that must not be blocked.
+   */
+  async broadcastAll(params: {
+    title: string;
+    body?: string | null;
+    data?: Record<string, any> | null;
+  }): Promise<{ recipientCount: number }> {
+    const rows = await this.db
+      .select({ token: deviceTokens.token })
+      .from(deviceTokens)
+      .innerJoin(users, eq(users.id, deviceTokens.userId))
+      .where(eq(users.isActive, true))
+      .execute();
+
+    const delivered = await this.deliver(
+      rows.map((r) => r.token),
+      params,
+    );
+
+    return { recipientCount: delivered };
+  }
+
+  /**
+   * Shared Expo mechanics: validate tokens, chunk, send, prune the dead.
+   * Both send() and broadcastAll() go through here so the token lifecycle
+   * has one implementation — a second copy of the pruning logic is how
+   * device_tokens ends up with two owners that drift.
+   *
+   * Returns the number of valid tokens it attempted.
+   */
+  private async deliver(
+    rawTokens: string[],
+    params: {
+      title: string;
+      body?: string | null;
+      data?: Record<string, any> | null;
+    },
+  ): Promise<number> {
+    const tokens = rawTokens.filter((t) => Expo.isExpoPushToken(t));
+    if (tokens.length === 0) return 0;
+
+    const messages: ExpoPushMessage[] = tokens.map((to) => ({
+      to,
+      sound: 'default',
+      title: params.title,
+      body: params.body ?? undefined,
+      data: params.data ?? undefined,
+    }));
+
+    const tickets: ExpoPushTicket[] = [];
+    for (const chunk of this.expo.chunkPushNotifications(messages)) {
+      try {
+        tickets.push(...(await this.expo.sendPushNotificationsAsync(chunk)));
+      } catch (err) {
+        this.logger.warn({ err }, 'Push chunk failed to send');
+      }
+    }
+
+    await this.pruneInvalidTokens(tokens, tickets);
+    return tokens.length;
   }
 
   /**

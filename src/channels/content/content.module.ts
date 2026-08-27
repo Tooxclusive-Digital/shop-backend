@@ -1,9 +1,9 @@
 import { Module } from '@nestjs/common';
 import { PlatformContentController } from './platform-content.controller';
-import { PlatformContentModule } from 'src/domains/platform-content/platform-content.module';
+import { PlatformModule } from 'src/domains/platform/platform.module';
 
 @Module({
-  imports: [PlatformContentModule],
+  imports: [PlatformModule],
   controllers: [PlatformContentController],
 })
 export class ContentChannelModule {}

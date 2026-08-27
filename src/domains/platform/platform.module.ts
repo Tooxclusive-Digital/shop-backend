@@ -1,10 +1,12 @@
 import { Module } from '@nestjs/common';
 import { CacheModule } from 'src/infrastructure/cache/cache.module';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
+import { NotificationModule } from 'src/domains/notification/notification.module';
 import { PlatformContentService } from './services/platform-content.service';
 import { PlatformPostsService } from './services/platform-posts.service';
 import { PlatformAuthService } from './services/platform-auth.service';
 import { PlatformUploadsService } from './services/platform-uploads.service';
+import { AnnouncementsService } from './services/announcements.service';
 
 /**
  * Platform-level concerns: content and admins that belong to the platform
@@ -14,19 +16,21 @@ import { PlatformUploadsService } from './services/platform-uploads.service';
  * `platform` channel.
  */
 @Module({
-  imports: [CacheModule],
+  imports: [CacheModule, NotificationModule],
   providers: [
     AwsService,
     PlatformContentService,
     PlatformPostsService,
     PlatformAuthService,
     PlatformUploadsService,
+    AnnouncementsService,
   ],
   exports: [
     PlatformContentService,
     PlatformPostsService,
     PlatformAuthService,
     PlatformUploadsService,
+    AnnouncementsService,
   ],
 })
 export class PlatformModule {}

@@ -158,7 +158,8 @@
     "testEnvironment": "node",
     "moduleNameMapper": {
       "^src/(.*)$": "<rootDir>/$1",
-      "^png-to-ico$": "<rootDir>/../test/stubs/png-to-ico.js"
+      "^png-to-ico$": "<rootDir>/../test/stubs/png-to-ico.js",
+      "^expo-server-sdk$": "<rootDir>/../test/stubs/expo-server-sdk.js"
     }
   },
   "overrides": {

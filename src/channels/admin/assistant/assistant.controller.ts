@@ -52,6 +52,7 @@ export class AssistantController extends BaseController {
       user.id,
       dto.message,
       dto.channel ?? 'web',
+      dto.pageContext,
     );
   }
 
@@ -105,6 +106,8 @@ export class AssistantController extends BaseController {
         dto.storeId,
         user.id,
         dto.message,
+        dto.channel ?? 'web',
+        dto.pageContext,
       )) {
         reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
       }

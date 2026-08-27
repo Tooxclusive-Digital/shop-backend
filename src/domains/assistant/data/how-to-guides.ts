@@ -29,6 +29,399 @@ export type HowToGuide = {
 
 export const HOW_TO_GUIDES: HowToGuide[] = [
   {
+    id: 'onboarding_checklist',
+    title: 'Finish store setup (onboarding checklist)',
+    keywords: [
+      'onboarding',
+      'setup wizard',
+      'setup checklist',
+      'getting started',
+      'finish setup',
+      'store setup',
+      'first steps',
+    ],
+    route: '/onboarding',
+    steps: [
+      'Go to Onboarding (/onboarding) to see the setup checklist and how much of it is done.',
+      'Work through the five tasks, each of which links straight to the page it needs: "Set up payments" (/settings/payment-methods), "Customize your online store" (/online-store), "Set up shipping" (/settings/shipping), "Add your first products" (/products), and "Review your tax settings" (/settings/tax-settings).',
+    ],
+    gotchas:
+      'The checklist tracks these five setup tasks only — it is a starting point, not a complete list of everything worth configuring. Each task has its own detailed guide if you need the steps for it.',
+  },
+  {
+    id: 'view_export_reports',
+    title: 'View and export a report',
+    keywords: [
+      'reports',
+      'view report',
+      'export report',
+      'download report',
+      'sales report',
+      'revenue report',
+      'export data',
+      'export csv',
+    ],
+    route: '/reports',
+    steps: [
+      'Go to Reports (/reports) to see the report catalogue, grouped into Receivables, Payments, Sales, Tax, Inventory and Catalog.',
+      'Click the report you want to open it.',
+      'Use the filter bar at the top to set the date range and any other filters.',
+      'Click the Export button and choose CSV, Excel or PDF.',
+    ],
+    gotchas:
+      'Reports are a plan-gated feature — on a lower plan the page still opens but shows an upgrade prompt instead of data. Exports respect whatever filters you have applied, so set the date range BEFORE exporting or you will get the default period. This is separate from Analytics (/analytics), which is dashboards rather than exportable tabular reports.',
+  },
+  {
+    id: 'connect_custom_domain',
+    title: 'Connect a custom domain or change your subdomain',
+    keywords: [
+      'custom domain',
+      'connect domain',
+      'domain name',
+      'change subdomain',
+      'website address',
+      'store url',
+    ],
+    route: '/settings/domains',
+    steps: [
+      'Go to Settings → Domains (/settings/domains).',
+      'Open the domains editor for the store you want to change.',
+      'For "Primary domain", choose either "Free subdomain" or "Custom domain".',
+      'For a free subdomain, type the name you want (e.g. "mybrand").',
+      'For a custom domain, enter a domain you already own (e.g. "yourbrand.com").',
+      'Click "Save domains".',
+    ],
+    gotchas:
+      'A custom domain is NOT self-service end-to-end: you enter the domain here, but the team then follows up with the DNS records you need to add at your registrar to point it at your storefront. The domain does not go live until those records are in place. You do not need to buy the domain through this platform — use one you already own.',
+  },
+  {
+    id: 'create_store',
+    title: 'Create or switch between stores',
+    keywords: [
+      'create store',
+      'add store',
+      'another store',
+      'second store',
+      'switch store',
+      'multiple stores',
+    ],
+    route: '/settings/stores',
+    steps: [
+      'Go to Settings → Stores (/settings/stores).',
+      'Click "Create store" (or "Create another store" if you already have one) and fill in the details.',
+      'To switch which store you are working in, use the store switcher in the admin header — most pages (products, orders, inventory) show data for the active store only.',
+    ],
+    gotchas:
+      'Stores sit under one company account: your business details (/settings/account) and subscription (/billing) are shared across all of them, while catalogue, orders and inventory are per-store. Each store has its own domains (/settings/domains).',
+  },
+  {
+    id: 'contact_form_submissions',
+    title: 'Read and reply to contact form submissions',
+    keywords: [
+      'contact form',
+      'contact submissions',
+      'customer enquiries',
+      'contact messages',
+      'website enquiries',
+    ],
+    route: '/contact-emails',
+    steps: [
+      "Go to Contact submissions (/contact-emails) to see messages sent through your storefront's contact page.",
+      'Click a message to open it.',
+      'Use the reply action to respond, or mark it as read/new, or archive it once handled.',
+    ],
+    gotchas:
+      'Replying opens a normal email to the sender in your own email client — the conversation happens in your inbox, not inside the dashboard, so replies are not stored or tracked here. Marking as read/archived only changes the status in this list.',
+  },
+  {
+    id: 'reset_password',
+    title: 'Reset or change your password',
+    keywords: [
+      'reset password',
+      'change password',
+      'forgot password',
+      'new password',
+      'lost password',
+    ],
+    route: '/forgot-password',
+    steps: [
+      'Sign out, then on the login screen click "Forgot password".',
+      'Enter your account email — a reset link is sent to it.',
+      'Open the link from that email and set your new password.',
+    ],
+    gotchas:
+      'There is no "change password" field inside the dashboard — resetting through the emailed link is the only way to set a new one, even when you are already signed in. Your profile page (/settings/profile) covers your name and personal details, not your password.',
+  },
+  {
+    id: 'two_factor_authentication',
+    title: 'Set up two-factor authentication (2FA)',
+    keywords: [
+      'two factor authentication',
+      '2fa',
+      'two step verification',
+      'mfa',
+      'login security',
+    ],
+    route: '/settings/access-control',
+    steps: [
+      'Go to Settings → Team & Access Control (/settings/access-control).',
+      'Find the "Two-factor authentication" section.',
+      'Turn on "Require 2FA for admins" to make it mandatory for admin accounts, and/or "Allow 2FA for staff" to let staff enable it themselves.',
+    ],
+    gotchas:
+      'These are organisation-wide policies, not a personal switch — they control whether 2FA is required or permitted for a role, and live with team and permission settings rather than on your own profile. Individual users then complete the 2FA challenge at sign-in.',
+  },
+  {
+    id: 'convert_to_lay_buy',
+    title: 'Convert an order to lay-buy (goods now, pay later)',
+    keywords: [
+      'lay buy',
+      'laybuy',
+      'layaway',
+      'pay later',
+      'installment order',
+      'goods before payment',
+    ],
+    route: '/sales/orders',
+    steps: [
+      'Go to Orders (/sales/orders) and open the order.',
+      'In the "Actions" panel, click "Convert to Lay-buy".',
+      'Confirm with "Yes, convert to lay-buy" — the customer receives their items now and pays later.',
+    ],
+    gotchas:
+      'Only available on Enterprise/custom plans, and only while an order is still a draft or pending payment — once it is paid there is nothing to convert. A lay-buy order can still be fulfilled or cancelled from the same Actions panel.',
+  },
+  {
+    id: 'edit_product',
+    title: 'Edit, archive or delete a product',
+    keywords: [
+      'edit product',
+      'update product',
+      'change product price',
+      'change a product',
+      'archive product',
+      'delete product',
+      'remove product',
+      'unpublish product',
+    ],
+    route: '/products',
+    steps: [
+      'Go to Products (/products) and click the product you want to change.',
+      'Update any field — name, description, pricing, stock, images, categories, SEO — then click "Save changes".',
+      'To take a product off your storefront without losing it, set its Status to "Archive" and save.',
+      "To remove it permanently, go back to the Products list and use the delete action on that product's row.",
+    ],
+    gotchas:
+      'For a variable product, price and stock live on its variants, not the main edit form — use the Variants page for those. Archiving is the reversible option (hidden from customers, still in your catalogue); deleting is permanent and is only offered to team members whose role grants product delete permission, so the action may not appear for you at all.',
+  },
+  {
+    id: 'fulfill_order',
+    title: 'Fulfill an order',
+    keywords: [
+      'fulfill order',
+      'fulfil order',
+      'complete order',
+      'mark order fulfilled',
+      'deduct stock for order',
+    ],
+    route: '/sales/orders',
+    steps: [
+      'Go to Orders (/sales/orders) and open the paid order.',
+      'In the "Actions" panel, click "Fulfill Order".',
+      'Confirm — stock is deducted from inventory and the order is marked as fulfilled.',
+    ],
+    gotchas:
+      'Fulfilling deducts stock, so it cannot be undone by simply re-editing the order. The button only appears once an order is paid (or on lay-buy). On Enterprise/custom plans this same action is replaced by "Request Dispatch", which sends the order to your warehouse to be picked and packed instead of marking it fulfilled directly — see the dispatch guide for that flow.',
+  },
+  {
+    id: 'create_booking_service',
+    title: 'Create a bookable service',
+    keywords: [
+      'booking service',
+      'bookable service',
+      'add service',
+      'new service',
+      'offer appointment',
+      'set up bookings',
+      'booking setup',
+    ],
+    route: '/bookings/services/new',
+    steps: [
+      'Go to Bookings → Services (/bookings/services) and click "New service".',
+      'Enter a Name (required), and optionally pick a Category, add a Description, list Features (one per line) and upload an Image.',
+      'Choose a Pricing type: "Flat price", "Per person", "From (starting price)" or "Custom / Enquire", then set the Price and Currency. Optionally add a price suffix (e.g. "/Onwards") and a required Deposit percentage.',
+      'Set the timing: Duration (min), buffers Before/After (min), Min lead time (hrs), Max advance (days) and Max party size.',
+      'Toggle "Bookable online" (whether clients can self-book it) and "Active".',
+      'Save the service.',
+    ],
+    gotchas:
+      'Price is ignored when Pricing type is "Custom / Enquire" — the field is disabled and clients are asked to enquire instead. "Bookable online" and "Active" are separate: an inactive service is hidden everywhere, while an active-but-not-bookable-online service can only be booked by you from the Schedule. Categories and Add-ons are tabs on the Services page (/bookings/services?tab=categories and ?tab=addons), not separate pages — the old /bookings/categories and /bookings/addons links just redirect there.',
+    mobile: {
+      steps: [
+        'In the app, open the Bookings tab, tap the gear/manage icon, and choose "Services".',
+        'Create the service there; Categories, Add-ons and Staff are separate entries in the same manage menu.',
+      ],
+    },
+  },
+  {
+    id: 'booking_schedule_hours',
+    title: 'Set booking working hours, closures and appointments',
+    keywords: [
+      'booking schedule',
+      'working hours',
+      'opening hours',
+      'closures',
+      'appointment calendar',
+      'book an appointment',
+      'booking location',
+    ],
+    route: '/bookings/schedule',
+    steps: [
+      'Go to Bookings → Schedule (/bookings/schedule) to see working hours, closures and appointments on one calendar.',
+      'Use "New appointment" to book a client in yourself.',
+      'Use the approval toggle in the header to control whether incoming bookings need your manual approval.',
+      'Click "Location" to set the address where bookings take place — this is what appears on the calendar invite clients receive.',
+    ],
+    gotchas:
+      'Location is set on its own page (/bookings/location), reached from the button in the Schedule header, because it is configured once and rarely changed.',
+    mobile: {
+      steps: [
+        'The Bookings tab in the app opens the schedule calendar directly.',
+        'Management screens (Services, Categories, Add-ons, Staff, Integrations) live behind the gear/manage icon on that screen.',
+      ],
+    },
+  },
+  {
+    id: 'change_plan_billing',
+    title: 'Change, upgrade or cancel your subscription plan',
+    keywords: [
+      'change plan',
+      'upgrade plan',
+      'downgrade plan',
+      'subscription',
+      'cancel subscription',
+      'billing',
+      'pricing plan',
+    ],
+    route: '/billing',
+    steps: [
+      'Go to Billing (/billing) to see your current plan, renewal date and invoices.',
+      'Click through to Plans (/billing/plans) to compare the available plans.',
+      'Pick the plan you want and follow the checkout prompts to switch.',
+    ],
+    gotchas:
+      'This is your Zuri/platform subscription — completely separate from invoices you send your own customers (/sales/invoices) and from marketing credits (/marketing/credits), which are topped up separately.',
+  },
+  {
+    id: 'buy_marketing_credits',
+    title: 'Buy or top up marketing credits',
+    keywords: [
+      'marketing credits',
+      'buy credits',
+      'top up credits',
+      'sms credits',
+      'campaign credits',
+    ],
+    route: '/marketing/credits',
+    steps: [
+      'Go to Marketing → Credits (/marketing/credits) to see your current balance.',
+      'Choose a top-up amount and complete the payment.',
+    ],
+    gotchas:
+      'Credits pay for sending marketing campaigns (email/SMS) and are NOT the same as your subscription plan on the Billing page (/billing), nor customer store credit. Running out of credits stops campaigns from sending.',
+  },
+  {
+    id: 'view_audit_logs',
+    title: 'See who changed something (audit logs)',
+    keywords: [
+      'audit log',
+      'activity log',
+      'who changed',
+      'history of changes',
+      'track changes',
+      'staff activity',
+    ],
+    route: '/settings/audit-logs',
+    steps: [
+      'Go to Settings → Audit Logs (/settings/audit-logs).',
+      'Browse or filter the log to see which team member performed which action, and when.',
+    ],
+    gotchas: null,
+  },
+  {
+    id: 'business_details',
+    title: 'Change business details, store name or logo',
+    keywords: [
+      'business details',
+      'store name',
+      'company name',
+      'business address',
+      'store logo',
+      'business profile',
+    ],
+    route: '/settings/account',
+    steps: [
+      'Go to Settings → Business Details (/settings/account).',
+      'Update your business name, address and other company details, then save.',
+    ],
+    gotchas:
+      'This is your company/business profile. Individual store records (for multi-store setups) are managed at Settings → Stores (/settings/stores), and your own login profile is at Settings → Profile (/settings/profile).',
+  },
+  {
+    id: 'add_product',
+    title: 'Add a new product',
+    keywords: [
+      'add product',
+      'create product',
+      'new product',
+      'list a product',
+      'add item to catalogue',
+      'upload product',
+    ],
+    route: '/products/new',
+    steps: [
+      'Go to Products (/products) and click "Add product".',
+      'Under "Basic information", enter a Name (required, at least 2 characters) and an optional Description.',
+      'Choose a Status — "Draft" (default, hidden from your storefront) or "Publish" to make it live.',
+      'Choose a Product type: "Variable" (the default — for products with options like size or colour) or "Simple" (a single item with one price and stock count).',
+      'For a Simple product, fill in the "Simple product details" section: SKU, Regular price, Stock quantity, and optionally Barcode, Sale price, Low stock threshold, and weight/dimensions.',
+      'Optionally add Images (up to 9 for Simple, up to 25 for Variable), pick Categories, fill the SEO fields, and set Sales channels (storefront and/or POS — both are on by default).',
+      'Click "Create & continue" at the top of the page.',
+    ],
+    gotchas:
+      'Product type defaults to "Variable", NOT "Simple" — and a variable product is only a shell when created. After clicking "Create & continue" you are taken to the Product Variants page to add the actual options, prices and stock; until you add at least one variant there is nothing sellable. A Simple product is complete on creation and returns you to the Products list instead. Price and stock fields belong to the Simple section only — for a variable product you set those per variant in step 2.',
+    mobile: {
+      steps: [
+        'In the app, go to the Products tab and tap the "+" button.',
+        'Enter a Product Name (required), pick a Product Type (Variable or Simple) and a Status (Draft or Published), then tap "Create".',
+        "You are taken straight to the product's edit screen to add images, pricing, stock and variants.",
+      ],
+      gotchas:
+        "The app's create form only captures name, type and status — everything else (pricing, stock, images, categories, SEO) is filled in on the edit screen it opens afterwards.",
+    },
+  },
+  {
+    id: 'cancel_or_refund_order',
+    title: 'Cancel an order or refund a customer',
+    keywords: [
+      'cancel order',
+      'refund order',
+      'refund customer',
+      'refund a payment',
+      'return money',
+      'cancel a sale',
+    ],
+    route: '/sales/orders',
+    steps: [
+      'Go to Orders (/sales/orders) and open the order you want to cancel or refund.',
+      'In the "Actions" panel, click "Cancel & Refund" if the order has already been paid, or "Cancel Order" if it has not.',
+      "Read the confirmation dialog — it tells you exactly what will happen for that order's current status.",
+      'Confirm with "Yes, cancel & mark as refunded" (paid orders) or "Yes, cancel order".',
+    ],
+    gotchas:
+      'There is NO standalone refund action — refunding is done by cancelling a paid order, which marks it as refunded. Crucially, this does NOT move any money: you must return the funds to the customer manually outside the system (bank transfer, your payment provider\'s dashboard, etc.). Cancelling also releases any reserved stock back to inventory. Cancel is only available while an order is pending payment, pending WhatsApp, lay-buy, paid, or awaiting dispatch — a draft order is deleted rather than cancelled, and an already-dispatched order cannot be cancelled from here. If the order is awaiting dispatch you can instead click "Cancel Dispatch Request" to call it back from the warehouse without cancelling the order itself.',
+  },
+  {
     id: 'email_campaign',
     title: 'Start an email marketing campaign',
     keywords: [
@@ -554,6 +947,11 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
       'stock movement',
       'correct inventory',
       'change stock quantity',
+      'update stock',
+      'change inventory',
+      'edit inventory',
+      'inventory',
+      'stock level',
     ],
     route: '/inventory',
     steps: [

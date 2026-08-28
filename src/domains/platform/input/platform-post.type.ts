@@ -1,12 +1,15 @@
 import {
   platformPostCategoryEnum,
   platformPostStatusEnum,
+  platformPostHelpSectionEnum,
 } from 'src/infrastructure/drizzle/schema';
 
 export type PlatformPostCategory =
   (typeof platformPostCategoryEnum.enumValues)[number];
 export type PlatformPostStatus =
   (typeof platformPostStatusEnum.enumValues)[number];
+export type PlatformPostHelpSection =
+  (typeof platformPostHelpSectionEnum.enumValues)[number];
 
 export type CreatePlatformPostInput = {
   title: string;
@@ -17,6 +20,8 @@ export type CreatePlatformPostInput = {
   coverImageUrl?: string | null;
   seoTitle?: string | null;
   seoDescription?: string | null;
+  helpSection?: PlatformPostHelpSection | null;
+  helpOrder?: number;
   authorId: string;
 };
 

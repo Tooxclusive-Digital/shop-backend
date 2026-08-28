@@ -4,6 +4,7 @@ import {
   uuid,
   varchar,
   text,
+  integer,
   timestamp,
   uniqueIndex,
   index,
@@ -27,6 +28,32 @@ export const platformPostCategoryEnum = pgEnum('platform_post_category', [
   'feature_update',
   'testimonial',
 ]);
+
+/**
+ * Help-centre grouping for `how_to` posts, shown at /help. Deliberately a
+ * flat list rather than a category->folder->article tree: at this article
+ * count the extra level is navigation the reader has to walk without
+ * getting anything back. Ordered here as the sections should render.
+ *
+ * Named after the merchant's job ("Payments & payouts"), not after the
+ * admin's route tree — people search for the task they are stuck on.
+ */
+export const platformPostHelpSectionEnum = pgEnum(
+  'platform_post_help_section',
+  [
+    'getting_started',
+    'account',
+    'store_setup',
+    'products_inventory',
+    'orders_sales',
+    'payments_payouts',
+    'bookings',
+    'marketing_discounts',
+    'analytics_reports',
+    'team_permissions',
+    'settings_integrations',
+  ],
+);
 
 export const adminUsers = pgTable(
   'admin_users',
@@ -65,6 +92,15 @@ export const platformPosts = pgTable(
     status: platformPostStatusEnum('status').notNull().default('draft'),
     publishedAt: timestamp('published_at', { withTimezone: true }),
 
+    // Help centre placement. Nullable because only `how_to` posts appear at
+    // /help — a feature_update or testimonial has no section, and a how-to
+    // left unsectioned is simply not surfaced there yet (it still renders at
+    // /blog/[slug]), which keeps this migration safe on existing rows.
+    helpSection: platformPostHelpSectionEnum('help_section'),
+    // Manual ordering within a section; ties fall back to publishedAt, so
+    // leaving every article at 0 still yields newest-first.
+    helpOrder: integer('help_order').notNull().default(0),
+
     // lightweight SEO, mirrors blogPosts
     seoTitle: varchar('seo_title', { length: 70 }),
     seoDescription: varchar('seo_description', { length: 160 }),
@@ -84,6 +120,7 @@ export const platformPosts = pgTable(
     uniqueIndex('platform_posts_slug_uq').on(t.slug),
     index('platform_posts_status_published_idx').on(t.status, t.publishedAt),
     index('platform_posts_category_idx').on(t.category, t.publishedAt),
+    index('platform_posts_help_section_idx').on(t.helpSection, t.helpOrder),
     index('platform_posts_author_idx').on(t.authorId),
   ],
 );

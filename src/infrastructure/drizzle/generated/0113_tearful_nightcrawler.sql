@@ -1,0 +1,4 @@
+CREATE TYPE "public"."platform_post_help_section" AS ENUM('getting_started', 'account', 'store_setup', 'products_inventory', 'orders_sales', 'payments_payouts', 'bookings', 'marketing_discounts', 'analytics_reports', 'team_permissions', 'settings_integrations');--> statement-breakpoint
+ALTER TABLE "platform_posts" ADD COLUMN "help_section" "platform_post_help_section";--> statement-breakpoint
+ALTER TABLE "platform_posts" ADD COLUMN "help_order" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+CREATE INDEX "platform_posts_help_section_idx" ON "platform_posts" USING btree ("help_section","help_order");

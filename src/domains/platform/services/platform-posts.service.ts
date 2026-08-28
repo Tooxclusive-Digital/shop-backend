@@ -8,6 +8,7 @@ import { desc, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { platformPosts } from 'src/infrastructure/drizzle/schema';
+import { CacheService } from 'src/infrastructure/cache/cache.service';
 import {
   CreatePlatformPostInput,
   UpdatePlatformPostInput,
@@ -33,7 +34,22 @@ function slugify(title: string): string {
  */
 @Injectable()
 export class PlatformPostsService {
-  constructor(@Inject(DRIZZLE) private readonly db: db) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly cache: CacheService,
+  ) {}
+
+  /**
+   * PlatformContentService caches reads for 24h with no bump signal, which was
+   * survivable for a blog but not for a help centre — an edit to a wrong
+   * instruction would stay wrong for a day. Writes are rare, so clearing the
+   * affected keys directly is enough; the paginated `list` keys are left to
+   * expire, since /help and the article page do not read them.
+   */
+  private async invalidate(slug?: string) {
+    await this.cache.del('platform-posts:help-index');
+    if (slug) await this.cache.del(`platform-posts:slug:${slug}`);
+  }
 
   async list() {
     return this.db
@@ -74,9 +90,17 @@ export class PlatformPostsService {
         seoTitle: input.seoTitle ?? null,
         seoDescription: input.seoDescription ?? null,
         publishedAt: input.status === 'published' ? new Date() : null,
+        // Only how-tos appear at /help, so a section set on any other category
+        // is dropped rather than stored — it would never be read, and leaving
+        // it would make a later category change silently resurface the post.
+        helpSection:
+          input.category === 'how_to' ? (input.helpSection ?? null) : null,
+        helpOrder: input.helpOrder ?? 0,
         authorId: input.authorId,
       })
       .returning();
+
+    await this.invalidate(created.slug);
 
     return created;
   }
@@ -105,17 +129,23 @@ export class PlatformPostsService {
         seoTitle: input.seoTitle ?? null,
         seoDescription: input.seoDescription ?? null,
         publishedAt: nowPublishing ? new Date() : existing.publishedAt,
+        helpSection:
+          input.category === 'how_to' ? (input.helpSection ?? null) : null,
+        helpOrder: input.helpOrder ?? 0,
         updatedAt: new Date(),
       })
       .where(eq(platformPosts.id, id))
       .returning();
 
+    await this.invalidate(updated.slug);
+
     return updated;
   }
 
   async delete(id: string) {
-    await this.getById(id);
+    const existing = await this.getById(id);
     await this.db.delete(platformPosts).where(eq(platformPosts.id, id));
+    await this.invalidate(existing.slug);
     return { success: true };
   }
 }

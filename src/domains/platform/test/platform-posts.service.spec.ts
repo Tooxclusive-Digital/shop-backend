@@ -6,7 +6,11 @@ const POST_ID = 'aaaaaaaa-0000-4000-8000-000000000001';
 const AUTHOR_ID = 'bbbbbbbb-0000-4000-8000-000000000002';
 
 function makeDb(existing?: Record<string, unknown>) {
-  const returning = jest.fn().mockResolvedValue([{ id: POST_ID }]);
+  // Writes read `slug` off the returned row to invalidate that article's
+  // cache key, so the mock has to carry one.
+  const returning = jest
+    .fn()
+    .mockResolvedValue([{ id: POST_ID, slug: 'a-post-abc' }]);
   const db = {
     query: {
       platformPosts: { findFirst: jest.fn().mockResolvedValue(existing) },
@@ -20,6 +24,12 @@ function makeDb(existing?: Record<string, unknown>) {
   return db;
 }
 
+// del() is all PlatformPostsService uses; the rest of CacheService is not
+// exercised here.
+function makeCache() {
+  return { del: jest.fn().mockResolvedValue(undefined) } as never;
+}
+
 const base = {
   title: 'A Post',
   body: 'Body text',
@@ -30,7 +40,7 @@ const base = {
 describe('PlatformPostsService', () => {
   it('rejects a post with no title or body', async () => {
     const db = makeDb();
-    const svc = new PlatformPostsService(db as never);
+    const svc = new PlatformPostsService(db as never, makeCache());
 
     await expect(
       svc.create({ ...base, title: '   ', authorId: AUTHOR_ID }),
@@ -42,7 +52,7 @@ describe('PlatformPostsService', () => {
 
   it('slugifies the title and suffixes it so duplicate titles cannot collide', async () => {
     const db = makeDb();
-    const svc = new PlatformPostsService(db as never);
+    const svc = new PlatformPostsService(db as never, makeCache());
 
     await svc.create({
       ...base,
@@ -56,7 +66,7 @@ describe('PlatformPostsService', () => {
 
   it('stamps publishedAt when created as published, and leaves it null for a draft', async () => {
     const db = makeDb();
-    const svc = new PlatformPostsService(db as never);
+    const svc = new PlatformPostsService(db as never, makeCache());
 
     await svc.create({ ...base, status: 'published', authorId: AUTHOR_ID });
     expect(
@@ -69,7 +79,7 @@ describe('PlatformPostsService', () => {
 
   it('stamps publishedAt on the draft -> published transition', async () => {
     const db = makeDb({ id: POST_ID, status: 'draft', publishedAt: null });
-    const svc = new PlatformPostsService(db as never);
+    const svc = new PlatformPostsService(db as never, makeCache());
 
     await svc.update(POST_ID, { ...base, status: 'published' });
 
@@ -87,7 +97,7 @@ describe('PlatformPostsService', () => {
       status: 'published',
       publishedAt: original,
     });
-    const svc = new PlatformPostsService(db as never);
+    const svc = new PlatformPostsService(db as never, makeCache());
 
     await svc.update(POST_ID, { ...base, status: 'published' });
 
@@ -96,7 +106,7 @@ describe('PlatformPostsService', () => {
 
   it('throws NotFound when updating or deleting a post that does not exist', async () => {
     const db = makeDb(undefined);
-    const svc = new PlatformPostsService(db as never);
+    const svc = new PlatformPostsService(db as never, makeCache());
 
     await expect(
       svc.update(POST_ID, { ...base, status: 'draft' }),

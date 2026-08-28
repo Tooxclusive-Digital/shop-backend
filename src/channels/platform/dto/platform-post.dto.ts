@@ -61,7 +61,6 @@ export class CreatePlatformPostDto {
   @MaxLength(160)
   seoDescription?: string;
 
-
   /**
    * Help-centre placement, only meaningful for `how_to`. `null` clears it and
    * withdraws the article from /help — distinct from omitting the field on a

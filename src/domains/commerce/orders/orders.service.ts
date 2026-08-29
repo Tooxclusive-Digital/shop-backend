@@ -26,6 +26,9 @@ import {
   companySubscriptions,
   subscriptionPlans,
   inventoryLocations,
+  services,
+  media,
+  appointments,
 } from 'src/infrastructure/drizzle/schema';
 
 // Fallback image for default variants that have no image of their own.
@@ -85,9 +88,13 @@ export class OrdersService {
     const rows = await this.db
       .select({
         item: orderItems,
+        // Product line items resolve through variant/default images; a
+        // service (booking) line item has no variantId at all, so those
+        // joins miss and this falls through to the service's own featured
+        // image instead — mirrors the same fix in enrichOrderRows.
         imageUrl: sql<
           string | null
-        >`COALESCE(${productImages.url}, ${defaultImages.url})`,
+        >`COALESCE(${productImages.url}, ${defaultImages.url}, ${media.url})`,
       })
       .from(orderItems)
       .leftJoin(
@@ -117,6 +124,17 @@ export class OrdersService {
           eq(defaultImages.companyId, companyId),
           eq(defaultImages.id, products.defaultImageId),
         ),
+      )
+      .leftJoin(
+        services,
+        and(
+          eq(services.companyId, companyId),
+          eq(services.id, orderItems.serviceId),
+        ),
+      )
+      .leftJoin(
+        media,
+        and(eq(media.companyId, companyId), eq(media.id, services.imageId)),
       )
       .where(
         and(
@@ -200,9 +218,13 @@ export class OrdersService {
     const rows = await this.db
       .select({
         item: orderItems,
+        // Product line items resolve through variant/default images; a
+        // service (booking) line item has no variantId at all, so those
+        // joins miss and this falls through to the service's own featured
+        // image instead — mirrors the same fix in enrichOrderRows.
         imageUrl: sql<
           string | null
-        >`COALESCE(${productImages.url}, ${defaultImages.url})`,
+        >`COALESCE(${productImages.url}, ${defaultImages.url}, ${media.url})`,
       })
       .from(orderItems)
       .leftJoin(
@@ -232,6 +254,17 @@ export class OrdersService {
           eq(defaultImages.companyId, companyId),
           eq(defaultImages.id, products.defaultImageId),
         ),
+      )
+      .leftJoin(
+        services,
+        and(
+          eq(services.companyId, companyId),
+          eq(services.id, orderItems.serviceId),
+        ),
+      )
+      .leftJoin(
+        media,
+        and(eq(media.companyId, companyId), eq(media.id, services.imageId)),
       )
       .where(
         and(
@@ -512,6 +545,7 @@ export class OrdersService {
         itemCount: number;
         firstItemName: string | null;
         firstItemImageUrl: string | null;
+        firstItemAppointmentAt: Date | null;
       }
     >();
 
@@ -521,9 +555,15 @@ export class OrdersService {
           orderId: orderItems.orderId,
           name: orderItems.name,
           variantId: orderItems.variantId,
+          // Product line items resolve through their variant/default image;
+          // service (booking) line items have no variant at all, so those
+          // joins simply miss and this falls through to the service's own
+          // featured image instead — otherwise firstItemImageUrl was always
+          // null for a booking-only order, forcing the placeholder icon.
           imageUrl: sql<
             string | null
-          >`COALESCE(${productImages.url}, ${defaultImages.url})`,
+          >`COALESCE(${productImages.url}, ${defaultImages.url}, ${media.url})`,
+          appointmentAt: appointments.startAt,
         })
         .from(orderItems)
         .leftJoin(
@@ -554,6 +594,24 @@ export class OrdersService {
             eq(defaultImages.id, products.defaultImageId),
           ),
         )
+        .leftJoin(
+          services,
+          and(
+            eq(services.companyId, companyId),
+            eq(services.id, orderItems.serviceId),
+          ),
+        )
+        .leftJoin(
+          media,
+          and(eq(media.companyId, companyId), eq(media.id, services.imageId)),
+        )
+        .leftJoin(
+          appointments,
+          and(
+            eq(appointments.companyId, companyId),
+            eq(appointments.id, orderItems.appointmentId),
+          ),
+        )
         .where(
           and(
             eq(orderItems.companyId, companyId),
@@ -572,6 +630,7 @@ export class OrdersService {
             itemCount: 1,
             firstItemName: row.name ?? null,
             firstItemImageUrl: row.imageUrl ?? null, // ← add
+            firstItemAppointmentAt: row.appointmentAt ?? null,
           });
         } else {
           existing.itemCount += 1;
@@ -608,6 +667,7 @@ export class OrdersService {
         itemCount: summary?.itemCount ?? 0,
         firstItemName: summary?.firstItemName ?? null,
         firstItemImageUrl: summary?.firstItemImageUrl ?? null, // ← add
+        firstItemAppointmentAt: summary?.firstItemAppointmentAt ?? null,
         customerName: order.customerId
           ? (customerNameMap.get(order.customerId) ?? null)
           : null,

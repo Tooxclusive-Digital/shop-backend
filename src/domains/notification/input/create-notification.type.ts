@@ -5,7 +5,11 @@ export type NotificationType =
   | 'order_cancelled'
   | 'low_stock'
   | 'order_fulfilled'
-  | 'new_quote';
+  | 'new_quote'
+  | 'new_booking_request'
+  | 'new_booking'
+  | 'booking_cancelled'
+  | 'deposit_received';
 
 export type NotificationChannel = 'in_app' | 'push' | 'both';
 

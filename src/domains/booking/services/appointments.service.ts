@@ -31,6 +31,7 @@ import { CompanySettingsService } from 'src/domains/company-settings/company-set
 import { BookingRequestReceivedNotificationService } from 'src/domains/notification/email/services/booking-request-received.service';
 import { BookingRequestAdminNotificationService } from 'src/domains/notification/email/services/booking-request-admin.service';
 import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
+import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 
 // Postgres error code for an EXCLUDE constraint violation (distinct from
 // 23505 unique_violation) — this is what fires when two bookings race for
@@ -78,6 +79,7 @@ export class AppointmentsService {
     private readonly bookingRequestReceivedEmail: BookingRequestReceivedNotificationService,
     private readonly bookingRequestAdminEmail: BookingRequestAdminNotificationService,
     private readonly adminCustomers: AdminCustomersService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   // ----------------- Helpers -----------------
@@ -408,6 +410,17 @@ export class AppointmentsService {
             .catch((err) =>
               console.error('Failed to send booking confirmed email:', err),
             );
+
+          this.notifications
+            .create({
+              companyId,
+              type: 'new_booking',
+              title: 'New booking',
+              body: `${created.guestName} booked ${service?.name ?? 'a service'}`,
+              data: { appointmentId: created.id },
+              channel: 'both',
+            })
+            .catch(console.error);
         })();
       }
 
@@ -484,6 +497,17 @@ export class AppointmentsService {
                 ),
               );
           }
+
+          this.notifications
+            .create({
+              companyId,
+              type: 'new_booking_request',
+              title: 'New booking request',
+              body: `${created.guestName} requested ${service.name} — needs your approval`,
+              data: { appointmentId: created.id },
+              channel: 'both',
+            })
+            .catch(console.error);
         })();
       }
 
@@ -878,6 +902,17 @@ export class AppointmentsService {
           .catch((err) =>
             console.error('Failed to send deposit received email:', err),
           );
+
+        this.notifications
+          .create({
+            companyId,
+            type: 'deposit_received',
+            title: 'Deposit received',
+            body: `${updated.guestName} paid a deposit for ${service?.name ?? 'their booking'}`,
+            data: { appointmentId: updated.id },
+            channel: 'both',
+          })
+          .catch(console.error);
       })();
     }
 
@@ -937,6 +972,30 @@ export class AppointmentsService {
     void this.sendCancellationEmail(companyId, updated).catch((err) =>
       console.error('Failed to send booking cancelled email:', err),
     );
+
+    // Merchant-facing only — this is specifically the guest-initiated
+    // cancel path, so the merchant needs telling a slot just freed up.
+    // (The merchant's own cancellation, via updateStatus, doesn't need
+    // this — they already know, they just did it.)
+    void (async () => {
+      const service = await this.db.query.services.findFirst({
+        where: and(
+          eq(services.companyId, companyId),
+          eq(services.id, updated.serviceId),
+        ),
+      });
+
+      this.notifications
+        .create({
+          companyId,
+          type: 'booking_cancelled',
+          title: 'Booking cancelled',
+          body: `${updated.guestName} cancelled ${service?.name ?? 'their booking'}`,
+          data: { appointmentId: updated.id },
+          channel: 'both',
+        })
+        .catch(console.error);
+    })();
 
     return updated;
   }

@@ -7,7 +7,6 @@ import {
   IsArray,
   IsUUID,
   ValidateNested,
-  ArrayMaxSize,
   IsInt,
   Min,
   IsNumberString,
@@ -124,9 +123,16 @@ export class UpdateProductDto {
   // ✅ Images (client-uploaded keys) (max 9; backend enforces 1 for variable)
   // NOTE: keep as optional; if omitted => do not replace images
   // -----------------------------
+  // No @ArrayMaxSize here on purpose — the DTO has no reliable way to know
+  // the product's real productType on an update (dto.productType is
+  // usually omitted when only images are changing), so a flat cap here
+  // either blocks valid 25-image variable-product updates (the bug: was
+  // hardcoded to 9) or has to guess. ProductsService.updateProduct already
+  // enforces the correct cap using nextProductType, which is resolved
+  // from the EXISTING DB record when dto.productType is omitted — that's
+  // the only place this can be checked correctly.
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(9)
   @ValidateNested({ each: true })
   @Type(() => UpdateProductImageDto)
   images?: UpdateProductImageDto[];

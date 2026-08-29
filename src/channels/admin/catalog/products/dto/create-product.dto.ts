@@ -7,7 +7,6 @@ import {
   IsArray,
   IsUUID,
   ValidateNested,
-  ArrayMaxSize,
   IsInt,
   Min,
   ValidateIf,
@@ -122,9 +121,13 @@ export class CreateProductDto {
   // -----------------------------
   // ✅ Images (client-uploaded to S3)
   // -----------------------------
+  // No @ArrayMaxSize here — ProductsService.createProduct enforces the
+  // real cap (25 for variable products, 9 otherwise) based on
+  // dto.productType. A flat cap here previously blocked valid 25-image
+  // variable-product submissions with a generic "no more than 9" error
+  // before the request ever reached that correct, productType-aware check.
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(9)
   @ValidateNested({ each: true })
   @Type(() => CreateProductImageDto)
   images?: CreateProductImageDto[];

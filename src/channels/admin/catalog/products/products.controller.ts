@@ -10,6 +10,7 @@ import {
   Query,
   SetMetadata,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { User } from 'src/channels/admin/common/types/user.type';
@@ -28,6 +29,9 @@ import { ProductContentGenerationService } from 'src/domains/assistant/services/
 import { AI_GENERATION_CREDIT_COST } from 'src/domains/assistant/ai-credit-cost';
 import { CreditService } from 'src/domains/credits/credits.service';
 import { GenerateProductContentDto } from './dto/generate-product-content.dto';
+import { ProductImportService } from 'src/domains/catalog/import/product-import.service';
+import { FileParseInterceptor } from 'src/infrastructure/interceptor/file-parse.interceptor';
+import { Audit } from '../../audit/audit.decorator';
 
 @Controller('catalog/products')
 @UseGuards(JwtAuthGuard)
@@ -39,6 +43,7 @@ export class ProductsController extends BaseController {
     private readonly planGuard: PlanGuard,
     private readonly productContentGeneration: ProductContentGenerationService,
     private readonly credits: CreditService,
+    private readonly productImport: ProductImportService,
   ) {
     super();
   }
@@ -280,5 +285,45 @@ export class ProductsController extends BaseController {
       { format, storeId, status, includeMetaJson: includeMetaJson === 'true' },
     );
     return { url: res?.url ?? null };
+  }
+
+  // ----------------- Bulk import (Shopify CSV) -----------------
+
+  /**
+   * Previews an import without writing anything.
+   *
+   * A Shopify export carries drafts, archived items and products that are
+   * simply toggled off the storefront, so the counts are rarely what a
+   * merchant expects from the row count. This returns the same decisions
+   * the real import will make, to be confirmed before committing.
+   *
+   * maxRows is well above the row count of a typical catalogue export:
+   * these files run one row per variant plus one per extra image, so a
+   * few hundred products is already several thousand rows.
+   */
+  @Post('import/:storeId/dry-run')
+  @SetMetadata('permissions', ['products.create'])
+  @UseInterceptors(FileParseInterceptor({ field: 'file', maxRows: 10000 }))
+  dryRunImport(@Body() rows: any[], @Param('storeId') storeId: string) {
+    return this.productImport.buildPlan(rows, storeId);
+  }
+
+  @Post('import/:storeId')
+  @SetMetadata('permissions', ['products.create'])
+  @Audit({ action: 'Product Bulk Import', entity: 'Products' })
+  @UseInterceptors(FileParseInterceptor({ field: 'file', maxRows: 10000 }))
+  importProducts(
+    @Body() rows: any[],
+    @CurrentUser() user: User,
+    @Param('storeId') storeId: string,
+    @Ip() ip: string,
+  ) {
+    return this.productImport.importProducts(
+      user.companyId,
+      storeId,
+      rows,
+      user,
+      ip,
+    );
   }
 }

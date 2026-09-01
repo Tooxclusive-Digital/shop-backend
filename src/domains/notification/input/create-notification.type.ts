@@ -15,6 +15,11 @@ export type NotificationChannel = 'in_app' | 'push' | 'both';
 
 export type CreateNotificationInput = {
   companyId: string;
+  // Omit for a genuinely company-wide notification (e.g. low_stock
+  // spanning multiple locations) — most types (orders, bookings, quotes)
+  // belong to one store and should always pass it, since it's what live
+  // delivery (Pusher) scopes on.
+  storeId?: string | null;
   userId?: string | null;
   type: NotificationType;
   title: string;

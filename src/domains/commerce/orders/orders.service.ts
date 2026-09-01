@@ -731,6 +731,7 @@ export class OrdersService {
     this.notifications
       .create({
         companyId,
+        storeId: (result as any).storeId,
         type: 'payment_received',
         title: 'Order marked as paid',
         body: `Order #${(result as any).orderNumber ?? orderId} has been marked as paid`,
@@ -929,6 +930,7 @@ export class OrdersService {
     this.notifications
       .create({
         companyId,
+        storeId: (result as any).storeId,
         type: 'order_fulfilled',
         title: 'Order fulfilled',
         body: `Order #${(result as any).orderNumber ?? orderId} has been fulfilled`,
@@ -1107,6 +1109,7 @@ export class OrdersService {
     this.notifications
       .create({
         companyId,
+        storeId: (result as any).storeId,
         type: 'order_cancelled',
         title:
           result.status === 'refunded'

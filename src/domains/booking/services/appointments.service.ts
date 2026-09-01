@@ -414,6 +414,7 @@ export class AppointmentsService {
           this.notifications
             .create({
               companyId,
+              storeId,
               type: 'new_booking',
               title: 'New booking',
               body: `${created.guestName} booked ${service?.name ?? 'a service'}`,
@@ -501,6 +502,7 @@ export class AppointmentsService {
           this.notifications
             .create({
               companyId,
+              storeId,
               type: 'new_booking_request',
               title: 'New booking request',
               body: `${created.guestName} requested ${service.name} — needs your approval`,
@@ -906,6 +908,7 @@ export class AppointmentsService {
         this.notifications
           .create({
             companyId,
+            storeId: updated.storeId,
             type: 'deposit_received',
             title: 'Deposit received',
             body: `${updated.guestName} paid a deposit for ${service?.name ?? 'their booking'}`,
@@ -988,6 +991,7 @@ export class AppointmentsService {
       this.notifications
         .create({
           companyId,
+          storeId: updated.storeId,
           type: 'booking_cancelled',
           title: 'Booking cancelled',
           body: `${updated.guestName} cancelled ${service?.name ?? 'their booking'}`,

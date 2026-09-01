@@ -9,6 +9,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { defaultId } from '../../id';
 import { companies } from '../companies/companies.schema';
+import { stores } from '../commerce/stores/stores.schema';
 
 export const notifications = pgTable(
   'notifications',
@@ -21,6 +22,14 @@ export const notifications = pgTable(
     companyId: uuid('company_id')
       .notNull()
       .references(() => companies.id, { onDelete: 'cascade' }),
+    // Nullable — most notification types belong to one store (orders,
+    // bookings, quotes), but some are genuinely company-wide (e.g.
+    // low_stock spanning locations) and have no single store to attach
+    // to. Existing rows predate this column and are null by default —
+    // no backfill needed, they just don't get store-scoped live delivery.
+    storeId: uuid('store_id').references(() => stores.id, {
+      onDelete: 'cascade',
+    }),
     userId: uuid('user_id'),
     type: varchar('type', { length: 50 }).notNull(),
     // new_order | dispatch_requested | payment_received | low_stock | order_cancelled
@@ -38,5 +47,6 @@ export const notifications = pgTable(
     index('notifications_user_unread_idx').on(t.userId, t.readAt),
     index('notifications_company_created_idx').on(t.companyId, t.createdAt),
     index('notifications_type_idx').on(t.companyId, t.type),
+    index('notifications_store_idx').on(t.storeId),
   ],
 );

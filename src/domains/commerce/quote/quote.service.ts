@@ -472,6 +472,7 @@ export class QuoteService {
     this.notifications
       .create({
         companyId,
+        storeId: created.storeId,
         type: 'new_quote',
         title: 'New quote request',
         body: `${created.customerName ?? created.customerEmail ?? 'A customer'} submitted a quote with ${items.length} item${items.length !== 1 ? 's' : ''}`,
@@ -1700,6 +1701,7 @@ export class QuoteService {
     this.notifications
       .create({
         companyId,
+        storeId: result.quote.storeId,
         type: 'new_order',
         title: 'Quote converted to order',
         body: `Quote ${(result.quote as any).quoteNumber ?? result.quote.id} has been converted to an order`,

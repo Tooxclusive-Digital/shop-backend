@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -19,6 +20,8 @@ import { DeviceTokensService } from 'src/domains/notification/push/device-tokens
 import { RegisterDeviceTokenDto } from './dto/register-device-token.dto';
 import { UnregisterDeviceTokenDto } from './dto/unregister-device-token.dto';
 import { AnnouncementsService } from 'src/domains/platform/services/announcements.service';
+import { RealtimeNotificationsService } from 'src/domains/notification/realtime/realtime-notifications.service';
+import { PusherAuthDto } from './dto/pusher-auth.dto';
 
 @Controller('notifications')
 @UseGuards(JwtAuthGuard)
@@ -27,6 +30,7 @@ export class NotificationsController extends BaseController {
     private readonly notifications: NotificationsService,
     private readonly deviceTokens: DeviceTokensService,
     private readonly announcements: AnnouncementsService,
+    private readonly realtime: RealtimeNotificationsService,
   ) {
     super();
   }
@@ -109,5 +113,30 @@ export class NotificationsController extends BaseController {
   @Delete('device-tokens')
   async unregisterDeviceToken(@Body() dto: UnregisterDeviceTokenDto) {
     return this.deviceTokens.unregister(dto.token);
+  }
+
+  // --- Pusher channel auth ------------------------------------------------
+  // Standard Pusher private-channel auth flow: the client asks its own
+  // backend to sign the subscription, and we only sign channels that
+  // actually belong to this JWT-verified user's company. The channel name
+  // itself encodes company (and optionally store) — a channel for another
+  // company is rejected outright rather than silently scoped down, since
+  // a client asking for one at all indicates a bug or tampering, not a
+  // legitimate request to narrow.
+  @Post('pusher/auth')
+  async pusherAuth(@CurrentUser() user: User, @Body() dto: PusherAuthDto) {
+    if (!this.realtime.isKnownPrivateChannel(dto.channel_name)) {
+      throw new BadRequestException('Unknown channel');
+    }
+
+    const expectedPrefix = `private-company-${user.companyId}`;
+    if (
+      dto.channel_name !== expectedPrefix &&
+      !dto.channel_name.startsWith(`${expectedPrefix}-store-`)
+    ) {
+      throw new BadRequestException('Not authorized for this channel');
+    }
+
+    return this.realtime.authorizeChannel(dto.socket_id, dto.channel_name);
   }
 }

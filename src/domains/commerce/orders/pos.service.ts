@@ -301,6 +301,7 @@ export class POSService {
     this.notifications
       .create({
         companyId,
+        storeId: dto.storeId,
         type: 'payment_received',
         title: 'POS Sale complete',
         body: `${currency} ${totalMajor.toLocaleString()} via ${dto.paymentMethod} — Order #${order.orderNumber}`,

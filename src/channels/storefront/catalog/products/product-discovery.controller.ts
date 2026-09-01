@@ -1,6 +1,7 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { ProductDiscoveryService } from 'src/domains/catalog/services/product-discovery.service';
+import { ProductsService } from 'src/domains/catalog/services/products.service';
 import { StorefrontGuard } from '../../common/guard/storefront.guard';
 import { CurrentCompanyId } from '../../common/decorators/current-company-id.decorator';
 import { CurrentStoreId } from '../../common/decorators/current-store.decorator';
@@ -11,6 +12,7 @@ import { mapProductsListToStorefront } from 'src/domains/catalog/mappers/product
 export class ProductsDiscoveryController extends BaseController {
   constructor(
     private readonly productDiscoveryService: ProductDiscoveryService,
+    private readonly productsService: ProductsService,
   ) {
     super();
   }
@@ -22,8 +24,8 @@ export class ProductsDiscoveryController extends BaseController {
     @CurrentStoreId() storeId: string,
     @Query() query: ProductQueryDto,
   ) {
-    const rows =
-      await this.productDiscoveryService.listLatestStorefrontProducts(
+    const [rows, currency] = await Promise.all([
+      this.productDiscoveryService.listLatestStorefrontProducts(
         companyId,
         storeId,
         {
@@ -31,9 +33,11 @@ export class ProductsDiscoveryController extends BaseController {
           offset: query.offset ?? 0,
           search: query.search,
         },
-      );
+      ),
+      this.productsService.getStoreCurrency(storeId),
+    ]);
 
-    return mapProductsListToStorefront(rows as any);
+    return mapProductsListToStorefront(rows as any, currency);
   }
 
   @Get('on-sale')
@@ -43,8 +47,8 @@ export class ProductsDiscoveryController extends BaseController {
     @CurrentStoreId() storeId: string,
     @Query() query: ProductQueryDto,
   ) {
-    const rows =
-      await this.productDiscoveryService.listOnSaleStorefrontProducts(
+    const [rows, currency] = await Promise.all([
+      this.productDiscoveryService.listOnSaleStorefrontProducts(
         companyId,
         storeId,
         {
@@ -52,9 +56,11 @@ export class ProductsDiscoveryController extends BaseController {
           offset: query.offset ?? 0,
           search: query.search,
         },
-      );
+      ),
+      this.productsService.getStoreCurrency(storeId),
+    ]);
 
-    return mapProductsListToStorefront(rows as any);
+    return mapProductsListToStorefront(rows as any, currency);
   }
 
   @Get('best-sellers')
@@ -64,8 +70,8 @@ export class ProductsDiscoveryController extends BaseController {
     @CurrentStoreId() storeId: string,
     @Query() query: ProductQueryDto & { windowDays?: number },
   ) {
-    const rows =
-      await this.productDiscoveryService.listBestSellerStorefrontProducts(
+    const [rows, currency] = await Promise.all([
+      this.productDiscoveryService.listBestSellerStorefrontProducts(
         companyId,
         storeId,
         {
@@ -73,8 +79,10 @@ export class ProductsDiscoveryController extends BaseController {
           offset: query.offset ?? 0,
           windowDays: Number(query.windowDays ?? 30),
         },
-      );
+      ),
+      this.productsService.getStoreCurrency(storeId),
+    ]);
 
-    return mapProductsListToStorefront(rows as any);
+    return mapProductsListToStorefront(rows as any, currency);
   }
 }

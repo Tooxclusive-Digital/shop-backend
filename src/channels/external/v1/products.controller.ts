@@ -41,15 +41,21 @@ export class ExternalProductsController extends BaseController {
     @KeyStoreId() storeId: string,
     @Query() query: ExternalProductQueryDto,
   ) {
-    const rows = await this.productsService.listProducts(companyId, storeId, {
-      ...query,
-      keyset: true,
-    });
+    const [rows, currency] = await Promise.all([
+      this.productsService.listProducts(companyId, storeId, {
+        ...query,
+        keyset: true,
+      }),
+      this.productsService.getStoreCurrency(storeId),
+    ]);
     const { data, nextCursor } = sliceCursorPage(
       rows as any[],
       Number(query.limit ?? 50),
     );
-    return { data: mapProductsListToStorefront(data as any), nextCursor };
+    return {
+      data: mapProductsListToStorefront(data as any, currency),
+      nextCursor,
+    };
   }
 
   @Get('category/:slug')
@@ -78,6 +84,10 @@ export class ExternalProductsController extends BaseController {
       companyId,
       slug,
     );
-    return mapProductToDetailResponse(product as any);
+    const productStoreId = (product as any)?.storeId as string | undefined;
+    const currency = productStoreId
+      ? await this.productsService.getStoreCurrency(productStoreId)
+      : 'NGN';
+    return mapProductToDetailResponse(product as any, currency);
   }
 }

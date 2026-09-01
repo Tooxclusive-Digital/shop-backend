@@ -25,6 +25,7 @@ import {
   media,
   bundleItems,
   productChannels,
+  stores,
 } from 'src/infrastructure/drizzle/schema';
 import { salesChannelEnum } from 'src/infrastructure/drizzle/schema/enum.schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -916,7 +917,7 @@ export class ProductsService {
       [
         'catalog',
         'products',
-        'v7', // bump when the row shape/formula changes (v7: fix price_html to be currency-formatted)
+        'v8', // bump when the row shape/formula changes (v8: price_html uses the store's actual currency, not hardcoded NGN)
         JSON.stringify({
           storeId: storeId ?? null,
           search: search ?? null,
@@ -933,6 +934,11 @@ export class ProductsService {
       ],
       async () => {
         const effectiveStatus = status && status !== 'all' ? status : 'active';
+
+        // price_html must reflect this store's own configured currency,
+        // not a hardcoded default — a merchant selling in GHS/USD/etc.
+        // still needs its cards to show the right symbol.
+        const currency = storeId ? await this.getStoreCurrency(storeId) : 'NGN';
 
         const whereClauses: any[] = [eq(products.companyId, companyId)];
         // See listProductsAdmin's identical comment: 'all' skips both the
@@ -1422,6 +1428,7 @@ export class ProductsService {
             regularMax ?? regularMin ?? 0,
             saleMin,
             onSale,
+            currency,
           );
 
           return {
@@ -1516,6 +1523,17 @@ export class ProductsService {
       throw new NotFoundException(`Product not found for company ${companyId}`);
     }
     return product;
+  }
+
+  /** Currency to format price_html with for a given store — falls back to
+   * NGN if the store row can't be found (matches every other default in
+   * this service). */
+  async getStoreCurrency(storeId: string): Promise<string> {
+    const store = await this.db.query.stores.findFirst({
+      where: eq(stores.id, storeId),
+      columns: { defaultCurrency: true },
+    });
+    return store?.defaultCurrency ?? 'NGN';
   }
 
   // ✅ Full getProductWithRelationsBySlug with variant stock injected
@@ -2880,7 +2898,7 @@ export class ProductsService {
       'collections',
       'products',
       'byCategorySlug',
-      'v6', // bump when the row shape/formula changes (v6: second gallery image for hover-swap)
+      'v7', // bump when the row shape/formula changes (v7: price_html uses the store's actual currency, not hardcoded NGN)
       storeId,
       categorySlug,
       JSON.stringify({
@@ -2893,6 +2911,8 @@ export class ProductsService {
     ];
 
     return this.cache.getOrSetVersioned(companyId, cacheKey, async () => {
+      const currency = storeId ? await this.getStoreCurrency(storeId) : 'NGN';
+
       /* ================= CATEGORY ================= */
       const [category] = await this.db
         .select({
@@ -3260,13 +3280,16 @@ export class ProductsService {
           onSale: false,
         };
 
-        return mapProductToCollectionListResponse({
-          ...p,
-          rating_count: ratings.rating_count,
-          average_rating: ratings.average_rating,
-          stock: stockByProduct.get(p.id) ?? 0,
-          ...price,
-        } as any);
+        return mapProductToCollectionListResponse(
+          {
+            ...p,
+            rating_count: ratings.rating_count,
+            average_rating: ratings.average_rating,
+            stock: stockByProduct.get(p.id) ?? 0,
+            ...price,
+          } as any,
+          currency,
+        );
       });
 
       return {
@@ -3284,6 +3307,8 @@ export class ProductsService {
   ) {
     const { status, search, limit = 8, offset = 0 } = query;
     const effectiveStatus = status ?? 'active';
+
+    const currency = storeId ? await this.getStoreCurrency(storeId) : 'NGN';
 
     // 0) Fetch parent category (SEO should come from here)
     const parent = await this.db
@@ -3824,6 +3849,7 @@ export class ProductsService {
           maxRegular,
           minSale,
           onSale,
+          currency,
         ),
 
         averageRating: rt.averageRating,

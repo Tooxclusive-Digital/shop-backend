@@ -234,8 +234,7 @@ export class ProductsReportService {
       option2: string | null;
       option3: string | null;
     }) =>
-      v.title ??
-      [v.option1, v.option2, v.option3].filter(Boolean).join(' / ');
+      v.title ?? [v.option1, v.option2, v.option3].filter(Boolean).join(' / ');
 
     // 6) rows — one per variant
     const rows = variantRows.map((v) => {

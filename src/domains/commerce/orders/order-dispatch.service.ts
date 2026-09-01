@@ -209,6 +209,7 @@ export class OrderDispatchService {
       this.notifications
         .create({
           companyId,
+          storeId,
           type: 'dispatch_requested',
           title: 'Dispatch requested',
           body: `Order #${orderRow?.orderNumber ?? orderId} has been sent to the warehouse`,
@@ -448,6 +449,7 @@ export class OrderDispatchService {
       this.notifications
         .create({
           companyId,
+          storeId,
           type: 'order_fulfilled',
           title: 'Order fulfilled',
           body: `Order #${(result.order as any).orderNumber ?? orderId} has been dispatched and fulfilled`,

@@ -35,6 +35,7 @@ import { NotificationsService } from './in-app/notifications.service';
 
 import { PushSenderService } from './push/push-sender.service';
 import { DeviceTokensService } from './push/device-tokens.service';
+import { RealtimeNotificationsService } from './realtime/realtime-notifications.service';
 
 const emailServices = [
   ResendProvider,
@@ -68,6 +69,8 @@ const inAppServices = [NotificationsService];
 
 const pushServices = [PushSenderService, DeviceTokensService];
 
+const realtimeServices = [RealtimeNotificationsService];
+
 @Module({
   imports: [
     BullModule.registerQueue({
@@ -75,7 +78,12 @@ const pushServices = [PushSenderService, DeviceTokensService];
     }),
     StoresModule,
   ],
-  providers: [...emailServices, ...inAppServices, ...pushServices],
+  providers: [
+    ...emailServices,
+    ...inAppServices,
+    ...pushServices,
+    ...realtimeServices,
+  ],
   // ResendProvider and EmailQueueProcessor stay internal — consumers
   // send mail through the individual services, not the transport.
   exports: [
@@ -84,6 +92,7 @@ const pushServices = [PushSenderService, DeviceTokensService];
     ),
     ...inAppServices,
     ...pushServices,
+    ...realtimeServices,
   ],
 })
 export class NotificationModule {}

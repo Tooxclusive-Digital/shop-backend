@@ -497,6 +497,7 @@ export class PaymentService {
     this.notifications
       .create({
         companyId,
+        storeId: result.invoice?.storeId ?? null,
         type: 'payment_received',
         title: 'Payment received',
         body: `${
@@ -1220,6 +1221,7 @@ export class PaymentService {
         receiptId: receipt.id,
         receipt,
         alreadyConfirmed: false,
+        storeId: inv.store_id ?? null,
       };
     });
 
@@ -1228,6 +1230,7 @@ export class PaymentService {
       this.notifications
         .create({
           companyId,
+          storeId: (result as any).storeId ?? null,
           type: 'payment_received',
           title: 'Bank transfer confirmed',
           body: `${
@@ -1419,6 +1422,7 @@ export class PaymentService {
       this.notifications
         .create({
           companyId,
+          storeId: result.storeId,
           type: 'payment_received',
           title: 'Bank transfer confirmed',
           body: `Order #${result.receipt?.orderNumber ?? ''} — bank transfer confirmed`,
@@ -2234,6 +2238,7 @@ export class PaymentService {
       await this.notifications
         .create({
           companyId,
+          storeId: (order as any).storeId ?? null,
           type: 'payment_received',
           title: fullyPaid ? 'Order fully paid' : 'Payment recorded',
           body: `${(requestedMinor / 100).toFixed(2)} ${currency} recorded for order #${(order as any).orderNumber ?? dto.orderId}`,

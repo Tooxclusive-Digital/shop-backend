@@ -7,6 +7,7 @@ import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { CreateNotificationInput } from '../input/create-notification.type';
 import { PushSenderService } from '../push/push-sender.service';
+import { RealtimeNotificationsService } from '../realtime/realtime-notifications.service';
 
 @Injectable()
 export class NotificationsService {
@@ -14,6 +15,7 @@ export class NotificationsService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
     private readonly push: PushSenderService,
+    private readonly realtime: RealtimeNotificationsService,
   ) {}
 
   // ── Create ──────────────────────────────────────────────────────────────
@@ -24,6 +26,7 @@ export class NotificationsService {
       .values({
         id: defaultId(),
         companyId: input.companyId,
+        storeId: input.storeId ?? null,
         userId: input.userId ?? null,
         type: input.type,
         title: input.title,
@@ -35,6 +38,24 @@ export class NotificationsService {
 
     // bump so list + unread count refetch on next request
     await this.cache.bumpCompanyVersion(input.companyId);
+
+    // Live delivery for the admin web bell — rides alongside every
+    // notification regardless of `channel`, since it's a UI freshness
+    // signal (in-app row already exists), not an alternate delivery
+    // channel like push. Fire-and-forget: never blocks or fails the
+    // business operation that triggered this (see RealtimeNotificationsService).
+    void this.realtime.emit({
+      companyId: input.companyId,
+      storeId: input.storeId ?? null,
+      event: {
+        id: created.id,
+        type: input.type,
+        title: input.title,
+        body: input.body ?? null,
+        data: input.data ?? null,
+        createdAt: created.createdAt.toISOString(),
+      },
+    });
 
     // Push rides along the same call every notification already goes
     // through. Deliberately not awaited: the in-app row above is the

@@ -27,12 +27,14 @@ export class StorefrontProductsController extends BaseController {
     @CurrentStoreId() storeId: string,
     @Query() query: ProductQueryDto,
   ) {
-    const products = await this.productsService.listProducts(
-      companyId,
-      storeId,
-      { ...query, channel: 'storefront' },
-    );
-    return mapProductsListToStorefront(products as any);
+    const [products, currency] = await Promise.all([
+      this.productsService.listProducts(companyId, storeId, {
+        ...query,
+        channel: 'storefront',
+      }),
+      this.productsService.getStoreCurrency(storeId),
+    ]);
+    return mapProductsListToStorefront(products as any, currency);
   }
 
   @Get('storefront/:slug')
@@ -45,7 +47,11 @@ export class StorefrontProductsController extends BaseController {
       companyId,
       slug,
     );
-    return mapProductToDetailResponse(product as any);
+    const storeId = (product as any)?.storeId as string | undefined;
+    const currency = storeId
+      ? await this.productsService.getStoreCurrency(storeId)
+      : 'NGN';
+    return mapProductToDetailResponse(product as any, currency);
   }
 
   @Get('storefront/:slug/bundle')

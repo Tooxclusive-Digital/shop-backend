@@ -31,7 +31,6 @@ import { NudgesAdminModule } from './nudges/nudges-admin.module';
 import { AdminSeoModule } from './seo/seo.module';
 import { AdminBookingModule } from './booking/booking.module';
 import { AdminReportsModule } from './reports/reports.module';
-import { AdminNavChannelModule } from './nav/nav.module';
 
 @Module({
   imports: [
@@ -65,7 +64,6 @@ import { AdminNavChannelModule } from './nav/nav.module';
     NudgesAdminModule,
     AdminSeoModule,
     AdminBookingModule,
-    AdminNavChannelModule,
   ],
   providers: [AwsService],
   exports: [AwsService],

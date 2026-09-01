@@ -172,23 +172,43 @@ function buildPermalink(slug: string): string {
   return `/products/${slug}`;
 }
 
-function formatNaira(amount: number) {
-  return new Intl.NumberFormat('en-NG', {
+// Intl.NumberFormat with no/default locale silently prints the raw ISO
+// code instead of a symbol for currencies the locale doesn't recognize
+// (e.g. "NGN 90.00" instead of "₦90.00") — pin a home locale per currency
+// so the symbol always resolves correctly. Mirrors the frontend's
+// CURRENCY_LOCALES map (client/src/shared/utils/format-money.ts) so
+// price_html matches whatever the storefront's own formatter would show.
+const CURRENCY_LOCALES: Record<string, string> = {
+  NGN: 'en-NG',
+  GHS: 'en-GH',
+  KES: 'en-KE',
+  ZAR: 'en-ZA',
+  GBP: 'en-GB',
+  USD: 'en-US',
+  EUR: 'en-IE',
+  CAD: 'en-CA',
+  AUD: 'en-AU',
+};
+
+function formatMoney(amount: number, currency: string) {
+  return new Intl.NumberFormat(CURRENCY_LOCALES[currency], {
     style: 'currency',
-    currency: 'NGN',
+    currency,
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  })
-    .format(amount)
-    .replace('NGN', '₦');
+  }).format(amount);
 }
 
-export function buildPriceHtmlRange(min: number, max: number) {
+export function buildPriceHtmlRange(
+  min: number,
+  max: number,
+  currency: string,
+) {
   if (!Number.isFinite(min)) min = 0;
   if (!Number.isFinite(max)) max = 0;
 
-  const minF = formatNaira(min);
-  const maxF = formatNaira(max);
+  const minF = formatMoney(min, currency);
+  const maxF = formatMoney(max, currency);
 
   if (min === max) return minF;
   return `${minF} – ${maxF}`;
@@ -199,16 +219,21 @@ export function buildDiscountAwarePriceHtml(
   maxRegular: number,
   minSale: number | null,
   onSale: boolean,
+  currency: string,
 ) {
   if (!minRegular) return '';
   // not on sale -> keep your existing range html
   if (!onSale || !minSale || minSale <= 0 || minSale >= minRegular) {
-    return buildPriceHtmlRange(minRegular, maxRegular || minRegular);
+    return buildPriceHtmlRange(minRegular, maxRegular || minRegular, currency);
   }
 
   // on sale -> show regular (range) crossed out, and sale shown
-  const regularHtml = buildPriceHtmlRange(minRegular, maxRegular || minRegular);
-  const saleHtml = buildPriceHtmlRange(minSale, minSale);
+  const regularHtml = buildPriceHtmlRange(
+    minRegular,
+    maxRegular || minRegular,
+    currency,
+  );
+  const saleHtml = buildPriceHtmlRange(minSale, minSale, currency);
 
   return `<del>${regularHtml}</del> <ins>${saleHtml}</ins>`;
 }
@@ -357,6 +382,7 @@ export function mapVariantToWooLike(
 
 export function mapProductToDetailResponse(
   product: ProductWithRelations,
+  currency: string = 'NGN',
 ): ProductDetailResponse {
   const hero =
     product.defaultImage ??
@@ -578,7 +604,7 @@ export function mapProductToDetailResponse(
         }
       : {}),
 
-    price_html: buildPriceHtmlRange(minEffective, maxEffective),
+    price_html: buildPriceHtmlRange(minEffective, maxEffective, currency),
 
     meta_data: buildProductMetaData(product),
   };
@@ -590,6 +616,7 @@ export function mapProductToDetailResponse(
 
 export function mapProductsListToStorefront(
   rows: ProductListRowStoreFront[],
+  currency: string = 'NGN',
 ): StorefrontProduct[] {
   return rows.map((p) => {
     const regularMin = p.minPrice ?? 0;
@@ -610,6 +637,7 @@ export function mapProductsListToStorefront(
       regularMax,
       saleMin,
       onSale,
+      currency,
     );
 
     const current = onSale ? saleMin! : regularMin;
@@ -667,6 +695,7 @@ export function mapProductToCollectionListResponse(
     // sellable stock injected from query
     stock?: number;
   },
+  currency: string = 'NGN',
 ) {
   /* ================= HERO IMAGE ================= */
   const hero =
@@ -751,7 +780,7 @@ export function mapProductToCollectionListResponse(
     attributes,
     variations,
 
-    price_html: buildPriceHtmlRange(minEffective, maxEffective),
+    price_html: buildPriceHtmlRange(minEffective, maxEffective, currency),
 
     manage_stock: true,
     stock_quantity: stockQuantity,

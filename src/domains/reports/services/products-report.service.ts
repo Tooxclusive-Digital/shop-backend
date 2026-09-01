@@ -57,7 +57,9 @@ export class ProductsReportService {
   }
 
   /**
-   * Export products (storefront-shaped fields + metadata fields)
+   * Export products (variant-based — one row per variant, each with its
+   * own SKU and price; a "simple" product's single variant still gets
+   * exactly one row).
    */
   async exportProductsToS3(
     companyId: string,
@@ -110,38 +112,20 @@ export class ProductsReportService {
     if (!base.length) return null;
 
     const productIds = base.map((p) => p.id);
+    const productById = new Map(base.map((p) => [p.id, p]));
 
-    // 2) pricing aggregates
-    const priceRows = await this.db
+    // 2) variants — the actual export unit
+    const variantRows = await this.db
       .select({
         productId: productVariants.productId,
-        minRegular: sql<
-          string | null
-        >`MIN(NULLIF(${productVariants.regularPrice}, 0))`,
-        maxRegular: sql<
-          string | null
-        >`MAX(NULLIF(${productVariants.regularPrice}, 0))`,
-        minSale: sql<string | null>`
-        MIN(
-          CASE
-            WHEN ${productVariants.salePrice} > 0
-             AND ${productVariants.salePrice} < ${productVariants.regularPrice}
-            THEN ${productVariants.salePrice}
-            ELSE NULL
-          END
-        )
-      `,
-        onSale: sql<number>`
-        CASE
-          WHEN SUM(
-            CASE
-              WHEN ${productVariants.salePrice} > 0
-               AND ${productVariants.salePrice} < ${productVariants.regularPrice}
-              THEN 1 ELSE 0
-            END
-          ) > 0 THEN 1 ELSE 0
-        END
-      `,
+        variantId: productVariants.id,
+        sku: productVariants.sku,
+        title: productVariants.title,
+        option1: productVariants.option1,
+        option2: productVariants.option2,
+        option3: productVariants.option3,
+        regularPrice: productVariants.regularPrice,
+        salePrice: productVariants.salePrice,
       })
       .from(productVariants)
       .where(
@@ -152,33 +136,11 @@ export class ProductsReportService {
           eq(productVariants.isActive, true),
         ),
       )
-      .groupBy(productVariants.productId)
+      .orderBy(productVariants.productId, productVariants.createdAt)
       .execute();
 
-    const pricingByProduct = new Map<
-      string,
-      {
-        minRegular: number;
-        maxRegular: number;
-        minSale: number | null;
-        onSale: boolean;
-      }
-    >();
-
-    for (const r of priceRows) {
-      const minRegular = Number(r.minRegular ?? 0);
-      const maxRegular = Number(r.maxRegular ?? r.minRegular ?? 0);
-      const minSale = r.minSale == null ? null : Number(r.minSale);
-
-      pricingByProduct.set(r.productId, {
-        minRegular,
-        maxRegular,
-        minSale,
-        onSale: Number(r.onSale ?? 0) === 1,
-      });
-    }
-
-    // 3) ratings aggregates
+    // 3) ratings aggregates (still product-level, repeated across a
+    // product's variant rows)
     const ratingRows = await this.db
       .select({
         productId: productReviews.productId,
@@ -266,68 +228,54 @@ export class ProductsReportService {
       imageUrlsByProduct.set(r.productId, list.filter(Boolean));
     }
 
-    const priceHtml = (
-      minRegular: number,
-      maxRegular: number,
-      minSale: number | null,
-      onSale: boolean,
-    ) => {
-      const range = (a: number, b: number) =>
-        a === b ? `${a}` : `${a} - ${b}`;
-      if (!minRegular) return '';
-      if (!onSale || !minSale || minSale <= 0 || minSale >= minRegular) {
-        return range(minRegular, maxRegular || minRegular);
-      }
-      return `<del>${range(minRegular, maxRegular || minRegular)}</del> <ins>${range(minSale, minSale)}</ins>`;
-    };
+    const variantLabel = (v: {
+      title: string | null;
+      option1: string | null;
+      option2: string | null;
+      option3: string | null;
+    }) =>
+      v.title ??
+      [v.option1, v.option2, v.option3].filter(Boolean).join(' / ');
 
-    // 6) rows
-    const rows = base.map((p) => {
-      const pricing = pricingByProduct.get(p.id) ?? {
-        minRegular: 0,
-        maxRegular: 0,
-        minSale: null,
-        onSale: false,
-      };
+    // 6) rows — one per variant
+    const rows = variantRows.map((v) => {
+      const p = productById.get(v.productId);
 
-      const minEffective =
-        pricing.onSale && pricing.minSale && pricing.minSale > 0
-          ? pricing.minSale
-          : pricing.minRegular;
+      const regularPrice = Number(v.regularPrice ?? 0);
+      const salePrice = v.salePrice != null ? Number(v.salePrice) : null;
+      const onSale =
+        salePrice != null && salePrice > 0 && salePrice < regularPrice;
 
-      const ratings = ratingsByProduct.get(p.id) ?? {
+      const ratings = ratingsByProduct.get(v.productId) ?? {
         rating_count: 0,
         average_rating: 0,
       };
 
-      const meta = (p.metadata ?? {}) as Record<string, any>;
+      const meta = (p?.metadata ?? {}) as Record<string, any>;
 
       return {
-        name: p.name,
-        slug: p.slug,
-        permalink: this.buildPermalink(p.slug),
-        type: p.productType ?? 'simple',
-        status: p.status,
+        name: p?.name ?? '',
+        sku: v.sku ?? '',
+        variant: variantLabel(v),
+        slug: p?.slug ?? '',
+        permalink: p ? this.buildPermalink(p.slug) : '',
+        type: p?.productType ?? 'simple',
+        status: p?.status ?? '',
 
-        price: String(minEffective ?? 0),
-        regular_price: String(pricing.minRegular ?? 0),
-        sale_price:
-          pricing.onSale && pricing.minSale ? String(pricing.minSale) : '',
-        on_sale: pricing.onSale ? 'true' : 'false',
-        price_html: priceHtml(
-          pricing.minRegular,
-          pricing.maxRegular,
-          pricing.minSale,
-          pricing.onSale,
-        ),
+        price: String(onSale ? salePrice : regularPrice),
+        regular_price: String(regularPrice),
+        sale_price: onSale ? String(salePrice) : '',
+        on_sale: onSale ? 'true' : 'false',
 
         average_rating: Number(ratings.average_rating ?? 0).toFixed(2),
         rating_count: Number(ratings.rating_count ?? 0),
 
-        default_image_url: p.defaultImageUrl ? toCdnUrl(p.defaultImageUrl) : '',
-        image_urls: (imageUrlsByProduct.get(p.id) ?? []).join(', '),
+        default_image_url: p?.defaultImageUrl
+          ? toCdnUrl(p.defaultImageUrl)
+          : '',
+        image_urls: (imageUrlsByProduct.get(v.productId) ?? []).join(', '),
 
-        category_names: (catNamesByProduct.get(p.id) ?? []).join(', '),
+        category_names: (catNamesByProduct.get(v.productId) ?? []).join(', '),
 
         meta_details: meta.details ?? '',
         meta_why_you_will_love_it: meta.why_you_will_love_it ?? '',
@@ -339,6 +287,8 @@ export class ProductsReportService {
     // 7) columns (cleaned)
     const columns: ExportColumn[] = [
       { field: 'name', title: 'Name' },
+      { field: 'sku', title: 'SKU' },
+      { field: 'variant', title: 'Variant' },
       { field: 'slug', title: 'Slug' },
       { field: 'permalink', title: 'Permalink' },
       { field: 'type', title: 'Type' },
@@ -348,7 +298,6 @@ export class ProductsReportService {
       { field: 'regular_price', title: 'Regular Price' },
       { field: 'sale_price', title: 'Sale Price' },
       { field: 'on_sale', title: 'On Sale' },
-      { field: 'price_html', title: 'Price HTML' },
 
       { field: 'average_rating', title: 'Average Rating' },
       { field: 'rating_count', title: 'Rating Count' },

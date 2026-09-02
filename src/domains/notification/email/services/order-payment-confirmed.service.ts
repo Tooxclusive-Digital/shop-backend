@@ -41,7 +41,16 @@ export class OrderPaymentConfirmedNotificationService {
           paidAt: input.paidAt,
           storeName: input.storeName,
           orderUrl,
+          receiptPdfUrl: input.receiptPdfUrl,
         }),
+        attachments: input.receiptPdfUrl
+          ? [
+              {
+                filename: `receipt-${input.orderNumber}.pdf`,
+                path: input.receiptPdfUrl,
+              },
+            ]
+          : undefined,
       });
     } catch (error: any) {
       console.error('Failed to send order payment confirmed email:', error);

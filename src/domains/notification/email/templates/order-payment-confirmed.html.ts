@@ -6,6 +6,9 @@ export interface OrderPaymentConfirmedTemplateData {
   paidAt: string | null;
   storeName?: string;
   orderUrl: string;
+  /** When set, a "Download receipt" link is shown alongside the order
+   * link — the PDF is also attached directly to this email. */
+  receiptPdfUrl?: string | null;
 }
 
 const METHOD_LABEL: Record<string, string> = {
@@ -111,6 +114,15 @@ export const orderPaymentConfirmedHtml = (
                 <a href="${d.orderUrl}" style="display: inline-block; padding: 12px 28px; background-color: #00626F; color: #ffffff; font-size: 13px; font-weight: 600; text-decoration: none; border-radius: 8px;">
                   View your order
                 </a>
+                ${
+                  d.receiptPdfUrl
+                    ? `<div style="margin-top: 12px;">
+                  <a href="${d.receiptPdfUrl}" style="font-size: 12px; color: #00626F; text-decoration: underline;">
+                    Download receipt (also attached)
+                  </a>
+                </div>`
+                    : ''
+                }
               </td>
             </tr>
 

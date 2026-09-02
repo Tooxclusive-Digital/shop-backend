@@ -22,43 +22,47 @@ const wrap = (s: Shell): string => `
       a { text-decoration: none; }
       @media screen and (max-width: 600px) {
         .container { width: 100% !important; }
-        .px { padding-left: 16px !important; padding-right: 16px !important; }
+        .px { padding-left: 20px !important; padding-right: 20px !important; }
         .btn { width: 100% !important; text-align: center !important; }
+        .hero-px { padding-left: 28px !important; padding-right: 28px !important; }
       }
     </style>
   </head>
-  <body style="background:#f6f7f9;">
-    <div style="display:none;font-size:1px;color:#f6f7f9;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">
+  <body style="background:#f0f1f5;">
+    <div style="display:none;font-size:1px;color:#f0f1f5;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">
       ${s.preview}
     </div>
 
-    <table role="presentation" width="100%" style="background:#f6f7f9;">
+    <table role="presentation" width="100%" style="background:#f0f1f5;">
       <tr>
-        <td align="center" style="padding: 24px 12px;">
+        <td align="center" style="padding: 40px 12px;">
           <table role="presentation" width="600" class="container" style="width:600px;max-width:600px;">
+
+            <!-- Hero header -->
             <tr>
-              <td class="px" style="padding: 8px 24px 14px 24px;">
-                <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; color:#111827;">
-                  <img src="https://centa-hr.s3.eu-west-3.amazonaws.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png" alt="SalesCenta" style="height:24px; width:auto; display:block;" />
-                  <div style="font-size:18px; font-weight:700; margin-top:4px;">${s.heading}</div>
+              <td class="hero-px" style="background:linear-gradient(135deg, #4a30e0 0%, #6d4ffb 55%, #8a6bff 100%); border-radius:20px 20px 0 0; padding: 36px 40px 32px 40px;">
+                <img src="https://centa-hr.s3.eu-west-3.amazonaws.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png" alt="SalesCenta" style="height:22px; width:auto; display:block; filter:brightness(0) invert(1); opacity:0.95;" />
+                <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:26px; line-height:1.3; font-weight:800; letter-spacing:-0.3px; color:#ffffff; margin-top:18px;">
+                  ${s.heading}
                 </div>
               </td>
             </tr>
 
+            <!-- Body card -->
             <tr>
-              <td style="background:#ffffff; border:1px solid #e5e7eb; border-radius:16px;">
+              <td style="background:#ffffff; border:1px solid #e9e9f2; border-top:none; border-radius:0 0 20px 20px; box-shadow: 0 16px 40px rgba(76, 49, 224, 0.08);">
                 <table role="presentation" width="100%">
                   <tr>
-                    <td class="px" style="padding: 24px;">
-                      <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; color:#111827; font-size:15px; line-height:1.7;">
+                    <td class="px" style="padding: 36px 40px 32px 40px;">
+                      <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; color:#1f2230; font-size:15.5px; line-height:1.75;">
                         ${s.bodyHtml}
                       </div>
                       ${
                         s.ctaLabel && s.ctaUrl
                           ? `<a href="${s.ctaUrl}" class="btn"
-                        style="display:inline-block; background:#533afd; color:#ffffff; border-radius:12px; margin-top:20px;
-                        padding:14px 24px; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI,
-                        Roboto, Helvetica, Arial; font-size:15px; font-weight:700;">${s.ctaLabel}</a>`
+                        style="display:inline-block; background:linear-gradient(135deg, #533afd 0%, #6d4ffb 100%); color:#ffffff; border-radius:12px; margin-top:26px;
+                        padding:15px 30px; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI,
+                        Roboto, Helvetica, Arial; font-size:15px; font-weight:700; box-shadow: 0 8px 20px rgba(83, 58, 253, 0.28);">${s.ctaLabel} &rarr;</a>`
                           : ''
                       }
                     </td>
@@ -67,11 +71,11 @@ const wrap = (s: Shell): string => `
               </td>
             </tr>
 
-            <tr><td style="height: 18px;"></td></tr>
+            <tr><td style="height: 28px;"></td></tr>
 
             <tr>
               <td class="px" align="center" style="padding: 0 24px;">
-                <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:12px; color:#9ca3af; line-height:1.6;">
+                <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:12px; color:#9497a8; line-height:1.6;">
                   You're receiving this because you created a SalesCenta account.
                 </div>
               </td>
@@ -95,8 +99,41 @@ export const onboardingWelcomeHtml = (d: {
       <p style="margin:0 0 14px 0;">I'm Tyler, and I lead the team building SalesCenta.</p>
       <p style="margin:0 0 14px 0;">We built SalesCenta for retail businesses like yours — your products, orders,
       customers, deliveries, and marketing in one place, made for how business is actually done here.</p>
-      <p style="margin:0 0 14px 0;">You're a few steps from a store you can share with customers. Over the next
-      few days I'll send you short, practical tips to get the most out of it — no spam, just the useful stuff.</p>
+      <p style="margin:0 0 20px 0;">Your account is live right now, and there's real work you can get done in the
+      next few minutes:</p>
+
+      <table role="presentation" width="100%" style="margin:0 0 20px 0;">
+        <tr>
+          <td style="padding:0 0 14px 0; vertical-align:top; width:34px;">
+            <div style="width:26px; height:26px; border-radius:8px; background:#f1edff; color:#533afd; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; font-weight:800; text-align:center; line-height:26px;">1</div>
+          </td>
+          <td style="padding:0 0 14px 0; vertical-align:top;">
+            <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:15px; font-weight:700; color:#1f2230;">Add your first product</div>
+            <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:14px; color:#5a5d70; line-height:1.6; margin-top:2px;">A photo, a price, a stock count — that's it. Under two minutes from your phone.</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:0 0 14px 0; vertical-align:top; width:34px;">
+            <div style="width:26px; height:26px; border-radius:8px; background:#f1edff; color:#533afd; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; font-weight:800; text-align:center; line-height:26px;">2</div>
+          </td>
+          <td style="padding:0 0 14px 0; vertical-align:top;">
+            <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:15px; font-weight:700; color:#1f2230;">Make the storefront yours</div>
+            <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:14px; color:#5a5d70; line-height:1.6; margin-top:2px;">Pick a theme, drop in your logo and colours — a real website, not a template everyone recognises.</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:0; vertical-align:top; width:34px;">
+            <div style="width:26px; height:26px; border-radius:8px; background:#f1edff; color:#533afd; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; font-weight:800; text-align:center; line-height:26px;">3</div>
+          </td>
+          <td style="padding:0; vertical-align:top;">
+            <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:15px; font-weight:700; color:#1f2230;">Share your store link</div>
+            <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:14px; color:#5a5d70; line-height:1.6; margin-top:2px;">Drop it in your Instagram bio or WhatsApp status — orders start coming in with payment built right in.</div>
+          </td>
+        </tr>
+      </table>
+
+      <p style="margin:0 0 14px 0;">Over the next few days I'll send you short, practical tips to get the most out
+      of it — no spam, just the useful stuff.</p>
       <p style="margin:0;">Welcome to the family. If you ever need anything, just reply to this email — a real
       person reads it.</p>
       <p style="margin:14px 0 0 0;">— Tyler, SalesCenta</p>

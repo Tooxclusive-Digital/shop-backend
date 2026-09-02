@@ -22,7 +22,7 @@ export class NewSignupAdminNotificationService {
     try {
       await this.resend.client.emails.send({
         to: PLATFORM_ADMIN_EMAIL,
-        from: 'noreply@salescenta.com',
+        from: 'hello@salescenta.com',
         subject: `New signup — ${input.companyName}`,
         html: newSignupAdminHtml(input),
       });

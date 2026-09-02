@@ -16,7 +16,7 @@ export class MarketingOptInNotificationService {
     try {
       await this.resend.client.emails.send({
         to: email,
-        from: `${companyName} <noreply@salescenta.com>`,
+        from: `${companyName} <hello@salescenta.com>`,
         subject: `Would you like to hear from ${companyName}?`,
         html: marketingOptInHtml({ name, companyName, confirmLink, logoUrl }),
       });

@@ -16,7 +16,7 @@ export class DispatchNotificationService {
     try {
       await this.resend.client.emails.send({
         to: input.toEmail,
-        from: 'noreply@salescenta.com',
+        from: 'hello@salescenta.com',
         subject: `Dispatch Request — Order ${input.orderNumber}`,
         html: requestDispatchHtml({
           orderNumber: input.orderNumber,
@@ -40,7 +40,7 @@ export class DispatchNotificationService {
     try {
       await this.resend.client.emails.send({
         to: input.toEmail,
-        from: 'noreply@salescenta.com',
+        from: 'hello@salescenta.com',
         subject: `Order Dispatched — ${input.orderNumber}`,
         html: confirmDispatchHtml({
           orderNumber: input.orderNumber,

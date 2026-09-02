@@ -15,7 +15,7 @@ export class BookingRequestAdminNotificationService {
 
       await this.resend.client.emails.send({
         to: input.toEmail,
-        from: 'noreply@salescenta.com',
+        from: 'hello@salescenta.com',
         subject: input.requiresApproval
           ? `Booking Request — ${input.serviceName}`
           : `New Booking — ${input.serviceName}`,

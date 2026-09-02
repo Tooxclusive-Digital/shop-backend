@@ -31,7 +31,7 @@ export class OrderPaymentConfirmedNotificationService {
 
       await this.resend.client.emails.send({
         to: input.toEmail,
-        from: 'noreply@salescenta.com',
+        from: 'hello@salescenta.com',
         subject: `Payment Confirmed — Order ${input.orderNumber}`,
         html: orderPaymentConfirmedHtml({
           orderNumber: input.orderNumber,

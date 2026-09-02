@@ -11,7 +11,7 @@ export class BookingEmailVerificationNotificationService {
     try {
       await this.resend.client.emails.send({
         to: input.toEmail,
-        from: 'noreply@salescenta.com',
+        from: 'hello@salescenta.com',
         subject: `Your verification code: ${input.code}`,
         html: bookingEmailVerificationHtml({
           code: input.code,

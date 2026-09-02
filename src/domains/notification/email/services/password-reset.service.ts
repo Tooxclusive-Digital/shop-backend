@@ -15,7 +15,7 @@ export class PasswordResetEmailService {
     try {
       await this.resend.client.emails.send({
         to: email,
-        from: 'noreply@salescenta.com',
+        from: 'hello@salescenta.com',
         subject: 'Reset your password',
         html: passwordResetHtml({ name, verifyLink: url, appLink }),
       });

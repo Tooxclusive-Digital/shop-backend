@@ -51,7 +51,7 @@ function formatFrom(displayName: string | null, address: string): string {
  *
  * Merchants on a custom domain (registered and verified in Resend) should
  * send as themselves — booking@emiliaduncan.co.uk, not
- * noreply@salescenta.com — so the mail matches the brand the guest just
+ * hello@salescenta.com — so the mail matches the brand the guest just
  * booked with and doesn't look like a third party.
  *
  * Resend allows any From on a verified domain, so this needs no per-store

@@ -11,14 +11,14 @@ export const emailVerificationHtml = (
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Verify Your Email – My Centa</title>
+    <title>Verify Your Email – SalesCenta</title>
   </head>
 
   <body style="margin: 0; padding: 0; background-color: #f5f7f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, Helvetica, sans-serif; color: #0f172a;">
 
     <!-- Preheader -->
     <div style="display: none; max-height: 0; overflow: hidden; opacity: 0; color: transparent;">
-      Verify your email to get started with My Centa.
+      Verify your email to get started with SalesCenta.
     </div>
 
     <table width="100%" cellpadding="0" cellspacing="0" style="padding: 28px 16px">
@@ -38,8 +38,8 @@ export const emailVerificationHtml = (
                   <tr>
                     <td align="left" valign="middle">
                       <img
-                        src="https://centa-hr.s3.eu-west-3.amazonaws.com/company-files/7beedcd5-66c3-4351-8955-ddcab3528652/5cf61059-52be-4c46-9d4e-9817f2b9257b/1769600186954-1768990436384-logo-CqG_6WrI.png"
-                        alt="My Centa"
+                        src="https://centa-hr.s3.eu-west-3.amazonaws.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png"
+                        alt="SalesCenta"
                         height="34"
                         style="display: block; height: 34px; width: auto"
                       />
@@ -73,7 +73,7 @@ export const emailVerificationHtml = (
             <tr>
               <td style="padding: 18px 26px 0 26px; font-size: 13px; color: #334155; line-height: 1.7;">
                 <p style="margin: 0 0 14px 0">
-                  Thank you for choosing <strong>My Centa</strong> — your all-in-one, AI-powered HR platform for smarter hiring, onboarding, and team management.
+                  Thank you for choosing <strong>SalesCenta</strong> — your all-in-one platform for smarter selling, storefronts, and order management.
                 </p>
                 <p style="margin: 0 0 14px 0">
                   We've opened the verification page in your browser to help you get started right away. If it didn't open automatically or you've closed the tab, you can continue using the details below.
@@ -111,10 +111,10 @@ export const emailVerificationHtml = (
                 <p style="margin: 0 0 14px 0">If you did not initiate this request, please ignore this email.</p>
                 <p style="margin: 0">
                   Welcome to smarter selling,<br />
-                  <strong>The My Centa Team</strong>
+                  <strong>The SalesCenta Team</strong>
                 </p>
                 <p style="margin: 16px 0 0 0; font-size: 12px; color: #64748b">
-                  Powered by <strong style="color: #0f172a">My Centa</strong>
+                  Powered by <strong style="color: #0f172a">SalesCenta</strong>
                 </p>
               </td>
             </tr>

@@ -10,11 +10,15 @@ import { CurrentUser } from 'src/channels/admin/common/decorator/current-user.de
 import { JwtAuthGuard } from 'src/channels/admin/common/guards/jwt-auth.guard';
 import { User } from 'src/channels/admin/common/types/user.type';
 import { PaymentReceiptService } from 'src/domains/billing/payment/services/payment-receipt.service';
+import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 
 @Controller('payments')
 @UseGuards(JwtAuthGuard)
 export class PaymentReceiptController {
-  constructor(private readonly receipts: PaymentReceiptService) {}
+  constructor(
+    private readonly receipts: PaymentReceiptService,
+    private readonly payments: PaymentService,
+  ) {}
 
   // -----------------------------
   // Admin (JWT)
@@ -55,6 +59,19 @@ export class PaymentReceiptController {
     );
 
     return { data: generated };
+  }
+
+  @Post('admin/:paymentId/receipt/email')
+  @SetMetadata('permissions', ['payments.read'])
+  async emailReceiptAdmin(
+    @CurrentUser() user: User,
+    @Param('paymentId') paymentId: string,
+  ) {
+    const data = await this.payments.sendReceiptEmail(
+      user.companyId,
+      paymentId,
+    );
+    return { data };
   }
 
   /** POS re-print: resolve the order's latest payment, then generate. */

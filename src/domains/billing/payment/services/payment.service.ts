@@ -33,6 +33,7 @@ import {
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { OrderPaymentConfirmedNotificationService } from 'src/domains/notification/email/services/order-payment-confirmed.service';
+import { PaymentReceiptService } from './payment-receipt.service';
 import { BankTransferEvidenceUploadedNotificationService } from 'src/domains/notification/email/services/bank-transfer-evidence-uploaded.service';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { RecordInvoicePaymentInput } from '../inputs/record-invoice-payment.type';
@@ -74,6 +75,7 @@ export class PaymentService {
     private readonly notifications: NotificationsService,
     private readonly loyalty: LoyaltyService,
     private readonly paymentConfirmedEmail: OrderPaymentConfirmedNotificationService,
+    private readonly paymentReceipt: PaymentReceiptService,
     private readonly evidenceUploadedEmail: BankTransferEvidenceUploadedNotificationService,
     private readonly auditService: AuditService,
     private readonly companySettings: CompanySettingsService,
@@ -197,6 +199,110 @@ export class PaymentService {
     } catch (error) {
       console.error('Failed to send order payment confirmed email:', error);
     }
+  }
+
+  /**
+   * Manual "Email Receipt" action from the admin payments table. Unlike
+   * sendPaymentConfirmedCustomerEmail (silent, fire-and-forget on the
+   * automatic payment-confirmed paths), this is user-initiated — errors
+   * propagate so the admin sees the send actually failed.
+   */
+  async sendReceiptEmail(companyId: string, paymentId: string) {
+    const [payment] = await this.db
+      .select({
+        id: payments.id,
+        orderId: payments.orderId,
+        storeId: payments.storeId,
+        method: payments.method,
+        currency: payments.currency,
+        amountMinor: payments.amountMinor,
+        confirmedAt: payments.confirmedAt,
+        receivedAt: payments.receivedAt,
+      })
+      .from(payments)
+      .where(and(eq(payments.companyId, companyId), eq(payments.id, paymentId)))
+      .execute();
+
+    if (!payment) {
+      throw new NotFoundException('Payment not found');
+    }
+    if (!payment.orderId) {
+      throw new BadRequestException(
+        'This payment is not linked to an order, so there is no order confirmation to email.',
+      );
+    }
+
+    const [order] = await this.db
+      .select({
+        id: orders.id,
+        orderNumber: orders.orderNumber,
+        checkoutId: orders.checkoutId,
+        customerId: orders.customerId,
+      })
+      .from(orders)
+      .where(
+        and(eq(orders.companyId, companyId), eq(orders.id, payment.orderId)),
+      )
+      .execute();
+
+    if (!order) {
+      throw new NotFoundException('Order not found for this payment');
+    }
+
+    const email = await this.resolveOrderCustomerEmail(companyId, {
+      checkout_id: order.checkoutId,
+      customer_id: order.customerId,
+    });
+    if (!email) {
+      throw new BadRequestException(
+        'No email address is on file for this order — cannot send a receipt.',
+      );
+    }
+
+    const store = await this.getStore(companyId, payment.storeId);
+
+    // The email type's method union (bank_transfer/gateway/cash/
+    // card_manual/other) is narrower than the payments.method enum
+    // (bank_transfer/pos/cash/manual/gateway) — pre-existing drift, not
+    // introduced here. Map the DB values through, falling back to
+    // "other" for anything the template doesn't have explicit copy for.
+    const method =
+      payment.method === 'manual'
+        ? 'card_manual'
+        : payment.method === 'pos'
+          ? 'other'
+          : payment.method;
+
+    // Attach the actual receipt PDF so the customer can grab it straight
+    // from the email — no detour back through the storefront just to
+    // download a receipt. Reuses the same PDF the "Print Receipt" action
+    // generates, and persists it the same way so a re-send doesn't leave
+    // an orphaned file.
+    const { pdfUrl, storageKey } =
+      await this.paymentReceipt.generateReceiptPdfUrl(companyId, paymentId);
+    await this.paymentReceipt.attachPdfToReceiptByPaymentId(
+      companyId,
+      paymentId,
+      pdfUrl,
+      storageKey,
+    );
+
+    await this.paymentConfirmedEmail.sendOrderPaymentConfirmedEmail({
+      toEmail: email,
+      companyId,
+      storeId: payment.storeId ?? null,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      receiptPdfUrl: pdfUrl,
+      amount: payment.amountMinor / 100,
+      currency: payment.currency,
+      method,
+      paidAt:
+        (payment.confirmedAt ?? payment.receivedAt)?.toISOString() ?? null,
+      storeName: store?.name,
+    });
+
+    return { toEmail: email };
   }
 
   // Get Payments, List Payments, etc. can be added here

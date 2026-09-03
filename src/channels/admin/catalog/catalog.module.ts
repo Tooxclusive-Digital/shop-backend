@@ -6,6 +6,7 @@ import { AdminVariantOptionsModule } from './variant-options/variant-options.mod
 import { AdminVariantsModule } from './variants/variants.module';
 import { AdminProductsModule } from './products/products.module';
 import { BarcodeModule } from './barcode/barcode.module';
+import { AdminProductColorsModule } from './product-colors/product-colors.module';
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { BarcodeModule } from './barcode/barcode.module';
     AdminVariantOptionsModule,
     AdminVariantsModule,
     BarcodeModule,
+    AdminProductColorsModule,
   ],
 })
 export class AdminCatalogModule {}

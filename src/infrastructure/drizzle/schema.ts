@@ -47,6 +47,7 @@ export * from './schema/commerce/inventory/inventory-movements.schema';
 export * from './schema/catalogs/products.schema';
 export * from './schema/catalogs/variants.schema';
 export * from './schema/catalogs/options.schema';
+export * from './schema/catalogs/product-colors.schema';
 export * from './schema/catalogs/images.schema';
 export * from './schema/catalogs/categories.schema';
 export * from './schema/catalogs/product-links.schema';

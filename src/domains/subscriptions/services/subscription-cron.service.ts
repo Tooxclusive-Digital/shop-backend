@@ -11,8 +11,10 @@ import {
   users,
   companies,
   companyRoles,
+  stores,
+  storeDomains,
 } from 'src/infrastructure/drizzle/schema';
-import { and, eq, inArray, lte, gte, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, lte, gte, ne, sql, isNull, desc } from 'drizzle-orm';
 import { CompanySubscriptionsService } from './company-subscriptions.service';
 import { SubscriptionNotificationService } from 'src/domains/notification/email/services/subscription-notification.service';
 import { format } from 'date-fns';
@@ -141,6 +143,27 @@ export class SubscriptionCronService {
     for (const { companyId } of expiredTrials) {
       await this.subscriptions.markExpired(companyId);
       this.logger.log(`[SubscriptionCron] Trial expired: ${companyId}`);
+
+      // The 1-day warning is otherwise the last thing a lapsing trial
+      // hears — without this they discover the lockout by walking into
+      // it. Failures here must not stop the expiry loop.
+      try {
+        const recipients = await this.getBillingRecipients(companyId);
+        const storeUrl = await this.getPrimaryStoreUrl(companyId);
+
+        for (const recipient of recipients) {
+          await this.notifications.sendTrialEnded({
+            email: recipient.email,
+            ownerName: `${recipient.firstName} ${recipient.lastName}`.trim(),
+            companyName: recipient.companyName,
+            storeUrl,
+          });
+        }
+      } catch (err: any) {
+        this.logger.error(
+          `[SubscriptionCron] Failed to send trial-ended email for ${companyId}: ${err?.message}`,
+        );
+      }
     }
 
     // ── Expire past_due after 9 days (incl. Custom/Enterprise) ─
@@ -311,6 +334,35 @@ export class SubscriptionCronService {
   }
 
   // ── Get all owners for a company ─────────────────────────
+  /**
+   * Primary storefront URL for a company, or null when no domain is
+   * configured. Queried directly rather than via StoresService.
+   * getPrimaryStoreUrl, which needs a storeId the cron doesn't carry.
+   */
+  private async getPrimaryStoreUrl(companyId: string): Promise<string | null> {
+    const [row] = await this.db
+      .select({ domain: storeDomains.domain })
+      .from(storeDomains)
+      .innerJoin(stores, eq(storeDomains.storeId, stores.id))
+      .where(
+        and(
+          eq(stores.companyId, companyId),
+          eq(stores.isActive, true),
+          isNull(stores.deletedAt),
+          isNull(storeDomains.deletedAt),
+        ),
+      )
+      .orderBy(desc(storeDomains.isPrimary))
+      .limit(1)
+      .execute();
+
+    if (!row?.domain) return null;
+
+    return /^https?:\/\//i.test(row.domain)
+      ? row.domain
+      : `https://${row.domain}`;
+  }
+
   private async getBillingRecipients(companyId: string) {
     return this.db
       .select({

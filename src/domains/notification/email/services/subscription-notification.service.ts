@@ -2,6 +2,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { subscriptionTrialEndingHtml } from '../templates/subscription-trial-ending.html';
+import { subscriptionTrialEndedHtml } from '../templates/subscription-trial-ended.html';
 import { subscriptionPastDueHtml } from '../templates/subscription-past-due.html';
 import { subscriptionInvoiceHtml } from '../templates/subscription-invoice.html';
 import { format } from 'date-fns';
@@ -55,6 +56,40 @@ export class SubscriptionNotificationService {
     } catch (error: any) {
       this.logger.error(
         `[SubscriptionNotification] Failed to send trial ending to ${input.email}`,
+        error,
+      );
+    }
+  }
+
+  // ── Trial ended (post-expiry) ─────────────────────────────
+  // Sent once, the day the trial actually lapses. Without this the last
+  // thing a merchant hears is the 1-day warning, and they discover the
+  // lockout by walking into it.
+  async sendTrialEnded(input: {
+    email: string;
+    ownerName: string;
+    companyName: string;
+    storeUrl?: string | null;
+  }): Promise<void> {
+    try {
+      await this.resend.client.emails.send({
+        to: input.email,
+        from: FROM,
+        subject: 'Your SalesCenta trial has ended',
+        html: subscriptionTrialEndedHtml({
+          companyName: input.companyName,
+          ownerName: input.ownerName,
+          storeUrl: input.storeUrl,
+          upgradePlanUrl: PLANS_URL,
+        }),
+      });
+
+      this.logger.log(
+        `[SubscriptionNotification] Trial ended sent to ${input.email}`,
+      );
+    } catch (error: any) {
+      this.logger.error(
+        `[SubscriptionNotification] Failed to send trial ended to ${input.email}`,
         error,
       );
     }

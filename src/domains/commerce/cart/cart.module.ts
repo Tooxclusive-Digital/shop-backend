@@ -20,9 +20,18 @@ import { InventoryModule } from '../inventory/inventory.module';
 import { NotificationModule } from 'src/domains/notification/notification.module';
 import { CreditModule } from 'src/domains/credits/credits.module';
 import { DiscountsModule } from '../discounts/discounts.module';
+import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
 
 @Module({
-  imports: [InventoryModule, NotificationModule, CreditModule, DiscountsModule],
+  imports: [
+    InventoryModule,
+    NotificationModule,
+    CreditModule,
+    DiscountsModule,
+    // CartModule provides its own CheckoutService instance (not imported
+    // from CheckoutModule), so it needs the subscription dependency too.
+    SubscriptionsModule,
+  ],
   providers: [
     CartService,
     CartQueryService,

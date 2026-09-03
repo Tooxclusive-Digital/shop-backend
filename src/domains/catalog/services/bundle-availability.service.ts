@@ -283,7 +283,10 @@ export class BundleAvailabilityService {
         qAnd(qEq(f.companyId, companyId), qInArray(f.id, componentProductIds)),
       with: {
         variants: { with: { image: true } },
-        options: { with: { values: true } },
+        // Colour comes along: this feeds mapProductAttributes, which
+        // emits optionSwatches, and without the join every bundle
+        // product would report no swatches at all.
+        options: { with: { values: { with: { color: true } } } },
         defaultImage: true,
       },
     })) as unknown as (ProductWithRelations & { variants?: any[] })[];

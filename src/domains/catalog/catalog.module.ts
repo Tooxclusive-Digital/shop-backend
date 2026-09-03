@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ProductsService } from './services/products.service';
 import { VariantsService } from './services/variants.service';
 import { ProductImportService } from './import/product-import.service';
+import { ProductColorsService } from './services/product-colors.service';
 import { OptionsService } from './services/options.service';
 import { ImagesService } from './services/images.service';
 import { CategoriesService } from './services/categories.service';
@@ -23,6 +24,7 @@ import { InventoryAvailabilityService } from '../commerce/inventory/services/inv
 @Module({
   providers: [
     ProductImportService,
+    ProductColorsService,
     ProductsService,
     InventoryAvailabilityService,
     VariantsService,
@@ -45,6 +47,7 @@ import { InventoryAvailabilityService } from '../commerce/inventory/services/inv
   ],
   exports: [
     ProductImportService,
+    ProductColorsService,
     ProductsService,
     BarcodeService,
     VariantsService,

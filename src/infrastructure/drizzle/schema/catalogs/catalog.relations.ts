@@ -4,6 +4,7 @@ import { relations } from 'drizzle-orm';
 import { products } from './products.schema';
 import { productVariants } from './variants.schema';
 import { productOptions, productOptionValues } from './options.schema';
+import { productColors } from './product-colors.schema';
 import { productImages } from './images.schema';
 import { categories, productCategories } from './categories.schema';
 import { bundleItems } from './bundle-items.schema';
@@ -74,6 +75,12 @@ export const productOptionValuesRelations = relations(
     option: one(productOptions, {
       fields: [productOptionValues.productOptionId],
       references: [productOptions.id],
+    }),
+    // Colour options only; null everywhere else, and null for colour
+    // values the merchant has not yet mapped to their palette.
+    color: one(productColors, {
+      fields: [productOptionValues.productColorId],
+      references: [productColors.id],
     }),
   }),
 );

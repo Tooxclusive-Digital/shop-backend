@@ -101,7 +101,9 @@ export class OptionsService {
               eq(fields.productId, productId),
             ),
           with: {
-            values: true,
+            // The palette colour comes along so the admin can show the
+            // real swatch beside each value instead of just its name.
+            values: { with: { color: true } },
           },
         });
       },
@@ -298,6 +300,7 @@ export class OptionsService {
         productOptionId: optionId,
         value: dto.value,
         position: dto.position ?? 1,
+        productColorId: dto.productColorId ?? null,
       })
       .returning()
       .execute();
@@ -340,6 +343,11 @@ export class OptionsService {
       .set({
         value: dto.value ?? existing.value,
         position: dto.position ?? existing.position,
+        // `undefined` leaves the colour alone; an explicit null clears it.
+        productColorId:
+          dto.productColorId === undefined
+            ? existing.productColorId
+            : dto.productColorId,
         updatedAt: new Date(),
       })
       .where(

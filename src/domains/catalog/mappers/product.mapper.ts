@@ -269,7 +269,18 @@ export function mapProductAttributes(product: ProductWithRelations) {
     position: idx,
     visible: true,
     variation: true,
+    // `options` stays a string[] — the storefront and the mobile app
+    // both read it, and Woo compatibility is the whole point of this
+    // shape. The merchant's palette hex rides alongside in a new
+    // optional field instead, so nothing that consumes `options` today
+    // has to change.
     options: (opt.values ?? []).map((v) => v.value),
+    optionSwatches: (opt.values ?? [])
+      .map((v) => ({
+        value: v.value,
+        hex: (v as any).color?.hex ?? null,
+      }))
+      .filter((o) => o.hex),
   }));
 }
 

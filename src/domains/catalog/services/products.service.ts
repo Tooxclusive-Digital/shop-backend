@@ -1284,7 +1284,7 @@ export class ProductsService {
             id: string;
             name: string;
             position: number | null;
-            values: { value: string }[];
+            values: { value: string; hex?: string | null }[];
           }[]
         >();
 
@@ -1295,7 +1295,10 @@ export class ProductsService {
                 eq(o.companyId, companyId),
                 inArray(o.productId, variableProductIds),
               ),
-            with: { values: true },
+            // The palette colour rides along on a query that already
+            // runs once per page — cheap enough that the storefront
+            // never needs a denormalised hex copy.
+            with: { values: { with: { color: true } } },
           });
 
           for (const o of optionRows) {
@@ -1304,7 +1307,10 @@ export class ProductsService {
               id: o.id,
               name: o.name,
               position: o.position,
-              values: (o.values ?? []).map((v) => ({ value: v.value })),
+              values: (o.values ?? []).map((v) => ({
+                value: v.value,
+                hex: (v as any).color?.hex ?? null,
+              })),
             });
             optionsByProduct.set(o.productId, list);
           }
@@ -1485,7 +1491,7 @@ export class ProductsService {
       where: (fields, { eq }) => eq(fields.companyId, companyId),
       with: {
         variants: true,
-        options: { with: { values: true } },
+        options: { with: { values: { with: { color: true } } } },
         images: true,
         productCategories: { with: { category: true } },
         defaultVariant: true,
@@ -1509,7 +1515,7 @@ export class ProductsService {
       with: {
         variants: true,
         options: {
-          with: { values: true },
+          with: { values: { with: { color: true } } },
         },
         images: true,
         productCategories: {
@@ -1558,7 +1564,7 @@ export class ProductsService {
       with: {
         defaultImage: true,
         variants: { with: { image: true } },
-        options: { with: { values: true } },
+        options: { with: { values: { with: { color: true } } } },
         images: true,
         productCategories: { with: { category: true } },
         defaultVariant: true,
@@ -3051,7 +3057,7 @@ export class ProductsService {
         with: {
           defaultImage: true,
           images: true,
-          options: { with: { values: true } },
+          options: { with: { values: { with: { color: true } } } },
           productCategories: { with: { category: true } },
           // Colour swatches + hover image-swap on the storefront card read
           // variations off each product — only meaningful for variable
@@ -3688,7 +3694,7 @@ export class ProductsService {
             eq(o.companyId, companyId),
             inArray(o.productId, variableProductIds),
           ),
-        with: { values: true },
+        with: { values: { with: { color: true } } },
       });
 
       for (const o of optionRows) {

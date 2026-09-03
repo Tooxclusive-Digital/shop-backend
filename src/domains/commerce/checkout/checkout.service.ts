@@ -39,6 +39,8 @@ import { randomUUID } from 'crypto';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { CompleteCheckoutInput } from './input/complete-checkout.type';
 import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
+import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
+import { isSubscriptionUsable } from 'src/channels/admin/common/guards/subscription-status.util';
 import {
   buildWhatsAppCheckoutUrl,
   buildWhatsAppOrderMessage,
@@ -65,7 +67,28 @@ export class CheckoutService {
     private readonly shippingOptions: ShippingOptionsService,
     private readonly invoiceService: InvoiceService,
     private readonly paymentMethods: PaymentMethodsService,
+    private readonly subscriptions: CompanySubscriptionsService,
   ) {}
+
+  /**
+   * Storefronts stay browsable after a merchant's subscription lapses —
+   * a dead link on a salescenta.com subdomain punishes buyers who did
+   * nothing wrong — but they stop taking money. Applied at both ends of
+   * checkout: entering it (so a buyer is told before filling in details)
+   * and completing it (so a checkout opened before the lapse can't be
+   * completed after).
+   */
+  private async assertSubscriptionUsableOrThrow(companyId: string) {
+    const sub = await this.subscriptions.getWithPlan(companyId);
+
+    if (!isSubscriptionUsable(sub)) {
+      throw new BadRequestException({
+        code: 'STORE_NOT_ACCEPTING_ORDERS',
+        message:
+          'This store is not accepting orders at the moment. Please check back soon.',
+      });
+    }
+  }
 
   private toMoney(v: any): Money {
     if (v == null || v === '') return '0';
@@ -110,6 +133,8 @@ export class CheckoutService {
     ip?: string,
     opts?: { tx?: any }, // ✅ NEW
   ) {
+    await this.assertSubscriptionUsableOrThrow(companyId);
+
     const dbOrTx = opts?.tx ?? this.db;
 
     // return existing checkout for cart if present
@@ -1020,6 +1045,8 @@ export class CheckoutService {
     user?: User,
     ip?: string,
   ) {
+    await this.assertSubscriptionUsableOrThrow(companyId);
+
     const created = await this.db.transaction(async (tx) => {
       // 1) Lock checkout
       const [co] = await tx

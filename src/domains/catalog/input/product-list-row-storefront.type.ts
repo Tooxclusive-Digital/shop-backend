@@ -5,6 +5,10 @@ export type ProductListRowStoreFront = {
   id: string;
   name: string;
   slug: string;
+  /** The product's own description. Storefront list views (e.g. venam's
+   * list layout) show a clamped line or two of it; the PDP has its own
+   * detail mapper and doesn't read this. */
+  description?: string | null;
   imageUrl: string | null;
 
   minPrice: number | null;

@@ -12,6 +12,12 @@ export type StorefrontProduct = {
 
   price_html: string;
 
+  /** The product's own description, as stored (may contain HTML). Listing
+   * endpoints return it so a storefront can show a line or two per row;
+   * it's the consumer's job to clamp or strip it. Empty string when the
+   * product has none. */
+  description: string;
+
   average_rating: string;
   rating_count: number;
 

@@ -137,6 +137,7 @@ type ProductListRowStoreFront = {
   id: string;
   name: string;
   slug: string;
+  description?: string | null;
 
   minPrice: number | null;
   maxPrice: number | null;
@@ -660,6 +661,12 @@ export function mapProductsListToStorefront(
       name: p.name,
       slug: p.slug,
       permalink: buildPermalink(p.slug),
+
+      // Listing endpoints previously returned no description at all, so a
+      // storefront that wanted a line of copy per row had nothing to show.
+      // Kept as the raw stored value: it can be HTML, and it's the
+      // consumer that decides how much of it to render.
+      description: p.description ?? '',
 
       price: String(current),
       regular_price: String(regularMin),

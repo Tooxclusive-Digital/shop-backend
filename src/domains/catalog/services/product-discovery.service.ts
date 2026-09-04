@@ -63,7 +63,7 @@ export class ProductDiscoveryService {
       'catalog',
       'discovery',
       'latest',
-      'v3', // bump when the row shape changes (v3: sales-channel filter)
+      'v4', // bump when the row shape changes (v4: description added)
       storeId,
       JSON.stringify({ limit, offset, search }),
     ];
@@ -116,7 +116,7 @@ export class ProductDiscoveryService {
       'catalog',
       'discovery',
       'onSale',
-      'v3', // bump when the row shape changes (v3: sales-channel filter)
+      'v4', // bump when the row shape changes (v4: description added)
       storeId,
       JSON.stringify({ limit, offset, search }),
     ];
@@ -191,7 +191,7 @@ export class ProductDiscoveryService {
       'catalog',
       'discovery',
       'bestSellers',
-      'v3', // bump when the row shape changes (v3: sales-channel filter)
+      'v4', // bump when the row shape changes (v4: description added)
       storeId,
       JSON.stringify({ limit, offset, windowDays }),
     ];
@@ -269,6 +269,7 @@ export class ProductDiscoveryService {
         id: products.id,
         name: products.name,
         slug: products.slug,
+        description: products.description,
         imageUrl: productImages.url,
       })
       .from(products)
@@ -502,6 +503,7 @@ export class ProductDiscoveryService {
         id: base.id,
         name: base.name,
         slug: base.slug,
+        description: base.description ?? null,
         imageUrl: base.imageUrl ?? null,
 
         minPrice: price.minPrice,

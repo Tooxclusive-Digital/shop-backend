@@ -56,6 +56,19 @@ const ingest = process.env.LOGTAIL_INGEST_HOST; // e.g. s123.eu-nbg-2.betterstac
           ignore: (req) => ['/health', '/metrics'].includes(req.url ?? ''),
         },
 
+        // Only failures are worth shipping. pino-http's default puts
+        // 2xx/3xx at info, which — because a transport target can't
+        // filter below its parent logger's level (see the transport
+        // comment below) — meant every successful request was reaching
+        // Better Stack. Dropping them to 'silent' suppresses the
+        // per-request line entirely for successes, so 4xx/5xx are all
+        // that's left.
+        customLogLevel: (_req, res, err) => {
+          if (err || res.statusCode >= 500) return 'error';
+          if (res.statusCode >= 400) return 'warn';
+          return 'silent';
+        },
+
         // multi-target transports: pretty console (dev) + Better Stack
         transport: {
           targets: [
@@ -72,6 +85,13 @@ const ingest = process.env.LOGTAIL_INGEST_HOST; // e.g. s123.eu-nbg-2.betterstac
                   } as const,
                 ]
               : []),
+            // A transport target's `level` can only filter *upward* from
+            // the parent logger's level — it cannot be more restrictive.
+            // With the parent at info (prod default) or debug (LOG_LEVEL
+            // in .env), every info record reached this target no matter
+            // what LOGTAIL_LEVEL said, and nothing errored to signal it.
+            // customLogLevel above is what actually keeps 2xx/3xx out;
+            // this level is a floor, not the mechanism.
             ...(logtailToken && ingest
               ? [
                   {

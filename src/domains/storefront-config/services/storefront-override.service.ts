@@ -4,13 +4,14 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import {
   storefrontBases,
   storefrontOverrides,
+  storefrontThemes,
   stores,
 } from 'src/infrastructure/drizzle/schema';
 import { UpsertStorefrontOverrideInput } from '../input/upsert-storefront-override.type';
@@ -64,6 +65,65 @@ export class StorefrontOverrideService {
    * constraint directly as a raw Postgres error instead of a clean
    * default/rejection.
    */
+  /**
+   * Do two theme presets disagree about which home-section types they use?
+   *
+   * Used to decide whether a theme switch has to clear the merchant's
+   * `pages` snapshot. Sections are the only theme-shaped part of an
+   * override: the array replaces wholesale rather than merging, so
+   * carrying sections into a theme that cannot render them would leave a
+   * homepage that silently drops them and can never recover the new
+   * theme's own defaults.
+   *
+   * Compares the presets rather than a declared capability list, since no
+   * column records which types a theme renders. That is deliberately
+   * conservative in one direction — a merchant may have added a section
+   * type beyond their theme's preset (one modave store uses
+   * productCategoryGrid, which modave renders but its preset omits), so
+   * two themes can look different here while both render everything. The
+   * cost of a false positive is one cleared homepage on switch; the cost
+   * of a false negative is a permanently broken one. Erring toward the
+   * recoverable failure.
+   *
+   * Either theme missing (or having no sections) counts as compatible —
+   * there is nothing to conflict with.
+   */
+  private async themesHaveDifferentSections(
+    fromThemeId: string | null,
+    toThemeId: string,
+  ): Promise<boolean> {
+    if (!fromThemeId) return false;
+
+    const rows = await this.db.query.storefrontThemes.findMany({
+      where: inArray(storefrontThemes.id, [fromThemeId, toThemeId]),
+      columns: { id: true, pages: true },
+    });
+
+    const sectionTypes = (themeId: string): Set<string> => {
+      const row = rows.find((r) => r.id === themeId);
+      const sections = (row?.pages as any)?.home?.sections;
+      if (!Array.isArray(sections)) return new Set<string>();
+      return new Set(
+        sections
+          .map((s: any) => s?.type)
+          .filter((t: unknown): t is string => typeof t === 'string'),
+      );
+    };
+
+    const from = sectionTypes(fromThemeId);
+    const to = sectionTypes(toThemeId);
+
+    // Nothing to carry over, or nothing to carry into.
+    if (from.size === 0 || to.size === 0) return false;
+
+    // Only the types the merchant might be carrying matter: the target
+    // gaining sections the old theme lacked is harmless.
+    for (const type of from) {
+      if (!to.has(type)) return true;
+    }
+    return false;
+  }
+
   private async getDefaultBaseId() {
     const [base] = await this.db
       .select({ id: storefrontBases.id })
@@ -176,22 +236,39 @@ export class StorefrontOverrideService {
 
     const merge = StorefrontOverrideService.deepMerge;
 
-    // Switching to a different theme invalidates any previously-saved
-    // customization snapshot: pages/theme/ui/seo/header/footer were built
-    // against the OLD theme's shape (e.g. section types that only exist
-    // on that theme), and since arrays (like pages.home.sections) replace
-    // wholesale rather than merge, a stale snapshot would otherwise
-    // permanently shadow the new theme's own sections forever. Reset those
-    // fields to {} so the new theme's values flow through cleanly — unless
-    // this same call also explicitly supplies new values for them, which
-    // still win via the normal dto branches below.
     const isThemeChange =
       dto.themeId !== undefined &&
       existing !== undefined &&
       dto.themeId !== existing.themeId;
 
-    const baseForMerge = isThemeChange
-      ? { theme: {}, ui: {}, seo: {}, header: {}, footer: {}, pages: {} }
+    // A theme switch used to wipe pages/theme/ui/seo/header/footer to {}.
+    // The risk it guarded against is real but narrow: arrays (like
+    // pages.home.sections) replace wholesale rather than merge, so a
+    // snapshot full of section types the NEW theme cannot render would
+    // permanently shadow that theme's own sections.
+    //
+    // But it only applies between themes with genuinely different section
+    // vocabularies. Among the themes a merchant can actually pick from the
+    // gallery, none qualify — modave and venam render an identical set,
+    // and andrea renders that same set plus its own localGallery,
+    // delegating everything else to modave's dispatcher. The bespoke
+    // themes with their own vocabularies (lsahome, serene, greysteed) are
+    // showInGallery=false, so no store can switch into them at all.
+    //
+    // Wiping unconditionally therefore destroyed a merchant's colours,
+    // fonts, logo, SEO, nav and footer on every switch, for a danger that
+    // could not occur. Now the reset happens only when the two themes'
+    // presets actually disagree about section types — and even then it
+    // spares the fields that carry no theme-specific structure.
+    const needsPagesReset =
+      isThemeChange &&
+      (await this.themesHaveDifferentSections(existing!.themeId, dto.themeId!));
+
+    // seo/theme/ui/header/footer are keyed the same across every theme
+    // (title, colours, fonts, nav, social...), so they always carry over.
+    // Only pages is shaped by the theme, and only it is ever cleared.
+    const baseForMerge = needsPagesReset
+      ? { ...existing, pages: {} }
       : existing;
 
     // update if exists
@@ -200,27 +277,22 @@ export class StorefrontOverrideService {
       .set({
         ...(dto.baseId !== undefined ? { baseId: dto.baseId } : {}),
         ...(dto.themeId !== undefined ? { themeId: dto.themeId } : {}),
-        ...(isThemeChange && dto.theme === undefined ? { theme: {} } : {}),
         ...(dto.theme !== undefined
           ? { theme: merge(baseForMerge?.theme, dto.theme) }
           : {}),
-        ...(isThemeChange && dto.ui === undefined ? { ui: {} } : {}),
         ...(dto.ui !== undefined
           ? { ui: merge(baseForMerge?.ui, dto.ui) }
           : {}),
-        ...(isThemeChange && dto.seo === undefined ? { seo: {} } : {}),
         ...(dto.seo !== undefined
           ? { seo: merge(baseForMerge?.seo, dto.seo) }
           : {}),
-        ...(isThemeChange && dto.header === undefined ? { header: {} } : {}),
         ...(dto.header !== undefined
           ? { header: merge(baseForMerge?.header, dto.header) }
           : {}),
-        ...(isThemeChange && dto.footer === undefined ? { footer: {} } : {}),
         ...(dto.footer !== undefined
           ? { footer: merge(baseForMerge?.footer, dto.footer) }
           : {}),
-        ...(isThemeChange && dto.pages === undefined ? { pages: {} } : {}),
+        ...(needsPagesReset && dto.pages === undefined ? { pages: {} } : {}),
         ...(dto.pages !== undefined
           ? { pages: merge(baseForMerge?.pages, dto.pages) }
           : {}),

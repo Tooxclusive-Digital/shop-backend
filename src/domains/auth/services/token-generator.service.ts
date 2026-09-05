@@ -48,6 +48,38 @@ export class TokenGeneratorService {
     return { accessToken, refreshToken };
   }
 
+  /**
+   * A token that acts as the merchant, marked with who is really driving.
+   *
+   * Access-only: no refresh token is issued, and the refresh endpoint
+   * rejects a token carrying `act`. Without that, support could exchange
+   * a bounded 24-hour grant for a clean 4-hour token with no `act` claim
+   * — turning attributed, time-boxed access into unattributed access
+   * that renews indefinitely.
+   *
+   * Short expiry regardless of the grant's remaining window: the token is
+   * the thing that leaks, the grant is the thing that authorises. A stale
+   * token dies quickly; support's client asks for another while the grant
+   * is still live.
+   */
+  async generateImpersonationToken(params: {
+    merchant: { id: string; email: string };
+    actingAdminUserId: string;
+    grantId: string;
+  }) {
+    const payload = {
+      sub: params.merchant.id,
+      email: params.merchant.email,
+      act: params.actingAdminUserId,
+      gid: params.grantId,
+    };
+
+    return this.jwtService.sign(payload, {
+      secret: this.mustGetString('JWT_SECRET'),
+      expiresIn: 30 * 60,
+    });
+  }
+
   async generateTempToken(user: any) {
     const payload = { sub: user.id, email: user.email };
     const secret = this.mustGetString('JWT_SECRET');

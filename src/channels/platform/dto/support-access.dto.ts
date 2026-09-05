@@ -17,3 +17,13 @@ export class RequestSupportAccessDto {
   @MaxLength(300)
   reason: string;
 }
+
+export class IssueImpersonationTokenDto {
+  /**
+   * Who is asking to act. Checked against the grant's requester — a
+   * colleague's approval is not transferable, and the audit trail has to
+   * name whoever actually made each change.
+   */
+  @IsUUID()
+  actingAdminUserId: string;
+}

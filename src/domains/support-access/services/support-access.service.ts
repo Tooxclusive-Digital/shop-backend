@@ -11,6 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  adminUsers,
   companies,
   companyRoles,
   supportAccessGrants,
@@ -145,6 +146,60 @@ export class SupportAccessService {
     };
   }
 
+  /**
+   * Tell the operator who asked what the merchant decided. Never throws:
+   * the decision is already committed, and failing the merchant's request
+   * because our own notification bounced would be the wrong way round.
+   */
+  private async notifyRequester(
+    grant: typeof supportAccessGrants.$inferSelect,
+    approved: boolean,
+  ) {
+    try {
+      const [operator] = await this.db
+        .select({ email: adminUsers.email, name: adminUsers.name })
+        .from(adminUsers)
+        .where(eq(adminUsers.id, grant.requestedByAdminUserId))
+        .limit(1)
+        .execute();
+
+      if (!operator) return;
+
+      const [merchant] = await this.db
+        .select({
+          firstName: users.firstName,
+          lastName: users.lastName,
+          companyName: companies.name,
+        })
+        .from(users)
+        .innerJoin(companies, eq(companies.id, users.companyId))
+        .where(eq(users.id, grant.merchantUserId))
+        .limit(1)
+        .execute();
+
+      await this.email.sendDecision({
+        email: operator.email,
+        name: operator.name,
+        merchantName:
+          [merchant?.firstName, merchant?.lastName].filter(Boolean).join(' ') ||
+          'The merchant',
+        storeName: merchant?.companyName ?? 'their store',
+        reason: grant.reason,
+        approved,
+        expiresAt: grant.sessionExpiresAt
+          ? grant.sessionExpiresAt.toLocaleString('en-GB', {
+              day: 'numeric',
+              month: 'short',
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : undefined,
+      });
+    } catch (err) {
+      console.error('support-access: could not notify requester', err);
+    }
+  }
+
   async approve(token: string) {
     const grant = await this.findByToken(token);
     const status = this.statusOf(grant);
@@ -169,6 +224,8 @@ export class SupportAccessService {
       .returning()
       .execute();
 
+    await this.notifyRequester(updated, true);
+
     return { status: 'approved' as const, expiresAt: updated.sessionExpiresAt };
   }
 
@@ -184,6 +241,11 @@ export class SupportAccessService {
       .set({ deniedAt: new Date(), updatedAt: new Date() })
       .where(eq(supportAccessGrants.id, grant.id))
       .execute();
+
+    // Also notified on a decline: support needs to know not to wait, and
+    // that asking again without talking to the merchant first would be
+    // pestering them.
+    await this.notifyRequester(grant, false);
 
     return { status: 'denied' as const };
   }
@@ -361,6 +423,46 @@ export class SupportAccessService {
       .execute();
   }
 
+  /**
+   * Every request this operator has made, newest first.
+   *
+   * The support UI's main view: without it a merchant's approval lands
+   * silently and there is nowhere to see that it happened, let alone act
+   * on it.
+   */
+  async listForOperator(adminUserId: string) {
+    const rows = await this.db
+      .select({
+        id: supportAccessGrants.id,
+        reason: supportAccessGrants.reason,
+        createdAt: supportAccessGrants.createdAt,
+        consentedAt: supportAccessGrants.consentedAt,
+        sessionExpiresAt: supportAccessGrants.sessionExpiresAt,
+        deniedAt: supportAccessGrants.deniedAt,
+        revokedAt: supportAccessGrants.revokedAt,
+        consentExpiresAt: supportAccessGrants.consentExpiresAt,
+        companyName: companies.name,
+        merchantEmail: users.email,
+      })
+      .from(supportAccessGrants)
+      .innerJoin(companies, eq(companies.id, supportAccessGrants.companyId))
+      .innerJoin(users, eq(users.id, supportAccessGrants.merchantUserId))
+      .where(eq(supportAccessGrants.requestedByAdminUserId, adminUserId))
+      .orderBy(desc(supportAccessGrants.createdAt))
+      .limit(50)
+      .execute();
+
+    return rows.map((r) => ({
+      id: r.id,
+      reason: r.reason,
+      companyName: r.companyName,
+      merchantEmail: r.merchantEmail,
+      requestedAt: r.createdAt,
+      sessionExpiresAt: r.sessionExpiresAt,
+      status: this.statusOf(r),
+    }));
+  }
+
   /** History for a company — what support has asked for and when. */
   async listForCompany(companyId: string) {
     const grants = await this.db
@@ -380,7 +482,19 @@ export class SupportAccessService {
     }));
   }
 
-  private statusOf(grant: typeof supportAccessGrants.$inferSelect) {
+  /**
+   * Takes only the five fields it reads, not a whole row: callers that
+   * select a subset (the operator's list joins in company and merchant
+   * columns) can then share this rather than casting a partial row to a
+   * full one, which TypeScript rightly refuses.
+   */
+  private statusOf(grant: {
+    revokedAt: Date | null;
+    deniedAt: Date | null;
+    consentedAt: Date | null;
+    sessionExpiresAt: Date | null;
+    consentExpiresAt: Date;
+  }) {
     if (grant.revokedAt) return 'revoked' as const;
     if (grant.deniedAt) return 'denied' as const;
 

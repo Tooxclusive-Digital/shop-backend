@@ -68,6 +68,12 @@ export class PlatformSupportAccessController extends BaseController {
     });
   }
 
+  /** Everything this operator has requested — the support UI's main list. */
+  @Get('mine/:adminUserId')
+  async listMine(@Param('adminUserId', ParseUUIDPipe) adminUserId: string) {
+    return this.supportAccess.listForOperator(adminUserId);
+  }
+
   /** History for one company — what was asked, when, and how it ended. */
   @Get('company/:companyId')
   async listForCompany(@Param('companyId', ParseUUIDPipe) companyId: string) {

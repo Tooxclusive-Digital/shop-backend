@@ -9,6 +9,9 @@ import { DomainsModule } from './domains/domains.module';
 import { CacheModule } from './infrastructure/cache/cache.module';
 import { ThrottlerModule, seconds } from '@nestjs/throttler';
 import { ChannelsModule } from './channels/channels.module';
+import { APP_INTERCEPTOR } from '@nestjs/core';
+import { AuditModule } from './domains/audit/audit.module';
+import { AuditInterceptor } from './channels/admin/audit/audit.interceptor';
 
 @Module({
   imports: [
@@ -59,6 +62,20 @@ import { ChannelsModule } from './channels/channels.module';
         },
       ],
     }),
+    AuditModule,
+  ],
+  providers: [
+    // Global rather than per-controller: the interceptor early-returns on
+    // any route without @Audit metadata, so this does not change
+    // behaviour for existing routes. It exists so that support staff
+    // acting inside a merchant's account are logged on EVERY mutating
+    // request — only a handful of routes carry @Audit, and full CRUD by
+    // a third party has to be recorded wherever it happens, not only
+    // where someone remembered to opt in.
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: AuditInterceptor,
+    },
   ],
 })
 export class AppModule {}

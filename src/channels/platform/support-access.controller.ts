@@ -35,16 +35,16 @@ export class PlatformSupportAccessController extends BaseController {
     super();
   }
 
-  /** Find a merchant to request access for. */
+  /** Find a store owner to request access from. */
   @Get('search')
   async search(@Query('q') q: string) {
-    return this.supportAccess.searchCompanies(q ?? '');
+    return this.supportAccess.searchOwners(q ?? '');
   }
 
   @Post('request')
   async request(@Body() dto: RequestSupportAccessDto) {
     return this.supportAccess.requestAccess({
-      companyId: dto.companyId,
+      merchantUserId: dto.merchantUserId,
       requestedByAdminUserId: dto.requestedByAdminUserId,
       reason: dto.reason,
     });

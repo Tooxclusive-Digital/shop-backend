@@ -1,8 +1,14 @@
 import { IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 
 export class RequestSupportAccessDto {
+  /**
+   * The specific owner support picked from the search. Not a companyId:
+   * a company can have several owners, and choosing for them means the
+   * consent request goes to whoever a heuristic lands on rather than
+   * whoever support actually meant to contact.
+   */
   @IsUUID()
-  companyId: string;
+  merchantUserId: string;
 
   @IsUUID()
   requestedByAdminUserId: string;

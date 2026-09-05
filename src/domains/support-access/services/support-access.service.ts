@@ -12,6 +12,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   companies,
+  companyRoles,
   supportAccessGrants,
   users,
 } from 'src/infrastructure/drizzle/schema';
@@ -44,30 +45,36 @@ export class SupportAccessService {
    * grants nothing until they approve.
    */
   async requestAccess(params: {
-    companyId: string;
+    /** The specific owner support selected — not a company to guess from. */
+    merchantUserId: string;
     requestedByAdminUserId: string;
     reason: string;
   }) {
+    // Re-checked rather than trusted from the request: this decides who
+    // receives a link that can grant access to a business, so the role
+    // has to hold at send time, not just when the search ran.
     const [merchant] = await this.db
       .select({
         id: users.id,
         email: users.email,
         firstName: users.firstName,
         companyId: users.companyId,
+        role: companyRoles.name,
       })
       .from(users)
-      .where(
-        and(eq(users.companyId, params.companyId), eq(users.isActive, true)),
-      )
-      // The company's own account holder, not an invited staff member:
-      // consent to let an outsider in should come from whoever owns the
-      // business, and the oldest active user is that person.
-      .orderBy(users.createdAt)
+      .innerJoin(companyRoles, eq(companyRoles.id, users.companyRoleId))
+      .where(and(eq(users.id, params.merchantUserId), eq(users.isActive, true)))
       .limit(1)
       .execute();
 
     if (!merchant) {
-      throw new NotFoundException('No active user found for this company');
+      throw new NotFoundException('That merchant account no longer exists.');
+    }
+
+    if (merchant.role !== 'owner') {
+      throw new ForbiddenException(
+        'Support access can only be requested from a store owner.',
+      );
     }
 
     // Raw token goes in the email and is never stored; only its hash is.
@@ -77,7 +84,9 @@ export class SupportAccessService {
     const [grant] = await this.db
       .insert(supportAccessGrants)
       .values({
-        companyId: params.companyId,
+        // From the user row, so the grant can never name a company the
+        // selected owner does not belong to.
+        companyId: merchant.companyId,
         merchantUserId: merchant.id,
         requestedByAdminUserId: params.requestedByAdminUserId,
         reason: params.reason.trim(),
@@ -315,34 +324,41 @@ export class SupportAccessService {
    * Returns the account-holder's email so support can confirm they are
    * about to email the right person before sending.
    */
-  async searchCompanies(query: string) {
+  async searchOwners(query: string) {
     const q = query.trim();
     if (q.length < 2) return [];
 
-    const rows = await this.db
+    // One row per OWNER, not per company. Support is choosing a person to
+    // email, not a business — a company can have several owners (one here
+    // has three), and picking for them means the request goes to whoever
+    // a heuristic lands on rather than whoever support meant.
+    //
+    // Owners only: consenting to let an outsider into the business is not
+    // something a sales or warehouse_staff account should be able to do
+    // on the owner's behalf. That is a question of authority, not
+    // convenience.
+    return this.db
       .select({
+        merchantUserId: users.id,
         companyId: companies.id,
         companyName: companies.name,
         email: users.email,
         firstName: users.firstName,
         lastName: users.lastName,
       })
-      .from(companies)
-      .innerJoin(users, eq(users.companyId, companies.id))
+      .from(users)
+      .innerJoin(companies, eq(companies.id, users.companyId))
+      .innerJoin(companyRoles, eq(companyRoles.id, users.companyRoleId))
       .where(
-        sql`(${companies.name} ILIKE ${'%' + q + '%'} OR ${users.email} ILIKE ${'%' + q + '%'})`,
+        and(
+          eq(users.isActive, true),
+          eq(companyRoles.name, 'owner'),
+          sql`(${companies.name} ILIKE ${'%' + q + '%'} OR ${users.email} ILIKE ${'%' + q + '%'})`,
+        ),
       )
-      .limit(40)
+      .orderBy(companies.name, users.email)
+      .limit(25)
       .execute();
-
-    // One row per company: the join fans out across every user, and
-    // support is choosing a business, not a person.
-    const byCompany = new Map<string, (typeof rows)[number]>();
-    for (const row of rows) {
-      if (!byCompany.has(row.companyId)) byCompany.set(row.companyId, row);
-    }
-
-    return [...byCompany.values()].slice(0, 20);
   }
 
   /** History for a company — what support has asked for and when. */

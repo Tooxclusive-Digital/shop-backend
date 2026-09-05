@@ -20,7 +20,11 @@ import { SupportAccessService } from 'src/domains/support-access/services/suppor
  * that makes granting access tolerable in the first place. Any user of
  * the company can do both.
  */
-@Controller('support-access')
+// 'account/support-access', not 'support-access': the public consent
+// page (platform/public-support-access.controller.ts) owns that prefix,
+// and its URL is baked into already-sent emails. Two controllers on the
+// same path is a boot-time crash under Fastify, not a runtime surprise.
+@Controller('account/support-access')
 @UseGuards(JwtAuthGuard)
 export class AdminSupportAccessController extends BaseController {
   constructor(private readonly supportAccess: SupportAccessService) {

@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   HttpException,
   Injectable,
   Logger,
@@ -30,6 +31,16 @@ export class JwtAuthGuard implements CanActivate {
       if (!isAuthenticated) return false;
     } catch (error: any) {
       this.logger.error(error.message);
+
+      // A revoked or expired support-access grant arrives here as a
+      // ForbiddenException. It must stay a 403: the admin client retries
+      // on 401 after refreshing, and a token refresh can never revive a
+      // grant the merchant has ended — so a 401 would loop forever
+      // instead of surfacing "this session is over" once.
+      if (error instanceof ForbiddenException) {
+        this.handleForbidden(request, error.message);
+      }
+
       this.handleUnauthorized(request, error.message);
     }
 

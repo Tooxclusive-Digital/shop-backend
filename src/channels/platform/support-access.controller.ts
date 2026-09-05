@@ -10,7 +10,10 @@ import {
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { SupportAccessService } from 'src/domains/support-access/services/support-access.service';
 import { PlatformAdminGuard } from './platform-admin.guard';
-import { RequestSupportAccessDto } from './dto/support-access.dto';
+import {
+  IssueImpersonationTokenDto,
+  RequestSupportAccessDto,
+} from './dto/support-access.dto';
 
 /**
  * Support staff's side: ask a merchant for access, and see what has been
@@ -37,6 +40,24 @@ export class PlatformSupportAccessController extends BaseController {
       companyId: dto.companyId,
       requestedByAdminUserId: dto.requestedByAdminUserId,
       reason: dto.reason,
+    });
+  }
+
+  /**
+   * Exchange an approved grant for a token that acts as the merchant.
+   *
+   * The grant is re-checked here on every call, so a merchant who revokes
+   * mid-session cuts support off at the next request rather than when the
+   * current token happens to expire.
+   */
+  @Post(':grantId/token')
+  async issueToken(
+    @Param('grantId', ParseUUIDPipe) grantId: string,
+    @Body() dto: IssueImpersonationTokenDto,
+  ) {
+    return this.supportAccess.issueImpersonationToken({
+      grantId,
+      actingAdminUserId: dto.actingAdminUserId,
     });
   }
 

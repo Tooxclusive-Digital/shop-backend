@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
   Inject,
@@ -10,7 +11,11 @@ import { ConfigService } from '@nestjs/config';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
-import { companyRoles, users } from 'src/infrastructure/drizzle/schema';
+import {
+  companyRoles,
+  supportAccessGrants,
+  users,
+} from 'src/infrastructure/drizzle/schema';
 import { PermissionsService } from 'src/domains/iam/permissions/permissions.service';
 
 @Injectable()
@@ -38,14 +43,69 @@ export class PrimaryGuard implements CanActivate {
       // through to request.user so the audit interceptor can record who
       // actually performed each action, while every downstream
       // tenant-scoped query still sees the merchant.
-      request['user'] = payload.act
-        ? { ...user, impersonatedBy: payload.act as string }
-        : user;
-    } catch {
+      if (payload.act) {
+        // The token proves a grant existed when it was minted; this
+        // proves the grant is still live NOW. Without the re-check, a
+        // merchant who revokes mid-session would stay exposed until the
+        // token expired — the revoke button would be theatre.
+        await this.assertGrantStillLive(payload.gid, payload.act);
+
+        request['user'] = { ...user, impersonatedBy: payload.act as string };
+      } else {
+        request['user'] = user;
+      }
+    } catch (err) {
+      // A dead grant is not an expired token: re-authenticating would not
+      // help, and the admin client retries on 401, so a 401 here would
+      // loop. Let it through as the 403 it was thrown as.
+      if (err instanceof ForbiddenException) throw err;
       throw new UnauthorizedException();
     }
 
     return true;
+  }
+
+  /**
+   * Is the grant behind an impersonation token still usable?
+   *
+   * Checked on every request rather than only at mint time. The token is
+   * short-lived, but "short" is still long enough for a merchant to hit
+   * revoke and expect it to mean something.
+   */
+  private async assertGrantStillLive(
+    grantId: string,
+    actingAdminUserId: string,
+  ) {
+    if (!grantId) {
+      throw new ForbiddenException('Impersonation token is missing its grant.');
+    }
+
+    const [grant] = await this.db
+      .select({
+        id: supportAccessGrants.id,
+        requestedBy: supportAccessGrants.requestedByAdminUserId,
+        consentedAt: supportAccessGrants.consentedAt,
+        sessionExpiresAt: supportAccessGrants.sessionExpiresAt,
+        revokedAt: supportAccessGrants.revokedAt,
+        deniedAt: supportAccessGrants.deniedAt,
+      })
+      .from(supportAccessGrants)
+      .where(eq(supportAccessGrants.id, grantId))
+      .limit(1)
+      .execute();
+
+    const live =
+      grant &&
+      !grant.revokedAt &&
+      !grant.deniedAt &&
+      grant.consentedAt &&
+      grant.sessionExpiresAt &&
+      grant.sessionExpiresAt > new Date() &&
+      grant.requestedBy === actingAdminUserId;
+
+    if (!live) {
+      throw new ForbiddenException('This support session is no longer active.');
+    }
   }
 
   private extractTokenFromHeader(request: any): string | undefined {

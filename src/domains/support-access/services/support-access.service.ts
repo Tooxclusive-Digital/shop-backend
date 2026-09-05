@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -11,6 +12,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { supportAccessGrants, users } from 'src/infrastructure/drizzle/schema';
 import { SupportAccessEmailService } from 'src/domains/notification/email/services/support-access.service';
+import { TokenGeneratorService } from 'src/domains/auth/services/token-generator.service';
 
 /** How long the merchant has to click Approve. Long on purpose: a dead
  *  link means support has to email them all over again. */
@@ -26,6 +28,7 @@ export class SupportAccessService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly config: ConfigService,
     private readonly email: SupportAccessEmailService,
+    private readonly tokens: TokenGeneratorService,
   ) {}
 
   private hash(token: string): string {
@@ -214,6 +217,79 @@ export class SupportAccessService {
       .execute();
 
     return grant ?? null;
+  }
+
+  /**
+   * Exchange a live grant for an impersonation token.
+   *
+   * The grant is re-checked on every call, not just the first: a merchant
+   * who revokes mid-session must lose support immediately, and a token
+   * that outlived its grant must not be renewable.
+   */
+  async issueImpersonationToken(params: {
+    grantId: string;
+    actingAdminUserId: string;
+  }) {
+    const [grant] = await this.db
+      .select()
+      .from(supportAccessGrants)
+      .where(eq(supportAccessGrants.id, params.grantId))
+      .limit(1)
+      .execute();
+
+    if (!grant) throw new NotFoundException('Grant not found');
+
+    const status = this.statusOf(grant);
+    if (status !== 'active') {
+      // Deliberately specific: support needs to know whether to wait, ask
+      // again, or stop. None of it is sensitive — they already know a
+      // request exists, having made it.
+      throw new ForbiddenException(
+        status === 'pending'
+          ? 'The merchant has not approved this request yet.'
+          : status === 'revoked'
+            ? 'The merchant revoked this access.'
+            : status === 'denied'
+              ? 'The merchant denied this request.'
+              : 'This access has ended. Request it again.',
+      );
+    }
+
+    // Whoever asked is the only one who may act on it. Without this, any
+    // support operator could ride a colleague's approved grant, and the
+    // audit trail would name the wrong person.
+    if (grant.requestedByAdminUserId !== params.actingAdminUserId) {
+      throw new ForbiddenException(
+        'This access was granted to a different team member.',
+      );
+    }
+
+    const [merchant] = await this.db
+      .select({ id: users.id, email: users.email })
+      .from(users)
+      .where(eq(users.id, grant.merchantUserId))
+      .limit(1)
+      .execute();
+
+    if (!merchant) throw new NotFoundException('Merchant user not found');
+
+    const accessToken = await this.tokens.generateImpersonationToken({
+      merchant,
+      actingAdminUserId: params.actingAdminUserId,
+      grantId: grant.id,
+    });
+
+    await this.db
+      .update(supportAccessGrants)
+      .set({ lastResumedAt: new Date(), updatedAt: new Date() })
+      .where(eq(supportAccessGrants.id, grant.id))
+      .execute();
+
+    return {
+      accessToken,
+      companyId: grant.companyId,
+      sessionExpiresAt: grant.sessionExpiresAt,
+    };
   }
 
   /** History for a company — what support has asked for and when. */

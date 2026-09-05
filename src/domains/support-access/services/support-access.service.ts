@@ -10,7 +10,11 @@ import { randomBytes, createHash } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { supportAccessGrants, users } from 'src/infrastructure/drizzle/schema';
+import {
+  companies,
+  supportAccessGrants,
+  users,
+} from 'src/infrastructure/drizzle/schema';
 import { SupportAccessEmailService } from 'src/domains/notification/email/services/support-access.service';
 import { TokenGeneratorService } from 'src/domains/auth/services/token-generator.service';
 
@@ -290,6 +294,46 @@ export class SupportAccessService {
       companyId: grant.companyId,
       sessionExpiresAt: grant.sessionExpiresAt,
     };
+  }
+
+  /**
+   * Find a merchant to request access for.
+   *
+   * Support has no other way to get a companyId — there is no company
+   * browser in this tool, and asking them to paste a UUID from a database
+   * is how the wrong merchant gets emailed.
+   *
+   * Returns the account-holder's email so support can confirm they are
+   * about to email the right person before sending.
+   */
+  async searchCompanies(query: string) {
+    const q = query.trim();
+    if (q.length < 2) return [];
+
+    const rows = await this.db
+      .select({
+        companyId: companies.id,
+        companyName: companies.name,
+        email: users.email,
+        firstName: users.firstName,
+        lastName: users.lastName,
+      })
+      .from(companies)
+      .innerJoin(users, eq(users.companyId, companies.id))
+      .where(
+        sql`(${companies.name} ILIKE ${'%' + q + '%'} OR ${users.email} ILIKE ${'%' + q + '%'})`,
+      )
+      .limit(40)
+      .execute();
+
+    // One row per company: the join fans out across every user, and
+    // support is choosing a business, not a person.
+    const byCompany = new Map<string, (typeof rows)[number]>();
+    for (const row of rows) {
+      if (!byCompany.has(row.companyId)) byCompany.set(row.companyId, row);
+    }
+
+    return [...byCompany.values()].slice(0, 20);
   }
 
   /** History for a company — what support has asked for and when. */

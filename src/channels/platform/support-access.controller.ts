@@ -5,6 +5,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
@@ -32,6 +33,12 @@ import {
 export class PlatformSupportAccessController extends BaseController {
   constructor(private readonly supportAccess: SupportAccessService) {
     super();
+  }
+
+  /** Find a merchant to request access for. */
+  @Get('search')
+  async search(@Query('q') q: string) {
+    return this.supportAccess.searchCompanies(q ?? '');
   }
 
   @Post('request')

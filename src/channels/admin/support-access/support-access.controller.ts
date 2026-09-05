@@ -1,5 +1,6 @@
 import {
   Controller,
+  ForbiddenException,
   Get,
   Param,
   ParseUUIDPipe,
@@ -40,6 +41,13 @@ export class AdminSupportAccessController extends BaseController {
   /** The live grant, if any — what the in-app banner reads. */
   @Get('active')
   async active(@CurrentUser() user: User) {
+    // Nothing for the operator who is doing the impersonating: the banner
+    // this feeds is the merchant's notice that someone else is in their
+    // account, and their control to end it. Showing it to support would
+    // let them close their own session by accident, and would tell them
+    // nothing they do not already know.
+    if (user.impersonatedBy) return null;
+
     const grant = await this.supportAccess.findActiveGrant(user.companyId);
     if (!grant) return null;
     return {
@@ -55,6 +63,15 @@ export class AdminSupportAccessController extends BaseController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: User,
   ) {
+    // Ending the session is the merchant's decision. An operator acting
+    // in their account is not them, and hiding the button while leaving
+    // the route open would be a UI detail standing in for a rule.
+    if (user.impersonatedBy) {
+      throw new ForbiddenException(
+        'Only the store owner can end a support session.',
+      );
+    }
+
     return this.supportAccess.revoke(id, user.companyId);
   }
 }

@@ -11,6 +11,12 @@ export type User = {
   permissions: string[];
   firstName: string;
   lastName: string;
+  /**
+   * Set by PrimaryGuard only when this request is a support operator
+   * acting inside the merchant's account. Absent for a merchant acting as
+   * themselves — the ordinary case.
+   */
+  impersonatedBy?: string;
 };
 
 export type JwtType = {

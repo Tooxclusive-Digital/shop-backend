@@ -1,0 +1,252 @@
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
+import { randomBytes, createHash } from 'crypto';
+import { ConfigService } from '@nestjs/config';
+import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { db } from 'src/infrastructure/drizzle/types/drizzle';
+import { supportAccessGrants, users } from 'src/infrastructure/drizzle/schema';
+import { SupportAccessEmailService } from 'src/domains/notification/email/services/support-access.service';
+
+/** How long the merchant has to click Approve. Long on purpose: a dead
+ *  link means support has to email them all over again. */
+const CONSENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** How long support can work once approved. Short on purpose: this clock
+ *  is support's own, and they know when they are at their desk. */
+const SESSION_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+@Injectable()
+export class SupportAccessService {
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly config: ConfigService,
+    private readonly email: SupportAccessEmailService,
+  ) {}
+
+  private hash(token: string): string {
+    return createHash('sha256').update(token).digest('hex');
+  }
+
+  /**
+   * Support asks a merchant for access. Emails them a consent link;
+   * grants nothing until they approve.
+   */
+  async requestAccess(params: {
+    companyId: string;
+    requestedByAdminUserId: string;
+    reason: string;
+  }) {
+    const [merchant] = await this.db
+      .select({
+        id: users.id,
+        email: users.email,
+        firstName: users.firstName,
+        companyId: users.companyId,
+      })
+      .from(users)
+      .where(
+        and(eq(users.companyId, params.companyId), eq(users.isActive, true)),
+      )
+      // The company's own account holder, not an invited staff member:
+      // consent to let an outsider in should come from whoever owns the
+      // business, and the oldest active user is that person.
+      .orderBy(users.createdAt)
+      .limit(1)
+      .execute();
+
+    if (!merchant) {
+      throw new NotFoundException('No active user found for this company');
+    }
+
+    // Raw token goes in the email and is never stored; only its hash is.
+    const token = randomBytes(32).toString('hex');
+    const now = new Date();
+
+    const [grant] = await this.db
+      .insert(supportAccessGrants)
+      .values({
+        companyId: params.companyId,
+        merchantUserId: merchant.id,
+        requestedByAdminUserId: params.requestedByAdminUserId,
+        reason: params.reason.trim(),
+        tokenHash: this.hash(token),
+        consentExpiresAt: new Date(now.getTime() + CONSENT_WINDOW_MS),
+      })
+      .returning()
+      .execute();
+
+    const baseUrl = this.config.get<string>('CLIENT_URL');
+    await this.email.sendConsentRequest({
+      email: merchant.email,
+      name: merchant.firstName || 'there',
+      reason: grant.reason,
+      approveUrl: `${baseUrl}/support-access/${token}?decision=approve`,
+      denyUrl: `${baseUrl}/support-access/${token}?decision=deny`,
+    });
+
+    // The raw token is deliberately not returned: support must not be
+    // able to approve on the merchant's behalf.
+    return { id: grant.id, status: 'pending' as const };
+  }
+
+  /** Look up a grant by the raw token from the consent link. */
+  private async findByToken(token: string) {
+    const [grant] = await this.db
+      .select()
+      .from(supportAccessGrants)
+      .where(eq(supportAccessGrants.tokenHash, this.hash(token)))
+      .limit(1)
+      .execute();
+
+    if (!grant) throw new NotFoundException('This link is not valid.');
+    return grant;
+  }
+
+  /**
+   * What the merchant sees before deciding — who is asking, and why.
+   * Kept deliberately thin: this is reachable with only a token.
+   */
+  async describeForConsent(token: string) {
+    const grant = await this.findByToken(token);
+    return {
+      reason: grant.reason,
+      requestedAt: grant.createdAt,
+      status: this.statusOf(grant),
+    };
+  }
+
+  async approve(token: string) {
+    const grant = await this.findByToken(token);
+    const status = this.statusOf(grant);
+
+    if (status !== 'pending') {
+      throw new BadRequestException(
+        status === 'expired'
+          ? 'This request has expired. Ask support to send a new one.'
+          : 'This request has already been answered.',
+      );
+    }
+
+    const now = new Date();
+    const [updated] = await this.db
+      .update(supportAccessGrants)
+      .set({
+        consentedAt: now,
+        sessionExpiresAt: new Date(now.getTime() + SESSION_WINDOW_MS),
+        updatedAt: now,
+      })
+      .where(eq(supportAccessGrants.id, grant.id))
+      .returning()
+      .execute();
+
+    return { status: 'approved' as const, expiresAt: updated.sessionExpiresAt };
+  }
+
+  async deny(token: string) {
+    const grant = await this.findByToken(token);
+
+    if (this.statusOf(grant) !== 'pending') {
+      throw new BadRequestException('This request has already been answered.');
+    }
+
+    await this.db
+      .update(supportAccessGrants)
+      .set({ deniedAt: new Date(), updatedAt: new Date() })
+      .where(eq(supportAccessGrants.id, grant.id))
+      .execute();
+
+    return { status: 'denied' as const };
+  }
+
+  /**
+   * Revoke an already-approved grant. Separate from deny so the merchant
+   * can end a session they consented to — the control that makes
+   * "someone else is in my account" tolerable.
+   */
+  async revoke(grantId: string, companyId: string) {
+    const [grant] = await this.db
+      .select()
+      .from(supportAccessGrants)
+      .where(
+        and(
+          eq(supportAccessGrants.id, grantId),
+          eq(supportAccessGrants.companyId, companyId),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    if (!grant) throw new NotFoundException('Grant not found');
+
+    await this.db
+      .update(supportAccessGrants)
+      .set({ revokedAt: new Date(), updatedAt: new Date() })
+      .where(eq(supportAccessGrants.id, grant.id))
+      .execute();
+
+    return { status: 'revoked' as const };
+  }
+
+  /**
+   * The live grant for a company, if any. Step 3's token endpoint calls
+   * this: no active grant, no impersonation token.
+   */
+  async findActiveGrant(companyId: string) {
+    const [grant] = await this.db
+      .select()
+      .from(supportAccessGrants)
+      .where(
+        and(
+          eq(supportAccessGrants.companyId, companyId),
+          isNull(supportAccessGrants.revokedAt),
+          isNull(supportAccessGrants.deniedAt),
+          sql`${supportAccessGrants.consentedAt} IS NOT NULL`,
+          gt(supportAccessGrants.sessionExpiresAt, new Date()),
+        ),
+      )
+      .orderBy(desc(supportAccessGrants.consentedAt))
+      .limit(1)
+      .execute();
+
+    return grant ?? null;
+  }
+
+  /** History for a company — what support has asked for and when. */
+  async listForCompany(companyId: string) {
+    const grants = await this.db
+      .select()
+      .from(supportAccessGrants)
+      .where(eq(supportAccessGrants.companyId, companyId))
+      .orderBy(desc(supportAccessGrants.createdAt))
+      .execute();
+
+    return grants.map((g) => ({
+      id: g.id,
+      reason: g.reason,
+      status: this.statusOf(g),
+      requestedAt: g.createdAt,
+      consentedAt: g.consentedAt,
+      sessionExpiresAt: g.sessionExpiresAt,
+    }));
+  }
+
+  private statusOf(grant: typeof supportAccessGrants.$inferSelect) {
+    if (grant.revokedAt) return 'revoked' as const;
+    if (grant.deniedAt) return 'denied' as const;
+
+    if (grant.consentedAt) {
+      const live =
+        grant.sessionExpiresAt && grant.sessionExpiresAt > new Date();
+      return live ? ('active' as const) : ('ended' as const);
+    }
+
+    return grant.consentExpiresAt < new Date()
+      ? ('expired' as const)
+      : ('pending' as const);
+  }
+}

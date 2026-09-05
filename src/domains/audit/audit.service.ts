@@ -22,6 +22,8 @@ export class AuditService {
     changes?: any;
     ipAddress?: string;
     correlationId?: string;
+    /** Support staff acting in this user's account; omitted otherwise. */
+    actingAdminUserId?: string;
   }): Promise<void> {
     await this.db
       .insert(auditLogs)
@@ -34,6 +36,7 @@ export class AuditService {
         changes: params.changes,
         ipAddress: params.ipAddress,
         correlationId: params.correlationId,
+        actingAdminUserId: params.actingAdminUserId ?? null,
       })
       .execute();
   }

@@ -1,0 +1,3 @@
+ALTER TABLE "audit_logs" ADD COLUMN "acting_admin_user_id" uuid;--> statement-breakpoint
+ALTER TABLE "audit_logs" ADD CONSTRAINT "audit_logs_acting_admin_user_id_admin_users_id_fk" FOREIGN KEY ("acting_admin_user_id") REFERENCES "public"."admin_users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "audit_logs_acting_admin_idx" ON "audit_logs" USING btree ("acting_admin_user_id","timestamp");

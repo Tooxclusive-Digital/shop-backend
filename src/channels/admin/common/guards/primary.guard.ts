@@ -33,7 +33,14 @@ export class PrimaryGuard implements CanActivate {
 
       const user = await this.validate(payload);
 
-      request['user'] = user;
+      // `act` is set only on an impersonation token, minted after a
+      // merchant has consented (see support access grants). Carried
+      // through to request.user so the audit interceptor can record who
+      // actually performed each action, while every downstream
+      // tenant-scoped query still sees the merchant.
+      request['user'] = payload.act
+        ? { ...user, impersonatedBy: payload.act as string }
+        : user;
     } catch {
       throw new UnauthorizedException();
     }

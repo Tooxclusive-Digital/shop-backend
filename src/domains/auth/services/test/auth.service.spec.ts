@@ -199,6 +199,42 @@ describe('AuthService', () => {
     return user;
   }
 
+  describe('refreshToken', () => {
+    // The payload below is rebuilt from sub/email alone, so without an
+    // explicit guard an impersonation token would refresh into a clean
+    // one — turning bounded, attributed access into unattributed access
+    // that renews indefinitely. This is the check that closes that.
+    it('refuses to refresh an impersonation token', async () => {
+      await expect(
+        service.refreshToken({
+          sub: 'user-1',
+          email: 'owner@acme.test',
+          act: 'admin-1',
+          iat: 0,
+          exp: 0,
+        } as any),
+      ).rejects.toThrow('Impersonation sessions cannot be refreshed.');
+
+      expect(tokenGeneratorService.generateToken).not.toHaveBeenCalled();
+    });
+
+    it('still refreshes a normal token', async () => {
+      tokenGeneratorService.generateToken.mockResolvedValue({
+        accessToken: 'new-access-token',
+        refreshToken: 'new-refresh-token',
+      });
+
+      const result = await service.refreshToken({
+        sub: 'user-1',
+        email: 'owner@acme.test',
+        iat: 0,
+        exp: 0,
+      } as any);
+
+      expect(result.accessToken).toBe('new-access-token');
+    });
+  });
+
   describe('login', () => {
     it('calls validateUser with lowercased email', async () => {
       setupSuccessfulLogin();

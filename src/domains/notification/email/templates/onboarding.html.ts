@@ -40,7 +40,7 @@ const wrap = (s: Shell): string => `
 
             <!-- Hero header -->
             <tr>
-              <td class="hero-px" style="background:linear-gradient(135deg, #4a30e0 0%, #6d4ffb 55%, #8a6bff 100%); border-radius:20px 20px 0 0; padding: 36px 40px 32px 40px;">
+              <td class="hero-px" style="background:linear-gradient(135deg, #00626F 0%, #008FA2 55%, #00B3CA 100%); border-radius:20px 20px 0 0; padding: 36px 40px 32px 40px;">
                 <img src="https://centa-hr.s3.eu-west-3.amazonaws.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png" alt="SalesCenta" style="height:22px; width:auto; display:block; filter:brightness(0) invert(1); opacity:0.95;" />
                 <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:26px; line-height:1.3; font-weight:800; letter-spacing:-0.3px; color:#ffffff; margin-top:18px;">
                   ${s.heading}
@@ -60,7 +60,7 @@ const wrap = (s: Shell): string => `
                       ${
                         s.ctaLabel && s.ctaUrl
                           ? `<a href="${s.ctaUrl}" class="btn"
-                        style="display:inline-block; background:linear-gradient(135deg, #533afd 0%, #6d4ffb 100%); color:#ffffff; border-radius:12px; margin-top:26px;
+                        style="display:inline-block; background:linear-gradient(135deg, #00626F 0%, #008FA2 100%); color:#ffffff; border-radius:12px; margin-top:26px;
                         padding:15px 30px; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI,
                         Roboto, Helvetica, Arial; font-size:15px; font-weight:700; box-shadow: 0 8px 20px rgba(83, 58, 253, 0.28);">${s.ctaLabel} &rarr;</a>`
                           : ''
@@ -105,7 +105,7 @@ export const onboardingWelcomeHtml = (d: {
       <table role="presentation" width="100%" style="margin:0 0 20px 0;">
         <tr>
           <td style="padding:0 0 14px 0; vertical-align:top; width:34px;">
-            <div style="width:26px; height:26px; border-radius:8px; background:#f1edff; color:#533afd; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; font-weight:800; text-align:center; line-height:26px;">1</div>
+            <div style="width:26px; height:26px; border-radius:8px; background:#E0FBFF; color:#00626F; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; font-weight:800; text-align:center; line-height:26px;">1</div>
           </td>
           <td style="padding:0 0 14px 0; vertical-align:top;">
             <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:15px; font-weight:700; color:#1f2230;">Add your first product</div>
@@ -114,7 +114,7 @@ export const onboardingWelcomeHtml = (d: {
         </tr>
         <tr>
           <td style="padding:0 0 14px 0; vertical-align:top; width:34px;">
-            <div style="width:26px; height:26px; border-radius:8px; background:#f1edff; color:#533afd; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; font-weight:800; text-align:center; line-height:26px;">2</div>
+            <div style="width:26px; height:26px; border-radius:8px; background:#E0FBFF; color:#00626F; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; font-weight:800; text-align:center; line-height:26px;">2</div>
           </td>
           <td style="padding:0 0 14px 0; vertical-align:top;">
             <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:15px; font-weight:700; color:#1f2230;">Make the storefront yours</div>
@@ -123,7 +123,7 @@ export const onboardingWelcomeHtml = (d: {
         </tr>
         <tr>
           <td style="padding:0; vertical-align:top; width:34px;">
-            <div style="width:26px; height:26px; border-radius:8px; background:#f1edff; color:#533afd; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; font-weight:800; text-align:center; line-height:26px;">3</div>
+            <div style="width:26px; height:26px; border-radius:8px; background:#E0FBFF; color:#00626F; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:13px; font-weight:800; text-align:center; line-height:26px;">3</div>
           </td>
           <td style="padding:0; vertical-align:top;">
             <div style="font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; font-size:15px; font-weight:700; color:#1f2230;">Share your store link</div>

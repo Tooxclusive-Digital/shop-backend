@@ -126,7 +126,7 @@ function decisionPage(token: string, reason: string) {
     <p style="font-size:15px;line-height:1.6;color:#475569;margin:0 0 16px 0;">
       Someone from SalesCenta support is asking for access. Here's what they said they'd do:
     </p>
-    <p style="font-size:15px;line-height:1.6;color:#0f172a;background:#f8fafc;border-left:3px solid #4a30e0;padding:14px 16px;border-radius:4px;margin:0 0 20px 0;">
+    <p style="font-size:15px;line-height:1.6;color:#0f172a;background:#f8fafc;border-left:3px solid #00626F;padding:14px 16px;border-radius:4px;margin:0 0 20px 0;">
       ${escapeHtml(reason)}
     </p>
     <ul style="font-size:14px;line-height:1.7;color:#475569;margin:0 0 24px 0;padding-left:20px;">
@@ -134,7 +134,7 @@ function decisionPage(token: string, reason: string) {
       <li>Everything they change is recorded.</li>
       <li>You can end it at any time from your dashboard.</li>
     </ul>
-    <a href="${base}&decision=approve" style="display:inline-block;padding:12px 24px;background:#4a30e0;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none;border-radius:8px;margin-right:10px;">Yes, allow access</a>
+    <a href="${base}&decision=approve" style="display:inline-block;padding:12px 24px;background:#00626F;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none;border-radius:8px;margin-right:10px;">Yes, allow access</a>
     <a href="${base}&decision=deny" style="display:inline-block;padding:12px 22px;background:#ffffff;color:#475569;font-size:15px;font-weight:600;text-decoration:none;border:1px solid #cbd5e1;border-radius:8px;">No thanks</a>
   `,
   );

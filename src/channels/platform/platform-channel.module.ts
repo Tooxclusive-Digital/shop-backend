@@ -1,9 +1,19 @@
 import { Module } from '@nestjs/common';
 import { PlatformModule } from 'src/domains/platform/platform.module';
+import { SupportAccessModule } from 'src/domains/support-access/support-access.module';
 import { PlatformController } from './platform.controller';
+import { PlatformSupportAccessController } from './support-access.controller';
+import { PublicSupportAccessController } from './public-support-access.controller';
 
 @Module({
-  imports: [PlatformModule],
-  controllers: [PlatformController],
+  imports: [PlatformModule, SupportAccessModule],
+  controllers: [
+    PlatformController,
+    PlatformSupportAccessController,
+    // Unauthenticated (the merchant's consent link) but lives here
+    // because it is the other half of the same feature — splitting it
+    // into its own channel for one controller would hide that.
+    PublicSupportAccessController,
+  ],
 })
 export class PlatformChannelModule {}

@@ -11,7 +11,18 @@ const ingest = process.env.LOGTAIL_INGEST_HOST; // e.g. s123.eu-nbg-2.betterstac
   imports: [
     PinoLoggerModule.forRoot({
       pinoHttp: {
-        level: process.env.LOG_LEVEL || (isProd ? 'info' : 'debug'),
+        // The single lever that decides what reaches Better Stack.
+        //
+        // A pino transport target's `level` can only filter *upward* from
+        // the parent logger's level — never below it. So the parent has
+        // to be the restrictive one in production: at 'warn', successful
+        // requests are never emitted at all and cannot reach any target.
+        //
+        // In development the parent stays at 'debug' so the pretty
+        // console shows everything, including 2xx. Nothing ships from a
+        // dev machine anyway (the Better Stack target is only added when
+        // its token is set), so there is no volume cost to this.
+        level: process.env.LOG_LEVEL || (isProd ? 'warn' : 'debug'),
 
         // human-friendly iso timestamp in JSON
         timestamp: pino.stdTimeFunctions.isoTime,
@@ -56,17 +67,19 @@ const ingest = process.env.LOGTAIL_INGEST_HOST; // e.g. s123.eu-nbg-2.betterstac
           ignore: (req) => ['/health', '/metrics'].includes(req.url ?? ''),
         },
 
-        // Only failures are worth shipping. pino-http's default puts
-        // 2xx/3xx at info, which — because a transport target can't
-        // filter below its parent logger's level (see the transport
-        // comment below) — meant every successful request was reaching
-        // Better Stack. Dropping them to 'silent' suppresses the
-        // per-request line entirely for successes, so 4xx/5xx are all
-        // that's left.
+        // Grade each request so failures stand out. Successes stay at
+        // 'info' rather than 'silent': silencing them kept them out of
+        // Better Stack, but it also erased them from the dev console,
+        // which is where you actually want to watch requests go by.
+        //
+        // What keeps 2xx/3xx out of Better Stack is the parent logger's
+        // level in production (see `level` above, and the transport
+        // comment below) — a transport target cannot filter below its
+        // parent, so in prod the parent itself sits at warn.
         customLogLevel: (_req, res, err) => {
           if (err || res.statusCode >= 500) return 'error';
           if (res.statusCode >= 400) return 'warn';
-          return 'silent';
+          return 'info';
         },
 
         // multi-target transports: pretty console (dev) + Better Stack
@@ -87,11 +100,16 @@ const ingest = process.env.LOGTAIL_INGEST_HOST; // e.g. s123.eu-nbg-2.betterstac
               : []),
             // A transport target's `level` can only filter *upward* from
             // the parent logger's level — it cannot be more restrictive.
-            // With the parent at info (prod default) or debug (LOG_LEVEL
-            // in .env), every info record reached this target no matter
-            // what LOGTAIL_LEVEL said, and nothing errored to signal it.
-            // customLogLevel above is what actually keeps 2xx/3xx out;
-            // this level is a floor, not the mechanism.
+            // With the parent at info, every info record reached this
+            // target no matter what LOGTAIL_LEVEL said, and nothing
+            // errored to signal it. The parent's prod level of 'warn' is
+            // what actually keeps 2xx/3xx out; this is a floor, not the
+            // mechanism.
+            //
+            // Belt and braces: if LOG_LEVEL is ever set to info/debug in
+            // production, the parent stops filtering — but this target's
+            // own level still holds at warn, so successes reach the
+            // console and not Better Stack.
             ...(logtailToken && ingest
               ? [
                   {

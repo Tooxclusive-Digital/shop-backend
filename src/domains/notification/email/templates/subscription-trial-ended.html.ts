@@ -85,7 +85,7 @@ export const subscriptionTrialEndedHtml = (
                         ${
                           d.storeUrl
                             ? `<div style="font-size:15px; line-height:1.6; margin-top:12px;">
-                          Your storefront at <a href="${d.storeUrl}" style="color:#533afd; font-weight:600;">${d.storeUrl.replace(/^https?:\/\//, '')}</a>
+                          Your storefront at <a href="${d.storeUrl}" style="color:#00626F; font-weight:600;">${d.storeUrl.replace(/^https?:\/\//, '')}</a>
                           is still online for your customers to browse.
                         </div>`
                             : ''
@@ -102,7 +102,7 @@ export const subscriptionTrialEndedHtml = (
                   <tr>
                     <td class="px" style="padding: 20px 24px 24px 24px;">
                       <a href="${d.upgradePlanUrl}" class="btn"
-                        style="display:inline-block; background:#533afd; color:#ffffff; border-radius:12px;
+                        style="display:inline-block; background:#00626F; color:#ffffff; border-radius:12px;
                         padding:14px 24px; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI,
                         Roboto, Helvetica, Arial; font-size:15px; font-weight:700;">
                         Choose a plan &rarr;

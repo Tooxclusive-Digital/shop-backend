@@ -219,7 +219,20 @@ export class AuthService {
   // -----------------------------
   // Refresh token
   // -----------------------------
-  async refreshToken(user: JwtType) {
+  async refreshToken(user: JwtType & { act?: string }) {
+    // An impersonation token must never be exchanged for a normal one.
+    // The payload below is rebuilt from sub/email alone, so refreshing
+    // would drop the `act` claim and hand support a clean 4-hour token —
+    // turning bounded, attributed access into unattributed access that
+    // renews indefinitely. Support's client requests a fresh
+    // impersonation token from the grant instead, which re-checks that
+    // the grant is still live.
+    if (user.act) {
+      throw new UnauthorizedException(
+        'Impersonation sessions cannot be refreshed.',
+      );
+    }
+
     const payload = {
       email: user.email,
       sub: user.sub,

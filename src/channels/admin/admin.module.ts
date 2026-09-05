@@ -4,6 +4,7 @@ import { AdminAuthModule } from './auth/auth.module';
 import { BillingModule } from './billing/billing.module';
 import { AdminBlogModule } from './blog/blog.module';
 import { AdminAuditModule } from './audit/audit.module';
+import { AdminSupportAccessChannelModule } from './support-access/support-access.module';
 import { AdminCatalogModule } from './catalog/catalog.module';
 import { AdminCommerceModule } from './commerce/commerce.module';
 import { AdminCompaniesModule } from './companies/companies.module';
@@ -40,6 +41,7 @@ import { AdminReportsModule } from './reports/reports.module';
     AdminCompanySettingsModule,
     AdminCustomersModule,
     AdminAuditModule,
+    AdminSupportAccessChannelModule,
     AdminAuthModule,
     BillingModule,
     AdminBlogModule,

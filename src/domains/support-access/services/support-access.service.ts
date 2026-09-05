@@ -20,6 +20,7 @@ import {
 import { SupportAccessEmailService } from 'src/domains/notification/email/services/support-access.service';
 import { TokenGeneratorService } from 'src/domains/auth/services/token-generator.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { PermissionsService } from 'src/domains/iam/permissions/permissions.service';
 
 /** A handoff code's whole life. Long enough for a redirect, short enough
  *  that a URL sitting in history or a log is worthless. */
@@ -43,6 +44,7 @@ export class SupportAccessService {
     private readonly email: SupportAccessEmailService,
     private readonly tokens: TokenGeneratorService,
     private readonly cache: CacheService,
+    private readonly permissions: PermissionsService,
   ) {}
 
   private hash(token: string): string {
@@ -386,6 +388,10 @@ export class SupportAccessService {
         lastName: users.lastName,
         companyId: users.companyId,
         role: companyRoles.name,
+        // Read by admin's jwt callback — omitted, the session carries
+        // undefined and the app treats the merchant as not onboarded.
+        onboardingCompleted: users.onboardingCompleted,
+        avatar: users.avatar,
       })
       .from(users)
       .innerJoin(companyRoles, eq(companyRoles.id, users.companyRoleId))
@@ -394,6 +400,16 @@ export class SupportAccessService {
       .execute();
 
     if (!merchant) throw new NotFoundException('Merchant user not found');
+
+    // The merchant's own permissions, not an empty list. Admin hides
+    // navigation and actions the current user lacks, so without these an
+    // impersonated session can authenticate and still show almost nothing
+    // — which looks like a broken session rather than a working one.
+    //
+    // Derived here from the merchant's role and plan exactly as a normal
+    // login does, so support sees precisely what the merchant sees.
+    const permissions =
+      await this.permissions.getEffectivePermissionsForCurrentUser(merchant.id);
 
     return {
       accessToken: payload.accessToken,
@@ -404,7 +420,10 @@ export class SupportAccessService {
         lastName: merchant.lastName,
         companyId: merchant.companyId,
         role: merchant.role,
+        onboardingCompleted: merchant.onboardingCompleted,
+        avatar: merchant.avatar,
       },
+      permissions,
       sessionExpiresAt: grant.sessionExpiresAt,
     };
   }

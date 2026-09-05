@@ -3,8 +3,9 @@ export interface SupportAccessConsentTemplateData {
   /** What support said they would do — shown verbatim, so the merchant
    *  approves a specific job rather than a blank cheque. */
   reason: string;
-  approveUrl: string;
-  denyUrl: string;
+  /** Shows the request and carries the actual Approve/Decline buttons —
+   *  the decision is made there, not by opening this link. */
+  reviewUrl: string;
 }
 
 export const supportAccessConsentHtml = (
@@ -60,14 +61,9 @@ export const supportAccessConsentHtml = (
 
                 <table cellpadding="0" cellspacing="0" style="margin: 0 0 20px 0;">
                   <tr>
-                    <td style="padding-right: 12px;">
-                      <a href="${d.approveUrl}" style="display: inline-block; padding: 13px 28px; background-color: #4a30e0; color: #ffffff; font-size: 15px; font-weight: 600; text-decoration: none; border-radius: 8px;">
-                        Yes, allow access
-                      </a>
-                    </td>
                     <td>
-                      <a href="${d.denyUrl}" style="display: inline-block; padding: 13px 24px; background-color: #ffffff; color: #475569; font-size: 15px; font-weight: 600; text-decoration: none; border: 1px solid #cbd5e1; border-radius: 8px;">
-                        No thanks
+                      <a href="${d.reviewUrl}" style="display: inline-block; padding: 13px 28px; background-color: #4a30e0; color: #ffffff; font-size: 15px; font-weight: 600; text-decoration: none; border-radius: 8px;">
+                        Review this request
                       </a>
                     </td>
                   </tr>

@@ -10,8 +10,7 @@ export class SupportAccessEmailService {
     email: string;
     name: string;
     reason: string;
-    approveUrl: string;
-    denyUrl: string;
+    reviewUrl: string;
   }) {
     try {
       await this.resend.client.emails.send({
@@ -24,8 +23,7 @@ export class SupportAccessEmailService {
         html: supportAccessConsentHtml({
           name: params.name,
           reason: params.reason,
-          approveUrl: params.approveUrl,
-          denyUrl: params.denyUrl,
+          reviewUrl: params.reviewUrl,
         }),
       });
     } catch (error: any) {

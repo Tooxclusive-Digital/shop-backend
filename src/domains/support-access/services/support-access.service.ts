@@ -87,13 +87,22 @@ export class SupportAccessService {
       .returning()
       .execute();
 
-    const baseUrl = this.config.get<string>('CLIENT_URL');
+    // Points at the backend, not a frontend: the consent page is served
+    // here as HTML, the same way unsubscribe is. The merchant may not be
+    // signed in, and requiring a frontend to be up before they can
+    // *decline* access would be backwards.
+    const baseUrl = this.config.get<string>('API_URL');
+    // One link, no decision in it. The page shows what is being asked and
+    // carries the two buttons — approving takes a deliberate click there.
+    // A mail client's link preview, a security scanner or a prefetch that
+    // merely fetches this URL must not be able to grant account access.
+    const link = `${baseUrl}/api/support-access?token=${token}`;
+
     await this.email.sendConsentRequest({
       email: merchant.email,
       name: merchant.firstName || 'there',
       reason: grant.reason,
-      approveUrl: `${baseUrl}/support-access/${token}?decision=approve`,
-      denyUrl: `${baseUrl}/support-access/${token}?decision=deny`,
+      reviewUrl: link,
     });
 
     // The raw token is deliberately not returned: support must not be

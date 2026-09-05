@@ -33,3 +33,11 @@ export class IssueImpersonationTokenDto {
   @IsUUID()
   actingAdminUserId: string;
 }
+
+export class RedeemHandoffDto {
+  /** The one-time code from createHandoffCode. Base64url, not a UUID. */
+  @IsString()
+  @MinLength(20)
+  @MaxLength(64)
+  code: string;
+}

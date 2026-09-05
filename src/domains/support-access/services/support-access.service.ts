@@ -19,6 +19,13 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { SupportAccessEmailService } from 'src/domains/notification/email/services/support-access.service';
 import { TokenGeneratorService } from 'src/domains/auth/services/token-generator.service';
+import { CacheService } from 'src/infrastructure/cache/cache.service';
+
+/** A handoff code's whole life. Long enough for a redirect, short enough
+ *  that a URL sitting in history or a log is worthless. */
+const HANDOFF_TTL_SECONDS = 60;
+
+const handoffKey = (code: string) => `support-access:handoff:${code}`;
 
 /** How long the merchant has to click Approve. Long on purpose: a dead
  *  link means support has to email them all over again. */
@@ -35,6 +42,7 @@ export class SupportAccessService {
     private readonly config: ConfigService,
     private readonly email: SupportAccessEmailService,
     private readonly tokens: TokenGeneratorService,
+    private readonly cache: CacheService,
   ) {}
 
   private hash(token: string): string {
@@ -301,6 +309,104 @@ export class SupportAccessService {
       .execute();
 
     return grant ?? null;
+  }
+
+  /**
+   * Start a session and hand back a short code, not the token itself.
+   *
+   * The token is a live credential for someone's business. Passing it
+   * through a redirect would leave it in browser history, the support
+   * app's server logs and any screen recording — for its full 30-minute
+   * life. This code is single-use and dies in 60 seconds, so a leaked URL
+   * is worth nothing by the time anyone reads it.
+   */
+  async createHandoffCode(params: {
+    grantId: string;
+    actingAdminUserId: string;
+  }) {
+    // Issued first: if the grant is not usable this throws before any
+    // code exists.
+    const session = await this.issueImpersonationToken(params);
+
+    const code = randomBytes(24).toString('base64url');
+    await this.cache.set(
+      handoffKey(code),
+      {
+        accessToken: session.accessToken,
+        companyId: session.companyId,
+        grantId: params.grantId,
+      },
+      { ttlSeconds: HANDOFF_TTL_SECONDS },
+    );
+
+    return { code, expiresInSeconds: HANDOFF_TTL_SECONDS };
+  }
+
+  /**
+   * Redeem a handoff code, once.
+   *
+   * Deleted before the token is returned rather than after: a code that
+   * two requests race on must succeed for at most one of them, and
+   * deleting last would let both through.
+   */
+  async redeemHandoffCode(code: string) {
+    const key = handoffKey(code);
+    const payload = await this.cache.get<{
+      accessToken: string;
+      companyId: string;
+      grantId: string;
+    }>(key);
+
+    if (!payload) {
+      throw new ForbiddenException(
+        'This link has already been used or has expired.',
+      );
+    }
+
+    await this.cache.del(key);
+
+    // Re-checked at redemption, not just at issue: a merchant who revoked
+    // in the seconds between the two must not get a session anyway.
+    const [grant] = await this.db
+      .select()
+      .from(supportAccessGrants)
+      .where(eq(supportAccessGrants.id, payload.grantId))
+      .limit(1)
+      .execute();
+
+    if (!grant || this.statusOf(grant) !== 'active') {
+      throw new ForbiddenException('This support session is no longer active.');
+    }
+
+    const [merchant] = await this.db
+      .select({
+        id: users.id,
+        email: users.email,
+        firstName: users.firstName,
+        lastName: users.lastName,
+        companyId: users.companyId,
+        role: companyRoles.name,
+      })
+      .from(users)
+      .innerJoin(companyRoles, eq(companyRoles.id, users.companyRoleId))
+      .where(eq(users.id, grant.merchantUserId))
+      .limit(1)
+      .execute();
+
+    if (!merchant) throw new NotFoundException('Merchant user not found');
+
+    return {
+      accessToken: payload.accessToken,
+      user: {
+        id: merchant.id,
+        email: merchant.email,
+        firstName: merchant.firstName,
+        lastName: merchant.lastName,
+        companyId: merchant.companyId,
+        role: merchant.role,
+      },
+      sessionExpiresAt: grant.sessionExpiresAt,
+    };
   }
 
   /**

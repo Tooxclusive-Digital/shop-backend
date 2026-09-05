@@ -68,6 +68,24 @@ export class PlatformSupportAccessController extends BaseController {
     });
   }
 
+  /**
+   * Start a session and get a one-time code to hand to admin.
+   *
+   * Returns a code rather than the token: support/ never holds a live
+   * credential for a merchant's account, so it cannot leak one through a
+   * redirect, its logs, or a screen share.
+   */
+  @Post(':grantId/handoff')
+  async handoff(
+    @Param('grantId', ParseUUIDPipe) grantId: string,
+    @Body() dto: IssueImpersonationTokenDto,
+  ) {
+    return this.supportAccess.createHandoffCode({
+      grantId,
+      actingAdminUserId: dto.actingAdminUserId,
+    });
+  }
+
   /** Everything this operator has requested — the support UI's main list. */
   @Get('mine/:adminUserId')
   async listMine(@Param('adminUserId', ParseUUIDPipe) adminUserId: string) {

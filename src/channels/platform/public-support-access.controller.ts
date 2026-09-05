@@ -1,7 +1,16 @@
-import { Controller, Get, Query, Res, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Post,
+  Query,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import { FastifyReply } from 'fastify';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { SupportAccessService } from 'src/domains/support-access/services/support-access.service';
+import { RedeemHandoffDto } from './dto/support-access.dto';
 
 /**
  * The merchant's side of a support access request, reached straight from
@@ -21,6 +30,20 @@ import { SupportAccessService } from 'src/domains/support-access/services/suppor
 @UseGuards(ThrottlerGuard)
 export class PublicSupportAccessController {
   constructor(private readonly supportAccess: SupportAccessService) {}
+
+  /**
+   * Redeem a handoff code for an impersonation session.
+   *
+   * Called server-side by admin, never from a browser: the response
+   * carries a live token, and the point of the code is that the token
+   * never reaches a client. Throttled hard — a code is 24 random bytes
+   * with a 60-second life, and this is the only way to spend one.
+   */
+  @Post('redeem')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  async redeem(@Body() dto: RedeemHandoffDto) {
+    return this.supportAccess.redeemHandoffCode(dto.code);
+  }
 
   @Get()
   @Throttle({ default: { limit: 20, ttl: 60000 } })

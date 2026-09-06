@@ -23,6 +23,7 @@ import {
   orderSeries,
   orderEvents,
   payments,
+  taxes,
   products,
   productVariants,
   bundleItems,
@@ -41,6 +42,7 @@ import { CompleteCheckoutInput } from './input/complete-checkout.type';
 import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { isSubscriptionUsable } from 'src/channels/admin/common/guards/subscription-status.util';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import {
   buildWhatsAppCheckoutUrl,
   buildWhatsAppOrderMessage,
@@ -63,6 +65,7 @@ export class CheckoutService {
     private readonly cache: CacheService,
     private readonly audit: AuditService,
     private readonly cartService: CartService,
+    private readonly companySettings: CompanySettingsService,
     private readonly stock: InventoryStockService,
     private readonly shippingOptions: ShippingOptionsService,
     private readonly invoiceService: InvoiceService,
@@ -88,6 +91,59 @@ export class CheckoutService {
           'This store is not accepting orders at the moment. Please check back soon.',
       });
     }
+  }
+
+  /**
+   * Is the store's default tax inclusive of the shown price?
+   *
+   * Decides whether a persisted taxTotal is already inside the subtotal
+   * (inclusive — extracted for the receipt) or genuinely owed on top
+   * (exclusive). Adding an inclusive tax to the total charges the
+   * customer twice for the same VAT.
+   */
+  private async isTaxInclusive(
+    companyId: string,
+    storeId: string,
+  ): Promise<boolean> {
+    // Mirrors cart-totals: with tax off, any taxTotal still sitting on the
+    // row is stale, and treating it as inclusive would quietly subtract it
+    // from the total.
+    const chargeTax = await this.companySettings.getSetting(
+      companyId,
+      'checkout.charge_tax',
+    );
+    if (chargeTax !== true) return false;
+
+    const [tax] = await this.db
+      .select({ isInclusive: taxes.isInclusive })
+      .from(taxes)
+      .where(
+        and(
+          eq(taxes.companyId, companyId),
+          eq(taxes.storeId, storeId),
+          eq(taxes.isActive, true),
+          eq(taxes.isDefault, true),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    return !!tax?.isInclusive;
+  }
+
+  /** subtotal + shipping - discount, plus tax only when it is exclusive. */
+  private totalWithTax(params: {
+    subtotal: Money;
+    shippingTotal: Money;
+    taxTotal: Money;
+    discountTotal: Money;
+    taxIsInclusive: boolean;
+  }): Money {
+    const base = this.addMoney(params.subtotal, params.shippingTotal);
+    const withTax = params.taxIsInclusive
+      ? base
+      : this.addMoney(base, params.taxTotal);
+    return this.addMoney(withTax, (-Number(params.discountTotal)).toFixed(2));
   }
 
   private toMoney(v: any): Money {
@@ -757,10 +813,16 @@ export class CheckoutService {
       const discountTotal = this.toMoney(checkout.discountTotal);
       const taxTotal = this.toMoney(checkout.taxTotal);
       const shippingTotal = this.toMoney(option.price);
-      const total = this.addMoney(
-        this.addMoney(this.addMoney(subtotal, shippingTotal), taxTotal),
-        (-Number(discountTotal)).toFixed(2),
-      );
+      const total = this.totalWithTax({
+        subtotal,
+        shippingTotal,
+        taxTotal,
+        discountTotal,
+        taxIsInclusive: await this.isTaxInclusive(
+          checkout.companyId,
+          checkout.storeId,
+        ),
+      });
 
       await this.db
         .update(checkouts)
@@ -852,10 +914,16 @@ export class CheckoutService {
     const taxTotal = this.toMoney(checkout.taxTotal);
 
     const shippingTotal: Money = '0';
-    const total = this.addMoney(
-      this.addMoney(this.addMoney(subtotal, shippingTotal), taxTotal),
-      (-Number(discountTotal)).toFixed(2),
-    );
+    const total = this.totalWithTax({
+      subtotal,
+      shippingTotal,
+      taxTotal,
+      discountTotal,
+      taxIsInclusive: await this.isTaxInclusive(
+        checkout.companyId,
+        checkout.storeId,
+      ),
+    });
 
     await this.db
       .update(checkouts)

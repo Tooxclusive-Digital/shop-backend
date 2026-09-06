@@ -15,6 +15,21 @@ import { wrapInHtml } from 'src/common/utils/renderOfferLetter';
 import { buildSalesCentaPoweredByFooter } from 'src/common/utils/salescenta-footer';
 import { AuditService } from 'src/domains/audit/audit.service';
 
+// Locale follows the currency so the symbol resolves — Intl with no
+// locale prints the bare ISO code for many currencies.
+const CURRENCY_LOCALES: Record<string, string> = {
+  NGN: 'en-NG',
+  GHS: 'en-GH',
+  KES: 'en-KE',
+  ZAR: 'en-ZA',
+  GBP: 'en-GB',
+  USD: 'en-US',
+  EUR: 'en-IE',
+  CAD: 'en-CA',
+  AUD: 'en-AU',
+  PAB: 'es-PA',
+};
+
 @Injectable()
 export class QuotePdfService {
   private readonly DEFAULT_LOGO_URL =
@@ -68,15 +83,25 @@ export class QuotePdfService {
       resolvedStoreId,
     );
 
-    const currency = 'NGN';
-    // Despite the column name, unitPriceMinor stores the plain naira
-    // decimal as-is (not minor units/kobo) — no /100 here.
-    const fmt = (amount: number | null) =>
-      new Intl.NumberFormat('en-NG', {
-        style: 'currency',
-        currency,
-        minimumFractionDigits: 2,
-      }).format(amount ?? 0);
+    // The quote's own currency, not a hardcoded 'NGN' — quote_requests
+    // has carried a currency column all along (defaulting to GBP), so a
+    // non-naira quote rendered its PDF in naira symbols.
+    const currency = (quote.currency || 'NGN').toUpperCase();
+
+    // Despite the column name, unitPriceMinor stores the plain decimal
+    // as-is (not minor units) — no /100 here.
+    const fmt = (amount: number | null) => {
+      const value = amount ?? 0;
+      try {
+        return new Intl.NumberFormat(CURRENCY_LOCALES[currency], {
+          style: 'currency',
+          currency,
+          minimumFractionDigits: 2,
+        }).format(value);
+      } catch {
+        return `${currency} ${value.toFixed(2)}`;
+      }
+    };
 
     // Some lines (e.g. "Service charge") are total-only — unitPriceMinor is
     // nullable in the DB precisely to support this, but the template never

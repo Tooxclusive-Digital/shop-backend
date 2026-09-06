@@ -25,11 +25,27 @@ const ABANDON_AFTER_MS = 60 * 60 * 1000; // 1 hour
 // Recovery token validity
 const RECOVERY_TTL_MS = 48 * 60 * 60 * 1000; // 48 hours
 
+// Locale follows the currency: pinned to en-NG, a non-naira store's
+// recovery email printed the ISO code ("USD 90") instead of a symbol.
+const CURRENCY_LOCALES: Record<string, string> = {
+  NGN: 'en-NG',
+  GHS: 'en-GH',
+  KES: 'en-KE',
+  ZAR: 'en-ZA',
+  GBP: 'en-GB',
+  USD: 'en-US',
+  EUR: 'en-IE',
+  CAD: 'en-CA',
+  AUD: 'en-AU',
+  PAB: 'es-PA',
+};
+
 function formatMoney(minor: number, currency: string): string {
+  const code = (currency || 'NGN').toUpperCase();
   try {
-    return new Intl.NumberFormat('en-NG', {
+    return new Intl.NumberFormat(CURRENCY_LOCALES[code], {
       style: 'currency',
-      currency: currency || 'NGN',
+      currency: code,
       minimumFractionDigits: 0,
     }).format(minor / 100);
   } catch {

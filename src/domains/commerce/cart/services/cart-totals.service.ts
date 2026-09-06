@@ -14,11 +14,14 @@ import {
   shippingRates,
   shippingZoneLocations,
   shippingZones,
+  taxes,
 } from 'src/infrastructure/drizzle/schema';
 
 import { CartQueryService } from './cart-query.service';
 import { InventoryAvailabilityService } from '../../inventory/services/inventory-availability.service';
 import { DiscountValidationService } from '../../discounts/services/discount-validation.service';
+import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 
 type Money = string;
 type WeightValue = string | number | null;
@@ -31,6 +34,8 @@ export class CartTotalsService {
     private readonly auditService: AuditService,
     private readonly inventoryAvailability: InventoryAvailabilityService,
     private readonly discountValidation: DiscountValidationService,
+    private readonly invoiceTotals: InvoiceTotalsService,
+    private readonly companySettings: CompanySettingsService,
   ) {}
 
   // -----------------------------
@@ -140,10 +145,20 @@ export class CartTotalsService {
       }
     }
 
-    const taxTotal: Money = '0';
+    const { taxTotal, taxIsInclusive } = await this.computeTaxTotal(
+      companyId,
+      storeId,
+      items,
+    );
 
+    // Inclusive tax is already inside subtotal — it is the portion of the
+    // shown price that IS tax, extracted for the receipt, not an amount
+    // owed on top. Adding it would charge the customer twice for the same
+    // VAT. Exclusive tax genuinely is additional.
     const total = this.addMoney(
-      this.addMoney(this.addMoney(subtotal, shippingTotal), taxTotal),
+      taxIsInclusive
+        ? this.addMoney(subtotal, shippingTotal)
+        : this.addMoney(this.addMoney(subtotal, shippingTotal), taxTotal),
       this.negMoney(discountTotal),
     );
 
@@ -212,6 +227,90 @@ export class CartTotalsService {
   // -----------------------------
   // MOVED: computeShippingTotal (unchanged)
   // -----------------------------
+  /**
+   * Tax on the cart's items, at the store's active default rate.
+   *
+   * Previously hardcoded to '0', so a merchant who set a default VAT had
+   * it applied at the till (POS) and silently ignored on every online
+   * order — their storefront revenue was under-taxed and the two channels
+   * could never reconcile.
+   *
+   * Deliberately store-level only, with no per-product rate. A tax rate
+   * changes by law, not by product, and pinning one to a product means a
+   * future rate change silently does not apply to it. Per-line exemptions
+   * belong on manual orders and quotes, where a person is making a
+   * judgement about one sale — not on the catalogue.
+   *
+   * Shipping is excluded, matching what POS does.
+   */
+  private async computeTaxTotal(
+    companyId: string,
+    storeId: string,
+    items: Array<{ lineTotal?: unknown }>,
+  ): Promise<{ taxTotal: Money; taxIsInclusive: boolean }> {
+    if (!items.length) return { taxTotal: '0', taxIsInclusive: false };
+
+    // The merchant's choice, not merely whether a rate exists. A store may
+    // be VAT registered and charging at the till while deliberately not
+    // charging online. Unset (null) reads as off: an existing company has
+    // no row seeded, and quietly starting to charge their customers more
+    // on the next deploy would be the wrong default by a long way.
+    const chargeTax = await this.companySettings.getSetting(
+      companyId,
+      'checkout.charge_tax',
+    );
+    if (chargeTax !== true) {
+      return { taxTotal: '0', taxIsInclusive: false };
+    }
+
+    const [tax] = await this.db
+      .select({
+        rateBps: taxes.rateBps,
+        isInclusive: taxes.isInclusive,
+      })
+      .from(taxes)
+      .where(
+        and(
+          eq(taxes.companyId, companyId),
+          eq(taxes.storeId, storeId),
+          eq(taxes.isActive, true),
+          eq(taxes.isDefault, true),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    if (!tax || tax.rateBps <= 0) {
+      return { taxTotal: '0', taxIsInclusive: false };
+    }
+
+    let taxMinor = 0;
+
+    for (const item of items) {
+      // Shared with invoices and quotes rather than reimplemented — the
+      // inclusive-vs-exclusive maths and its rounding are exactly where a
+      // second copy would drift.
+      const { taxMinor: lineTax } = this.invoiceTotals.calcLine({
+        quantity: 1,
+        unitPriceMinor: Math.round(Number(item.lineTotal ?? 0) * 100),
+        tax: {
+          taxRateBps: tax.rateBps,
+          taxInclusive: tax.isInclusive,
+          taxExempt: false,
+        },
+      });
+
+      taxMinor += lineTax;
+    }
+
+    return {
+      taxTotal: (taxMinor / 100).toFixed(2) as Money,
+      // Reported back so the caller knows whether this is additional or
+      // already counted — the whole difference between the two modes.
+      taxIsInclusive: tax.isInclusive,
+    };
+  }
+
   private async computeShippingTotal(
     companyId: string,
     cart: any,

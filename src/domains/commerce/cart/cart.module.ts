@@ -5,7 +5,6 @@ import { InventoryLocationsService } from '../inventory/services/inventory-locat
 import { JwtService } from '@nestjs/jwt';
 import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
-import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
 import { StoresService } from '../stores/stores.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { CartService } from './cart.service';
@@ -21,9 +20,14 @@ import { NotificationModule } from 'src/domains/notification/notification.module
 import { CreditModule } from 'src/domains/credits/credits.module';
 import { DiscountsModule } from '../discounts/discounts.module';
 import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
+import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
+import { CompanySettingsModule } from 'src/domains/company-settings/company-settings.module';
 
 @Module({
   imports: [
+    // For checkout.charge_tax — whether the store's default tax applies
+    // to online orders at all.
+    CompanySettingsModule,
     InventoryModule,
     NotificationModule,
     CreditModule,

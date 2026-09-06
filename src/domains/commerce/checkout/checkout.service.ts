@@ -1812,6 +1812,7 @@ export class CheckoutService {
           })),
           imageUrl: firstItemImageUrl,
           total: Number(orderRow.total ?? 0),
+          currency: orderRow.currency,
           customerName: dto.customerName,
         });
         whatsappUrl = buildWhatsAppCheckoutUrl(whatsappMerchantNumber, message);

@@ -155,6 +155,17 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     group: 'sales',
     kind: 'period',
   },
+  {
+    key: 'profit_and_loss',
+    // Two bases meet in this report and neither alone is honest about it,
+    // so the line says both. The report's own note repeats it where the
+    // figures are being read.
+    basis: 'Invoice Issue Date (revenue) / Order Date (cost)',
+    title: 'Profit & Loss',
+    description: 'What you made, what it cost, and what is left.',
+    group: 'expenses',
+    kind: 'period',
+  },
   // ---- Expenses ----------------------------------------------------
   {
     key: 'expense_summary',

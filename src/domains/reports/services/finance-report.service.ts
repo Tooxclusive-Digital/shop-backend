@@ -14,7 +14,7 @@ import {
   payments,
   suppliers,
 } from 'src/infrastructure/drizzle/schema';
-import type { ReportData, ReportQuery } from '../report-data.types';
+import type { ReportData, ReportQuery, ReportRow } from '../report-data.types';
 import { humanLabel } from '../report-labels';
 
 /** Money is stored in minor units; reports present major units. */
@@ -387,9 +387,180 @@ export class FinanceReportService {
             skippedLines === 1 ? '' : 's'
           } sold in this period, but none of them have a cost price set. Add one on the product to see what you made.`
         : 'Nothing was sold in this period.',
-      note: skippedLines
-        ? `${skippedLines} item${skippedLines === 1 ? '' : 's'} left out — no cost price set, so there is no way to tell what you made on them.`
-        : undefined,
+      // Always says what this figure is not: it is profit before the cost
+      // of running the business, and a merchant reading a healthy number
+      // here should know where to find the one that counts.
+      note: [
+        skippedLines
+          ? `${skippedLines} item${skippedLines === 1 ? '' : 's'} left out — no cost price set, so there is no way to tell what you made on them.`
+          : null,
+        'This is profit on the goods only — business expenses are not taken off. Profit & Loss has the full picture.',
+      ]
+        .filter(Boolean)
+        .join(' '),
+    };
+  }
+
+  // --------------------------------------------------------- profit & loss
+
+  /**
+   * Revenue, what it cost, what was spent, and what is left.
+   *
+   * The one report that answers "did I make money" rather than a piece of
+   * it. Laid out as a statement — labelled lines with running subtotals —
+   * rather than a grid, because that is how a P&L is read.
+   *
+   * Two different bases meet here, which is unavoidable and so is stated
+   * on the report:
+   *
+   *  - Revenue and returns are invoice-based, by issue date, so this
+   *    agrees with Sales Summary. Every channel issues an invoice
+   *    (checkout, manual orders and POS all do, and POS throws if it
+   *    cannot), so nothing is missed by measuring there.
+   *  - Cost of goods is order-based, because unit_cost is snapshotted
+   *    onto the order line at the moment of sale and exists nowhere else.
+   *
+   * An invoice issued either side of midnight from its order can land in
+   * a different day than its own cost. Over a month that is noise; over a
+   * single day it is not, which is what the basis line warns about.
+   */
+  async profitAndLoss(q: ReportQuery): Promise<ReportData> {
+    const orderClauses = [
+      eq(orders.companyId, q.companyId),
+      sql`${orders.status} NOT IN ('cancelled', 'refunded', 'void', 'draft', 'expired')`,
+    ];
+    if (q.from) orderClauses.push(gte(orders.createdAt, new Date(q.from)));
+    if (q.to) orderClauses.push(lte(orders.createdAt, new Date(q.to)));
+    if (q.storeId) orderClauses.push(eq(orders.storeId, q.storeId));
+    const orderWindow = and(...orderClauses);
+
+    const [sales, refunds, cogs, missingCost, spend] = await Promise.all([
+      // Net of invoice-level discounts and excluding tax: tax collected is
+      // not the merchant's money, so counting it as revenue would inflate
+      // every line below it.
+      this.drizzle
+        .select({
+          net: sql<string>`COALESCE(sum(${invoices.subtotalMinor} - ${invoices.discountMinor}), 0)`,
+        })
+        .from(invoices)
+        .where(this.invoiceWindow(q, 'invoice'))
+        .execute(),
+
+      this.drizzle
+        .select({
+          net: sql<string>`COALESCE(sum(${invoices.subtotalMinor} - ${invoices.discountMinor}), 0)`,
+        })
+        .from(invoices)
+        .where(this.invoiceWindow(q, 'credit_note'))
+        .execute(),
+
+      this.drizzle
+        .select({
+          cost: sql<string>`COALESCE(sum(${orderItems.unitCost} * ${orderItems.quantity}), 0)`,
+        })
+        .from(orderItems)
+        .innerJoin(orders, eq(orderItems.orderId, orders.id))
+        .where(and(orderWindow, sql`${orderItems.unitCost} IS NOT NULL`))
+        .execute(),
+
+      // Cost of goods is only as complete as the cost prices behind it.
+      this.drizzle
+        .select({ lines: sql<string>`count(*)` })
+        .from(orderItems)
+        .innerJoin(orders, eq(orderItems.orderId, orders.id))
+        .where(and(orderWindow, sql`${orderItems.unitCost} IS NULL`))
+        .execute(),
+
+      this.drizzle
+        .select({
+          category: sql<string>`coalesce(${expenseCategories.name}, 'Uncategorised')`,
+          amount: sql<string>`sum(${expenses.amount})`,
+        })
+        .from(expenses)
+        .leftJoin(
+          expenseCategories,
+          eq(expenses.categoryId, expenseCategories.id),
+        )
+        .where(this.expenseWindow(q))
+        .groupBy(expenseCategories.name)
+        .orderBy(desc(sql`sum(${expenses.amount})`)),
+    ]);
+
+    const revenue = toMajor(sales[0]?.net);
+    const returned = toMajor(refunds[0]?.net);
+    const netRevenue = revenue - returned;
+    const costOfGoods = Number(cogs[0]?.cost ?? 0);
+    const grossProfit = netRevenue - costOfGoods;
+    const totalExpenses = spend.reduce((s, r) => s + Number(r.amount ?? 0), 0);
+    const netProfit = grossProfit - totalExpenses;
+    const skippedLines = Number(missingCost[0]?.lines ?? 0);
+
+    // A statement, not a table: `emphasis` marks the subtotal lines so the
+    // client can weight them, and blank rows separate the sections.
+    const rows: ReportRow[] = [
+      { line: 'Revenue', amount: revenue, emphasis: null },
+    ];
+
+    // Only shown when there were returns — a permanent "Less: returns 0"
+    // line invites the question of why it is there.
+    if (returned !== 0) {
+      rows.push({ line: 'Less: returns', amount: -returned, emphasis: null });
+      rows.push({ line: 'Net revenue', amount: netRevenue, emphasis: 'yes' });
+    }
+
+    rows.push({
+      line: 'Cost of goods sold',
+      amount: -costOfGoods,
+      emphasis: null,
+    });
+    rows.push({ line: 'Gross profit', amount: grossProfit, emphasis: 'yes' });
+    rows.push({ line: '', amount: null, emphasis: null });
+
+    if (spend.length) {
+      rows.push({ line: 'Expenses', amount: null, emphasis: 'yes' });
+      for (const r of spend) {
+        rows.push({
+          line: `    ${r.category}`,
+          amount: -Number(r.amount ?? 0),
+          emphasis: null,
+        });
+      }
+      rows.push({
+        line: 'Total expenses',
+        amount: -totalExpenses,
+        emphasis: 'yes',
+      });
+    } else {
+      rows.push({ line: 'Expenses', amount: 0, emphasis: null });
+    }
+
+    rows.push({ line: '', amount: null, emphasis: null });
+    rows.push({ line: 'Net profit', amount: netProfit, emphasis: 'yes' });
+
+    const notes: string[] = [];
+    if (skippedLines) {
+      notes.push(
+        `Cost of goods leaves out ${skippedLines} sold item${
+          skippedLines === 1 ? '' : 's'
+        } with no cost price set, so profit is shown higher than it was.`,
+      );
+    }
+    notes.push(
+      'Revenue is invoice-based and excludes tax; cost of goods is taken from orders, where cost is recorded at the time of sale.',
+    );
+
+    return {
+      columns: [
+        { field: 'line', title: '' },
+        { field: 'amount', title: 'Amount', align: 'right', money: true },
+      ],
+      rows,
+      // The bottom line is already the last row; repeating it as a footer
+      // would just print "Total" under "Net profit".
+      totals: null,
+      period: this.period(q),
+      emptyMessage: 'Nothing was sold or spent in this period.',
+      note: notes.join(' '),
     };
   }
 

@@ -4,6 +4,7 @@ import {
   uuid,
   text,
   integer,
+  bigint,
   numeric,
   varchar,
   timestamp,
@@ -46,12 +47,16 @@ export const orderCustomItems = pgTable(
     unitPrice: numeric('unit_price', { precision: 12, scale: 2 })
       .notNull()
       .default('0'),
-    unitPriceMinor: integer('unit_price_minor').notNull().default(0),
+    unitPriceMinor: bigint('unit_price_minor', { mode: 'number' })
+      .notNull()
+      .default(0),
 
     lineTotal: numeric('line_total', { precision: 12, scale: 2 })
       .notNull()
       .default('0'),
-    lineTotalMinor: integer('line_total_minor').notNull().default(0),
+    lineTotalMinor: bigint('line_total_minor', { mode: 'number' })
+      .notNull()
+      .default(0),
 
     currency: varchar('currency', { length: 3 }).notNull().default('NGN'),
   },

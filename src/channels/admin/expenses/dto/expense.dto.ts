@@ -48,7 +48,10 @@ export class UpdateSupplierDto {
 
 export class CreateExpenseDto {
   @IsOptional()
-  @IsUUID('7')
+  // Bare @IsUUID, matching every other storeId in the codebase. Pinning
+  // v7 here would reject a store seeded or imported with a v4 id on this
+  // endpoint alone, while the rest of the app accepted it.
+  @IsUUID()
   storeId?: string | null;
 
   /** Date only — the day it was spent. */
@@ -83,7 +86,10 @@ export class CreateExpenseDto {
 
 export class UpdateExpenseDto {
   @IsOptional()
-  @IsUUID('7')
+  // Bare @IsUUID, matching every other storeId in the codebase. Pinning
+  // v7 here would reject a store seeded or imported with a v4 id on this
+  // endpoint alone, while the rest of the app accepted it.
+  @IsUUID()
   storeId?: string | null;
 
   @IsOptional()
@@ -134,7 +140,7 @@ export class ListExpensesQueryDto {
   supplierId?: string;
 
   @IsOptional()
-  @IsUUID('7')
+  @IsUUID()
   storeId?: string;
 
   @IsOptional()

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -554,7 +554,14 @@ export class FinanceReportService {
     const clauses = [eq(expenses.companyId, q.companyId)];
     if (q.from) clauses.push(gte(expenses.spentAt, q.from));
     if (q.to) clauses.push(lte(expenses.spentAt, q.to));
-    if (q.storeId) clauses.push(eq(expenses.storeId, q.storeId));
+    // Store's own spending plus anything recorded company-wide, matching
+    // how the expenses list scopes itself — a P&L that dropped the
+    // company-wide costs would overstate profit.
+    if (q.storeId) {
+      clauses.push(
+        or(eq(expenses.storeId, q.storeId), isNull(expenses.storeId))!,
+      );
+    }
     return and(...clauses);
   }
 

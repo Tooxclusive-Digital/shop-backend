@@ -147,9 +147,10 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     title: 'Profit per Item',
     // Plain words on purpose: "revenue less cost of goods" is the
     // accounting term, and a merchant should not need it to read their
-    // own numbers.
-    description:
-      'What you sold, minus what it cost you. Products without a cost price are left out.',
+    // own numbers. Nothing appended either — the missing-cost caveat is
+    // about the data, and the report's own `note` states it where a
+    // merchant is actually reading the figures.
+    description: 'What you sold, minus what it cost you.',
     group: 'sales',
     kind: 'period',
   },

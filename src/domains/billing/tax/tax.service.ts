@@ -68,6 +68,14 @@ export class TaxService {
             isInclusive: dto.isInclusive ?? false,
             isDefault: dto.isDefault ?? false,
             isActive: dto.isActive ?? true,
+            // Passed through only when supplied, so the column defaults
+            // apply: app/POS on, website off until a merchant says so.
+            ...(dto.applyToWebsite === undefined
+              ? {}
+              : { applyToWebsite: dto.applyToWebsite }),
+            ...(dto.applyToPos === undefined
+              ? {}
+              : { applyToPos: dto.applyToPos }),
             storeId: dto.storeId ?? null,
           })
           .returning()
@@ -94,6 +102,8 @@ export class TaxService {
           isInclusive: created.isInclusive,
           isDefault: created.isDefault,
           isActive: created.isActive,
+          applyToWebsite: created.applyToWebsite,
+          applyToPos: created.applyToPos,
         },
       });
 
@@ -226,6 +236,12 @@ export class TaxService {
             : {}),
           ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
           ...(dto.isDefault !== undefined ? { isDefault: dto.isDefault } : {}),
+          ...(dto.applyToWebsite !== undefined
+            ? { applyToWebsite: dto.applyToWebsite }
+            : {}),
+          ...(dto.applyToPos !== undefined
+            ? { applyToPos: dto.applyToPos }
+            : {}),
           ...(forceUnsetDefault ? { isDefault: false } : {}),
           updatedAt: new Date(),
         })

@@ -38,6 +38,24 @@ export const taxes = pgTable(
     isDefault: boolean('is_default').notNull().default(false),
     isActive: boolean('is_active').notNull().default(true),
 
+    // Which automatic channels this tax applies to.
+    //
+    // Replaces the company-wide checkout.charge_tax setting, which could
+    // only say "tax online: yes or no" for whichever tax happened to be
+    // the default. These sit on the row, so a merchant can keep one tax
+    // for the storefront and another that only gets used elsewhere.
+    //
+    // Only the two channels that pick a tax *automatically* have a flag.
+    // Invoices and quotes take a taxId per line, chosen by the merchant,
+    // so there is nothing there for a flag to gate.
+    //
+    // applyToWebsite is nullable and null reads as off, so an existing
+    // row cannot start charging customers more before a merchant has
+    // said so. applyToPos defaults to on, matching today, where the till
+    // applies the default tax unconditionally.
+    applyToWebsite: boolean('apply_to_website'),
+    applyToPos: boolean('apply_to_pos').default(true),
+
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),

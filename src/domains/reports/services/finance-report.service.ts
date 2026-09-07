@@ -4,14 +4,17 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   customers,
+  expenseCategories,
+  expenses,
   invoiceLines,
   invoices,
   orderItems,
   orders,
   paymentAllocations,
   payments,
+  suppliers,
 } from 'src/infrastructure/drizzle/schema';
-import type { ReportData, ReportQuery } from '../report-data.types';
+import type { ReportData, ReportQuery, ReportRow } from '../report-data.types';
 import { humanLabel } from '../report-labels';
 
 /** Money is stored in minor units; reports present major units. */
@@ -384,9 +387,278 @@ export class FinanceReportService {
             skippedLines === 1 ? '' : 's'
           } sold in this period, but none of them have a cost price set. Add one on the product to see what you made.`
         : 'Nothing was sold in this period.',
-      note: skippedLines
-        ? `${skippedLines} item${skippedLines === 1 ? '' : 's'} left out — no cost price set, so there is no way to tell what you made on them.`
-        : undefined,
+      // Always says what this figure is not: it is profit before the cost
+      // of running the business, and a merchant reading a healthy number
+      // here should know where to find the one that counts.
+      note: [
+        skippedLines
+          ? `${skippedLines} item${skippedLines === 1 ? '' : 's'} left out — no cost price set, so there is no way to tell what you made on them.`
+          : null,
+        'This is profit on the goods only — business expenses are not taken off. Profit & Loss has the full picture.',
+      ]
+        .filter(Boolean)
+        .join(' '),
+    };
+  }
+
+  // --------------------------------------------------------- profit & loss
+
+  /**
+   * Revenue, what it cost, what was spent, and what is left.
+   *
+   * The one report that answers "did I make money" rather than a piece of
+   * it. Laid out as a statement — labelled lines with running subtotals —
+   * rather than a grid, because that is how a P&L is read.
+   *
+   * Every line above expenses comes from orders, on one basis and one
+   * window. An earlier version took revenue from invoices and cost from
+   * orders, which put the two halves of gross profit on different tables:
+   * an order with no issued invoice contributed its cost and none of its
+   * revenue, and the report showed a loss on a profitable sale. Whatever
+   * else it costs to measure at the order, both halves now count the same
+   * sales.
+   *
+   * Tax is excluded — it is not the merchant's money. Orders record it
+   * separately, so revenue here is subtotal less discount, matching what
+   * Sales Summary reports for the same sales.
+   */
+  async profitAndLoss(q: ReportQuery): Promise<ReportData> {
+    const orderClauses = [
+      eq(orders.companyId, q.companyId),
+      // Same exclusion list as Profit per Item, so the two agree about
+      // which orders are real.
+      sql`${orders.status} NOT IN ('cancelled', 'refunded', 'void', 'draft', 'expired')`,
+    ];
+    if (q.from) orderClauses.push(gte(orders.createdAt, new Date(q.from)));
+    if (q.to) orderClauses.push(lte(orders.createdAt, new Date(q.to)));
+    if (q.storeId) orderClauses.push(eq(orders.storeId, q.storeId));
+    const orderWindow = and(...orderClauses);
+
+    const [sales, cogs, missingCost, spend] = await Promise.all([
+      this.drizzle
+        .select({
+          net: sql<string>`COALESCE(sum(${orders.subtotal} - ${orders.discountTotal}), 0)`,
+        })
+        .from(orders)
+        .where(orderWindow)
+        .execute(),
+
+      this.drizzle
+        .select({
+          cost: sql<string>`COALESCE(sum(${orderItems.unitCost} * ${orderItems.quantity}), 0)`,
+        })
+        .from(orderItems)
+        .innerJoin(orders, eq(orderItems.orderId, orders.id))
+        .where(and(orderWindow, sql`${orderItems.unitCost} IS NOT NULL`))
+        .execute(),
+
+      // Cost of goods is only as complete as the cost prices behind it.
+      this.drizzle
+        .select({ lines: sql<string>`count(*)` })
+        .from(orderItems)
+        .innerJoin(orders, eq(orderItems.orderId, orders.id))
+        .where(and(orderWindow, sql`${orderItems.unitCost} IS NULL`))
+        .execute(),
+
+      this.drizzle
+        .select({
+          category: sql<string>`coalesce(${expenseCategories.name}, 'Uncategorised')`,
+          amount: sql<string>`sum(${expenses.amount})`,
+        })
+        .from(expenses)
+        .leftJoin(
+          expenseCategories,
+          eq(expenses.categoryId, expenseCategories.id),
+        )
+        .where(this.expenseWindow(q))
+        .groupBy(expenseCategories.name)
+        .orderBy(desc(sql`sum(${expenses.amount})`)),
+    ]);
+
+    // Orders store money in major units, unlike invoices.
+    const revenue = Number(sales[0]?.net ?? 0);
+    const costOfGoods = Number(cogs[0]?.cost ?? 0);
+    const grossProfit = revenue - costOfGoods;
+    const totalExpenses = spend.reduce((s, r) => s + Number(r.amount ?? 0), 0);
+    const netProfit = grossProfit - totalExpenses;
+    const skippedLines = Number(missingCost[0]?.lines ?? 0);
+
+    // A statement, not a table: `emphasis` marks the subtotal lines so the
+    // client can weight them, and blank rows separate the sections.
+    const rows: ReportRow[] = [
+      { line: 'Revenue', amount: revenue, emphasis: null },
+      { line: 'Cost of goods sold', amount: -costOfGoods, emphasis: null },
+      { line: 'Gross profit', amount: grossProfit, emphasis: 'yes' },
+      { line: '', amount: null, emphasis: null },
+    ];
+
+    if (spend.length) {
+      // The header carries no figure of its own — the total is its own
+      // line below, so a number here would read as a duplicate.
+      rows.push({ line: 'Expenses', amount: null, emphasis: 'yes' });
+      for (const r of spend) {
+        rows.push({
+          line: `    ${r.category}`,
+          amount: -Number(r.amount ?? 0),
+          emphasis: null,
+        });
+      }
+      rows.push({
+        line: 'Total expenses',
+        amount: -totalExpenses,
+        emphasis: 'yes',
+      });
+    } else {
+      rows.push({ line: 'Expenses', amount: 0, emphasis: null });
+    }
+
+    rows.push({ line: '', amount: null, emphasis: null });
+    rows.push({ line: 'Net profit', amount: netProfit, emphasis: 'yes' });
+
+    const notes: string[] = [];
+    if (skippedLines) {
+      notes.push(
+        `Cost of goods leaves out ${skippedLines} sold item${
+          skippedLines === 1 ? '' : 's'
+        } with no cost price set, so profit is shown higher than it was.`,
+      );
+    }
+    notes.push('Revenue is what was sold before tax, less any discount.');
+
+    return {
+      columns: [
+        { field: 'line', title: '' },
+        { field: 'amount', title: 'Amount', align: 'right', money: true },
+      ],
+      rows,
+      // The bottom line is already the last row; repeating it as a footer
+      // would just print "Total" under "Net profit".
+      totals: null,
+      period: this.period(q),
+      emptyMessage: 'Nothing was sold or spent in this period.',
+      note: notes.join(' '),
+    };
+  }
+
+  // ------------------------------------------------------------ expenses
+
+  /**
+   * Date-range clauses shared by both expense reports.
+   *
+   * spentAt is a date column, not a timestamp: an expense belongs to the
+   * day the merchant says it was spent, so the range is compared as
+   * plain dates and needs none of the timezone handling the order-based
+   * reports do.
+   */
+  private expenseWindow(q: ReportQuery) {
+    const clauses = [eq(expenses.companyId, q.companyId)];
+    if (q.from) clauses.push(gte(expenses.spentAt, q.from));
+    if (q.to) clauses.push(lte(expenses.spentAt, q.to));
+    if (q.storeId) clauses.push(eq(expenses.storeId, q.storeId));
+    return and(...clauses);
+  }
+
+  /**
+   * What the business spent, grouped by category.
+   *
+   * The summary a merchant actually wants at month end: which categories
+   * are eating the money, biggest first. Share of total is included
+   * because the ranking alone does not say whether the top line is a
+   * third of spending or a twentieth.
+   */
+  async expenseSummary(q: ReportQuery): Promise<ReportData> {
+    const rows = await this.drizzle
+      .select({
+        category: sql<string>`coalesce(${expenseCategories.name}, 'Uncategorised')`,
+        count: sql<string>`count(*)`,
+        amount: sql<string>`sum(${expenses.amount})`,
+      })
+      .from(expenses)
+      .leftJoin(
+        expenseCategories,
+        eq(expenses.categoryId, expenseCategories.id),
+      )
+      .where(this.expenseWindow(q))
+      .groupBy(expenseCategories.name)
+      .orderBy(desc(sql`sum(${expenses.amount})`));
+
+    const mapped = rows.map((r) => ({
+      category: r.category,
+      count: Number(r.count ?? 0),
+      amount: Number(r.amount ?? 0),
+    }));
+
+    const total = mapped.reduce((s, r) => s + r.amount, 0);
+
+    return {
+      columns: [
+        { field: 'category', title: 'Category' },
+        { field: 'count', title: 'Entries', align: 'right' },
+        { field: 'amount', title: 'Spent', align: 'right', money: true },
+        { field: 'share', title: 'Share', align: 'right' },
+      ],
+      rows: mapped.map((r) => ({
+        ...r,
+        // Computed after the total is known, so the column is a share of
+        // the period rather than of each row.
+        share: total > 0 ? `${((r.amount / total) * 100).toFixed(1)}%` : '—',
+      })),
+      totals: {
+        category: 'Total',
+        count: mapped.reduce((s, r) => s + r.count, 0),
+        amount: total,
+        share: total > 0 ? '100.0%' : '—',
+      },
+      period: this.period(q),
+      emptyMessage: 'Nothing was recorded as spent in this period.',
+    };
+  }
+
+  /** Every expense in the period, newest first. */
+  async expenseDetails(q: ReportQuery): Promise<ReportData> {
+    const rows = await this.drizzle
+      .select({
+        spentAt: expenses.spentAt,
+        category: sql<string>`coalesce(${expenseCategories.name}, 'Uncategorised')`,
+        supplier: sql<string>`coalesce(${suppliers.name}, '—')`,
+        note: sql<string>`coalesce(${expenses.note}, '')`,
+        amount: expenses.amount,
+      })
+      .from(expenses)
+      .leftJoin(
+        expenseCategories,
+        eq(expenses.categoryId, expenseCategories.id),
+      )
+      .leftJoin(suppliers, eq(expenses.supplierId, suppliers.id))
+      .where(this.expenseWindow(q))
+      .orderBy(desc(expenses.spentAt), desc(expenses.createdAt));
+
+    const mapped = rows.map((r) => ({
+      spentAt: r.spentAt,
+      category: r.category,
+      supplier: r.supplier,
+      note: r.note,
+      amount: Number(r.amount ?? 0),
+    }));
+
+    return {
+      columns: [
+        { field: 'spentAt', title: 'Date' },
+        { field: 'category', title: 'Category' },
+        { field: 'supplier', title: 'Supplier' },
+        { field: 'note', title: 'Note' },
+        { field: 'amount', title: 'Amount', align: 'right', money: true },
+      ],
+      rows: mapped,
+      totals: {
+        spentAt: 'Total',
+        category: '',
+        supplier: '',
+        note: '',
+        amount: mapped.reduce((s, r) => s + r.amount, 0),
+      },
+      period: this.period(q),
+      emptyMessage: 'Nothing was recorded as spent in this period.',
     };
   }
 

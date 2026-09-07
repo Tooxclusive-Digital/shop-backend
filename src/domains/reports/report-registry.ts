@@ -13,6 +13,7 @@
 
 export type ReportGroup =
   | 'sales'
+  | 'expenses'
   | 'receivables'
   | 'payments'
   | 'catalog'
@@ -152,6 +153,38 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     // merchant is actually reading the figures.
     description: 'What you sold, minus what it cost you.',
     group: 'sales',
+    kind: 'period',
+  },
+  {
+    key: 'profit_and_loss',
+    // One basis throughout. Revenue and cost both come from orders, so
+    // the two halves of gross profit always count the same sales — see
+    // profitAndLoss() for why measuring revenue at the invoice instead
+    // pulled them apart.
+    basis: 'Order Date',
+    title: 'Profit & Loss',
+    description: 'What you made, what it cost, and what is left.',
+    group: 'expenses',
+    kind: 'period',
+  },
+  // ---- Expenses ----------------------------------------------------
+  {
+    key: 'expense_summary',
+    // The day the merchant says the money went out, which is the only
+    // date an expense has — there is no issue/due distinction to pick
+    // between, unlike an invoice.
+    basis: 'Date Spent',
+    title: 'Expenses by Category',
+    description: 'Where the money went, biggest first.',
+    group: 'expenses',
+    kind: 'period',
+  },
+  {
+    key: 'expense_details',
+    basis: 'Date Spent',
+    title: 'Expense Details',
+    description: 'Every expense recorded in the period.',
+    group: 'expenses',
     kind: 'period',
   },
   {

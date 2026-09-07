@@ -234,6 +234,14 @@ export const PermissionKeys = [
   'billing.taxes.update',
   'billing.taxes.delete',
 
+  // Expenses — money going out, with its own categories and suppliers.
+  // Kept separate from billing.* because a merchant may well let someone
+  // record spending without giving them access to invoices and payments.
+  'expenses.read',
+  'expenses.create',
+  'expenses.update',
+  'expenses.delete',
+
   // Blogs
   'blog.posts.read',
   'blog.posts.create',

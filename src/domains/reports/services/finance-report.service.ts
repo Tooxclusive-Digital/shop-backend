@@ -4,12 +4,15 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   customers,
+  expenseCategories,
+  expenses,
   invoiceLines,
   invoices,
   orderItems,
   orders,
   paymentAllocations,
   payments,
+  suppliers,
 } from 'src/infrastructure/drizzle/schema';
 import type { ReportData, ReportQuery } from '../report-data.types';
 import { humanLabel } from '../report-labels';
@@ -387,6 +390,128 @@ export class FinanceReportService {
       note: skippedLines
         ? `${skippedLines} item${skippedLines === 1 ? '' : 's'} left out — no cost price set, so there is no way to tell what you made on them.`
         : undefined,
+    };
+  }
+
+  // ------------------------------------------------------------ expenses
+
+  /**
+   * Date-range clauses shared by both expense reports.
+   *
+   * spentAt is a date column, not a timestamp: an expense belongs to the
+   * day the merchant says it was spent, so the range is compared as
+   * plain dates and needs none of the timezone handling the order-based
+   * reports do.
+   */
+  private expenseWindow(q: ReportQuery) {
+    const clauses = [eq(expenses.companyId, q.companyId)];
+    if (q.from) clauses.push(gte(expenses.spentAt, q.from));
+    if (q.to) clauses.push(lte(expenses.spentAt, q.to));
+    if (q.storeId) clauses.push(eq(expenses.storeId, q.storeId));
+    return and(...clauses);
+  }
+
+  /**
+   * What the business spent, grouped by category.
+   *
+   * The summary a merchant actually wants at month end: which categories
+   * are eating the money, biggest first. Share of total is included
+   * because the ranking alone does not say whether the top line is a
+   * third of spending or a twentieth.
+   */
+  async expenseSummary(q: ReportQuery): Promise<ReportData> {
+    const rows = await this.drizzle
+      .select({
+        category: sql<string>`coalesce(${expenseCategories.name}, 'Uncategorised')`,
+        count: sql<string>`count(*)`,
+        amount: sql<string>`sum(${expenses.amount})`,
+      })
+      .from(expenses)
+      .leftJoin(
+        expenseCategories,
+        eq(expenses.categoryId, expenseCategories.id),
+      )
+      .where(this.expenseWindow(q))
+      .groupBy(expenseCategories.name)
+      .orderBy(desc(sql`sum(${expenses.amount})`));
+
+    const mapped = rows.map((r) => ({
+      category: r.category,
+      count: Number(r.count ?? 0),
+      amount: Number(r.amount ?? 0),
+    }));
+
+    const total = mapped.reduce((s, r) => s + r.amount, 0);
+
+    return {
+      columns: [
+        { field: 'category', title: 'Category' },
+        { field: 'count', title: 'Entries', align: 'right' },
+        { field: 'amount', title: 'Spent', align: 'right', money: true },
+        { field: 'share', title: 'Share', align: 'right' },
+      ],
+      rows: mapped.map((r) => ({
+        ...r,
+        // Computed after the total is known, so the column is a share of
+        // the period rather than of each row.
+        share: total > 0 ? `${((r.amount / total) * 100).toFixed(1)}%` : '—',
+      })),
+      totals: {
+        category: 'Total',
+        count: mapped.reduce((s, r) => s + r.count, 0),
+        amount: total,
+        share: total > 0 ? '100.0%' : '—',
+      },
+      period: this.period(q),
+      emptyMessage: 'Nothing was recorded as spent in this period.',
+    };
+  }
+
+  /** Every expense in the period, newest first. */
+  async expenseDetails(q: ReportQuery): Promise<ReportData> {
+    const rows = await this.drizzle
+      .select({
+        spentAt: expenses.spentAt,
+        category: sql<string>`coalesce(${expenseCategories.name}, 'Uncategorised')`,
+        supplier: sql<string>`coalesce(${suppliers.name}, '—')`,
+        note: sql<string>`coalesce(${expenses.note}, '')`,
+        amount: expenses.amount,
+      })
+      .from(expenses)
+      .leftJoin(
+        expenseCategories,
+        eq(expenses.categoryId, expenseCategories.id),
+      )
+      .leftJoin(suppliers, eq(expenses.supplierId, suppliers.id))
+      .where(this.expenseWindow(q))
+      .orderBy(desc(expenses.spentAt), desc(expenses.createdAt));
+
+    const mapped = rows.map((r) => ({
+      spentAt: r.spentAt,
+      category: r.category,
+      supplier: r.supplier,
+      note: r.note,
+      amount: Number(r.amount ?? 0),
+    }));
+
+    return {
+      columns: [
+        { field: 'spentAt', title: 'Date' },
+        { field: 'category', title: 'Category' },
+        { field: 'supplier', title: 'Supplier' },
+        { field: 'note', title: 'Note' },
+        { field: 'amount', title: 'Amount', align: 'right', money: true },
+      ],
+      rows: mapped,
+      totals: {
+        spentAt: 'Total',
+        category: '',
+        supplier: '',
+        note: '',
+        amount: mapped.reduce((s, r) => s + r.amount, 0),
+      },
+      period: this.period(q),
+      emptyMessage: 'Nothing was recorded as spent in this period.',
     };
   }
 

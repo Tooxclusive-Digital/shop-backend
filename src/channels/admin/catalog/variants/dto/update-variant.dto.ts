@@ -7,6 +7,7 @@ import {
   IsNumberString,
   Min,
   IsInt,
+  ValidateIf,
 } from 'class-validator';
 
 export class UpdateVariantDto {
@@ -48,6 +49,16 @@ export class UpdateVariantDto {
   @IsOptional()
   @IsNumberString()
   salePrice?: string;
+
+  /** What this variant costs the merchant.
+   *
+   *  ValidateIf rather than IsOptional alone: the form clears a cost by
+   *  sending null, and IsNumberString rejects null, so a clear would
+   *  400. Skipping validation for null lets it through to the service,
+   *  where undefined leaves the stored value alone and null clears it. */
+  @ValidateIf((o) => o.costPrice !== null && o.costPrice !== undefined)
+  @IsNumberString()
+  costPrice?: string | null;
 
   // ---------- Dimensions (numeric strings) ----------
   @IsOptional()

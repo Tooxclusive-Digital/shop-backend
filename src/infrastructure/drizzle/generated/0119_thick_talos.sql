@@ -1,7 +1,14 @@
+-- Every statement here is re-runnable.
+--
+-- An earlier draft of this file was applied before it was regenerated, so
+-- some databases already have the columns. Without IF NOT EXISTS the
+-- re-run aborts on "column already exists" — and because drizzle applies
+-- migrations in order, every later migration is blocked behind it.
+--
 -- 1) Columns.
-ALTER TABLE "taxes" ADD COLUMN "apply_to_website" boolean;
+ALTER TABLE "taxes" ADD COLUMN IF NOT EXISTS "apply_to_website" boolean;
 --> statement-breakpoint
-ALTER TABLE "taxes" ADD COLUMN "apply_to_pos" boolean DEFAULT true;--> statement-breakpoint
+ALTER TABLE "taxes" ADD COLUMN IF NOT EXISTS "apply_to_pos" boolean DEFAULT true;--> statement-breakpoint
 
 -- 2) Backfill BEFORE the unique indexes are created.
 --
@@ -27,7 +34,10 @@ SET "apply_to_website" = COALESCE(
   false
 )
 WHERE t."is_default" = true
-  AND t."is_active" = true;--> statement-breakpoint
+  AND t."is_active" = true
+  -- Only rows that have never been decided. On a re-run this must not
+  -- overwrite a choice the merchant has since made in the admin.
+  AND t."apply_to_website" IS NULL;--> statement-breakpoint
 
 -- 2b) Everything else explicitly off for the website.
 UPDATE "taxes"
@@ -42,20 +52,19 @@ WHERE "apply_to_website" IS NULL;--> statement-breakpoint
 UPDATE "taxes" t
 SET "apply_to_pos" = false
 WHERE t."is_active" = true
+  AND t."apply_to_pos" = true
   AND t."id" <> (
     SELECT w."id"
     FROM "taxes" w
     WHERE w."company_id" = t."company_id"
       AND w."is_active" = true
-      AND (
-        (w."store_id" IS NULL AND t."store_id" IS NULL)
-        OR w."store_id" = t."store_id"
-      )
+      AND w."apply_to_pos" = true
+      AND w."store_id" IS NOT DISTINCT FROM t."store_id"
     ORDER BY w."is_default" DESC, w."created_at" DESC
     LIMIT 1
   );--> statement-breakpoint
 
 -- 3) Now the constraints hold, so build the indexes.
-CREATE UNIQUE INDEX "taxes_store_website_uq" ON "taxes" USING btree ("company_id","store_id") WHERE "taxes"."apply_to_website" = true AND "taxes"."is_active" = true;
+CREATE UNIQUE INDEX IF NOT EXISTS "taxes_store_website_uq" ON "taxes" USING btree ("company_id","store_id") WHERE "taxes"."apply_to_website" = true AND "taxes"."is_active" = true;
 --> statement-breakpoint
-CREATE UNIQUE INDEX "taxes_store_pos_uq" ON "taxes" USING btree ("company_id","store_id") WHERE "taxes"."apply_to_pos" = true AND "taxes"."is_active" = true;
+CREATE UNIQUE INDEX IF NOT EXISTS "taxes_store_pos_uq" ON "taxes" USING btree ("company_id","store_id") WHERE "taxes"."apply_to_pos" = true AND "taxes"."is_active" = true;

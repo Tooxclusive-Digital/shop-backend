@@ -48,6 +48,7 @@ export type CreateProductInput = {
   sku?: string;
   barcode?: string;
   regularPrice?: string;
+  costPrice?: string | null;
   salePrice?: string;
   stockQuantity?: string;
   lowStockThreshold?: string;

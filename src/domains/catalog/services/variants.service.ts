@@ -175,6 +175,7 @@ export class VariantsService {
         // Pricing
         regularPrice: dto.regularPrice,
         salePrice: dto.salePrice ?? null,
+        costPrice: dto.costPrice ?? null,
         currency: dto.currency ?? 'NGN',
 
         // Dimensions
@@ -706,6 +707,9 @@ export class VariantsService {
       ...(dto.metadata ?? {}),
     };
 
+    // Kept in step with inventoryItems.safetyStock, which is what the
+    // reads actually use. Older products carry this in metadata and some
+    // callers still send it, so it stays written rather than dropped.
     if (dto.lowStockThreshold !== undefined) {
       nextMetadata.low_stock_threshold = dto.lowStockThreshold;
     }
@@ -720,7 +724,18 @@ export class VariantsService {
       );
     }
 
-    const shouldUpdateStock = dto.stockQuantity !== undefined;
+    // Either field alone must be saveable, and neither may clobber the
+    // other. The table edits stock and the low-stock threshold as
+    // separate cells, so a request usually carries one of them — and
+    // passing `?? 0` for the absent one silently reset it.
+    //
+    // lowStockThreshold and safetyStock are the same figure under two
+    // names: the admin table reads inventoryItems.safetyStock, so a
+    // threshold written only to variant metadata never showed up.
+    const nextSafetyStock =
+      dto.safetyStock ?? dto.lowStockThreshold ?? undefined;
+    const shouldUpdateStock =
+      dto.stockQuantity !== undefined || nextSafetyStock !== undefined;
 
     const nextSalePrice = dto.removeSalePrice
       ? null
@@ -745,6 +760,11 @@ export class VariantsService {
               ? existing.regularPrice
               : dto.regularPrice,
           salePrice: nextSalePrice,
+          // undefined leaves it alone; null clears it. A merchant who
+          // never sets a cost keeps null, and margin reporting skips
+          // those lines rather than treating them as free stock.
+          costPrice:
+            dto.costPrice === undefined ? existing.costPrice : dto.costPrice,
 
           weight: dto.weight ?? existing.weight,
           length: dto.length ?? existing.length,
@@ -822,11 +842,29 @@ export class VariantsService {
       // 3) stock
       let inventoryRow: any = null;
       if (shouldUpdateStock) {
+        // Current levels for whatever this request did not send, so
+        // editing one cell leaves the other where it was. setInventoryLevel
+        // takes absolute values, so both have to be supplied every time.
+        const [currentLevel] = await tx
+          .select({
+            available: inventoryItems.available,
+            safetyStock: inventoryItems.safetyStock,
+          })
+          .from(inventoryItems)
+          .where(
+            and(
+              eq(inventoryItems.companyId, companyId),
+              eq(inventoryItems.productVariantId, updated.id),
+            ),
+          )
+          .limit(1)
+          .execute();
+
         inventoryRow = await this.inventoryService.setInventoryLevel(
           companyId,
           updated.id,
-          dto.stockQuantity ?? 0,
-          dto.safetyStock ?? 0,
+          dto.stockQuantity ?? currentLevel?.available ?? 0,
+          nextSafetyStock ?? currentLevel?.safetyStock ?? 0,
           user,
           ip,
           { tx, skipCacheBump: true, skipAudit: true },

@@ -52,6 +52,13 @@ export class CreateVariantDto {
   @IsNumber()
   salePrice?: string;
 
+  /** What this variant costs the merchant. Optional — margin reporting
+   *  excludes lines without one rather than assuming zero. */
+  @IsOptional()
+  @Type(() => String)
+  @IsNumber()
+  costPrice?: string;
+
   @IsOptional()
   @IsString()
   currency?: string; // e.g. "USD", "EUR"

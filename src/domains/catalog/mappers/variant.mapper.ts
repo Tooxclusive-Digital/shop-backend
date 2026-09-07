@@ -32,6 +32,9 @@ export interface VariantResponse {
 
   regularPrice: number;
   salePrice: number | null;
+  /** Null means unknown, not zero — margin reporting excludes those
+   *  lines rather than treating the goods as free. */
+  costPrice: number | null;
   effectivePrice: number;
   currency: string;
 
@@ -68,6 +71,7 @@ export function mapVariantToResponse(row: VariantRow): VariantResponse {
 
     regularPrice: Number(row.regularPrice),
     salePrice: row.salePrice ? Number(row.salePrice) : null,
+    costPrice: row.costPrice == null ? null : Number(row.costPrice),
     effectivePrice: getEffectivePrice({
       regularPrice: row.regularPrice,
       salePrice: row.salePrice,

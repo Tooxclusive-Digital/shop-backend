@@ -379,11 +379,16 @@ export class OperationsReportService {
   }
 
   /**
-   * What the stock on hand is worth.
+   * What the stock on hand is worth, two ways.
    *
-   * Valued at regular price, matching the existing export — there is no
-   * cost field on variants, so this is retail value, not cost of goods.
-   * Named "Retail value" on the column so it cannot be mistaken for COGS.
+   * Retail value is what it would sell for; cost value is what it cost to
+   * buy. Both are shown rather than one replacing the other — a merchant
+   * asking "how much stock am I holding?" usually means cost, but the
+   * retail figure was here first and is what the export has always used.
+   *
+   * Variants with no cost price contribute nothing to the cost column
+   * rather than counting as free stock, and the note says how many were
+   * left out — the same rule the profit report uses.
    */
   async stockValuationData(q: ReportQuery): Promise<ReportData> {
     const clauses = [eq(inventoryItems.companyId, q.companyId)];
@@ -397,6 +402,7 @@ export class OperationsReportService {
         location: inventoryLocations.name,
         available: inventoryItems.available,
         unitPrice: productVariants.regularPrice,
+        unitCost: productVariants.costPrice,
       })
       .from(inventoryItems)
       .leftJoin(
@@ -411,9 +417,16 @@ export class OperationsReportService {
       .where(and(...clauses))
       .orderBy(ITEM_LABEL);
 
+    let missingCost = 0;
+
     const mapped = rows.map((r) => {
       const qty = Number(r.available ?? 0);
       const price = Number(r.unitPrice ?? 0);
+      const hasCost = r.unitCost != null;
+      const cost = hasCost ? Number(r.unitCost) : null;
+
+      if (!hasCost && qty > 0) missingCost += 1;
+
       return {
         item: r.item ?? '—',
         sku: r.sku ?? '—',
@@ -421,6 +434,8 @@ export class OperationsReportService {
         available: qty,
         unitPrice: price,
         value: qty * price,
+        unitCost: cost,
+        costValue: cost == null ? null : qty * cost,
       };
     });
 
@@ -437,6 +452,18 @@ export class OperationsReportService {
           money: true,
         },
         { field: 'value', title: 'Retail value', align: 'right', money: true },
+        {
+          field: 'unitCost',
+          title: 'Unit cost',
+          align: 'right',
+          money: true,
+        },
+        {
+          field: 'costValue',
+          title: 'Cost value',
+          align: 'right',
+          money: true,
+        },
       ],
       rows: mapped,
       totals: {
@@ -446,10 +473,17 @@ export class OperationsReportService {
         available: mapped.reduce((s, r) => s + r.available, 0),
         unitPrice: '',
         value: mapped.reduce((s, r) => s + r.value, 0),
+        unitCost: '',
+        // Only the rows that have a cost, so the total is what the known
+        // stock cost rather than a figure diluted by unknowns.
+        costValue: mapped.reduce((s, r) => s + (r.costValue ?? 0), 0),
       },
       period: null,
       asOf: new Date().toISOString().slice(0, 10),
       emptyMessage: 'No stock is being tracked yet.',
+      note: missingCost
+        ? `${missingCost} item${missingCost === 1 ? '' : 's'} in stock have no cost price, so they are not counted in the cost value.`
+        : undefined,
     };
   }
 
@@ -480,6 +514,7 @@ export class OperationsReportService {
         location: inventoryLocations.name,
         available: inventoryItems.available,
         unitPrice: productVariants.regularPrice,
+        unitCost: productVariants.costPrice,
       })
       .from(inventoryItems)
       .leftJoin(

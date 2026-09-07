@@ -223,7 +223,8 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     key: 'stock_valuation',
     basis: 'Current Stock on Hand',
     title: 'Stock Valuation',
-    description: 'What the stock on hand is worth, per variant and location.',
+    description:
+      'What your stock is worth — both what it would sell for and what it cost you.',
     group: 'inventory',
     kind: 'snapshot',
     filters: ['locationId'],

@@ -276,7 +276,7 @@ export class FinanceReportService {
   }
 
   /**
-   * Revenue less cost of goods, per item.
+   * What each item sold for, minus what it cost — the profit on it.
    *
    * Reads order lines rather than invoice lines: cost is snapshotted onto
    * order_items.unit_cost at the moment of sale, and that snapshot is the
@@ -288,6 +288,12 @@ export class FinanceReportService {
    * would report 100% margin on the entire back catalogue. The excluded
    * count is returned so the number is never read as complete when it is
    * not.
+   *
+   * Known limit: this is line revenue, before any order-level discount.
+   * A discount code applies to the order, not to a line, so there is no
+   * correct way to split it across items here — an order discounted by a
+   * code will show slightly more profit than was really made. Worth
+   * apportioning if it becomes material.
    */
   async grossProfit(q: ReportQuery): Promise<ReportData> {
     const clauses = [
@@ -355,8 +361,8 @@ export class FinanceReportService {
       columns: [
         { field: 'name', title: 'Item' },
         { field: 'qty', title: 'Qty', align: 'right' },
-        { field: 'revenue', title: 'Revenue', align: 'right', money: true },
-        { field: 'cost', title: 'Cost', align: 'right', money: true },
+        { field: 'revenue', title: 'Sold for', align: 'right', money: true },
+        { field: 'cost', title: 'Cost you', align: 'right', money: true },
         { field: 'profit', title: 'Profit', align: 'right', money: true },
         { field: 'margin', title: 'Margin %', align: 'right' },
       ],
@@ -374,14 +380,12 @@ export class FinanceReportService {
       },
       period: this.period(q),
       emptyMessage: skippedLines
-        ? `No lines in this period have a recorded cost. ${skippedLines} line${
+        ? `Nothing here yet — ${skippedLines} item${
             skippedLines === 1 ? '' : 's'
-          } were sold without one — set a cost price on those products to see margin.`
+          } sold in this period, but none of them have a cost price set. Add one on the product to see what you made.`
         : 'Nothing was sold in this period.',
       note: skippedLines
-        ? `Excludes ${skippedLines} line${
-            skippedLines === 1 ? '' : 's'
-          } with no recorded cost, worth ${Number(skipped?.revenue ?? 0).toFixed(2)} in revenue.`
+        ? `${skippedLines} item${skippedLines === 1 ? '' : 's'} left out — no cost price set, so there is no way to tell what you made on them.`
         : undefined,
     };
   }

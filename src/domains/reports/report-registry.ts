@@ -144,9 +144,12 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     // measures. Stated on the report because it will legitimately
     // disagree with Sales Summary, which is invoice-based.
     basis: 'Order Date',
-    title: 'Gross Profit',
+    title: 'Profit per Item',
+    // Plain words on purpose: "revenue less cost of goods" is the
+    // accounting term, and a merchant should not need it to read their
+    // own numbers.
     description:
-      'Revenue less cost of goods, per item. Lines with no recorded cost are excluded.',
+      'What you sold, minus what it cost you. Products without a cost price are left out.',
     group: 'sales',
     kind: 'period',
   },

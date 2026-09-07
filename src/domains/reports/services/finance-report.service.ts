@@ -410,23 +410,23 @@ export class FinanceReportService {
    * it. Laid out as a statement — labelled lines with running subtotals —
    * rather than a grid, because that is how a P&L is read.
    *
-   * Two different bases meet here, which is unavoidable and so is stated
-   * on the report:
+   * Every line above expenses comes from orders, on one basis and one
+   * window. An earlier version took revenue from invoices and cost from
+   * orders, which put the two halves of gross profit on different tables:
+   * an order with no issued invoice contributed its cost and none of its
+   * revenue, and the report showed a loss on a profitable sale. Whatever
+   * else it costs to measure at the order, both halves now count the same
+   * sales.
    *
-   *  - Revenue and returns are invoice-based, by issue date, so this
-   *    agrees with Sales Summary. Every channel issues an invoice
-   *    (checkout, manual orders and POS all do, and POS throws if it
-   *    cannot), so nothing is missed by measuring there.
-   *  - Cost of goods is order-based, because unit_cost is snapshotted
-   *    onto the order line at the moment of sale and exists nowhere else.
-   *
-   * An invoice issued either side of midnight from its order can land in
-   * a different day than its own cost. Over a month that is noise; over a
-   * single day it is not, which is what the basis line warns about.
+   * Tax is excluded — it is not the merchant's money. Orders record it
+   * separately, so revenue here is subtotal less discount, matching what
+   * Sales Summary reports for the same sales.
    */
   async profitAndLoss(q: ReportQuery): Promise<ReportData> {
     const orderClauses = [
       eq(orders.companyId, q.companyId),
+      // Same exclusion list as Profit per Item, so the two agree about
+      // which orders are real.
       sql`${orders.status} NOT IN ('cancelled', 'refunded', 'void', 'draft', 'expired')`,
     ];
     if (q.from) orderClauses.push(gte(orders.createdAt, new Date(q.from)));
@@ -434,24 +434,13 @@ export class FinanceReportService {
     if (q.storeId) orderClauses.push(eq(orders.storeId, q.storeId));
     const orderWindow = and(...orderClauses);
 
-    const [sales, refunds, cogs, missingCost, spend] = await Promise.all([
-      // Net of invoice-level discounts and excluding tax: tax collected is
-      // not the merchant's money, so counting it as revenue would inflate
-      // every line below it.
+    const [sales, cogs, missingCost, spend] = await Promise.all([
       this.drizzle
         .select({
-          net: sql<string>`COALESCE(sum(${invoices.subtotalMinor} - ${invoices.discountMinor}), 0)`,
+          net: sql<string>`COALESCE(sum(${orders.subtotal} - ${orders.discountTotal}), 0)`,
         })
-        .from(invoices)
-        .where(this.invoiceWindow(q, 'invoice'))
-        .execute(),
-
-      this.drizzle
-        .select({
-          net: sql<string>`COALESCE(sum(${invoices.subtotalMinor} - ${invoices.discountMinor}), 0)`,
-        })
-        .from(invoices)
-        .where(this.invoiceWindow(q, 'credit_note'))
+        .from(orders)
+        .where(orderWindow)
         .execute(),
 
       this.drizzle
@@ -486,11 +475,10 @@ export class FinanceReportService {
         .orderBy(desc(sql`sum(${expenses.amount})`)),
     ]);
 
-    const revenue = toMajor(sales[0]?.net);
-    const returned = toMajor(refunds[0]?.net);
-    const netRevenue = revenue - returned;
+    // Orders store money in major units, unlike invoices.
+    const revenue = Number(sales[0]?.net ?? 0);
     const costOfGoods = Number(cogs[0]?.cost ?? 0);
-    const grossProfit = netRevenue - costOfGoods;
+    const grossProfit = revenue - costOfGoods;
     const totalExpenses = spend.reduce((s, r) => s + Number(r.amount ?? 0), 0);
     const netProfit = grossProfit - totalExpenses;
     const skippedLines = Number(missingCost[0]?.lines ?? 0);
@@ -499,24 +487,14 @@ export class FinanceReportService {
     // client can weight them, and blank rows separate the sections.
     const rows: ReportRow[] = [
       { line: 'Revenue', amount: revenue, emphasis: null },
+      { line: 'Cost of goods sold', amount: -costOfGoods, emphasis: null },
+      { line: 'Gross profit', amount: grossProfit, emphasis: 'yes' },
+      { line: '', amount: null, emphasis: null },
     ];
 
-    // Only shown when there were returns — a permanent "Less: returns 0"
-    // line invites the question of why it is there.
-    if (returned !== 0) {
-      rows.push({ line: 'Less: returns', amount: -returned, emphasis: null });
-      rows.push({ line: 'Net revenue', amount: netRevenue, emphasis: 'yes' });
-    }
-
-    rows.push({
-      line: 'Cost of goods sold',
-      amount: -costOfGoods,
-      emphasis: null,
-    });
-    rows.push({ line: 'Gross profit', amount: grossProfit, emphasis: 'yes' });
-    rows.push({ line: '', amount: null, emphasis: null });
-
     if (spend.length) {
+      // The header carries no figure of its own — the total is its own
+      // line below, so a number here would read as a duplicate.
       rows.push({ line: 'Expenses', amount: null, emphasis: 'yes' });
       for (const r of spend) {
         rows.push({
@@ -545,9 +523,7 @@ export class FinanceReportService {
         } with no cost price set, so profit is shown higher than it was.`,
       );
     }
-    notes.push(
-      'Revenue is invoice-based and excludes tax; cost of goods is taken from orders, where cost is recorded at the time of sale.',
-    );
+    notes.push('Revenue is what was sold before tax, less any discount.');
 
     return {
       columns: [

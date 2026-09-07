@@ -157,10 +157,11 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
   },
   {
     key: 'profit_and_loss',
-    // Two bases meet in this report and neither alone is honest about it,
-    // so the line says both. The report's own note repeats it where the
-    // figures are being read.
-    basis: 'Invoice Issue Date (revenue) / Order Date (cost)',
+    // One basis throughout. Revenue and cost both come from orders, so
+    // the two halves of gross profit always count the same sales — see
+    // profitAndLoss() for why measuring revenue at the invoice instead
+    // pulled them apart.
+    basis: 'Order Date',
     title: 'Profit & Loss',
     description: 'What you made, what it cost, and what is left.',
     group: 'expenses',

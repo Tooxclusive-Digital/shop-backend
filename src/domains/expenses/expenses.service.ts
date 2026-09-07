@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, gte, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNull, lte, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -66,7 +66,15 @@ export class ExpensesService {
     if (to) clauses.push(lte(expenses.spentAt, to));
     if (categoryId) clauses.push(eq(expenses.categoryId, categoryId));
     if (supplierId) clauses.push(eq(expenses.supplierId, supplierId));
-    if (storeId) clauses.push(eq(expenses.storeId, storeId));
+    // Company-wide expenses come back alongside the store's own. The
+    // column is nullable on purpose — an accountant's fee belongs to no
+    // single shop — and a plain equality check would hide every one of
+    // them the moment a store is selected, which the admin always does.
+    if (storeId) {
+      clauses.push(
+        or(eq(expenses.storeId, storeId), isNull(expenses.storeId))!,
+      );
+    }
 
     const where = and(...clauses);
 
@@ -120,7 +128,12 @@ export class ExpensesService {
     };
   }
 
-  async create(companyId: string, dto: CreateExpenseInput, user?: User, ip?: string) {
+  async create(
+    companyId: string,
+    dto: CreateExpenseInput,
+    user?: User,
+    ip?: string,
+  ) {
     await this.assertCategoryBelongsToCompany(companyId, dto.categoryId);
     if (dto.supplierId) {
       await this.assertSupplierBelongsToCompany(companyId, dto.supplierId);
@@ -198,25 +211,17 @@ export class ExpensesService {
         ...(dto.spentAt !== undefined ? { spentAt: dto.spentAt } : {}),
         ...(dto.amount !== undefined ? { amount: dto.amount } : {}),
         ...(dto.currency !== undefined ? { currency: dto.currency } : {}),
-        ...(dto.categoryId !== undefined
-          ? { categoryId: dto.categoryId }
-          : {}),
+        ...(dto.categoryId !== undefined ? { categoryId: dto.categoryId } : {}),
         // Sent as null to clear it, so `!== undefined` rather than a
         // truthiness check — a merchant must be able to remove a supplier
         // they attached by mistake.
-        ...(dto.supplierId !== undefined
-          ? { supplierId: dto.supplierId }
-          : {}),
+        ...(dto.supplierId !== undefined ? { supplierId: dto.supplierId } : {}),
         ...(dto.note !== undefined ? { note: dto.note } : {}),
-        ...(dto.receiptKey !== undefined
-          ? { receiptKey: dto.receiptKey }
-          : {}),
+        ...(dto.receiptKey !== undefined ? { receiptKey: dto.receiptKey } : {}),
         ...(dto.storeId !== undefined ? { storeId: dto.storeId } : {}),
         updatedAt: new Date(),
       })
-      .where(
-        and(eq(expenses.companyId, companyId), eq(expenses.id, expenseId)),
-      )
+      .where(and(eq(expenses.companyId, companyId), eq(expenses.id, expenseId)))
       .returning()
       .execute();
 

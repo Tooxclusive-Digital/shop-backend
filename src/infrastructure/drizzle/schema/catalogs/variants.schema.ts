@@ -60,6 +60,18 @@ export const productVariants = pgTable(
       scale: 2,
     }).notNull(),
 
+    // What this variant costs the merchant, for margin and COGS.
+    //
+    // Nullable: existing products have no cost and nobody should be made
+    // to backfill before the rest of the catalogue works. A report must
+    // therefore exclude lines without a cost rather than treat null as
+    // zero, which would report 100% margin.
+    //
+    // One field, not a valuation model. FIFO, average cost and layered
+    // restocks are what turn this into an accounting system; the price
+    // paid most recently is enough to answer "what is my margin".
+    costPrice: numeric('cost_price', { precision: 10, scale: 2 }),
+
     // Optional sale/discounted price
     salePrice: numeric('sale_price', { precision: 10, scale: 2 }),
     saleStartAt: timestamp('sale_start_at', { mode: 'date' }),

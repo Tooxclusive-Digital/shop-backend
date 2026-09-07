@@ -47,6 +47,18 @@ export const orderItems = pgTable(
     unitPrice: numeric('unit_price', { precision: 12, scale: 2 }).notNull(),
     lineTotal: numeric('line_total', { precision: 12, scale: 2 }).notNull(),
 
+    // The variant's cost at the moment of sale, snapshotted like
+    // unitPrice beside it — never looked up live.
+    //
+    // Restocking at a new price would otherwise rewrite the profit on
+    // every past order: last quarter's P&L would change every time the
+    // merchant buys stock, with nothing to explain why.
+    //
+    // Nullable, and null means "unknown", not zero. Every order placed
+    // before this column existed has none, so margin reporting must
+    // exclude those lines rather than claim they cost nothing.
+    unitCost: numeric('unit_cost', { precision: 12, scale: 2 }),
+
     // ✅ NEW (minor)
     unitPriceMinor: bigint('unit_price_minor', { mode: 'number' })
       .notNull()

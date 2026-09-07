@@ -759,6 +759,10 @@ export class ManualOrdersService {
           quantity: qty,
           unitPrice: unitPrice.toFixed(2),
           lineTotal: lineTotal.toFixed(2),
+          // Snapshotted beside unitPrice, from the variant already loaded
+          // above. Null when the merchant has not set a cost — the line
+          // then has no margin rather than a margin of 100%.
+          unitCost: (variant as any).costPrice ?? null,
           attributes: input.attributes ?? null,
           createdAt: new Date(),
         } as any)

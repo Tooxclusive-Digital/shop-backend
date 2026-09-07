@@ -156,6 +156,8 @@ export class ReportRunnerService {
       // ---- sales ----------------------------------------------------
       case 'sales_summary':
         return this.finance.salesSummary(q);
+      case 'gross_profit':
+        return this.finance.grossProfit(q);
       case 'sales_by_item':
         return this.finance.salesByItem(q);
       case 'sales_by_customer':

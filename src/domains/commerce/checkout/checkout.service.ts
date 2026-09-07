@@ -1608,6 +1608,33 @@ export class CheckoutService {
         .execute();
 
       if (existingOrderItems.length === 0) {
+        // Cost is snapshotted onto the line here, so a later restock at a
+        // different price cannot rewrite the margin on this order. Cart
+        // items do not carry it, so it is read once for the whole order
+        // rather than per line.
+        const variantIds = items
+          .map((it) => it.variantId)
+          .filter((id): id is string => !!id);
+
+        const costByVariant = new Map<string, string | null>();
+        if (variantIds.length) {
+          const costRows = await tx
+            .select({
+              id: productVariants.id,
+              costPrice: productVariants.costPrice,
+            })
+            .from(productVariants)
+            .where(
+              and(
+                eq(productVariants.companyId, companyId),
+                inArray(productVariants.id, variantIds),
+              ),
+            )
+            .execute();
+
+          for (const r of costRows) costByVariant.set(r.id, r.costPrice);
+        }
+
         await tx
           .insert(orderItems)
           .values(
@@ -1621,6 +1648,11 @@ export class CheckoutService {
               quantity: it.quantity,
               unitPrice: it.unitPrice as any,
               lineTotal: it.lineTotal as any,
+              // Null when the variant has no cost set — the line then has
+              // no margin, rather than a margin of 100%.
+              unitCost: (it.variantId
+                ? (costByVariant.get(it.variantId) ?? null)
+                : null) as any,
               metadata: it.metadata as any,
               attributes: it.attributes as any,
             })),

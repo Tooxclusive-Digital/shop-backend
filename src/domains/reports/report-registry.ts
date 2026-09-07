@@ -138,6 +138,23 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     kind: 'period',
   },
   {
+    key: 'gross_profit',
+    // Order date, not invoice issue date: cost is snapshotted onto the
+    // order line at the moment of sale, so the order is what this
+    // measures. Stated on the report because it will legitimately
+    // disagree with Sales Summary, which is invoice-based.
+    basis: 'Order Date',
+    title: 'Profit per Item',
+    // Plain words on purpose: "revenue less cost of goods" is the
+    // accounting term, and a merchant should not need it to read their
+    // own numbers. Nothing appended either — the missing-cost caveat is
+    // about the data, and the report's own `note` states it where a
+    // merchant is actually reading the figures.
+    description: 'What you sold, minus what it cost you.',
+    group: 'sales',
+    kind: 'period',
+  },
+  {
     key: 'sales_by_item',
     basis: 'Invoice Issue Date',
     title: 'Sales by Item',
@@ -206,7 +223,8 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     key: 'stock_valuation',
     basis: 'Current Stock on Hand',
     title: 'Stock Valuation',
-    description: 'What the stock on hand is worth, per variant and location.',
+    description:
+      'What your stock is worth — both what it would sell for and what it cost you.',
     group: 'inventory',
     kind: 'snapshot',
     filters: ['locationId'],

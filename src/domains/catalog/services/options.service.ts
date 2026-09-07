@@ -123,6 +123,16 @@ export class OptionsService {
       productId,
     );
 
+    // Reuse the option when it already exists rather than failing.
+    //
+    // The admin's "add an option" form always posts here, even when the
+    // merchant is adding a value to an option they created earlier —
+    // adding "Standard" to an existing Size hit
+    // product_options_product_name_unique and 500'd, with the values
+    // never reaching the option they belonged to.
+    //
+    // onConflictDoUpdate rather than doNothing: doNothing returns no row,
+    // and the caller needs the id to attach values to.
     const [option] = await this.db
       .insert(productOptions)
       .values({
@@ -130,6 +140,10 @@ export class OptionsService {
         productId,
         name: dto.name,
         position: dto.position ?? 1,
+      })
+      .onConflictDoUpdate({
+        target: [productOptions.productId, productOptions.name],
+        set: { updatedAt: new Date() },
       })
       .returning()
       .execute();
@@ -143,7 +157,10 @@ export class OptionsService {
         entityId: option.id,
         userId: user.id,
         ipAddress: ip,
-        details: 'Created product option',
+        // Says "ensured", not "created": this now reuses an existing
+        // option, so the log should not claim one was made each time a
+        // merchant adds a value.
+        details: 'Ensured product option',
         changes: {
           companyId,
           productId: product.id,

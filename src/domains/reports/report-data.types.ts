@@ -44,6 +44,14 @@ export type ReportData = {
   asOf?: string | null;
   /** Shown in place of an empty table, so it can explain itself. */
   emptyMessage?: string;
+  /**
+   * A caveat shown above a table that does have rows.
+   *
+   * Distinct from emptyMessage: a report can be populated and still be
+   * incomplete — gross profit excludes lines with no recorded cost, and
+   * a merchant reading the total needs to know how much it leaves out.
+   */
+  note?: string;
 };
 
 export type ReportQuery = {

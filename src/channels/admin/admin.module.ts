@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
+import { AdminExpensesModule } from './expenses/expenses.channel.module';
 import { AdminAuthModule } from './auth/auth.module';
 import { BillingModule } from './billing/billing.module';
 import { AdminBlogModule } from './blog/blog.module';
@@ -48,6 +49,7 @@ import { AdminReportsModule } from './reports/reports.module';
     AdminCatalogModule,
     AdminCommerceModule,
     AdminCompaniesModule,
+    AdminExpensesModule,
     FulfillmentModule,
     AdminIamModule,
     AdminIntegrationModule,

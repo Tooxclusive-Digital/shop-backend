@@ -205,6 +205,14 @@ export const ManagerPermissions = [
   'billing.taxes.update',
   'billing.taxes.delete',
 
+  // Expenses. A manager runs the store day to day, which is exactly who
+  // records what it spends. Accountant inherits this along with the rest
+  // of manager.
+  'expenses.read',
+  'expenses.create',
+  'expenses.update',
+  'expenses.delete',
+
   // Blogs
   'blog.posts.read',
   'blog.posts.create',

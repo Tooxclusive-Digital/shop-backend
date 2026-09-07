@@ -200,3 +200,4 @@ export * from './schema/nudges/nudges.schema';
 export * from './schema/subscriptions/subscription-addons.schema';
 export * from './schema/subscriptions/subscription-invoice-counters.schema';
 export * from './schema/booking/booking-locations.schema';
+export * from './schema/expenses/expenses.schema';

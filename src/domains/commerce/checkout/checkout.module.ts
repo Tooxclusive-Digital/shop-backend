@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { CompanySettingsModule } from 'src/domains/company-settings/company-settings.module';
 import { CheckoutService } from './checkout.service';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { ShippingOptionsService } from '../../fulfillment/shipping/services/shipping-options.service';
@@ -16,13 +15,7 @@ import { PaymentModule } from 'src/domains/billing/payment/payment.module';
 import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
 
 @Module({
-  imports: [
-    // CheckoutService reads checkout.charge_tax.
-    CompanySettingsModule,
-    CartModule,
-    PaymentModule,
-    SubscriptionsModule,
-  ],
+  imports: [CartModule, PaymentModule, SubscriptionsModule],
   providers: [
     CheckoutService,
     InventoryStockService,

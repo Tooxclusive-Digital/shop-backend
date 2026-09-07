@@ -21,13 +21,10 @@ import { CreditModule } from 'src/domains/credits/credits.module';
 import { DiscountsModule } from '../discounts/discounts.module';
 import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
 import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
-import { CompanySettingsModule } from 'src/domains/company-settings/company-settings.module';
 
 @Module({
   imports: [
-    // For checkout.charge_tax — whether the store's default tax applies
     // to online orders at all.
-    CompanySettingsModule,
     InventoryModule,
     NotificationModule,
     CreditModule,

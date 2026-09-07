@@ -39,4 +39,15 @@ export class CreateTaxDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  // Which channels this tax applies to. Optional on the wire so an older
+  // client that omits them keeps working; the column defaults handle the
+  // rest.
+  @IsOptional()
+  @IsBoolean()
+  applyToWebsite?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  applyToPos?: boolean;
 }

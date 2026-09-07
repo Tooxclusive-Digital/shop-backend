@@ -1,6 +1,6 @@
 // src/domains/pos/pos.service.ts
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -375,7 +375,7 @@ export class POSService {
     storeId: string,
     invoiceId: string,
   ) {
-    // Get active default tax for this store
+    // The tax that applies at the till for this store
     const [tax] = await this.db
       .select()
       .from(taxes)
@@ -384,13 +384,17 @@ export class POSService {
           eq(taxes.companyId, companyId),
           eq(taxes.storeId, storeId),
           eq(taxes.isActive, true),
-          eq(taxes.isDefault, true),
+          // The till's own flag, so a tax can apply here without applying
+          // to the storefront (and vice versa). Defaults to true, so
+          // existing rows keep taxing POS sales exactly as before.
+          eq(taxes.applyToPos, true),
         ),
       )
+      .orderBy(desc(taxes.isDefault), desc(taxes.createdAt))
       .limit(1)
       .execute();
 
-    if (!tax) return; // no tax configured — skip
+    if (!tax) return; // no tax applies at the till — skip
 
     // Apply tax to all non-shipping invoice lines
     await this.db.execute(
@@ -400,7 +404,10 @@ export class POSService {
           tax_id = ${tax.id},
           tax_name = ${tax.name},
           tax_rate_bps = ${tax.rateBps},
-          tax_inclusive = false
+          -- Was hardcoded false, ignoring the tax's own isInclusive. A
+          -- merchant whose prices already include VAT had it added on top
+          -- at the till, overcharging every counter sale.
+          tax_inclusive = ${tax.isInclusive}
         WHERE invoice_id = ${invoiceId}
           AND (meta->>'kind' IS NULL OR meta->>'kind' != 'shipping')
       ` as any,

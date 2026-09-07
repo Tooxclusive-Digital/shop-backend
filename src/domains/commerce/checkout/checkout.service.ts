@@ -42,7 +42,6 @@ import { CompleteCheckoutInput } from './input/complete-checkout.type';
 import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { isSubscriptionUsable } from 'src/channels/admin/common/guards/subscription-status.util';
-import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import {
   buildWhatsAppCheckoutUrl,
   buildWhatsAppOrderMessage,
@@ -65,7 +64,6 @@ export class CheckoutService {
     private readonly cache: CacheService,
     private readonly audit: AuditService,
     private readonly cartService: CartService,
-    private readonly companySettings: CompanySettingsService,
     private readonly stock: InventoryStockService,
     private readonly shippingOptions: ShippingOptionsService,
     private readonly invoiceService: InvoiceService,
@@ -105,15 +103,11 @@ export class CheckoutService {
     companyId: string,
     storeId: string,
   ): Promise<boolean> {
-    // Mirrors cart-totals: with tax off, any taxTotal still sitting on the
-    // row is stale, and treating it as inclusive would quietly subtract it
-    // from the total.
-    const chargeTax = await this.companySettings.getSetting(
-      companyId,
-      'checkout.charge_tax',
-    );
-    if (chargeTax !== true) return false;
-
+    // Mirrors cart-totals exactly, including the ordering: with no tax
+    // applying to the website, any taxTotal still sitting on the row is
+    // stale, and treating it as inclusive would quietly subtract it from
+    // the total. If the two picked different rows the total and the
+    // inclusive flag would disagree, so this query must stay identical.
     const [tax] = await this.db
       .select({ isInclusive: taxes.isInclusive })
       .from(taxes)
@@ -122,9 +116,10 @@ export class CheckoutService {
           eq(taxes.companyId, companyId),
           eq(taxes.storeId, storeId),
           eq(taxes.isActive, true),
-          eq(taxes.isDefault, true),
+          eq(taxes.applyToWebsite, true),
         ),
       )
+      .orderBy(desc(taxes.isDefault), desc(taxes.createdAt))
       .limit(1)
       .execute();
 

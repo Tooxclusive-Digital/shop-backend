@@ -1,0 +1,14 @@
+-- Drop taxes.apply_to_app.
+--
+-- An earlier draft of 0119 added three channel columns. apply_to_app was
+-- then dropped from the design — invoices and quotes take a tax_id per
+-- line, chosen by the merchant, so nothing picks a default tax for them
+-- and the column would have been written and never read.
+--
+-- 0119 was regenerated with only two columns, but by then it had already
+-- been applied, so the database kept a column the Drizzle snapshot no
+-- longer describes. Nothing reads or writes it.
+--
+-- IF EXISTS so this is a no-op on a database that only ever saw the
+-- two-column version of 0119.
+ALTER TABLE "taxes" DROP COLUMN IF EXISTS "apply_to_app";

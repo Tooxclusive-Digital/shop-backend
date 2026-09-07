@@ -21,7 +21,6 @@ import { CartQueryService } from './cart-query.service';
 import { InventoryAvailabilityService } from '../../inventory/services/inventory-availability.service';
 import { DiscountValidationService } from '../../discounts/services/discount-validation.service';
 import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
-import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 
 type Money = string;
 type WeightValue = string | number | null;
@@ -35,7 +34,6 @@ export class CartTotalsService {
     private readonly inventoryAvailability: InventoryAvailabilityService,
     private readonly discountValidation: DiscountValidationService,
     private readonly invoiceTotals: InvoiceTotalsService,
-    private readonly companySettings: CompanySettingsService,
   ) {}
 
   // -----------------------------
@@ -250,19 +248,14 @@ export class CartTotalsService {
   ): Promise<{ taxTotal: Money; taxIsInclusive: boolean }> {
     if (!items.length) return { taxTotal: '0', taxIsInclusive: false };
 
-    // The merchant's choice, not merely whether a rate exists. A store may
-    // be VAT registered and charging at the till while deliberately not
-    // charging online. Unset (null) reads as off: an existing company has
-    // no row seeded, and quietly starting to charge their customers more
-    // on the next deploy would be the wrong default by a long way.
-    const chargeTax = await this.companySettings.getSetting(
-      companyId,
-      'checkout.charge_tax',
-    );
-    if (chargeTax !== true) {
-      return { taxTotal: '0', taxIsInclusive: false };
-    }
-
+    // Selected by applyToWebsite, not isDefault. Those are two different
+    // questions — which tax, and whether it reaches the storefront — and
+    // tying them together meant a merchant could not keep one tax online
+    // and another for manual orders only.
+    //
+    // eq(true) rather than a truthiness check: the column is nullable and
+    // null means "not decided", which must read as off. A store that has
+    // never opted in keeps charging nothing.
     const [tax] = await this.db
       .select({
         rateBps: taxes.rateBps,
@@ -274,9 +267,13 @@ export class CartTotalsService {
           eq(taxes.companyId, companyId),
           eq(taxes.storeId, storeId),
           eq(taxes.isActive, true),
-          eq(taxes.isDefault, true),
+          eq(taxes.applyToWebsite, true),
         ),
       )
+      // A tie is possible if two rows are flagged for the website; the
+      // default wins, then the newest, so the pick is at least stable
+      // rather than whatever the planner returns first.
+      .orderBy(desc(taxes.isDefault), desc(taxes.createdAt))
       .limit(1)
       .execute();
 

@@ -14,6 +14,29 @@ import { User } from 'src/channels/admin/common/types/user.type';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { CreateTaxInput, UpdateTaxInput } from './inputs';
 
+/**
+ * Turns a unique-violation into something a merchant can act on.
+ *
+ * The channel indexes are partial and Postgres reports them by name, so
+ * without this a second website tax surfaced as "Tax name already
+ * exists" — pointing at the wrong field entirely.
+ */
+function constraintMessage(e: unknown): string {
+  const detail = String(
+    (e as { constraint?: string; message?: string })?.constraint ??
+      (e as { message?: string })?.message ??
+      '',
+  );
+
+  if (detail.includes('taxes_store_website_uq')) {
+    return 'Another active tax already applies to website checkout for this store. Turn it off there first, or deactivate it.';
+  }
+  if (detail.includes('taxes_store_pos_uq')) {
+    return 'Another active tax already applies to POS checkout for this store. Turn it off there first, or deactivate it.';
+  }
+  return 'Tax name already exists';
+}
+
 @Injectable()
 export class TaxService {
   constructor(
@@ -82,8 +105,7 @@ export class TaxService {
           .execute();
         created = row;
       } catch (e: any) {
-        // uniqueIndex(taxes_company_name_uq)
-        throw new BadRequestException('Tax name already exists', { cause: e });
+        throw new BadRequestException(constraintMessage(e), { cause: e });
       }
 
       await this.auditService.logAction({
@@ -225,29 +247,39 @@ export class TaxService {
       // if isActive false, also force isDefault false to keep invariant clean
       const forceUnsetDefault = dto.isActive === false;
 
-      const [updated] = await tx
-        .update(taxes)
-        .set({
-          ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
-          ...(dto.code !== undefined ? { code: dto.code } : {}),
-          ...(dto.rateBps !== undefined ? { rateBps: dto.rateBps } : {}),
-          ...(dto.isInclusive !== undefined
-            ? { isInclusive: dto.isInclusive }
-            : {}),
-          ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
-          ...(dto.isDefault !== undefined ? { isDefault: dto.isDefault } : {}),
-          ...(dto.applyToWebsite !== undefined
-            ? { applyToWebsite: dto.applyToWebsite }
-            : {}),
-          ...(dto.applyToPos !== undefined
-            ? { applyToPos: dto.applyToPos }
-            : {}),
-          ...(forceUnsetDefault ? { isDefault: false } : {}),
-          updatedAt: new Date(),
-        })
-        .where(and(eq(taxes.companyId, companyId), eq(taxes.id, taxId)))
-        .returning()
-        .execute();
+      // Same handling as create: the channel indexes are enforced here
+      // too, so turning a switch on for a second tax must explain itself
+      // rather than surfacing a raw constraint error.
+      let updated;
+      try {
+        [updated] = await tx
+          .update(taxes)
+          .set({
+            ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+            ...(dto.code !== undefined ? { code: dto.code } : {}),
+            ...(dto.rateBps !== undefined ? { rateBps: dto.rateBps } : {}),
+            ...(dto.isInclusive !== undefined
+              ? { isInclusive: dto.isInclusive }
+              : {}),
+            ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+            ...(dto.isDefault !== undefined
+              ? { isDefault: dto.isDefault }
+              : {}),
+            ...(dto.applyToWebsite !== undefined
+              ? { applyToWebsite: dto.applyToWebsite }
+              : {}),
+            ...(dto.applyToPos !== undefined
+              ? { applyToPos: dto.applyToPos }
+              : {}),
+            ...(forceUnsetDefault ? { isDefault: false } : {}),
+            updatedAt: new Date(),
+          })
+          .where(and(eq(taxes.companyId, companyId), eq(taxes.id, taxId)))
+          .returning()
+          .execute();
+      } catch (e: any) {
+        throw new BadRequestException(constraintMessage(e), { cause: e });
+      }
 
       if (!updated) throw new NotFoundException('Tax not found');
 

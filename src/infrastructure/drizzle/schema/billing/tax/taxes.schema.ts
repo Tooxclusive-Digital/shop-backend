@@ -12,7 +12,7 @@ import {
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { companies } from '../../companies/companies.schema';
 import { stores } from '../../commerce/stores/stores.schema';
-import { isNull } from 'drizzle-orm';
+import { isNull, sql } from 'drizzle-orm';
 
 export const taxes = pgTable(
   'taxes',
@@ -86,5 +86,22 @@ export const taxes = pgTable(
     uniqueIndex('taxes_company_default_uq')
       .on(t.companyId)
       .where(isNull(t.storeId)),
+
+    // 3️⃣ At most one ACTIVE tax per store per automatic channel.
+    //
+    // The storefront and POS both take LIMIT 1, so a second tax flagged
+    // for the same channel would be silently ignored — the merchant sets
+    // it up, sees no error, and it never applies. Better to refuse the
+    // write than to accept a configuration that does nothing.
+    //
+    // Partial on isActive too: deactivating a tax should free its channel
+    // for another one, which is how a merchant swaps rates.
+    uniqueIndex('taxes_store_website_uq')
+      .on(t.companyId, t.storeId)
+      .where(sql`${t.applyToWebsite} = true AND ${t.isActive} = true`),
+
+    uniqueIndex('taxes_store_pos_uq')
+      .on(t.companyId, t.storeId)
+      .where(sql`${t.applyToPos} = true AND ${t.isActive} = true`),
   ],
 );

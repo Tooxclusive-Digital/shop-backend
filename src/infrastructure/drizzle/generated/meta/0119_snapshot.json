@@ -1,5 +1,5 @@
 {
-  "id": "7e73c110-c2ae-4e9b-abc0-935006cb7d55",
+  "id": "ebb74337-3734-44ee-b3d3-156e5475b92a",
   "prevId": "5f8fb5ea-e1cf-422e-a3fd-59df55b9450c",
   "version": "7",
   "dialect": "postgresql",
@@ -18046,6 +18046,50 @@
           ],
           "isUnique": true,
           "where": "\"taxes\".\"store_id\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "taxes_store_website_uq": {
+          "name": "taxes_store_website_uq",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "store_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"taxes\".\"apply_to_website\" = true AND \"taxes\".\"is_active\" = true",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "taxes_store_pos_uq": {
+          "name": "taxes_store_pos_uq",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "store_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"taxes\".\"apply_to_pos\" = true AND \"taxes\".\"is_active\" = true",
           "concurrently": false,
           "method": "btree",
           "with": {}

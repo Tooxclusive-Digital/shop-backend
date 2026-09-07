@@ -538,6 +538,9 @@ export class ProductsService {
             // Pricing
             regularPrice: dto.regularPrice ?? '0',
             salePrice: dto.salePrice?.trim() ? dto.salePrice.trim() : null,
+            // A simple product's pricing lives on its default variant,
+            // so cost does too — one place for every product shape.
+            costPrice: dto.costPrice?.trim() ? dto.costPrice.trim() : null,
             currency: 'NGN',
 
             // Dimensions
@@ -611,6 +614,9 @@ export class ProductsService {
 
             regularPrice: dto.regularPrice ?? '0',
             salePrice: dto.salePrice?.trim() ? dto.salePrice.trim() : null,
+            // A simple product's pricing lives on its default variant,
+            // so cost does too — one place for every product shape.
+            costPrice: dto.costPrice?.trim() ? dto.costPrice.trim() : null,
             currency: 'NGN',
 
             metadata: {},
@@ -691,6 +697,7 @@ export class ProductsService {
                 sku: dto.sku ?? null,
                 regularPrice: dto.regularPrice ?? '0',
                 salePrice: dto.salePrice ?? null,
+                costPrice: dto.costPrice ?? null,
                 stockQuantity: dto.stockQuantity ?? null,
                 lowStockThreshold: dto.lowStockThreshold ?? null,
               }
@@ -2536,6 +2543,17 @@ export class ProductsService {
             if (v) {
               updates.salePrice = v; // update
             }
+          }
+
+          // Cost is clearable, unlike salePrice above: an empty value
+          // sets null rather than being skipped. A merchant who typed the
+          // wrong cost must be able to remove it, and null is meaningful
+          // here — margin reporting excludes those lines instead of
+          // treating the goods as free.
+          if (dto.costPrice !== undefined) {
+            const v =
+              dto.costPrice === null ? '' : String(dto.costPrice).trim();
+            updates.costPrice = v ? v : null;
           }
 
           if (dto.weight !== undefined)

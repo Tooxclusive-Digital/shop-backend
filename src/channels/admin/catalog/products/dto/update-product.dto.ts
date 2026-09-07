@@ -175,6 +175,12 @@ export class UpdateProductDto {
   @IsNumberString({}, { message: 'salePrice must be a numeric string' })
   salePrice?: string;
 
+  /** What this costs the merchant, for margin and COGS. */
+  @ValidateIf((o) => o.productType === 'simple' || o.productType === 'bundle')
+  @IsOptional()
+  @IsNumberString({}, { message: 'costPrice must be a numeric string' })
+  costPrice?: string;
+
   // inventory
   @ValidateIf((o) => o.productType === 'simple')
   @IsOptional()

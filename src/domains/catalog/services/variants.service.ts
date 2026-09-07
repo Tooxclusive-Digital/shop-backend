@@ -175,6 +175,7 @@ export class VariantsService {
         // Pricing
         regularPrice: dto.regularPrice,
         salePrice: dto.salePrice ?? null,
+        costPrice: dto.costPrice ?? null,
         currency: dto.currency ?? 'NGN',
 
         // Dimensions
@@ -745,6 +746,11 @@ export class VariantsService {
               ? existing.regularPrice
               : dto.regularPrice,
           salePrice: nextSalePrice,
+          // undefined leaves it alone; null clears it. A merchant who
+          // never sets a cost keeps null, and margin reporting skips
+          // those lines rather than treating them as free stock.
+          costPrice:
+            dto.costPrice === undefined ? existing.costPrice : dto.costPrice,
 
           weight: dto.weight ?? existing.weight,
           length: dto.length ?? existing.length,

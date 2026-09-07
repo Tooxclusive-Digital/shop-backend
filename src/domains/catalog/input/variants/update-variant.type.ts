@@ -12,6 +12,7 @@ export type UpdateVariantInput = {
 
   // Pricing (numeric strings)
   regularPrice?: string;
+  costPrice?: string | null;
   salePrice?: string;
 
   // Dimensions (numeric strings)

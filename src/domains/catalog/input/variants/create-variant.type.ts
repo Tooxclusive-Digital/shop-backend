@@ -13,6 +13,8 @@ export type CreateVariantInput = {
 
   // Pricing
   regularPrice: string;
+  /** What this variant costs the merchant, for margin and COGS. */
+  costPrice?: string | null;
   salePrice?: string;
   currency?: string; // e.g. "USD", "EUR"
 

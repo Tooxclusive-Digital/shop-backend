@@ -855,6 +855,13 @@
       "when": 1788801917245,
       "tag": "0121_slow_killer_shrike",
       "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1788814202052,
+      "tag": "0122_majestic_the_stranger",
+      "breakpoints": true
     }
   ]
 }

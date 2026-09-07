@@ -138,6 +138,19 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     kind: 'period',
   },
   {
+    key: 'gross_profit',
+    // Order date, not invoice issue date: cost is snapshotted onto the
+    // order line at the moment of sale, so the order is what this
+    // measures. Stated on the report because it will legitimately
+    // disagree with Sales Summary, which is invoice-based.
+    basis: 'Order Date',
+    title: 'Gross Profit',
+    description:
+      'Revenue less cost of goods, per item. Lines with no recorded cost are excluded.',
+    group: 'sales',
+    kind: 'period',
+  },
+  {
     key: 'sales_by_item',
     basis: 'Invoice Issue Date',
     title: 'Sales by Item',

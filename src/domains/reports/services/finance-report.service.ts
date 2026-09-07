@@ -6,6 +6,8 @@ import {
   customers,
   invoiceLines,
   invoices,
+  orderItems,
+  orders,
   paymentAllocations,
   payments,
 } from 'src/infrastructure/drizzle/schema';
@@ -270,6 +272,117 @@ export class FinanceReportService {
       },
       period: this.period(q),
       emptyMessage: 'Nothing was invoiced in this period.',
+    };
+  }
+
+  /**
+   * Revenue less cost of goods, per item.
+   *
+   * Reads order lines rather than invoice lines: cost is snapshotted onto
+   * order_items.unit_cost at the moment of sale, and that snapshot is the
+   * whole point — restocking at a new price must not rewrite the margin
+   * on orders already placed.
+   *
+   * Lines with no recorded cost are excluded, not treated as free. Every
+   * order placed before cost existed has none, and counting those as zero
+   * would report 100% margin on the entire back catalogue. The excluded
+   * count is returned so the number is never read as complete when it is
+   * not.
+   */
+  async grossProfit(q: ReportQuery): Promise<ReportData> {
+    const clauses = [
+      eq(orders.companyId, q.companyId),
+      // Excluded rather than allow-listed: order statuses are free text
+      // and the set has grown over time (lay_buy, pending_payment,
+      // awaiting_dispatch...). Naming the ones that are not revenue means
+      // a status added later counts by default, which is the safer
+      // direction to be wrong in for a profit figure.
+      sql`${orders.status} NOT IN ('cancelled', 'refunded', 'void', 'draft', 'expired')`,
+    ];
+    if (q.from) clauses.push(gte(orders.createdAt, new Date(q.from)));
+    if (q.to) clauses.push(lte(orders.createdAt, new Date(q.to)));
+    if (q.storeId) clauses.push(eq(orders.storeId, q.storeId));
+
+    const window = and(...clauses);
+
+    const rows = await this.drizzle
+      .select({
+        name: orderItems.name,
+        qty: sql<string>`sum(${orderItems.quantity})`,
+        revenue: sql<string>`sum(${orderItems.unitPrice} * ${orderItems.quantity})`,
+        cost: sql<string>`sum(${orderItems.unitCost} * ${orderItems.quantity})`,
+      })
+      .from(orderItems)
+      .innerJoin(orders, eq(orderItems.orderId, orders.id))
+      .where(and(window, sql`${orderItems.unitCost} IS NOT NULL`))
+      .groupBy(orderItems.name)
+      .orderBy(
+        desc(
+          sql`sum(${orderItems.unitPrice} * ${orderItems.quantity}) - sum(${orderItems.unitCost} * ${orderItems.quantity})`,
+        ),
+      );
+
+    // How much of the period this report cannot speak for.
+    const [skipped] = await this.drizzle
+      .select({
+        lines: sql<string>`count(*)`,
+        revenue: sql<string>`COALESCE(sum(${orderItems.unitPrice} * ${orderItems.quantity}), 0)`,
+      })
+      .from(orderItems)
+      .innerJoin(orders, eq(orderItems.orderId, orders.id))
+      .where(and(window, sql`${orderItems.unitCost} IS NULL`))
+      .execute();
+
+    const mapped = rows.map((r) => {
+      const revenue = Number(r.revenue ?? 0);
+      const cost = Number(r.cost ?? 0);
+      const profit = revenue - cost;
+      return {
+        name: r.name,
+        qty: Number(r.qty ?? 0),
+        revenue,
+        cost,
+        profit,
+        margin: revenue > 0 ? Number(((profit / revenue) * 100).toFixed(1)) : 0,
+      };
+    });
+
+    const totalRevenue = mapped.reduce((s, r) => s + r.revenue, 0);
+    const totalProfit = mapped.reduce((s, r) => s + r.profit, 0);
+    const skippedLines = Number(skipped?.lines ?? 0);
+
+    return {
+      columns: [
+        { field: 'name', title: 'Item' },
+        { field: 'qty', title: 'Qty', align: 'right' },
+        { field: 'revenue', title: 'Revenue', align: 'right', money: true },
+        { field: 'cost', title: 'Cost', align: 'right', money: true },
+        { field: 'profit', title: 'Profit', align: 'right', money: true },
+        { field: 'margin', title: 'Margin %', align: 'right' },
+      ],
+      rows: mapped,
+      totals: {
+        name: 'Total',
+        qty: mapped.reduce((s, r) => s + r.qty, 0),
+        revenue: totalRevenue,
+        cost: mapped.reduce((s, r) => s + r.cost, 0),
+        profit: totalProfit,
+        margin:
+          totalRevenue > 0
+            ? Number(((totalProfit / totalRevenue) * 100).toFixed(1))
+            : 0,
+      },
+      period: this.period(q),
+      emptyMessage: skippedLines
+        ? `No lines in this period have a recorded cost. ${skippedLines} line${
+            skippedLines === 1 ? '' : 's'
+          } were sold without one — set a cost price on those products to see margin.`
+        : 'Nothing was sold in this period.',
+      note: skippedLines
+        ? `Excludes ${skippedLines} line${
+            skippedLines === 1 ? '' : 's'
+          } with no recorded cost, worth ${Number(skipped?.revenue ?? 0).toFixed(2)} in revenue.`
+        : undefined,
     };
   }
 

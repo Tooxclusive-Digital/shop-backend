@@ -841,6 +841,13 @@
       "when": 1788799203922,
       "tag": "0119_thick_talos",
       "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1788799204922,
+      "tag": "0120_drop_apply_to_app",
+      "breakpoints": true
     }
   ]
 }

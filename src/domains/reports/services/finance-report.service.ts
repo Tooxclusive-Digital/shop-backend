@@ -301,15 +301,15 @@ export class FinanceReportService {
   async grossProfit(q: ReportQuery): Promise<ReportData> {
     const clauses = [
       eq(orders.companyId, q.companyId),
-      // Excluded rather than allow-listed: order statuses are free text
-      // and the set has grown over time (lay_buy, pending_payment,
-      // awaiting_dispatch...). Naming the ones that are not revenue means
-      // a status added later counts by default, which is the safer
-      // direction to be wrong in for a profit figure.
-      sql`${orders.status} NOT IN ('cancelled', 'refunded', 'void', 'draft', 'expired')`,
+      // Fulfilled only, matching Profit & Loss so the two reconcile. An
+      // unfulfilled order can still be cancelled, and profit on goods that
+      // never left is not profit.
+      eq(orders.status, 'fulfilled'),
     ];
-    if (q.from) clauses.push(gte(orders.createdAt, new Date(q.from)));
-    if (q.to) clauses.push(lte(orders.createdAt, new Date(q.to)));
+    // The date the sale happened, not the date the order was started.
+    const soldAt = sql`coalesce(${orders.fulfilledAt}, ${orders.createdAt})`;
+    if (q.from) clauses.push(gte(soldAt, new Date(q.from)));
+    if (q.to) clauses.push(lte(soldAt, new Date(q.to)));
     if (q.storeId) clauses.push(eq(orders.storeId, q.storeId));
 
     const window = and(...clauses);
@@ -386,7 +386,7 @@ export class FinanceReportService {
         ? `Nothing here yet — ${skippedLines} item${
             skippedLines === 1 ? '' : 's'
           } sold in this period, but none of them have a cost price set. Add one on the product to see what you made.`
-        : 'Nothing was sold in this period.',
+        : 'Nothing was fulfilled in this period.',
       // Always says what this figure is not: it is profit before the cost
       // of running the business, and a merchant reading a healthy number
       // here should know where to find the one that counts.
@@ -425,12 +425,21 @@ export class FinanceReportService {
   async profitAndLoss(q: ReportQuery): Promise<ReportData> {
     const orderClauses = [
       eq(orders.companyId, q.companyId),
-      // Same exclusion list as Profit per Item, so the two agree about
-      // which orders are real.
-      sql`${orders.status} NOT IN ('cancelled', 'refunded', 'void', 'draft', 'expired')`,
+      // Fulfilled only, and allow-listed rather than excluded. An order
+      // that has not shipped can still be cancelled, so counting it as
+      // profit claims money the merchant may never keep — and the
+      // exclusion list this used to carry meant any status added later
+      // counted as revenue by default, which is the wrong way to be wrong
+      // about a bottom line.
+      eq(orders.status, 'fulfilled'),
     ];
-    if (q.from) orderClauses.push(gte(orders.createdAt, new Date(q.from)));
-    if (q.to) orderClauses.push(lte(orders.createdAt, new Date(q.to)));
+    // Dated by when the sale actually happened. An order can be built up
+    // over days before dispatch, so createdAt puts revenue in a period
+    // the goods had not left in. fulfilledAt is null on orders that
+    // predate the column, hence the fallback.
+    const soldAt = sql`coalesce(${orders.fulfilledAt}, ${orders.createdAt})`;
+    if (q.from) orderClauses.push(gte(soldAt, new Date(q.from)));
+    if (q.to) orderClauses.push(lte(soldAt, new Date(q.to)));
     if (q.storeId) orderClauses.push(eq(orders.storeId, q.storeId));
     const orderWindow = and(...orderClauses);
 
@@ -523,7 +532,9 @@ export class FinanceReportService {
         } with no cost price set, so profit is shown higher than it was.`,
       );
     }
-    notes.push('Revenue is what was sold before tax, less any discount.');
+    notes.push(
+      'Counts fulfilled orders only, dated by when they were fulfilled — an order that has not shipped can still be cancelled. Revenue is before tax, less any discount.',
+    );
 
     return {
       columns: [
@@ -535,7 +546,7 @@ export class FinanceReportService {
       // would just print "Total" under "Net profit".
       totals: null,
       period: this.period(q),
-      emptyMessage: 'Nothing was sold or spent in this period.',
+      emptyMessage: 'Nothing was fulfilled or spent in this period.',
       note: notes.join(' '),
     };
   }

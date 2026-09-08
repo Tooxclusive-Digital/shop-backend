@@ -318,8 +318,11 @@ export class FinanceReportService {
       .select({
         name: orderItems.name,
         qty: sql<string>`sum(${orderItems.quantity})`,
-        revenue: sql<string>`sum(${orderItems.unitPrice} * ${orderItems.quantity})`,
-        cost: sql<string>`sum(${orderItems.unitCost} * ${orderItems.quantity})`,
+        // unitPrice (naira) and unitPriceMinor (kobo) are populated
+        // inconsistently, so normalise per row — see profitAndLoss().
+        // unitCost has no minor twin and is always naira.
+        revenue: sql<string>`sum(coalesce(nullif(${orderItems.unitPriceMinor}, 0), cast(${orderItems.unitPrice} as numeric) * 100) * ${orderItems.quantity})`,
+        cost: sql<string>`sum(${orderItems.unitCost} * 100 * ${orderItems.quantity})`,
       })
       .from(orderItems)
       .innerJoin(orders, eq(orderItems.orderId, orders.id))
@@ -327,7 +330,7 @@ export class FinanceReportService {
       .groupBy(orderItems.name)
       .orderBy(
         desc(
-          sql`sum(${orderItems.unitPrice} * ${orderItems.quantity}) - sum(${orderItems.unitCost} * ${orderItems.quantity})`,
+          sql`sum(coalesce(nullif(${orderItems.unitPriceMinor}, 0), cast(${orderItems.unitPrice} as numeric) * 100) * ${orderItems.quantity}) - sum(${orderItems.unitCost} * 100 * ${orderItems.quantity})`,
         ),
       );
 
@@ -335,7 +338,7 @@ export class FinanceReportService {
     const [skipped] = await this.drizzle
       .select({
         lines: sql<string>`count(*)`,
-        revenue: sql<string>`COALESCE(sum(${orderItems.unitPrice} * ${orderItems.quantity}), 0)`,
+        revenue: sql<string>`COALESCE(sum(coalesce(nullif(${orderItems.unitPriceMinor}, 0), cast(${orderItems.unitPrice} as numeric) * 100) * ${orderItems.quantity}), 0)`,
       })
       .from(orderItems)
       .innerJoin(orders, eq(orderItems.orderId, orders.id))
@@ -343,8 +346,8 @@ export class FinanceReportService {
       .execute();
 
     const mapped = rows.map((r) => {
-      const revenue = Number(r.revenue ?? 0);
-      const cost = Number(r.cost ?? 0);
+      const revenue = toMajor(r.revenue);
+      const cost = toMajor(r.cost);
       const profit = revenue - cost;
       return {
         name: r.name,
@@ -444,9 +447,30 @@ export class FinanceReportService {
     const orderWindow = and(...orderClauses);
 
     const [sales, cogs, missingCost, spend] = await Promise.all([
+      // Normalised per row, not per aggregate. orders carries both a
+      // legacy naira `subtotal` and a `subtotalMinor` in kobo, and the two
+      // are populated inconsistently — summing the naira column raw read
+      // 58x the real figure here, because rows written down the newer path
+      // hold kobo in it. Deciding kobo-vs-naira per row is what the
+      // dashboard's gross-sales card does, so the two now agree.
       this.drizzle
         .select({
-          net: sql<string>`COALESCE(sum(${orders.subtotal} - ${orders.discountTotal}), 0)`,
+          net: sql<string>`
+            COALESCE(
+              sum(
+                coalesce(
+                  nullif(${orders.subtotalMinor}, 0),
+                  cast(${orders.subtotal} as numeric) * 100
+                )
+                -
+                coalesce(
+                  nullif(${orders.discountTotalMinor}, 0),
+                  cast(${orders.discountTotal} as numeric) * 100
+                )
+              ),
+              0
+            )
+          `,
         })
         .from(orders)
         .where(orderWindow)
@@ -454,7 +478,7 @@ export class FinanceReportService {
 
       this.drizzle
         .select({
-          cost: sql<string>`COALESCE(sum(${orderItems.unitCost} * ${orderItems.quantity}), 0)`,
+          cost: sql<string>`COALESCE(sum(${orderItems.unitCost} * 100 * ${orderItems.quantity}), 0)`,
         })
         .from(orderItems)
         .innerJoin(orders, eq(orderItems.orderId, orders.id))
@@ -484,9 +508,9 @@ export class FinanceReportService {
         .orderBy(desc(sql`sum(${expenses.amount})`)),
     ]);
 
-    // Orders store money in major units, unlike invoices.
-    const revenue = Number(sales[0]?.net ?? 0);
-    const costOfGoods = Number(cogs[0]?.cost ?? 0);
+    // Minor units after the per-row normalisation above.
+    const revenue = toMajor(sales[0]?.net);
+    const costOfGoods = toMajor(cogs[0]?.cost);
     const grossProfit = revenue - costOfGoods;
     const totalExpenses = spend.reduce((s, r) => s + Number(r.amount ?? 0), 0);
     const netProfit = grossProfit - totalExpenses;

@@ -300,7 +300,20 @@ export class DashboardCommerceAnalyticsService {
     ]);
 
     return {
-      grossSalesMinor: Number(gross?.grossSalesMinor ?? 0),
+      grossSalesMinor: (() => {
+        // TEMPORARY: debugging the mismatch against the overview card.
+        console.log('[commerce-analytics] grossSales', {
+          storeId: args.storeId,
+          from: args.from.toISOString(),
+          to: args.to.toISOString(),
+          bucketedBy: 'coalesce(fulfilledAt, createdAt)',
+          grossSalesMinor: Number(gross?.grossSalesMinor ?? 0),
+          grossSalesMajor: Number(gross?.grossSalesMinor ?? 0) / 100,
+          fulfilledOrders: Number(counts?.fulfilledOrders ?? 0),
+          totalOrders: Number(counts?.totalOrders ?? 0),
+        });
+        return Number(gross?.grossSalesMinor ?? 0);
+      })(),
       totalOrders: Number(counts?.totalOrders ?? 0),
       fulfilledOrders: Number(counts?.fulfilledOrders ?? 0),
       onHoldOrders: Number(counts?.onHoldOrders ?? 0),
@@ -318,56 +331,60 @@ export class DashboardCommerceAnalyticsService {
       this.keySuffix(args),
     ];
 
-    return this.cache.getOrSetVersioned(
-      args.companyId,
-      cacheKeyParts,
-      async () => {
-        const { prevFrom, prevTo } = this.previousRange(args);
-        // Current period, previous period, and the store's currency are
-        // independent — parallel.
-        const [current, previous, currency] = await Promise.all([
-          this.computeGrossSalesCards(args),
-          this.computeGrossSalesCards({
-            companyId: args.companyId,
-            storeId: args.storeId ?? null,
-            from: prevFrom,
-            to: prevTo,
-          }),
-          this.getStoreCurrency(args.companyId, args.storeId),
-        ]);
+    // TEMPORARY (debugging gross-sales mismatch): bypasses the cache so
+    // each request recomputes. Remove along with the console.logs.
+    const DEBUG_NO_CACHE = true;
+    const cacheWrap = <T>(fn: () => Promise<T>) =>
+      DEBUG_NO_CACHE
+        ? fn()
+        : this.cache.getOrSetVersioned(args.companyId, cacheKeyParts, fn);
 
-        return {
-          ...current,
-          currency,
-          deltas: {
-            grossSalesMinor: this.makeDelta(
-              current.grossSalesMinor,
-              previous.grossSalesMinor,
-            ),
-            fulfilledOrders: this.makeDelta(
-              current.fulfilledOrders,
-              previous.fulfilledOrders,
-            ),
-            onHoldOrders: this.makeDelta(
-              current.onHoldOrders,
-              previous.onHoldOrders,
-            ),
-            totalOrders: this.makeDelta(
-              current.totalOrders,
-              previous.totalOrders,
-            ),
-            vatAmountMinor: this.makeDelta(
-              current.vatAmountMinor,
-              previous.vatAmountMinor,
-            ),
-          },
-          previousRange: {
-            from: prevFrom.toISOString(),
-            to: prevTo.toISOString(),
-          },
-        };
-      },
-    );
+    return cacheWrap(async () => {
+      const { prevFrom, prevTo } = this.previousRange(args);
+      // Current period, previous period, and the store's currency are
+      // independent — parallel.
+      const [current, previous, currency] = await Promise.all([
+        this.computeGrossSalesCards(args),
+        this.computeGrossSalesCards({
+          companyId: args.companyId,
+          storeId: args.storeId ?? null,
+          from: prevFrom,
+          to: prevTo,
+        }),
+        this.getStoreCurrency(args.companyId, args.storeId),
+      ]);
+
+      return {
+        ...current,
+        currency,
+        deltas: {
+          grossSalesMinor: this.makeDelta(
+            current.grossSalesMinor,
+            previous.grossSalesMinor,
+          ),
+          fulfilledOrders: this.makeDelta(
+            current.fulfilledOrders,
+            previous.fulfilledOrders,
+          ),
+          onHoldOrders: this.makeDelta(
+            current.onHoldOrders,
+            previous.onHoldOrders,
+          ),
+          totalOrders: this.makeDelta(
+            current.totalOrders,
+            previous.totalOrders,
+          ),
+          vatAmountMinor: this.makeDelta(
+            current.vatAmountMinor,
+            previous.vatAmountMinor,
+          ),
+        },
+        previousRange: {
+          from: prevFrom.toISOString(),
+          to: prevTo.toISOString(),
+        },
+      };
+    });
   }
 
   /**

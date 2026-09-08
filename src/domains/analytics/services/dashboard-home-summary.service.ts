@@ -71,12 +71,18 @@ export class DashboardHomeSummaryService {
     from: Date,
     to: Date,
   ): Promise<PeriodOrderStats> {
-    // Bucket by createdAt (when the sale happened), not paidAt — a
-    // lay-buy/manual order can go months between being fulfilled and
-    // having its payment recorded, and bucketing by paidAt let a late
-    // payment retroactively move an old order's whole total into
-    // whatever month the payment happened to land in.
-    const orderTs = orders.createdAt;
+    // Bucket by fulfilledAt, falling back to createdAt for orders that
+    // predate the column — the same expression the commerce analytics
+    // service uses, so the overview card and the analytics page put the
+    // same order in the same period. They disagreed before this: one
+    // dated a sale when the order was started, the other when it
+    // shipped, and an order built up over days lands in different weeks
+    // under those two rules.
+    //
+    // Not paidAt: a lay-buy or manual order can go months between being
+    // fulfilled and having its payment recorded, and a late payment then
+    // moves an old order's whole total into whatever month it landed in.
+    const orderTs = sql`coalesce(${orders.fulfilledAt}, ${orders.createdAt})`;
     const baseWhere = and(
       eq(orders.companyId, companyId),
       eq(orders.storeId, storeId),
@@ -111,6 +117,19 @@ export class DashboardHomeSummaryService {
       .from(orders)
       .where(baseWhere)
       .execute();
+
+    // TEMPORARY: debugging the gross-sales mismatch between this card and
+    // the analytics page. Remove with DEBUG_NO_CACHE.
+    console.log('[home-summary] orderStats', {
+      storeId,
+      from: from.toISOString(),
+      to: to.toISOString(),
+      bucketedBy: 'coalesce(fulfilledAt, createdAt)',
+      grossSalesMinor: Number(row?.grossSalesMinor ?? 0),
+      grossSalesMajor: Number(row?.grossSalesMinor ?? 0) / 100,
+      fulfilledOrders: Number(row?.fulfilledOrders ?? 0),
+      totalOrders: Number(row?.totalOrders ?? 0),
+    });
 
     return {
       grossSalesMinor: Number(row?.grossSalesMinor ?? 0),
@@ -159,7 +178,11 @@ export class DashboardHomeSummaryService {
       this.keySuffix(args),
     ];
 
-    return this.cache.getOrSetVersioned(companyId, cacheKeyParts, async () => {
+    // TEMPORARY (debugging gross-sales mismatch): bypasses the cache so
+    // each request recomputes. Remove along with the console.logs below.
+    const DEBUG_NO_CACHE = true;
+
+    const run = async () => {
       const { prevFrom, prevTo } = this.previousRange(from, to);
 
       const [
@@ -244,6 +267,10 @@ export class DashboardHomeSummaryService {
         dispatchRequestsCount: dispatchCount,
         newQuotesCount: newQuoteCount,
       };
-    });
+    };
+
+    return DEBUG_NO_CACHE
+      ? run()
+      : this.cache.getOrSetVersioned(companyId, cacheKeyParts, run);
   }
 }

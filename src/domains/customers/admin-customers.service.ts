@@ -737,6 +737,8 @@ export class AdminCustomersService {
             label: dto.address.label ?? 'Default',
             firstName: dto.address.firstName ?? dto.firstName ?? null,
             lastName: dto.address.lastName ?? dto.lastName ?? null,
+            addressee: dto.address.addressee ?? null,
+            companyName: dto.address.companyName ?? null,
             line1: dto.address.line1,
             line2: dto.address.line2 ?? null,
             city: dto.address.city,

@@ -30,6 +30,16 @@ export class CreateCustomerAddressDto {
   @IsString()
   lastName?: string;
 
+  @IsOptional()
+  @IsString()
+  @Length(1, 200)
+  addressee?: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(1, 200)
+  companyName?: string;
+
   @IsString()
   @Length(1, 255)
   line1: string;

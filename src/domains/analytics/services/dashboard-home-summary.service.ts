@@ -71,12 +71,18 @@ export class DashboardHomeSummaryService {
     from: Date,
     to: Date,
   ): Promise<PeriodOrderStats> {
-    // Bucket by createdAt (when the sale happened), not paidAt — a
-    // lay-buy/manual order can go months between being fulfilled and
-    // having its payment recorded, and bucketing by paidAt let a late
-    // payment retroactively move an old order's whole total into
-    // whatever month the payment happened to land in.
-    const orderTs = orders.createdAt;
+    // Bucket by fulfilledAt, falling back to createdAt for orders that
+    // predate the column — the same expression the commerce analytics
+    // service uses, so the overview card and the analytics page put the
+    // same order in the same period. They disagreed before this: one
+    // dated a sale when the order was started, the other when it
+    // shipped, and an order built up over days lands in different weeks
+    // under those two rules.
+    //
+    // Not paidAt: a lay-buy or manual order can go months between being
+    // fulfilled and having its payment recorded, and a late payment then
+    // moves an old order's whole total into whatever month it landed in.
+    const orderTs = sql`coalesce(${orders.fulfilledAt}, ${orders.createdAt})`;
     const baseWhere = and(
       eq(orders.companyId, companyId),
       eq(orders.storeId, storeId),

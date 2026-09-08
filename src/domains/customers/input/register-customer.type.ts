@@ -1,3 +1,5 @@
+import { CreateCustomerAddressInput } from './create-address.type';
+
 export type RegisterCustomerInput = {
   email: string;
   password: string;
@@ -14,4 +16,12 @@ export type CreateCustomerInput = {
   lastName?: string;
   phone?: string;
   marketingOptIn?: boolean;
+  /**
+   * Written with the customer, in the same transaction, when the merchant
+   * has one to hand. Optional because most customers are added from an
+   * email alone — a walk-in about to be delivered to is the case that
+   * needs it, and making them save twice for that is the thing this
+   * avoids.
+   */
+  address?: CreateCustomerAddressInput;
 };

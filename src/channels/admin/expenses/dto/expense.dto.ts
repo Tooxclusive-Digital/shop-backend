@@ -58,6 +58,18 @@ export class CreateExpenseDto {
   @IsDateString()
   spentAt!: string;
 
+  // The span a prepaid payment covers. Sent as null to clear, so
+  // @ValidateIf rather than @IsOptional, which would also skip null and
+  // leave a merchant unable to turn a prepaid expense back into a
+  // one-off.
+  @ValidateIf((o) => o.coversFrom !== null && o.coversFrom !== undefined)
+  @IsDateString()
+  coversFrom?: string | null;
+
+  @ValidateIf((o) => o.coversTo !== null && o.coversTo !== undefined)
+  @IsDateString()
+  coversTo?: string | null;
+
   @IsNumberString({}, { message: 'amount must be a numeric string' })
   amount!: string;
 
@@ -85,6 +97,14 @@ export class CreateExpenseDto {
 }
 
 export class UpdateExpenseDto {
+  @ValidateIf((o) => o.coversFrom !== null && o.coversFrom !== undefined)
+  @IsDateString()
+  coversFrom?: string | null;
+
+  @ValidateIf((o) => o.coversTo !== null && o.coversTo !== undefined)
+  @IsDateString()
+  coversTo?: string | null;
+
   @IsOptional()
   // Bare @IsUUID, matching every other storeId in the codebase. Pinning
   // v7 here would reject a store seeded or imported with a v4 id on this

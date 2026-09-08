@@ -56,6 +56,27 @@ export class ExpensesService {
     }
   }
 
+  /**
+   * A prepaid span has to be a real one.
+   *
+   * Both dates or neither: half a span cannot be apportioned, and
+   * silently ignoring the half that was set would spread nothing while
+   * the merchant believed it was spread.
+   */
+  private assertCoverageValid(from?: string | null, to?: string | null) {
+    const hasFrom = !!from;
+    const hasTo = !!to;
+
+    if (hasFrom !== hasTo) {
+      throw new BadRequestException(
+        'A period needs both a start and an end date',
+      );
+    }
+    if (hasFrom && hasTo && to! < from!) {
+      throw new BadRequestException('The period ends before it starts');
+    }
+  }
+
   async list(companyId: string, query: ExpenseQueryInput = {}) {
     const { from, to, categoryId, supplierId, storeId } = query;
     const limit = Math.min(query.limit ?? 50, 200);
@@ -84,6 +105,8 @@ export class ExpensesService {
         spentAt: expenses.spentAt,
         amount: expenses.amount,
         currency: expenses.currency,
+        coversFrom: expenses.coversFrom,
+        coversTo: expenses.coversTo,
         note: expenses.note,
         receiptKey: expenses.receiptKey,
         storeId: expenses.storeId,
@@ -134,6 +157,7 @@ export class ExpensesService {
     user?: User,
     ip?: string,
   ) {
+    this.assertCoverageValid(dto.coversFrom, dto.coversTo);
     await this.assertCategoryBelongsToCompany(companyId, dto.categoryId);
     if (dto.supplierId) {
       await this.assertSupplierBelongsToCompany(companyId, dto.supplierId);
@@ -151,6 +175,8 @@ export class ExpensesService {
         storeId: dto.storeId ?? null,
         spentAt: dto.spentAt,
         amount: dto.amount,
+        coversFrom: dto.coversFrom ?? null,
+        coversTo: dto.coversTo ?? null,
         currency: dto.currency ?? 'NGN',
         categoryId: dto.categoryId,
         supplierId: dto.supplierId ?? null,
@@ -192,6 +218,14 @@ export class ExpensesService {
   ) {
     const before = await this.getById(companyId, expenseId);
 
+    // Checked against what is stored, not just what was sent: a patch
+    // setting only one of the two dates has to be judged against the
+    // other one as it already is.
+    this.assertCoverageValid(
+      dto.coversFrom !== undefined ? dto.coversFrom : before.coversFrom,
+      dto.coversTo !== undefined ? dto.coversTo : before.coversTo,
+    );
+
     if (dto.categoryId) {
       await this.assertCategoryBelongsToCompany(companyId, dto.categoryId);
     }
@@ -210,6 +244,10 @@ export class ExpensesService {
       .set({
         ...(dto.spentAt !== undefined ? { spentAt: dto.spentAt } : {}),
         ...(dto.amount !== undefined ? { amount: dto.amount } : {}),
+        // Sent as null to turn a prepaid expense back into a one-off, so
+        // `!== undefined` rather than a truthiness check.
+        ...(dto.coversFrom !== undefined ? { coversFrom: dto.coversFrom } : {}),
+        ...(dto.coversTo !== undefined ? { coversTo: dto.coversTo } : {}),
         ...(dto.currency !== undefined ? { currency: dto.currency } : {}),
         ...(dto.categoryId !== undefined ? { categoryId: dto.categoryId } : {}),
         // Sent as null to clear it, so `!== undefined` rather than a

@@ -22,6 +22,11 @@ export interface CreateExpenseInput {
   spentAt: string;
   amount: string;
   currency?: string;
+  /** The span this payment covers, when it is not a one-off. Both null
+   *  is the ordinary case; Profit & Loss spreads the amount across these
+   *  days when they are set. */
+  coversFrom?: string | null;
+  coversTo?: string | null;
   categoryId: string;
   supplierId?: string | null;
   note?: string | null;
@@ -30,6 +35,27 @@ export interface CreateExpenseInput {
 }
 
 export type UpdateExpenseInput = Partial<CreateExpenseInput>;
+
+/** One spreadsheet row, before any of it has been validated. */
+export interface BulkExpenseRowInput {
+  spentAt?: unknown;
+  amount?: unknown;
+  category?: unknown;
+  supplier?: unknown;
+  note?: unknown;
+  coversFrom?: unknown;
+  coversTo?: unknown;
+}
+
+export interface BulkExpenseResult {
+  imported: number;
+  skipped: number;
+  /** Row numbers are 1-based and count the header, so they match what
+   *  the merchant sees in their spreadsheet. */
+  errors: Array<{ row: number; message: string }>;
+  createdCategories: string[];
+  createdSuppliers: string[];
+}
 
 export interface ExpenseQueryInput {
   from?: string;

@@ -493,19 +493,24 @@ export class FinanceReportService {
         .where(and(orderWindow, sql`${orderItems.unitCost} IS NULL`))
         .execute(),
 
+      // Apportioned, not summed whole: a prepaid expense belongs to the
+      // months it covers, not the month it was paid in.
       this.drizzle
         .select({
           category: sql<string>`coalesce(${expenseCategories.name}, 'Uncategorised')`,
-          amount: sql<string>`sum(${expenses.amount})`,
+          amount: sql<string>`sum(${this.apportioned(q)})`,
+          // How many rows in this group are prepaid, so the report can
+          // say why its total differs from the Expenses page.
+          spread: sql<string>`count(*) filter (where ${expenses.coversFrom} is not null)`,
         })
         .from(expenses)
         .leftJoin(
           expenseCategories,
           eq(expenses.categoryId, expenseCategories.id),
         )
-        .where(this.expenseWindow(q))
+        .where(this.expenseCoverageWindow(q))
         .groupBy(expenseCategories.name)
-        .orderBy(desc(sql`sum(${expenses.amount})`)),
+        .orderBy(desc(sql`sum(${this.apportioned(q)})`)),
     ]);
 
     // Minor units after the per-row normalisation above.
@@ -513,6 +518,7 @@ export class FinanceReportService {
     const costOfGoods = toMajor(cogs[0]?.cost);
     const grossProfit = revenue - costOfGoods;
     const totalExpenses = spend.reduce((s, r) => s + Number(r.amount ?? 0), 0);
+    const spread = spend.reduce((s, r) => s + Number(r.spread ?? 0), 0);
     const netProfit = grossProfit - totalExpenses;
     const skippedLines = Number(missingCost[0]?.lines ?? 0);
 
@@ -559,6 +565,11 @@ export class FinanceReportService {
     notes.push(
       'Counts fulfilled orders only, dated by when they were fulfilled — an order that has not shipped can still be cancelled. Revenue is before tax, less any discount.',
     );
+    if (spread) {
+      notes.push(
+        `${spread} expense${spread === 1 ? '' : 's'} paid upfront are spread across the period they cover, so this will not match the total on the Expenses page.`,
+      );
+    }
 
     return {
       columns: [
@@ -585,6 +596,70 @@ export class FinanceReportService {
    * plain dates and needs none of the timezone handling the order-based
    * reports do.
    */
+  /**
+   * The span an expense covers, defaulting to the day it was paid.
+   *
+   * A one-off has no coverage dates, so it collapses to a single day and
+   * apportions to exactly its own amount — the same figure it produced
+   * before prepaid existed.
+   */
+  private coverStart() {
+    return sql`coalesce(${expenses.coversFrom}, ${expenses.spentAt})`;
+  }
+
+  private coverEnd() {
+    return sql`coalesce(${expenses.coversTo}, ${expenses.spentAt})`;
+  }
+
+  /**
+   * Expenses whose covered span overlaps the report window.
+   *
+   * Not `spent_at BETWEEN from AND to`: a year of rent paid last
+   * September is an August expense too, and would otherwise vanish from
+   * every month but the one it was paid in.
+   */
+  private expenseCoverageWindow(q: ReportQuery) {
+    const clauses = [eq(expenses.companyId, q.companyId)];
+    if (q.to) clauses.push(sql`${this.coverStart()} <= ${q.to}`);
+    if (q.from) clauses.push(sql`${this.coverEnd()} >= ${q.from}`);
+    if (q.storeId) {
+      clauses.push(
+        or(eq(expenses.storeId, q.storeId), isNull(expenses.storeId))!,
+      );
+    }
+    return and(...clauses);
+  }
+
+  /**
+   * The share of an expense that belongs to the report window.
+   *
+   * Days of overlap over days covered. A one-off is 1/1 of itself; a
+   * ₦2.4M year of rent read over one month is roughly a twelfth. Without
+   * this, Nigerian shop rent — paid a year or two upfront — put its whole
+   * amount in one month's P&L and left eleven flattering ones after it.
+   *
+   * An unbounded report window (no from/to) apportions nothing: every
+   * covered day is inside it, so each expense contributes in full.
+   */
+  private apportioned(q: ReportQuery) {
+    if (!q.from || !q.to) return sql`${expenses.amount}`;
+
+    const start = this.coverStart();
+    const end = this.coverEnd();
+
+    return sql`
+      ${expenses.amount}
+      * (
+        (
+          least(${end}, ${q.to}::date)
+          - greatest(${start}, ${q.from}::date)
+          + 1
+        )::numeric
+        / (${end} - ${start} + 1)
+      )
+    `;
+  }
+
   private expenseWindow(q: ReportQuery) {
     const clauses = [eq(expenses.companyId, q.companyId)];
     if (q.from) clauses.push(gte(expenses.spentAt, q.from));

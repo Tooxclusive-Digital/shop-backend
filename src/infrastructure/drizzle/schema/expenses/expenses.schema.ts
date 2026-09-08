@@ -122,6 +122,21 @@ export const expenses = pgTable(
     amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
     currency: text('currency').notNull().default('NGN'),
 
+    // The span this payment covers, when it is not the day it was made.
+    //
+    // Nigerian shop rent is typically a year or two upfront: ₦2.4M leaves
+    // the account once, but the benefit is consumed monthly. Recorded as
+    // a single expense, that put the whole amount in one month's P&L —
+    // one catastrophic month followed by eleven flattering ones.
+    //
+    // Both null means a one-off, which is every expense written before
+    // this and most written after. Profit & Loss spreads an expense
+    // across the days it covers; the expenses list and the category
+    // report keep showing the full amount on the day it was paid,
+    // because that is what actually left the bank.
+    coversFrom: date('covers_from'),
+    coversTo: date('covers_to'),
+
     // Restricted rather than cascaded: deleting a category should not
     // silently delete the spending recorded against it. The soft delete
     // above is the intended path.

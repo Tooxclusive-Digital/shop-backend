@@ -135,6 +135,8 @@ export class ExpenseImportService {
       category: string;
       supplier: string;
       note: string | null;
+      coversFrom: string | null;
+      coversTo: string | null;
     }> = [];
 
     // 1) Validate every row first. Nothing is written until the whole
@@ -145,6 +147,9 @@ export class ExpenseImportService {
       const rowNumber = i + 2;
 
       const spentAt = parseSpentAt(row.spentAt);
+      // Optional, and all-or-nothing: half a span cannot be apportioned.
+      const coversFrom = parseSpentAt(row.coversFrom);
+      const coversTo = parseSpentAt(row.coversTo);
       const amount = parseAmount(row.amount);
       const category = text(row.category);
 
@@ -166,6 +171,20 @@ export class ExpenseImportService {
         errors.push({ row: rowNumber, message: 'Category is required' });
         return;
       }
+      if (!!coversFrom !== !!coversTo) {
+        errors.push({
+          row: rowNumber,
+          message: 'A period needs both a start and an end date',
+        });
+        return;
+      }
+      if (coversFrom && coversTo && coversTo < coversFrom) {
+        errors.push({
+          row: rowNumber,
+          message: 'The period ends before it starts',
+        });
+        return;
+      }
 
       valid.push({
         rowNumber,
@@ -174,6 +193,8 @@ export class ExpenseImportService {
         category,
         supplier: text(row.supplier),
         note: text(row.note) || null,
+        coversFrom,
+        coversTo,
       });
     });
 
@@ -232,6 +253,8 @@ export class ExpenseImportService {
         ? (supplierIds.get(v.supplier.toLowerCase()) ?? null)
         : null,
       note: v.note,
+      coversFrom: v.coversFrom,
+      coversTo: v.coversTo,
       // A spreadsheet cannot carry an attachment.
       receiptKey: null,
     }));

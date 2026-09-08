@@ -140,11 +140,11 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
   },
   {
     key: 'gross_profit',
-    // Order date, not invoice issue date: cost is snapshotted onto the
-    // order line at the moment of sale, so the order is what this
-    // measures. Stated on the report because it will legitimately
-    // disagree with Sales Summary, which is invoice-based.
-    basis: 'Order Date',
+    // Fulfilment date, not invoice issue date: cost is snapshotted onto
+    // the order line at the moment of sale, and an unfulfilled order can
+    // still be cancelled. Stated on the report because it will
+    // legitimately disagree with Sales Summary, which is invoice-based.
+    basis: 'Fulfilment Date',
     title: 'Profit per Item',
     // Plain words on purpose: "revenue less cost of goods" is the
     // accounting term, and a merchant should not need it to read their
@@ -157,11 +157,10 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
   },
   {
     key: 'profit_and_loss',
-    // One basis throughout. Revenue and cost both come from orders, so
-    // the two halves of gross profit always count the same sales — see
-    // profitAndLoss() for why measuring revenue at the invoice instead
-    // pulled them apart.
-    basis: 'Order Date',
+    // Fulfilled orders only, dated by when they were fulfilled. An order
+    // that has not shipped can still be cancelled, so it is not profit
+    // yet — see profitAndLoss().
+    basis: 'Fulfilment Date',
     title: 'Profit & Loss',
     description: 'What you made, what it cost, and what is left.',
     group: 'expenses',

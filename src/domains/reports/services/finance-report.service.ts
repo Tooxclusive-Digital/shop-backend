@@ -301,15 +301,15 @@ export class FinanceReportService {
   async grossProfit(q: ReportQuery): Promise<ReportData> {
     const clauses = [
       eq(orders.companyId, q.companyId),
-      // Excluded rather than allow-listed: order statuses are free text
-      // and the set has grown over time (lay_buy, pending_payment,
-      // awaiting_dispatch...). Naming the ones that are not revenue means
-      // a status added later counts by default, which is the safer
-      // direction to be wrong in for a profit figure.
-      sql`${orders.status} NOT IN ('cancelled', 'refunded', 'void', 'draft', 'expired')`,
+      // Fulfilled only, matching Profit & Loss so the two reconcile. An
+      // unfulfilled order can still be cancelled, and profit on goods that
+      // never left is not profit.
+      eq(orders.status, 'fulfilled'),
     ];
-    if (q.from) clauses.push(gte(orders.createdAt, new Date(q.from)));
-    if (q.to) clauses.push(lte(orders.createdAt, new Date(q.to)));
+    // The date the sale happened, not the date the order was started.
+    const soldAt = sql`coalesce(${orders.fulfilledAt}, ${orders.createdAt})`;
+    if (q.from) clauses.push(gte(soldAt, new Date(q.from)));
+    if (q.to) clauses.push(lte(soldAt, new Date(q.to)));
     if (q.storeId) clauses.push(eq(orders.storeId, q.storeId));
 
     const window = and(...clauses);
@@ -318,8 +318,11 @@ export class FinanceReportService {
       .select({
         name: orderItems.name,
         qty: sql<string>`sum(${orderItems.quantity})`,
-        revenue: sql<string>`sum(${orderItems.unitPrice} * ${orderItems.quantity})`,
-        cost: sql<string>`sum(${orderItems.unitCost} * ${orderItems.quantity})`,
+        // unitPrice (naira) and unitPriceMinor (kobo) are populated
+        // inconsistently, so normalise per row — see profitAndLoss().
+        // unitCost has no minor twin and is always naira.
+        revenue: sql<string>`sum(coalesce(nullif(${orderItems.unitPriceMinor}, 0), cast(${orderItems.unitPrice} as numeric) * 100) * ${orderItems.quantity})`,
+        cost: sql<string>`sum(${orderItems.unitCost} * 100 * ${orderItems.quantity})`,
       })
       .from(orderItems)
       .innerJoin(orders, eq(orderItems.orderId, orders.id))
@@ -327,7 +330,7 @@ export class FinanceReportService {
       .groupBy(orderItems.name)
       .orderBy(
         desc(
-          sql`sum(${orderItems.unitPrice} * ${orderItems.quantity}) - sum(${orderItems.unitCost} * ${orderItems.quantity})`,
+          sql`sum(coalesce(nullif(${orderItems.unitPriceMinor}, 0), cast(${orderItems.unitPrice} as numeric) * 100) * ${orderItems.quantity}) - sum(${orderItems.unitCost} * 100 * ${orderItems.quantity})`,
         ),
       );
 
@@ -335,7 +338,7 @@ export class FinanceReportService {
     const [skipped] = await this.drizzle
       .select({
         lines: sql<string>`count(*)`,
-        revenue: sql<string>`COALESCE(sum(${orderItems.unitPrice} * ${orderItems.quantity}), 0)`,
+        revenue: sql<string>`COALESCE(sum(coalesce(nullif(${orderItems.unitPriceMinor}, 0), cast(${orderItems.unitPrice} as numeric) * 100) * ${orderItems.quantity}), 0)`,
       })
       .from(orderItems)
       .innerJoin(orders, eq(orderItems.orderId, orders.id))
@@ -343,8 +346,8 @@ export class FinanceReportService {
       .execute();
 
     const mapped = rows.map((r) => {
-      const revenue = Number(r.revenue ?? 0);
-      const cost = Number(r.cost ?? 0);
+      const revenue = toMajor(r.revenue);
+      const cost = toMajor(r.cost);
       const profit = revenue - cost;
       return {
         name: r.name,
@@ -386,7 +389,7 @@ export class FinanceReportService {
         ? `Nothing here yet — ${skippedLines} item${
             skippedLines === 1 ? '' : 's'
           } sold in this period, but none of them have a cost price set. Add one on the product to see what you made.`
-        : 'Nothing was sold in this period.',
+        : 'Nothing was fulfilled in this period.',
       // Always says what this figure is not: it is profit before the cost
       // of running the business, and a merchant reading a healthy number
       // here should know where to find the one that counts.
@@ -425,19 +428,49 @@ export class FinanceReportService {
   async profitAndLoss(q: ReportQuery): Promise<ReportData> {
     const orderClauses = [
       eq(orders.companyId, q.companyId),
-      // Same exclusion list as Profit per Item, so the two agree about
-      // which orders are real.
-      sql`${orders.status} NOT IN ('cancelled', 'refunded', 'void', 'draft', 'expired')`,
+      // Fulfilled only, and allow-listed rather than excluded. An order
+      // that has not shipped can still be cancelled, so counting it as
+      // profit claims money the merchant may never keep — and the
+      // exclusion list this used to carry meant any status added later
+      // counted as revenue by default, which is the wrong way to be wrong
+      // about a bottom line.
+      eq(orders.status, 'fulfilled'),
     ];
-    if (q.from) orderClauses.push(gte(orders.createdAt, new Date(q.from)));
-    if (q.to) orderClauses.push(lte(orders.createdAt, new Date(q.to)));
+    // Dated by when the sale actually happened. An order can be built up
+    // over days before dispatch, so createdAt puts revenue in a period
+    // the goods had not left in. fulfilledAt is null on orders that
+    // predate the column, hence the fallback.
+    const soldAt = sql`coalesce(${orders.fulfilledAt}, ${orders.createdAt})`;
+    if (q.from) orderClauses.push(gte(soldAt, new Date(q.from)));
+    if (q.to) orderClauses.push(lte(soldAt, new Date(q.to)));
     if (q.storeId) orderClauses.push(eq(orders.storeId, q.storeId));
     const orderWindow = and(...orderClauses);
 
     const [sales, cogs, missingCost, spend] = await Promise.all([
+      // Normalised per row, not per aggregate. orders carries both a
+      // legacy naira `subtotal` and a `subtotalMinor` in kobo, and the two
+      // are populated inconsistently — summing the naira column raw read
+      // 58x the real figure here, because rows written down the newer path
+      // hold kobo in it. Deciding kobo-vs-naira per row is what the
+      // dashboard's gross-sales card does, so the two now agree.
       this.drizzle
         .select({
-          net: sql<string>`COALESCE(sum(${orders.subtotal} - ${orders.discountTotal}), 0)`,
+          net: sql<string>`
+            COALESCE(
+              sum(
+                coalesce(
+                  nullif(${orders.subtotalMinor}, 0),
+                  cast(${orders.subtotal} as numeric) * 100
+                )
+                -
+                coalesce(
+                  nullif(${orders.discountTotalMinor}, 0),
+                  cast(${orders.discountTotal} as numeric) * 100
+                )
+              ),
+              0
+            )
+          `,
         })
         .from(orders)
         .where(orderWindow)
@@ -445,7 +478,7 @@ export class FinanceReportService {
 
       this.drizzle
         .select({
-          cost: sql<string>`COALESCE(sum(${orderItems.unitCost} * ${orderItems.quantity}), 0)`,
+          cost: sql<string>`COALESCE(sum(${orderItems.unitCost} * 100 * ${orderItems.quantity}), 0)`,
         })
         .from(orderItems)
         .innerJoin(orders, eq(orderItems.orderId, orders.id))
@@ -475,9 +508,9 @@ export class FinanceReportService {
         .orderBy(desc(sql`sum(${expenses.amount})`)),
     ]);
 
-    // Orders store money in major units, unlike invoices.
-    const revenue = Number(sales[0]?.net ?? 0);
-    const costOfGoods = Number(cogs[0]?.cost ?? 0);
+    // Minor units after the per-row normalisation above.
+    const revenue = toMajor(sales[0]?.net);
+    const costOfGoods = toMajor(cogs[0]?.cost);
     const grossProfit = revenue - costOfGoods;
     const totalExpenses = spend.reduce((s, r) => s + Number(r.amount ?? 0), 0);
     const netProfit = grossProfit - totalExpenses;
@@ -523,7 +556,9 @@ export class FinanceReportService {
         } with no cost price set, so profit is shown higher than it was.`,
       );
     }
-    notes.push('Revenue is what was sold before tax, less any discount.');
+    notes.push(
+      'Counts fulfilled orders only, dated by when they were fulfilled — an order that has not shipped can still be cancelled. Revenue is before tax, less any discount.',
+    );
 
     return {
       columns: [
@@ -535,7 +570,7 @@ export class FinanceReportService {
       // would just print "Total" under "Net profit".
       totals: null,
       period: this.period(q),
-      emptyMessage: 'Nothing was sold or spent in this period.',
+      emptyMessage: 'Nothing was fulfilled or spent in this period.',
       note: notes.join(' '),
     };
   }

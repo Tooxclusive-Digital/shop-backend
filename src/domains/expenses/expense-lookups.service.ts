@@ -69,9 +69,12 @@ export class ExpenseLookupsService {
       .where(
         and(
           eq(table.companyId, companyId),
-          // Bound as a parameter, not interpolated: these names come
-          // straight from an uploaded spreadsheet.
-          sql`lower(${table.name}) = ANY(${[...wanted.keys()]})`,
+          // inArray, not `= ANY(${array})`: drizzle binds a JS array as a
+          // single parameter, so Postgres tried to read the string "rent"
+          // as an array literal and failed. inArray expands it to a
+          // parameter per element, which is both correct and still bound —
+          // these names come straight from an uploaded spreadsheet.
+          inArray(sql`lower(${table.name})`, [...wanted.keys()]),
         ),
       )
       .execute();

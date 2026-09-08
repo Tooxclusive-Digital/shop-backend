@@ -683,43 +683,75 @@ export class AdminCustomersService {
     // 3) create customer (canonical)
     const displayName = this.buildDisplayName(dto);
 
-    const [customerRow] = await this.db
-      .insert(customers)
-      .values({
-        companyId,
-        displayName,
-        type: 'individual',
-        storeId: dto.storeId ?? null,
-        firstName: dto.firstName,
-        lastName: dto.lastName,
-        billingEmail: loginEmail, // optional convenience, not auth
-        phone: dto.phone,
-        marketingOptIn: dto.marketingOptIn ?? false,
-        isActive: true,
-      })
-      .returning({
-        id: customers.id,
-        companyId: customers.companyId,
-        displayName: customers.displayName,
-        billingEmail: customers.billingEmail,
-        firstName: customers.firstName,
-        lastName: customers.lastName,
-      })
-      .execute();
+    // Customer, credentials and any address go in together: a customer
+    // with no credentials cannot log in and a half-written record is
+    // worse than a failed create, which the merchant can simply retry.
+    const customerRow = await this.db.transaction(async (trx) => {
+      const [row] = await trx
+        .insert(customers)
+        .values({
+          companyId,
+          displayName,
+          type: 'individual',
+          storeId: dto.storeId ?? null,
+          firstName: dto.firstName,
+          lastName: dto.lastName,
+          billingEmail: loginEmail, // optional convenience, not auth
+          phone: dto.phone,
+          marketingOptIn: dto.marketingOptIn ?? false,
+          isActive: true,
+        })
+        .returning({
+          id: customers.id,
+          companyId: customers.companyId,
+          displayName: customers.displayName,
+          billingEmail: customers.billingEmail,
+          firstName: customers.firstName,
+          lastName: customers.lastName,
+        })
+        .execute();
 
-    // 4) create credentials (invite-first: no password yet)
-    await this.db
-      .insert(customerCredentials)
-      .values({
-        companyId,
-        customerId: customerRow.id,
-        email: loginEmail,
-        passwordHash: null,
-        isVerified: false,
-        inviteTokenHash,
-        inviteExpiresAt,
-      })
-      .execute();
+      // 4) create credentials (invite-first: no password yet)
+      await trx
+        .insert(customerCredentials)
+        .values({
+          companyId,
+          customerId: row.id,
+          email: loginEmail,
+          passwordHash: null,
+          isVerified: false,
+          inviteTokenHash,
+          inviteExpiresAt,
+        })
+        .execute();
+
+      // 5) the address, when one was given. Defaulted to both billing and
+      // shipping: it is the only address this customer has, so it is what
+      // every invoice and delivery has to use.
+      if (dto.address) {
+        await trx
+          .insert(customerAddresses)
+          .values({
+            companyId,
+            customerId: row.id,
+            label: dto.address.label ?? 'Default',
+            firstName: dto.address.firstName ?? dto.firstName ?? null,
+            lastName: dto.address.lastName ?? dto.lastName ?? null,
+            line1: dto.address.line1,
+            line2: dto.address.line2 ?? null,
+            city: dto.address.city,
+            state: dto.address.state ?? null,
+            postalCode: dto.address.postalCode ?? null,
+            country: dto.address.country,
+            phone: dto.address.phone ?? dto.phone ?? null,
+            isDefaultBilling: dto.address.isDefaultBilling ?? true,
+            isDefaultShipping: dto.address.isDefaultShipping ?? true,
+          })
+          .execute();
+      }
+
+      return row;
+    });
 
     await this.log(companyId, actorUserId, {
       entity: 'customer',
@@ -733,6 +765,13 @@ export class AdminCustomersService {
         lastName: customerRow.lastName ?? null,
         phone: dto.phone ?? null,
         marketingOptIn: dto.marketingOptIn ?? false,
+        // Whether an address was written with them, so the log explains a
+        // customer who arrived already deliverable.
+        address: dto.address
+          ? [dto.address.line1, dto.address.city, dto.address.country]
+              .filter(Boolean)
+              .join(', ')
+          : null,
         inviteExpiresAt: inviteExpiresAt.toISOString(),
       },
     });

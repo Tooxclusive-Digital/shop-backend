@@ -1,4 +1,5 @@
 // src/modules/customers/dto/register-customer.dto.ts
+import { Type } from 'class-transformer';
 import {
   IsBoolean,
   IsEmail,
@@ -6,7 +7,65 @@ import {
   IsString,
   Length,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
+
+/**
+ * An address supplied while creating the customer.
+ *
+ * Mirrors the standalone address DTO: line1, city and country are what an
+ * address needs to be usable for a delivery, and everything else is
+ * optional.
+ */
+export class CreateCustomerAddressDto {
+  @IsOptional()
+  @IsString()
+  label?: string;
+
+  @IsOptional()
+  @IsString()
+  firstName?: string;
+
+  @IsOptional()
+  @IsString()
+  lastName?: string;
+
+  @IsString()
+  @Length(1, 255)
+  line1: string;
+
+  @IsOptional()
+  @IsString()
+  line2?: string;
+
+  @IsString()
+  @Length(1, 120)
+  city: string;
+
+  @IsOptional()
+  @IsString()
+  state?: string;
+
+  @IsOptional()
+  @IsString()
+  postalCode?: string;
+
+  @IsString()
+  @Length(1, 120)
+  country: string;
+
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isDefaultBilling?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  isDefaultShipping?: boolean;
+}
 
 export class RegisterCustomerDto {
   @IsEmail()
@@ -57,4 +116,12 @@ export class CreateCustomerDto {
   @IsBoolean()
   @IsOptional()
   marketingOptIn?: boolean;
+
+  // Optional: sent only when the merchant filled the address in. Needs
+  // both @ValidateNested and @Type, or class-validator passes the raw
+  // object through unchecked.
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CreateCustomerAddressDto)
+  address?: CreateCustomerAddressDto;
 }

@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -35,6 +35,103 @@ export class ExpenseLookupsService {
 
   private tags(companyId: string) {
     return [`company:${companyId}:expenses`];
+  }
+
+  // ---------------- Bulk resolution ----------------
+
+  /**
+   * Names to ids, creating what does not exist yet.
+   *
+   * For the spreadsheet import, where a file of 300 rows might reference
+   * six categories. Calling createCategory per row would be 300 round
+   * trips to resolve six things, so this reads the whole set once,
+   * inserts only the genuinely new names, and reads back once more.
+   *
+   * Matching is on lower(name), the same as the unique index and the
+   * single-row path — so "Rent", "rent" and "RENT" in one file resolve to
+   * one category rather than three.
+   */
+  private async resolveNames(
+    companyId: string,
+    table: typeof expenseCategories | typeof suppliers,
+    names: string[],
+  ): Promise<Map<string, string>> {
+    const wanted = new Map<string, string>();
+    for (const raw of names) {
+      const name = raw?.trim();
+      if (name) wanted.set(name.toLowerCase(), name);
+    }
+    if (!wanted.size) return new Map();
+
+    const existing = await this.db
+      .select({ id: table.id, name: table.name, isActive: table.isActive })
+      .from(table)
+      .where(
+        and(
+          eq(table.companyId, companyId),
+          // inArray, not `= ANY(${array})`: drizzle binds a JS array as a
+          // single parameter, so Postgres tried to read the string "rent"
+          // as an array literal and failed. inArray expands it to a
+          // parameter per element, which is both correct and still bound —
+          // these names come straight from an uploaded spreadsheet.
+          inArray(sql`lower(${table.name})`, [...wanted.keys()]),
+        ),
+      )
+      .execute();
+
+    const byLower = new Map<string, { id: string; isActive: boolean }>();
+    for (const row of existing) {
+      byLower.set(row.name.toLowerCase(), {
+        id: row.id,
+        isActive: row.isActive,
+      });
+    }
+
+    // A name reused after being archived comes back, matching the
+    // single-row path — otherwise an import silently writes against a
+    // category the merchant cannot see.
+    const toRevive = [...byLower.values()]
+      .filter((r) => !r.isActive)
+      .map((r) => r.id);
+    if (toRevive.length) {
+      await this.db
+        .update(table)
+        .set({ isActive: true, updatedAt: new Date() })
+        .where(and(eq(table.companyId, companyId), inArray(table.id, toRevive)))
+        .execute();
+    }
+
+    const missing = [...wanted.entries()]
+      .filter(([lower]) => !byLower.has(lower))
+      .map(([, name]) => ({ companyId, name }));
+
+    if (missing.length) {
+      const created = await this.db
+        .insert(table)
+        .values(missing)
+        .onConflictDoNothing()
+        .returning({ id: table.id, name: table.name })
+        .execute();
+
+      for (const row of created) {
+        byLower.set(row.name.toLowerCase(), { id: row.id, isActive: true });
+      }
+      await this.cache.bumpCompanyVersion(companyId);
+    }
+
+    const out = new Map<string, string>();
+    for (const [lower, entry] of byLower) out.set(lower, entry.id);
+    return out;
+  }
+
+  /** Category names to ids, creating any that are new. */
+  resolveCategoryNames(companyId: string, names: string[]) {
+    return this.resolveNames(companyId, expenseCategories, names);
+  }
+
+  /** Supplier names to ids, creating any that are new. */
+  resolveSupplierNames(companyId: string, names: string[]) {
+    return this.resolveNames(companyId, suppliers, names);
   }
 
   // ---------------- Categories ----------------

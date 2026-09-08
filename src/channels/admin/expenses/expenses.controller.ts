@@ -10,6 +10,7 @@ import {
   Query,
   SetMetadata,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 
 import { User } from 'src/channels/admin/common/types/user.type';
@@ -18,6 +19,9 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { ExpensesService } from 'src/domains/expenses/expenses.service';
 import { ExpenseLookupsService } from 'src/domains/expenses/expense-lookups.service';
+import { ExpenseImportService } from 'src/domains/expenses/expense-import.service';
+import { FileParseInterceptor } from 'src/infrastructure/interceptor/file-parse.interceptor';
+import type { BulkExpenseRowInput } from 'src/domains/expenses/inputs';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import {
   CreateExpenseCategoryDto,
@@ -35,6 +39,7 @@ export class ExpensesController extends BaseController {
   constructor(
     private readonly expenses: ExpensesService,
     private readonly lookups: ExpenseLookupsService,
+    private readonly importer: ExpenseImportService,
     private readonly aws: AwsService,
   ) {
     super();
@@ -56,6 +61,35 @@ export class ExpensesController extends BaseController {
     @Body() dto: CreateExpenseDto,
   ) {
     return this.expenses.create(user.companyId, dto, user, ip);
+  }
+
+  /**
+   * A spreadsheet of expenses.
+   *
+   * The interceptor parses csv/xls/xlsx into rows and replaces the body
+   * with them, so the handler receives plain objects and never touches a
+   * file. Capped at 2000 rows: a year of daily spending is under 400, and
+   * the whole file is validated in memory before anything is written.
+   *
+   * storeId is optional — an expense with none is company-wide, which is
+   * how the rest of the feature treats a null store.
+   */
+  @Post('bulk')
+  @SetMetadata('permissions', ['expenses.create'])
+  @UseInterceptors(FileParseInterceptor({ field: 'file', maxRows: 2000 }))
+  bulkImport(
+    @CurrentUser() user: User,
+    @Ip() ip: string,
+    @Body() rows: BulkExpenseRowInput[],
+    @Query('storeId') storeId?: string,
+  ) {
+    return this.importer.bulkCreate(
+      user.companyId,
+      storeId ?? null,
+      rows,
+      user,
+      ip,
+    );
   }
 
   @Patch(':expenseId')

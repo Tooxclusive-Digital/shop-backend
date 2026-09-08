@@ -118,19 +118,6 @@ export class DashboardHomeSummaryService {
       .where(baseWhere)
       .execute();
 
-    // TEMPORARY: debugging the gross-sales mismatch between this card and
-    // the analytics page. Remove with DEBUG_NO_CACHE.
-    console.log('[home-summary] orderStats', {
-      storeId,
-      from: from.toISOString(),
-      to: to.toISOString(),
-      bucketedBy: 'coalesce(fulfilledAt, createdAt)',
-      grossSalesMinor: Number(row?.grossSalesMinor ?? 0),
-      grossSalesMajor: Number(row?.grossSalesMinor ?? 0) / 100,
-      fulfilledOrders: Number(row?.fulfilledOrders ?? 0),
-      totalOrders: Number(row?.totalOrders ?? 0),
-    });
-
     return {
       grossSalesMinor: Number(row?.grossSalesMinor ?? 0),
       fulfilledOrders: Number(row?.fulfilledOrders ?? 0),
@@ -178,11 +165,7 @@ export class DashboardHomeSummaryService {
       this.keySuffix(args),
     ];
 
-    // TEMPORARY (debugging gross-sales mismatch): bypasses the cache so
-    // each request recomputes. Remove along with the console.logs below.
-    const DEBUG_NO_CACHE = true;
-
-    const run = async () => {
+    return this.cache.getOrSetVersioned(companyId, cacheKeyParts, async () => {
       const { prevFrom, prevTo } = this.previousRange(from, to);
 
       const [
@@ -267,10 +250,6 @@ export class DashboardHomeSummaryService {
         dispatchRequestsCount: dispatchCount,
         newQuotesCount: newQuoteCount,
       };
-    };
-
-    return DEBUG_NO_CACHE
-      ? run()
-      : this.cache.getOrSetVersioned(companyId, cacheKeyParts, run);
+    });
   }
 }

@@ -22,6 +22,11 @@ export interface CreateExpenseInput {
   spentAt: string;
   amount: string;
   currency?: string;
+  /** The span this payment covers, when it is not a one-off. Both null
+   *  is the ordinary case; Profit & Loss spreads the amount across these
+   *  days when they are set. */
+  coversFrom?: string | null;
+  coversTo?: string | null;
   categoryId: string;
   supplierId?: string | null;
   note?: string | null;
@@ -38,6 +43,8 @@ export interface BulkExpenseRowInput {
   category?: unknown;
   supplier?: unknown;
   note?: unknown;
+  coversFrom?: unknown;
+  coversTo?: unknown;
 }
 
 export interface BulkExpenseResult {

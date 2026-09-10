@@ -390,6 +390,9 @@ export class InvoicePdfService {
       bankName: '',
       accountName: '',
       accountNumber: '',
+      // Blank for a Nigerian account, where the bank name and NUBAN are
+      // enough — but a UK customer cannot pay without it.
+      sortCode: '',
       tin: '',
       ...(branding?.bankDetails ?? {}),
     };

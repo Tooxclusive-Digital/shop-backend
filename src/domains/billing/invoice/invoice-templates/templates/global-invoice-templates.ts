@@ -45,6 +45,9 @@ export const globalInvoiceTemplates = [
     <div>{{branding.bankDetails.bankName}}</div>
     <div>Acc: {{branding.bankDetails.accountName}}</div>
     <div>No: {{branding.bankDetails.accountNumber}}</div>
+    {{#if branding.bankDetails.sortCode}}
+    <div>Sort code: {{branding.bankDetails.sortCode}}</div>
+    {{/if}}
   {{/if}}
 {{/if}}
   </div>
@@ -137,6 +140,9 @@ table { font-size: 13px; }
     <div>{{branding.bankDetails.bankName}}</div>
     <div>{{branding.bankDetails.accountName}}</div>
     <div>{{branding.bankDetails.accountNumber}}</div>
+    {{#if branding.bankDetails.sortCode}}
+    <div>{{branding.bankDetails.sortCode}}</div>
+    {{/if}}
   </div>
   {{/if}}
 </div>

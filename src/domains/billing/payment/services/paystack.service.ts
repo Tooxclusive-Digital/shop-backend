@@ -19,6 +19,14 @@ import {
 import { OrdersService } from 'src/domains/commerce/orders/orders.service';
 import { PaymentService } from './payment.service';
 import { OrderPaidAdminNotificationService } from 'src/domains/notification/email/services/order-paid.service';
+import {
+  PaystackSubaccountsService,
+  type PaystackSubaccountConfig,
+} from './paystack-subaccounts.service';
+import {
+  getPlatformSecretKey,
+  getPlatformPublicKey,
+} from './paystack-platform.config';
 
 type PaystackConfig = {
   publicKey?: string | null;
@@ -39,6 +47,57 @@ type InitializePaystackInput = {
   channels?: string[];
 };
 
+/**
+ * Pulls the split breakdown out of a Paystack transaction.
+ *
+ * Read defensively on purpose. Paystack returns `fees` on every transaction
+ * but the split fields only appear once a subaccount is involved, and the
+ * exact shape (`split`, `fees_split`, `subaccount`) varies with how the
+ * transaction was created — a non-split charge comes back with `fees_split`
+ * null, as seen in production. So each field is probed rather than assumed,
+ * and anything missing stays null rather than becoming a wrong number: a
+ * null here reads as "we don't know", which is honest, where a 0 would read
+ * as "we earned nothing", which would be a lie.
+ *
+ * `merchantSettled` is derived rather than read, since Paystack expresses
+ * the merchant's share in different places depending on the split type.
+ */
+export function extractSplit(data: any) {
+  const amount = num(data?.amount);
+  const gatewayFee = num(data?.fees);
+
+  // Our cut. `fees_split.integration` is the platform's share when Paystack
+  // itemises it; `split.subaccount` (when present) is the merchant's, so the
+  // remainder is ours.
+  const platformFee =
+    num(data?.fees_split?.integration) ??
+    (amount !== null &&
+    num(data?.split?.subaccount) !== null &&
+    gatewayFee !== null
+      ? amount - (num(data?.split?.subaccount) as number) - gatewayFee
+      : null);
+
+  const merchantSettled =
+    num(data?.split?.subaccount) ??
+    num(data?.fees_split?.subaccount) ??
+    (amount !== null && platformFee !== null && gatewayFee !== null
+      ? amount - platformFee - gatewayFee
+      : null);
+
+  return {
+    platformFeeMinor: platformFee,
+    gatewayFeeMinor: gatewayFee,
+    merchantSettledMinor: merchantSettled,
+    settlementModel:
+      (data?.metadata?.settlementModel as string | undefined) ??
+      (data?.subaccount?.subaccount_code ? 'subaccount' : null),
+  };
+}
+
+function num(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null;
+}
+
 @Injectable()
 export class PaystackService {
   private readonly baseUrl = 'https://api.paystack.co';
@@ -49,6 +108,7 @@ export class PaystackService {
     private readonly order: OrdersService,
     private readonly payment: PaymentService,
     private readonly orderPaidAdmin: OrderPaidAdminNotificationService,
+    private readonly subaccounts: PaystackSubaccountsService,
   ) {}
 
   private async getStorePaystackMethod(companyId: string, storeId: string) {
@@ -77,9 +137,46 @@ export class PaystackService {
     return row;
   }
 
+  /**
+   * Resolves which Paystack credentials this store transacts with.
+   *
+   * Two models, and this is the only place that decides between them:
+   *
+   * - **Enterprise** keeps its own API keys. They negotiate their own terms
+   *   and usually have an existing Paystack relationship, so there's nothing
+   *   to gain by taking a cut or moving their settlement.
+   * - **Everyone else**, trials included, transacts on the *platform's* key
+   *   with their subaccount receiving settlement. That's what lets us own the
+   *   single webhook URL Paystack allows per account, instead of asking every
+   *   merchant to configure one in their own dashboard — which some can't,
+   *   since it would displace their existing integration.
+   */
   private async getSecretKey(companyId: string, storeId: string) {
     const method = await this.getStorePaystackMethod(companyId, storeId);
-    const config = (method.config ?? {}) as PaystackConfig;
+    const config = (method.config ?? {}) as PaystackConfig &
+      PaystackSubaccountConfig;
+
+    const useSubaccount = await this.subaccounts.usesSubaccount(companyId);
+
+    if (useSubaccount) {
+      // Read from bank_accounts, the single record of a merchant's bank
+      // details — not from a second copy in payment_methods.config.
+      const subaccountCode =
+        await this.subaccounts.getSubaccountCode(companyId);
+
+      if (!subaccountCode) {
+        throw new BadRequestException(
+          'This store has not chosen a payout account yet, so card payments are unavailable.',
+        );
+      }
+
+      return {
+        method,
+        config,
+        secretKey: getPlatformSecretKey(),
+        subaccountCode,
+      };
+    }
 
     if (!config.secretKey) {
       throw new BadRequestException(
@@ -91,6 +188,7 @@ export class PaystackService {
       method,
       config,
       secretKey: config.secretKey,
+      subaccountCode: null as string | null,
     };
   }
 
@@ -105,18 +203,25 @@ export class PaystackService {
 
   async getPublicCheckoutConfig(companyId: string, storeId: string) {
     const method = await this.getStorePaystackMethod(companyId, storeId);
-    const config = (method.config ?? {}) as PaystackConfig;
+    const config = (method.config ?? {}) as PaystackConfig &
+      PaystackSubaccountConfig;
+
+    // Subaccount merchants transact on our integration, so the storefront
+    // initialises Paystack with the *platform's* public key, not theirs.
+    const useSubaccount = await this.subaccounts.usesSubaccount(companyId);
 
     return {
       provider: 'paystack',
-      publicKey: config.publicKey ?? null,
+      publicKey: useSubaccount
+        ? getPlatformPublicKey()
+        : (config.publicKey ?? null),
       channels: config.channels ?? null,
       callbackUrl: config.callbackUrl ?? null,
     };
   }
 
   async initializeTransaction(input: InitializePaystackInput) {
-    const { config, secretKey } = await this.getSecretKey(
+    const { config, secretKey, subaccountCode } = await this.getSecretKey(
       input.companyId,
       input.storeId,
     );
@@ -126,8 +231,26 @@ export class PaystackService {
       currency: input.currency ?? 'NGN',
       reference: input.reference,
       callback_url: input.callbackUrl ?? config.callbackUrl ?? undefined,
-      metadata: input.metadata ?? undefined,
+      // Records which model created this transaction. A merchant who changes
+      // plan mid-flight would otherwise have it verified against the wrong
+      // credentials — the transaction must be resolved the way it was made,
+      // not the way the store is configured now.
+      metadata: {
+        ...(input.metadata ?? {}),
+        settlementModel: subaccountCode ? 'subaccount' : 'merchant_key',
+      },
       channels: input.channels ?? config.channels ?? undefined,
+      // Present only on the platform integration — Paystack settles the
+      // merchant's share straight to their own bank account and credits our
+      // percentage_charge to us, simultaneously, with no payout step of ours.
+      //
+      // bearer_type is NOT optional here. It defaults to the main account
+      // absorbing Paystack's own transaction fee (~1.5%), which would come
+      // out of our 1% and run at a loss on every sale. Naming the subaccount
+      // as bearer puts Paystack's fee on the merchant, as intended.
+      ...(subaccountCode
+        ? { subaccount: subaccountCode, bearer: 'subaccount' }
+        : {}),
     };
 
     try {
@@ -212,6 +335,7 @@ export class PaystackService {
       gatewayResponse: data?.gateway_response ?? null,
       customer: data?.customer ?? null,
       authorization: data?.authorization ?? null,
+      split: extractSplit(data),
       raw: data,
     };
   }
@@ -250,6 +374,13 @@ export class PaystackService {
         amountMinor: Math.round(Number(result.amount ?? 0) * 100),
         currency: 'NGN',
         paidAt: result.paidAt ?? null,
+        // Where the money actually went. Captured now because Paystack is
+        // the only other record of it, and walking their API per transaction
+        // to rebuild this later is far worse than one write here.
+        platformFeeMinor: result.split.platformFeeMinor,
+        gatewayFeeMinor: result.split.gatewayFeeMinor,
+        merchantSettledMinor: result.split.merchantSettledMinor,
+        settlementModel: result.split.settlementModel,
         meta: {
           gatewayResponse: result.gatewayResponse ?? null,
           channel: result.channel ?? null,

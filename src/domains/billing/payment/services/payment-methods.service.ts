@@ -4,11 +4,16 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import { isValidPhoneNumber } from 'libphonenumber-js';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
-import { paymentMethods, stores } from 'src/infrastructure/drizzle/schema';
+import {
+  bankAccounts,
+  paymentMethods,
+  stores,
+} from 'src/infrastructure/drizzle/schema';
+import { PaystackSubaccountsService } from './paystack-subaccounts.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import {
   PaymentMethodType,
@@ -23,6 +28,7 @@ export class PaymentMethodsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DbType,
     private readonly companySettings: CompanySettingsService,
+    private readonly subaccounts: PaystackSubaccountsService,
   ) {}
 
   private assertGatewayProvider(dto: {
@@ -64,8 +70,39 @@ export class PaymentMethodsService {
   async getCheckoutMethods(companyId: string, storeId: string) {
     const rows = await this.listStoreMethods(companyId, storeId);
 
+    // A Paystack row on the subaccount model can be enabled but not yet
+    // usable: without settlement details there is no subaccount, so Paystack
+    // has nowhere to send the merchant's share and the charge would fail at
+    // the till. Offering it anyway sends a customer into a dead end, so it's
+    // filtered out here rather than failing later.
+    const usesSubaccount = await this.subaccounts.usesSubaccount(companyId);
+    const payoutSubaccount = usesSubaccount
+      ? await this.subaccounts.getSubaccountCode(companyId)
+      : null;
+
+    // The account shown to a customer paying by transfer. Store-specific
+    // accounts win over company-wide ones, so a merchant running two stores
+    // can point each at its own bank account; sortOrder breaks ties.
+    const [checkoutAccount] = await this.db
+      .select()
+      .from(bankAccounts)
+      .where(
+        and(
+          eq(bankAccounts.companyId, companyId),
+          eq(bankAccounts.usableForCheckout, true),
+          or(eq(bankAccounts.storeId, storeId), isNull(bankAccounts.storeId)),
+        ),
+      )
+      .orderBy(asc(bankAccounts.storeId), asc(bankAccounts.sortOrder))
+      .limit(1)
+      .execute();
+
     const gateway = rows
       .filter((r: any) => r.method === 'gateway' && r.isEnabled)
+      .filter((r: any) => {
+        if (r.provider !== 'paystack' || !usesSubaccount) return true;
+        return !!payoutSubaccount;
+      })
       .map((r: any) => ({
         method: 'gateway',
         provider: r.provider,
@@ -84,7 +121,23 @@ export class PaymentMethodsService {
           ? [
               {
                 method: 'bank_transfer',
-                bankDetails: (bankTransfer.config as any)?.bankDetails ?? null,
+                // From bank_accounts, the single record of a merchant's bank
+                // details. payment_methods.config used to hold a second copy,
+                // which drifted from the one on invoices with nothing to warn
+                // anyone — a customer could be shown an account the merchant
+                // had already replaced.
+                bankDetails: checkoutAccount
+                  ? {
+                      accountName: checkoutAccount.accountName,
+                      accountNumber: checkoutAccount.accountNumber,
+                      bankName: checkoutAccount.bankName,
+                      // Carried through for the booking deposit email: a UK
+                      // customer can't transfer without it.
+                      sortCode: checkoutAccount.sortCode,
+                      instructions: checkoutAccount.instructions,
+                      requireProof: checkoutAccount.requireProof,
+                    }
+                  : null,
               },
             ]
           : []),

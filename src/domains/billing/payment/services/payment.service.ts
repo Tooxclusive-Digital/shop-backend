@@ -1570,6 +1570,16 @@ export class PaymentService {
     paidAt?: string | Date | null;
     meta?: any;
     confirmedByUserId?: string | null;
+    /**
+     * Split accounting, when the gateway settled to more than one party.
+     * Recorded at write time because reconstructing it later means walking
+     * the provider's API transaction by transaction — and a rate that has
+     * since changed can't be recomputed from the amount alone.
+     */
+    platformFeeMinor?: number | null;
+    gatewayFeeMinor?: number | null;
+    merchantSettledMinor?: number | null;
+    settlementModel?: string | null;
   }) {
     const {
       companyId,
@@ -1583,6 +1593,10 @@ export class PaymentService {
       paidAt = null,
       meta = null,
       confirmedByUserId = null,
+      platformFeeMinor = null,
+      gatewayFeeMinor = null,
+      merchantSettledMinor = null,
+      settlementModel = null,
     } = params;
 
     const result = await this.db.transaction(async (tx) => {
@@ -1771,6 +1785,13 @@ export class PaymentService {
           receivedAt: paidDate,
           confirmedAt: new Date(),
           confirmedByUserId: confirmedByUserId ?? null,
+          // Only written when the caller actually resolved a split — left
+          // untouched otherwise, so a re-finalize can't blank figures a
+          // previous call recorded.
+          ...(platformFeeMinor !== null ? { platformFeeMinor } : {}),
+          ...(gatewayFeeMinor !== null ? { gatewayFeeMinor } : {}),
+          ...(merchantSettledMinor !== null ? { merchantSettledMinor } : {}),
+          ...(settlementModel !== null ? { settlementModel } : {}),
           meta: {
             ...(payment.meta ?? {}),
             ...(meta ?? {}),

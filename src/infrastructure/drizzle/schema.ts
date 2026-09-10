@@ -134,7 +134,7 @@ export * from './schema/billing/payment/payment-files.schema';
 export * from './schema/billing/payment/payment-provider-events.schema';
 export * from './schema/billing/payment/payment-receipts.schema';
 export * from './schema/billing/payment/payment-methods.schema';
-export * from './schema/billing/payment/bank-transfer-details.schema';
+export * from './schema/billing/bank-accounts.schema';
 export * from './schema/billing/payment/payment-provider-connections.schema';
 export * from './schema/billing/payment/payment-links.schema';
 // TAXES

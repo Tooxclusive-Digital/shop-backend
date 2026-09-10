@@ -7,6 +7,7 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import {
   invoiceBranding,
+  bankAccounts,
   quoteBranding,
   quoteRequestItems,
   quoteRequests,
@@ -77,7 +78,12 @@ export class QuotePdfService {
 
     const resolvedStoreId = storeId ?? quote.storeId ?? null;
     const branding = await this.getBranding(companyId, resolvedStoreId);
-    const normalizedBranding = this.normalizeBranding(branding);
+    // Bank details come from bank_accounts, not from branding — branding
+    // still supplies the logo, colours and footer, but its bankDetails blob
+    // was a third copy of the merchant's account that drifted from the ones
+    // on invoices and at checkout.
+    const bankAccount = await this.getBankAccount(companyId, resolvedStoreId);
+    const normalizedBranding = this.normalizeBranding(branding, bankAccount);
     const quoteOnlyBranding = await this.getQuoteBranding(
       companyId,
       resolvedStoreId,
@@ -427,17 +433,43 @@ ${
     return rows[0] ?? null;
   }
 
-  private normalizeBranding(branding: any) {
+  /** The account a customer should pay a quote into. Invoice-usable, since a
+   * quote becomes an invoice — store-specific wins over company-wide. */
+  private async getBankAccount(companyId: string, storeId?: string | null) {
+    const [account] = await this.db
+      .select()
+      .from(bankAccounts)
+      .where(
+        and(
+          eq(bankAccounts.companyId, companyId),
+          eq(bankAccounts.usableForInvoice, true),
+          storeId
+            ? or(
+                eq(bankAccounts.storeId, storeId),
+                isNull(bankAccounts.storeId),
+              )
+            : isNull(bankAccounts.storeId),
+        ),
+      )
+      .orderBy(asc(bankAccounts.storeId), asc(bankAccounts.sortOrder))
+      .limit(1)
+      .execute();
+
+    return account ?? null;
+  }
+
+  private normalizeBranding(branding: any, account?: any) {
     return {
       ...branding,
       logoUrl: branding?.logoUrl?.trim()
         ? branding.logoUrl
         : this.DEFAULT_LOGO_URL,
       bankDetails: {
-        bankName: '',
-        accountName: '',
-        accountNumber: '',
-        ...(branding?.bankDetails ?? {}),
+        bankName: account?.bankName ?? '',
+        accountName: account?.accountName ?? '',
+        accountNumber: account?.accountNumber ?? '',
+        // A UK customer can't pay from an account number alone.
+        sortCode: account?.sortCode ?? '',
       },
     };
   }

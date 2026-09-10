@@ -51,6 +51,16 @@ import { AuditInterceptor } from './channels/admin/audit/audit.interceptor';
           .integer()
           .min(0)
           .optional(),
+        // Paystack subaccounts: our own integration's keys, used for every
+        // merchant except Enterprise (who keep their own). Optional so a
+        // deployment without them still boots.
+        PAYSTACK_PLATFORM_SECRET_KEY: Joi.string().optional(),
+        PAYSTACK_PLATFORM_PUBLIC_KEY: Joi.string().optional(),
+        // Our share of each merchant sale, as a percentage.
+        PAYSTACK_PLATFORM_PERCENTAGE_CHARGE: Joi.number()
+          .min(0)
+          .max(100)
+          .optional(),
       }),
     }),
     BullModule.forRootAsync({

@@ -67,6 +67,26 @@ export class GoogleCalendarSyncService {
     private readonly googleCalendarService: GoogleCalendarService,
   ) {}
 
+  /**
+   * Whether this appointment may leave our system as a calendar invite.
+   *
+   * The event carries the address and invites the guest by email, so it is
+   * the moment the venue is handed over. That only happens once the merchant
+   * has marked the deposit received — a booking request that has merely been
+   * accepted is not a commitment, and an accepted-then-abandoned booking
+   * would otherwise have given away the address for nothing.
+   *
+   * Enforced here rather than at each call site: this service has four
+   * callers, and the acceptance path previously reached it without any such
+   * check, which is exactly how the address went out early.
+   */
+  private isCommitted(appointment: typeof appointments.$inferSelect): boolean {
+    // No deposit on the booking means there is nothing to wait for — the
+    // slot is as committed as it will ever be.
+    if (!appointment.depositMinor) return true;
+    return appointment.paymentStatus === 'succeeded';
+  }
+
   async pushAppointmentCreated(
     companyId: string,
     storeId: string,
@@ -87,6 +107,8 @@ export class GoogleCalendarSyncService {
         .limit(1)
         .execute();
       if (!appointment) return;
+      // Not yet paid for — the address and the guest invite wait.
+      if (!this.isCommitted(appointment)) return;
 
       const accessToken = await this.googleCalendarService.getValidAccessToken(
         companyId,
@@ -136,6 +158,7 @@ export class GoogleCalendarSyncService {
         .limit(1)
         .execute();
       if (!appointment) return;
+      if (!this.isCommitted(appointment)) return;
 
       const accessToken = await this.googleCalendarService.getValidAccessToken(
         companyId,
@@ -358,9 +381,13 @@ export class GoogleCalendarSyncService {
       serviceName ? `1x ${serviceName}` : null,
       ...(meta.addons?.map((a) => `1x ${a.name}`) ?? []),
       appointment.customerNote ? `Notes:\n${appointment.customerNote}` : null,
+      // The balance is meaningful here precisely because this event only
+      // exists once the deposit has been received — so it reads as "what is
+      // still owed on the day" rather than as a bill attached to a booking
+      // nobody has committed to yet.
+      balanceLine,
       // Short and quotable: the reference a client reads back over the
       // phone, not the full uuid.
-      balanceLine,
       `Booking reference:\n${appointment.id.slice(-6).toUpperCase()}`,
       // Attribution, not organiser: the event stays on the merchant's
       // calendar under their name, so their client relationship is

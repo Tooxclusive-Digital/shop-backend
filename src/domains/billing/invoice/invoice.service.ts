@@ -5,7 +5,7 @@ import {
   Inject,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, sql, isNull, isNotNull, inArray, lt } from 'drizzle-orm';
+import { and, asc, eq, sql, isNull, isNotNull, inArray, lt } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -13,7 +13,7 @@ import {
   invoiceLines,
   taxes,
   invoiceBranding,
-  companyBankAccounts,
+  bankAccounts,
   orders,
   orderItems,
   orderCustomItems,
@@ -889,18 +889,22 @@ export class InvoiceService {
 
       const branding = brandingRows[0];
 
-      // Resolve bank account: prefer explicitly chosen account, fall back to
-      // first on record for this company (sorted by sortOrder).
-      let chosenBankAccount: typeof companyBankAccounts.$inferSelect | null =
-        null;
+      // Resolve bank account: prefer the explicitly chosen one, fall back to
+      // the first usable for invoices (sorted by sortOrder).
+      //
+      // Reads bank_accounts — the single record of a merchant's bank details.
+      // This previously read company_bank_accounts while the picker that
+      // chose the id already read the new table, so an account selected in
+      // the UI could not be found here at all.
+      let chosenBankAccount: typeof bankAccounts.$inferSelect | null = null;
       if (dto?.bankAccountId) {
         const [acc] = await tx
           .select()
-          .from(companyBankAccounts)
+          .from(bankAccounts)
           .where(
             and(
-              eq(companyBankAccounts.companyId, companyId),
-              eq(companyBankAccounts.id, dto.bankAccountId),
+              eq(bankAccounts.companyId, companyId),
+              eq(bankAccounts.id, dto.bankAccountId),
             ),
           )
           .limit(1)
@@ -911,12 +915,14 @@ export class InvoiceService {
       if (!chosenBankAccount) {
         const [acc] = await tx
           .select()
-          .from(companyBankAccounts)
-          .where(eq(companyBankAccounts.companyId, companyId))
-          .orderBy(
-            (companyBankAccounts as any).sortOrder,
-            (companyBankAccounts as any).createdAt,
+          .from(bankAccounts)
+          .where(
+            and(
+              eq(bankAccounts.companyId, companyId),
+              eq(bankAccounts.usableForInvoice, true),
+            ),
           )
+          .orderBy(asc(bankAccounts.sortOrder), asc(bankAccounts.createdAt))
           .limit(1)
           .execute();
         chosenBankAccount = acc ?? null;
@@ -934,6 +940,8 @@ export class InvoiceService {
               bankName: chosenBankAccount.bankName,
               accountName: chosenBankAccount.accountName,
               accountNumber: chosenBankAccount.accountNumber,
+              // A UK customer can't pay from an account number alone.
+              sortCode: chosenBankAccount.sortCode ?? null,
               tin: chosenBankAccount.tin ?? null,
             }
           : (branding?.bankDetails ?? null),

@@ -159,9 +159,14 @@ export class PaystackService {
     const useSubaccount = await this.subaccounts.usesSubaccount(companyId);
 
     if (useSubaccount) {
-      if (!config.subaccountCode) {
+      // Read from bank_accounts, the single record of a merchant's bank
+      // details — not from a second copy in payment_methods.config.
+      const subaccountCode =
+        await this.subaccounts.getSubaccountCode(companyId);
+
+      if (!subaccountCode) {
         throw new BadRequestException(
-          'This store has not added settlement details yet, so card payments are unavailable.',
+          'This store has not chosen a payout account yet, so card payments are unavailable.',
         );
       }
 
@@ -169,7 +174,7 @@ export class PaystackService {
         method,
         config,
         secretKey: getPlatformSecretKey(),
-        subaccountCode: config.subaccountCode,
+        subaccountCode,
       };
     }
 

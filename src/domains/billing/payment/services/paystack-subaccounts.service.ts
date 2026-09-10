@@ -3,6 +3,7 @@ import {
   Inject,
   Injectable,
   Logger,
+  NotFoundException,
 } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
@@ -11,6 +12,7 @@ import { and, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  bankAccounts,
   companySubscriptions,
   paymentMethods,
   stores,
@@ -120,10 +122,18 @@ export class PaystackSubaccountsService {
         currency: b.currency,
       }));
     } catch (err: any) {
+      // Re-thrown as-is when it's already a clear failure of ours — most
+      // often "PAYSTACK_PLATFORM_SECRET_KEY missing". Wrapping that in a
+      // generic message hid the actual cause and sent someone hunting
+      // through Paystack's API for a problem that was in the env file.
+      if (err instanceof BadRequestException) throw err;
+
       this.logger.error(
         `[PaystackSubaccounts] listBanks failed: ${err?.message}`,
       );
-      throw new BadRequestException('Could not load the list of banks');
+      throw new BadRequestException(
+        err?.response?.data?.message ?? 'Could not load the list of banks',
+      );
     }
   }
 
@@ -187,11 +197,31 @@ export class PaystackSubaccountsService {
   }
 
   /** The subaccount code for a store, or null if it has none yet. */
-  async getSubaccountCode(
-    companyId: string,
-    storeId: string,
-  ): Promise<string | null> {
-    return (await this.getConfig(companyId, storeId)).subaccountCode ?? null;
+  /**
+   * The subaccount Paystack settles to for this company.
+   *
+   * Read from bank_accounts — the single record of a merchant's bank details
+   * — rather than from payment_methods.config, which used to hold a second
+   * copy of the same numbers.
+   *
+   * Company-scoped, not store-scoped: Paystack settles to one account per
+   * integration, and a merchant's payout destination isn't a per-store
+   * decision the way a display account is.
+   */
+  async getSubaccountCode(companyId: string): Promise<string | null> {
+    const [row] = await this.db
+      .select({ code: bankAccounts.paystackSubaccountCode })
+      .from(bankAccounts)
+      .where(
+        and(
+          eq(bankAccounts.companyId, companyId),
+          eq(bankAccounts.isPayoutAccount, true),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    return row?.code ?? null;
   }
 
   /**
@@ -206,16 +236,42 @@ export class PaystackSubaccountsService {
     const config = await this.getConfig(companyId, storeId);
     const usesSubaccount = await this.usesSubaccount(companyId);
 
+    // Which bank account Paystack settles to. Read from bank_accounts so the
+    // picker in Paystack settings can mark the current one without a second
+    // source of truth.
+    const [payoutAccount] = await this.db
+      .select({
+        id: bankAccounts.id,
+        percentageCharge: bankAccounts.percentageCharge,
+        subaccountCode: bankAccounts.paystackSubaccountCode,
+      })
+      .from(bankAccounts)
+      .where(
+        and(
+          eq(bankAccounts.companyId, companyId),
+          eq(bankAccounts.isPayoutAccount, true),
+        ),
+      )
+      .limit(1)
+      .execute();
+
     return {
       // Enterprise stays on its own API keys — this whole flow doesn't
       // apply to them, and the UI should show the key form instead.
       model: usesSubaccount ? ('subaccount' as const) : ('keys' as const),
-      connected: !!config.subaccountCode,
+      // Connected means Paystack can actually settle — a flagged account
+      // with no subaccount behind it (unverified, or flagged before
+      // verification existed) cannot, and reporting it as connected sends a
+      // merchant looking for a problem at checkout instead of here.
+      connected: !!payoutAccount?.subaccountCode,
+      payoutAccountId: payoutAccount?.id ?? null,
       subaccountCode: config.subaccountCode ?? null,
       accountName: config.accountName ?? null,
       accountNumber: config.accountNumber ?? null,
       bankName: config.bankName ?? null,
-      percentageCharge: config.percentageCharge ?? null,
+      percentageCharge: payoutAccount?.percentageCharge
+        ? Number(payoutAccount.percentageCharge)
+        : getPlatformPercentageCharge(),
       payoutHoldLikely:
         !!config.subaccountCode && !config.firstPayoutConfirmedAt,
       detailsChangedAt: config.detailsChangedAt ?? null,
@@ -264,6 +320,130 @@ export class PaystackSubaccountsService {
   }
 
   // ── Create / update ────────────────────────────────────────────────────
+
+  /**
+   * Points Paystack settlement at a bank account.
+   *
+   * bank_accounts is the single record of a merchant's bank details, so the
+   * subaccount is created FROM one of those rows rather than from a second
+   * form asking for the same numbers again. The resulting subaccount code is
+   * written back onto that row.
+   *
+   * Nigeria-only by necessity: a subaccount needs a Paystack bank code, which
+   * only exists for accounts Paystack could verify. A UK merchant settles via
+   * Stripe Connect instead.
+   */
+  async setPayoutAccount(
+    companyId: string,
+    bankAccountId: string,
+    storeId?: string,
+  ) {
+    const [account] = await this.db
+      .select()
+      .from(bankAccounts)
+      .where(
+        and(
+          eq(bankAccounts.companyId, companyId),
+          eq(bankAccounts.id, bankAccountId),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    if (!account) throw new NotFoundException('Bank account not found');
+
+    if (!account.bankCode || !account.verifiedAt) {
+      throw new BadRequestException(
+        'Only a verified account can receive payouts. Paystack needs to confirm the account before it can settle to it.',
+      );
+    }
+
+    const percentageCharge = getPlatformPercentageCharge();
+    const client = this.platformHeaders();
+
+    // Reuse the subaccount if this account already has one — Paystack has no
+    // delete, and a second subaccount against the same bank details would
+    // leave an orphan collecting nothing.
+    const isUpdate = !!account.paystackSubaccountCode;
+    const url = isUpdate
+      ? `${BASE_URL}/subaccount/${account.paystackSubaccountCode}`
+      : `${BASE_URL}/subaccount`;
+
+    const payload = {
+      business_name: account.accountName,
+      bank_code: account.bankCode,
+      account_number: account.accountNumber,
+      percentage_charge: percentageCharge,
+    };
+
+    let subaccountCode = account.paystackSubaccountCode;
+    try {
+      const res = await firstValueFrom(
+        isUpdate
+          ? this.http.put(url, payload, { headers: client })
+          : this.http.post(url, payload, { headers: client }),
+      );
+      subaccountCode = res.data?.data?.subaccount_code ?? subaccountCode;
+    } catch (err: any) {
+      throw new BadRequestException(
+        err?.response?.data?.message ??
+          'Paystack could not accept those settlement details',
+      );
+    }
+
+    // One payout account per company: clearing the others first means a
+    // merchant switching accounts can't end up with two rows both claiming
+    // to be where money lands.
+    await this.db
+      .update(bankAccounts)
+      .set({ isPayoutAccount: false, updatedAt: new Date() })
+      .where(eq(bankAccounts.companyId, companyId))
+      .execute();
+
+    await this.db
+      .update(bankAccounts)
+      .set({
+        isPayoutAccount: true,
+        paystackSubaccountCode: subaccountCode,
+        percentageCharge: String(percentageCharge),
+        // Both creation and a details change restart Paystack's hold on the
+        // first payout, so this is stamped on either path.
+        payoutDetailsChangedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(bankAccounts.id, bankAccountId))
+      .execute();
+
+    // The card's status badge reads payment_methods.status, so it has to be
+    // maintained here — otherwise it keeps whatever an earlier flow left
+    // behind and shows "Connected" for a store that can't take a card.
+    if (storeId) {
+      await this.writeConfig(companyId, storeId, {}, { status: 'connected' });
+    }
+
+    return { subaccountCode, percentageCharge };
+  }
+
+  /** Stops Paystack settling to this company. Card payments stop with it,
+   * since there would be nowhere to send the merchant's share. */
+  async clearPayoutAccount(companyId: string, storeId?: string) {
+    await this.db
+      .update(bankAccounts)
+      .set({ isPayoutAccount: false, updatedAt: new Date() })
+      .where(eq(bankAccounts.companyId, companyId))
+      .execute();
+
+    if (storeId) {
+      await this.writeConfig(
+        companyId,
+        storeId,
+        {},
+        { status: 'disconnected' },
+      );
+    }
+
+    return { cleared: true };
+  }
 
   /**
    * Creates the subaccount that receives this store's settlement, or updates

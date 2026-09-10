@@ -4,10 +4,10 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
-import { payments, invoiceBranding } from 'src/infrastructure/drizzle/schema';
+import { payments, bankAccounts } from 'src/infrastructure/drizzle/schema';
 import { InitBankTransferForCheckoutInput } from './input/init-bank-transfer.type';
 
 @Injectable()
@@ -129,34 +129,45 @@ export class CheckoutPaymentsService {
         payment = created;
       }
 
-      // 5) Bank details to show customer.
-      // Best place (for now): invoiceBranding.bankDetails (company-level or store-level).
-      // You already store bankDetails in supplier snapshot on invoice issue,
-      // but here invoice might still be draft, so read branding directly.
+      // 5) Bank details to show the customer.
       //
-      // Store-specific wins over global.
-      const brandingRows = await tx
+      // From bank_accounts, the single record of a merchant's bank details.
+      // This used to read invoiceBranding.bankDetails, a separate copy that
+      // drifted from the accounts shown on invoices with nothing to warn
+      // anyone — a customer could be told to pay into an account the merchant
+      // had already replaced.
+      //
+      // Store-specific wins over company-wide, so a merchant running two
+      // stores can point each at its own account.
+      const [account] = await tx
         .select()
-        .from(invoiceBranding)
+        .from(bankAccounts)
         .where(
           and(
-            eq(invoiceBranding.companyId, companyId),
-            sql`(${invoiceBranding.storeId} IS NULL OR ${invoiceBranding.storeId} = ${storeId})` as any,
+            eq(bankAccounts.companyId, companyId),
+            eq(bankAccounts.usableForCheckout, true),
+            or(eq(bankAccounts.storeId, storeId), isNull(bankAccounts.storeId)),
           ),
         )
-        .orderBy(sql`${invoiceBranding.storeId} DESC NULLS LAST` as any)
+        .orderBy(asc(bankAccounts.storeId), asc(bankAccounts.sortOrder))
         .limit(1)
         .execute();
 
-      const branding = brandingRows?.[0] ?? null;
-      const bankDetails = (branding as any)?.bankDetails ?? null;
-
-      if (!bankDetails) {
-        // You can choose to allow init without bank details, but storefront UX will be broken.
+      if (!account) {
         throw new BadRequestException(
-          'Bank details not configured. Add bank details in invoice branding/settings.',
+          'No bank account is set up for checkout. Add one under Settings → Bank accounts and mark it for checkout.',
         );
       }
+
+      const bankDetails = {
+        bankName: account.bankName,
+        accountName: account.accountName,
+        accountNumber: account.accountNumber,
+        // A UK customer can't pay from an account number alone.
+        sortCode: account.sortCode,
+        instructions: account.instructions,
+        requireProof: account.requireProof,
+      };
 
       return {
         payment: {

@@ -5,13 +5,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, desc, sql } from 'drizzle-orm';
+import { and, asc, eq, desc, isNull, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   paymentLinks,
   payments,
-  invoiceBranding,
+  bankAccounts,
 } from 'src/infrastructure/drizzle/schema';
 import { nanoid } from 'nanoid';
 import { CreatePaymentLinkInput } from './input/create-payment-link.type';
@@ -281,28 +281,39 @@ export class PaymentLinksService {
         payment = created;
       }
 
-      // Bank details — same source checkout reads: invoiceBranding,
-      // store-level winning over company-level.
-      const brandingRows = await tx
+      // Bank details — the same source checkout reads: bank_accounts, with a
+      // store-specific account winning over a company-wide one.
+      const [account] = await tx
         .select()
-        .from(invoiceBranding)
+        .from(bankAccounts)
         .where(
           and(
-            eq(invoiceBranding.companyId, link.companyId),
-            sql`(${invoiceBranding.storeId} IS NULL OR ${invoiceBranding.storeId} = ${link.storeId})` as any,
+            eq(bankAccounts.companyId, link.companyId),
+            eq(bankAccounts.usableForCheckout, true),
+            or(
+              eq(bankAccounts.storeId, link.storeId),
+              isNull(bankAccounts.storeId),
+            ),
           ),
         )
-        .orderBy(sql`${invoiceBranding.storeId} DESC NULLS LAST` as any)
+        .orderBy(asc(bankAccounts.storeId), asc(bankAccounts.sortOrder))
         .limit(1)
         .execute();
 
-      const bankDetails = (brandingRows?.[0] as any)?.bankDetails ?? null;
-
-      if (!bankDetails) {
+      if (!account) {
         throw new BadRequestException(
-          'Bank details not configured for this store.',
+          'No bank account is set up for checkout. Add one under Settings → Bank accounts and mark it for checkout.',
         );
       }
+
+      const bankDetails = {
+        bankName: account.bankName,
+        accountName: account.accountName,
+        accountNumber: account.accountNumber,
+        sortCode: account.sortCode,
+        instructions: account.instructions,
+        requireProof: account.requireProof,
+      };
 
       return {
         payment: {

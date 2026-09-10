@@ -10,6 +10,7 @@ import { PaymentMethodsService } from './services/payment-methods.service';
 import { PaystackService } from './services/paystack.service';
 import { StripeService } from './services/stripe.service';
 import { StripeConnectService } from './services/stripe-connect.service';
+import { PaystackSubaccountsService } from './services/paystack-subaccounts.service';
 import { HttpModule } from '@nestjs/axios';
 import { NotificationModule } from 'src/domains/notification/notification.module';
 import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
@@ -28,6 +29,7 @@ import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
     PaystackService,
     StripeService,
     StripeConnectService,
+    PaystackSubaccountsService,
     NotificationModule,
   ],
   exports: [
@@ -37,6 +39,7 @@ import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
     PaystackService,
     StripeService,
     StripeConnectService,
+    PaystackSubaccountsService,
   ],
 })
 export class PaymentModule {}

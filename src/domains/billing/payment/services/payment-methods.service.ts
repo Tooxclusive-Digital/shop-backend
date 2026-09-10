@@ -9,6 +9,7 @@ import { isValidPhoneNumber } from 'libphonenumber-js';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import { paymentMethods, stores } from 'src/infrastructure/drizzle/schema';
+import { PaystackSubaccountsService } from './paystack-subaccounts.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import {
   PaymentMethodType,
@@ -23,6 +24,7 @@ export class PaymentMethodsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DbType,
     private readonly companySettings: CompanySettingsService,
+    private readonly subaccounts: PaystackSubaccountsService,
   ) {}
 
   private assertGatewayProvider(dto: {
@@ -64,8 +66,19 @@ export class PaymentMethodsService {
   async getCheckoutMethods(companyId: string, storeId: string) {
     const rows = await this.listStoreMethods(companyId, storeId);
 
+    // A Paystack row on the subaccount model can be enabled but not yet
+    // usable: without settlement details there is no subaccount, so Paystack
+    // has nowhere to send the merchant's share and the charge would fail at
+    // the till. Offering it anyway sends a customer into a dead end, so it's
+    // filtered out here rather than failing later.
+    const usesSubaccount = await this.subaccounts.usesSubaccount(companyId);
+
     const gateway = rows
       .filter((r: any) => r.method === 'gateway' && r.isEnabled)
+      .filter((r: any) => {
+        if (r.provider !== 'paystack' || !usesSubaccount) return true;
+        return !!(r.config as any)?.subaccountCode;
+      })
       .map((r: any) => ({
         method: 'gateway',
         provider: r.provider,

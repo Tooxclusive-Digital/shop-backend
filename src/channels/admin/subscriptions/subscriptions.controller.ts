@@ -13,6 +13,7 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
+  Logger,
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
@@ -198,6 +199,8 @@ export class SubscriptionsController extends BaseController {
 // ── Billing webhook — no JWT guard ───────────────────────────
 @Controller('webhooks/paystack/billing')
 export class BillingWebhookController extends BaseController {
+  private readonly logger = new Logger(BillingWebhookController.name);
+
   constructor(private readonly webhookService: SubscriptionWebhookService) {
     super();
   }
@@ -209,8 +212,29 @@ export class BillingWebhookController extends BaseController {
     @Headers('x-paystack-signature') signature: string,
   ) {
     const rawBody = req.rawBody as Buffer;
-    const { event } = this.webhookService.processWebhook(rawBody, signature);
-    await this.webhookService.handleEvent(event);
+
+    // Signature first, and deliberately allowed to throw: an unsigned or
+    // forged payload is not ours to acknowledge.
+    const { raw } = this.webhookService.processWebhook(rawBody, signature);
+
+    // `raw` is the parsed payload; `event` on the same result is just the
+    // event *name*. Passing the name here meant handleEvent read `.event`
+    // off a string, got undefined, and every delivery fell through to
+    // "Unhandled event" — so no subscription was ever activated by webhook.
+    try {
+      await this.webhookService.handleEvent(raw);
+    } catch (err) {
+      // Acknowledge anyway. Paystack retries anything that isn't a 200 —
+      // hourly for 10 hours in test, and for 72 hours in live — so letting a
+      // handler failure surface as 4xx/5xx turns one bad event into a day of
+      // repeats that will fail identically. The delivery genuinely arrived;
+      // what we did with it is our problem, and the log is where it belongs.
+      this.logger.error(
+        `[BillingWebhook] handler failed for event ${(raw as { event?: string })?.event ?? 'unknown'}`,
+        err instanceof Error ? err.stack : String(err),
+      );
+    }
+
     return { received: true };
   }
 }

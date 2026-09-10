@@ -44,6 +44,30 @@ export const payments = pgTable(
 
     reference: text('reference'), // bank narration / POS slip / internal ref
 
+    /**
+     * Split accounting, for gateway payments that settle via a subaccount
+     * (Paystack) or connected account (Stripe).
+     *
+     * amountMinor is what the customer paid. These record where it went:
+     * our cut, the gateway's cut, and what actually reached the merchant.
+     * Without them the split lives only in the provider's dashboard, which
+     * makes platform revenue, reconciliation, and "what am I owed back on
+     * this refund?" unanswerable from our own data.
+     *
+     * Null for every non-split payment (bank transfer, cash, and gateways
+     * on a merchant's own API keys, where none of the money is ours).
+     */
+    platformFeeMinor: bigint('platform_fee_minor', { mode: 'number' }),
+    gatewayFeeMinor: bigint('gateway_fee_minor', { mode: 'number' }),
+    merchantSettledMinor: bigint('merchant_settled_minor', { mode: 'number' }),
+    /**
+     * Which credential model created this payment — 'subaccount' or
+     * 'merchant_key'. Recorded rather than inferred from the store's current
+     * plan, because a merchant who changes plan mid-flight must still have
+     * this transaction resolved the way it was actually made.
+     */
+    settlementModel: text('settlement_model'),
+
     provider: text('provider'), // "paystack"
     providerRef: text('provider_ref'), // ✅ NEW: gateway transaction reference (idempotency)
     providerEventId: text('provider_event_id'), // webhook event id (secondary idempotency)

@@ -47,6 +47,57 @@ type InitializePaystackInput = {
   channels?: string[];
 };
 
+/**
+ * Pulls the split breakdown out of a Paystack transaction.
+ *
+ * Read defensively on purpose. Paystack returns `fees` on every transaction
+ * but the split fields only appear once a subaccount is involved, and the
+ * exact shape (`split`, `fees_split`, `subaccount`) varies with how the
+ * transaction was created — a non-split charge comes back with `fees_split`
+ * null, as seen in production. So each field is probed rather than assumed,
+ * and anything missing stays null rather than becoming a wrong number: a
+ * null here reads as "we don't know", which is honest, where a 0 would read
+ * as "we earned nothing", which would be a lie.
+ *
+ * `merchantSettled` is derived rather than read, since Paystack expresses
+ * the merchant's share in different places depending on the split type.
+ */
+export function extractSplit(data: any) {
+  const amount = num(data?.amount);
+  const gatewayFee = num(data?.fees);
+
+  // Our cut. `fees_split.integration` is the platform's share when Paystack
+  // itemises it; `split.subaccount` (when present) is the merchant's, so the
+  // remainder is ours.
+  const platformFee =
+    num(data?.fees_split?.integration) ??
+    (amount !== null &&
+    num(data?.split?.subaccount) !== null &&
+    gatewayFee !== null
+      ? amount - (num(data?.split?.subaccount) as number) - gatewayFee
+      : null);
+
+  const merchantSettled =
+    num(data?.split?.subaccount) ??
+    num(data?.fees_split?.subaccount) ??
+    (amount !== null && platformFee !== null && gatewayFee !== null
+      ? amount - platformFee - gatewayFee
+      : null);
+
+  return {
+    platformFeeMinor: platformFee,
+    gatewayFeeMinor: gatewayFee,
+    merchantSettledMinor: merchantSettled,
+    settlementModel:
+      (data?.metadata?.settlementModel as string | undefined) ??
+      (data?.subaccount?.subaccount_code ? 'subaccount' : null),
+  };
+}
+
+function num(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null;
+}
+
 @Injectable()
 export class PaystackService {
   private readonly baseUrl = 'https://api.paystack.co';
@@ -279,6 +330,7 @@ export class PaystackService {
       gatewayResponse: data?.gateway_response ?? null,
       customer: data?.customer ?? null,
       authorization: data?.authorization ?? null,
+      split: extractSplit(data),
       raw: data,
     };
   }
@@ -317,6 +369,13 @@ export class PaystackService {
         amountMinor: Math.round(Number(result.amount ?? 0) * 100),
         currency: 'NGN',
         paidAt: result.paidAt ?? null,
+        // Where the money actually went. Captured now because Paystack is
+        // the only other record of it, and walking their API per transaction
+        // to rebuild this later is far worse than one write here.
+        platformFeeMinor: result.split.platformFeeMinor,
+        gatewayFeeMinor: result.split.gatewayFeeMinor,
+        merchantSettledMinor: result.split.merchantSettledMinor,
+        settlementModel: result.split.settlementModel,
         meta: {
           gatewayResponse: result.gatewayResponse ?? null,
           channel: result.channel ?? null,

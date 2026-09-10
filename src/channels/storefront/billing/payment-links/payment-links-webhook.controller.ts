@@ -10,6 +10,7 @@ import {
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { PaymentLinksService } from 'src/domains/billing/payment-links/payment-links.service';
 import { PaystackService } from 'src/domains/billing/payment/services/paystack.service';
+import { PaystackRefundsService } from 'src/domains/billing/payment/services/paystack-refunds.service';
 
 @Controller('webhooks/paystack/payment-links')
 export class PaymentLinksWebhookController extends BaseController {
@@ -18,6 +19,7 @@ export class PaymentLinksWebhookController extends BaseController {
   constructor(
     private readonly paymentLinks: PaymentLinksService,
     private readonly paystack: PaystackService,
+    private readonly refunds: PaystackRefundsService,
   ) {
     super();
   }
@@ -52,6 +54,36 @@ export class PaymentLinksWebhookController extends BaseController {
       id?: string;
       data?: Record<string, any>;
     };
+
+    // Refunds arrive against the ORIGINAL transaction rather than a payment
+    // link, so they're routed before the payment-link resolution below.
+    // Signature can't be checked first here for the same reason it can't be
+    // for charges — the store's secret isn't known until the payment is
+    // found — so this only reads, and only into our own records.
+    if (
+      event?.event === 'refund.processed' ||
+      event?.event === 'refund.failed' ||
+      event?.event === 'refund.pending' ||
+      event?.event === 'refund.processing'
+    ) {
+      try {
+        const refund = event.data ?? {};
+        await this.refunds.recordRefundEvent({
+          transactionReference:
+            refund.transaction_reference ?? refund.transaction?.reference ?? '',
+          status: event.event.replace('refund.', ''),
+          amountMinor: typeof refund.amount === 'number' ? refund.amount : null,
+          currency: refund.currency ?? null,
+          refundReference: refund.reference ?? null,
+        });
+      } catch (err) {
+        this.logger.error(
+          '[PaymentLinksWebhook] failed to record refund event',
+          err instanceof Error ? err.stack : String(err),
+        );
+      }
+      return { received: true };
+    }
 
     // Only handle successful charges
     if (event?.event !== 'charge.success') {

@@ -16,12 +16,19 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { PaymentService } from './payment.service';
 import { OrderPaidAdminNotificationService } from 'src/domains/notification/email/services/order-paid.service';
+import { StripeConnectService } from './stripe-connect.service';
+import {
+  calculateApplicationFeeMinor,
+  getConnectWebhookSecret,
+  getPlatformPublishableKey,
+  getPlatformSecretKey,
+} from './stripe-connect.config';
 
-type StripeConfig = {
-  publishableKey?: string | null;
-  secretKey?: string | null;
-  webhookSecret?: string | null;
-};
+/**
+ * Under Connect the merchant holds no credentials — see
+ * StripeConnectConfig in stripe-connect.service.ts for the stored shape.
+ * The platform's own key and webhook secret come from env instead.
+ */
 
 type CreateCheckoutSessionInput = {
   companyId: string;
@@ -42,6 +49,7 @@ export class StripeService {
     @Inject(DRIZZLE) private readonly db: DbType,
     private readonly payment: PaymentService,
     private readonly orderPaidAdmin: OrderPaidAdminNotificationService,
+    private readonly connect: StripeConnectService,
   ) {}
 
   private async getStoreStripeMethod(companyId: string, storeId: string) {
@@ -70,22 +78,20 @@ export class StripeService {
     return row;
   }
 
-  private async getSecretKey(companyId: string, storeId: string) {
-    const method = await this.getStoreStripeMethod(companyId, storeId);
-    const config = (method.config ?? {}) as StripeConfig;
-
-    if (!config.secretKey) {
-      throw new BadRequestException(
-        'Stripe secret key is missing for this store',
-      );
-    }
-
-    return { method, config, secretKey: config.secretKey };
-  }
-
+  /**
+   * Under Connect there is exactly one Stripe client — the platform's. The
+   * merchant is identified per-call by their connected account id rather
+   * than by swapping in their secret key, which is what the old per-store
+   * key model did.
+   *
+   * Still asserts the method row is enabled first, so a store that has
+   * switched Stripe off at checkout can't be charged through.
+   */
   private async getClient(companyId: string, storeId: string) {
-    const { config, secretKey } = await this.getSecretKey(companyId, storeId);
-    return { config, client: new Stripe(secretKey) };
+    await this.getStoreStripeMethod(companyId, storeId);
+    const accountId = await this.connect.requireAccountId(companyId, storeId);
+
+    return { client: new Stripe(getPlatformSecretKey()), accountId };
   }
 
   private toSubunit(amount: number) {
@@ -97,27 +103,48 @@ export class StripeService {
   }
 
   async getPublicCheckoutConfig(companyId: string, storeId: string) {
-    const method = await this.getStoreStripeMethod(companyId, storeId);
-    const config = (method.config ?? {}) as StripeConfig;
+    await this.getStoreStripeMethod(companyId, storeId);
+    const config = await this.connect.getConfig(companyId, storeId);
 
+    // The publishable key is the *platform's* now, not the merchant's —
+    // Stripe.js is initialised against the platform and told which
+    // connected account the payment is for.
     return {
       provider: 'stripe',
-      publishableKey: config.publishableKey ?? null,
+      publishableKey: getPlatformPublishableKey(),
+      connectedAccountId: config.accountId ?? null,
     };
   }
 
   async createCheckoutSession(input: CreateCheckoutSessionInput) {
-    const { client } = await this.getClient(input.companyId, input.storeId);
+    const { client, accountId } = await this.getClient(
+      input.companyId,
+      input.storeId,
+    );
+
+    const amountMinor = this.toSubunit(input.amount);
+    // The platform's cut. Taken as a destination charge so funds settle to
+    // the merchant's connected account and only the fee lands with us.
+    const applicationFeeMinor = calculateApplicationFeeMinor(amountMinor);
 
     try {
       const session = await client.checkout.sessions.create({
         mode: 'payment',
         payment_method_types: ['card'],
+        payment_intent_data: {
+          application_fee_amount: applicationFeeMinor,
+          // Makes the connected account the merchant of record, which is
+          // what shifts Stripe's own processing fee onto them. Without
+          // this the platform absorbs it and a 2.5% all-in cut runs at a
+          // loss on every transaction.
+          on_behalf_of: accountId,
+          transfer_data: { destination: accountId },
+        },
         line_items: [
           {
             price_data: {
               currency: (input.currency ?? 'USD').toLowerCase(),
-              unit_amount: this.toSubunit(input.amount),
+              unit_amount: amountMinor,
               product_data: { name: input.productName },
             },
             quantity: 1,
@@ -158,8 +185,15 @@ export class StripeService {
       throw new BadRequestException('sessionId is required');
     }
 
-    const { client } = await this.getClient(companyId, storeId);
-    const session = await client.checkout.sessions.retrieve(sessionId);
+    const { client, accountId } = await this.getClient(companyId, storeId);
+    // A session created on a connected account is only readable in that
+    // account's context — retrieving it with the bare platform client
+    // returns a "no such session" error.
+    const session = await client.checkout.sessions.retrieve(
+      sessionId,
+      undefined,
+      { stripeAccount: accountId },
+    );
 
     return {
       provider: 'stripe',
@@ -282,25 +316,23 @@ export class StripeService {
 
   /** Stripe uses its own signed-event scheme (constructEvent), structurally
    * different from Paystack's raw HMAC-SHA512 — can't share a signature
-   * validator. Needs the per-store webhookSecret from config. */
-  async constructWebhookEvent(
-    companyId: string,
-    storeId: string,
+   * validator.
+   *
+   * Under Connect there is a single platform-level webhook endpoint with one
+   * signing secret, instead of a per-store secret the merchant pasted in:
+   * every connected account's events arrive here, tagged with the account
+   * they belong to. Verification therefore needs no store context at all —
+   * which is also what lets the controller verify *before* trusting any
+   * field in the payload to decide whose event it is. */
+  constructConnectWebhookEvent(
     rawBody: Buffer | string,
     signature: string,
-  ): Promise<Stripe.Event> {
-    const { config, client } = await this.getClient(companyId, storeId);
-
-    if (!config.webhookSecret) {
-      throw new BadRequestException(
-        'Stripe webhook secret is missing for this store',
-      );
-    }
-
+  ): Stripe.Event {
+    const client = new Stripe(getPlatformSecretKey());
     return client.webhooks.constructEvent(
       rawBody,
       signature,
-      config.webhookSecret,
+      getConnectWebhookSecret(),
     );
   }
 }

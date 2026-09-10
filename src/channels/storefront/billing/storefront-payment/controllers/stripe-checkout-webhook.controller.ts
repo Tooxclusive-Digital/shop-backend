@@ -23,34 +23,30 @@ export class StripeCheckoutWebhookController extends BaseController {
   ) {
     const rawBody: Buffer = req.rawBody;
 
-    // Same resolution order as the payment-links Stripe webhook: read
-    // companyId/storeId/orderId from the (still-unvalidated) metadata
-    // first, since constructEvent needs a per-store secret to validate
-    // against, then validate before trusting anything else in the event.
-    const unsafeEvent = JSON.parse(rawBody.toString('utf8'));
-    const unsafeSession = unsafeEvent?.data?.object ?? {};
-    const companyId: string | null = unsafeSession?.metadata?.companyId ?? null;
-    const storeId: string | null = unsafeSession?.metadata?.storeId ?? null;
-
-    if (!companyId || !storeId) return { received: true };
-
+    // Connect inverts the old order here for the better: the signing secret
+    // is the platform's, not a per-store one, so the signature can be
+    // verified BEFORE any field of the payload is read. Previously we had to
+    // parse unvalidated JSON to find the store whose secret would validate
+    // it; now nothing untrusted is touched until the event is proven genuine.
     let event;
     try {
-      event = await this.stripe.constructWebhookEvent(
-        companyId,
-        storeId,
-        rawBody,
-        signature,
-      );
+      event = this.stripe.constructConnectWebhookEvent(rawBody, signature);
     } catch {
       return { received: true };
     }
 
+    const session = (event.data?.object ?? {}) as {
+      id: string;
+      metadata?: Record<string, string> | null;
+    };
+    const companyId: string | null = session.metadata?.companyId ?? null;
+    const storeId: string | null = session.metadata?.storeId ?? null;
+
+    if (!companyId || !storeId) return { received: true };
+
     if (event.type !== 'checkout.session.completed') {
       return { received: true };
     }
-
-    const session = event.data.object as { id: string };
 
     // verifyAndSyncOrder is idempotent on providerRef (the PaymentIntent
     // id), so it's harmless if the frontend's own verify call already

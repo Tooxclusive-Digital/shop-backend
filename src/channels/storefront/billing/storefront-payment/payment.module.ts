@@ -5,6 +5,7 @@ import { PaymentMethodsController } from './controllers/storefront-payment-metho
 import { PaystackStorefrontController } from './controllers/paystack-storefront.controller';
 import { StripeStorefrontController } from './controllers/stripe-storefront.controller';
 import { StripeCheckoutWebhookController } from './controllers/stripe-checkout-webhook.controller';
+import { StripeConnectWebhookController } from './controllers/stripe-connect-webhook.controller';
 
 @Module({
   controllers: [
@@ -14,6 +15,7 @@ import { StripeCheckoutWebhookController } from './controllers/stripe-checkout-w
     PaystackStorefrontController,
     StripeStorefrontController,
     StripeCheckoutWebhookController,
+    StripeConnectWebhookController,
   ],
 })
 export class StorefrontPaymentModule {}

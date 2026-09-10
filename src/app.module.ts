@@ -37,6 +37,20 @@ import { AuditInterceptor } from './channels/admin/audit/audit.interceptor';
         AWS_SECRET_ACCESS_KEY: Joi.string().required(),
         AWS_REGION: Joi.string().required(),
         AWS_BUCKET_NAME: Joi.string().required(),
+        // Stripe Connect: the platform's own credentials. Optional so a
+        // deployment that doesn't offer Stripe still boots — the service
+        // throws a clear error at call time instead.
+        STRIPE_PLATFORM_SECRET_KEY: Joi.string().optional(),
+        STRIPE_PLATFORM_PUBLISHABLE_KEY: Joi.string().optional(),
+        STRIPE_CONNECT_WEBHOOK_SECRET: Joi.string().optional(),
+        // Platform fee: basis points (250 = 2.5%) with a minor-unit floor,
+        // since Stripe's fixed per-charge component makes a flat percentage
+        // loss-making on small baskets.
+        STRIPE_PLATFORM_FEE_BPS: Joi.number().integer().min(0).optional(),
+        STRIPE_PLATFORM_FEE_FLOOR_MINOR: Joi.number()
+          .integer()
+          .min(0)
+          .optional(),
       }),
     }),
     BullModule.forRootAsync({

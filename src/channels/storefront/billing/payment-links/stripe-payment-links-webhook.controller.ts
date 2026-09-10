@@ -27,33 +27,25 @@ export class StripePaymentLinksWebhookController extends BaseController {
   ) {
     const rawBody: Buffer = req.rawBody;
 
-    // Same chicken-and-egg resolution as the Paystack payment-links
-    // webhook: constructEvent needs a per-store secret, but we don't know
-    // which store this is for until we read the (still-unvalidated) event
-    // metadata. Read paymentLinkId first, resolve the store, THEN validate
-    // the signature with that store's webhookSecret before trusting
-    // anything else in the payload.
-    const unsafeEvent = JSON.parse(rawBody.toString('utf8'));
-    const unsafeSession = unsafeEvent?.data?.object ?? {};
+    // Connect removes the chicken-and-egg the Paystack payment-links webhook
+    // still has: the signing secret is the platform's, so the signature is
+    // verified up front and no unvalidated JSON is parsed to work out which
+    // store the event belongs to.
+    let event;
+    try {
+      event = this.stripe.constructConnectWebhookEvent(rawBody, signature);
+    } catch {
+      return { received: true };
+    }
+
     const paymentLinkId: string | null =
-      unsafeSession?.metadata?.paymentLinkId ?? null;
+      ((event.data?.object ?? {}) as { metadata?: Record<string, string> })
+        ?.metadata?.paymentLinkId ?? null;
 
     if (!paymentLinkId) return { received: true };
 
     const link = await this.paymentLinks.getByIdRaw(paymentLinkId);
     if (!link) return { received: true };
-
-    let event;
-    try {
-      event = await this.stripe.constructWebhookEvent(
-        link.companyId,
-        link.storeId,
-        rawBody,
-        signature,
-      );
-    } catch {
-      return { received: true };
-    }
 
     if (event.type !== 'checkout.session.completed') {
       return { received: true };

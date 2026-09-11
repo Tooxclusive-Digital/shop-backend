@@ -16,7 +16,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PlanGuard } from '../common/guards/plan.guard';
 import { RequirePlanFeature } from '../common/decorator/require-plan-feature.decorator';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { CampaignService } from 'src/domains/campaigns/services/campaigns.service';
 import { CampaignSendService } from 'src/domains/campaigns/services/campaign-send.service';
 import { CampaignAudienceService } from 'src/domains/campaigns/services/campaign-audience.service';

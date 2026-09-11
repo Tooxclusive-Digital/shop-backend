@@ -24,12 +24,12 @@ import {
   products,
 } from 'src/infrastructure/drizzle/schema';
 import { InvoiceTotalsService } from './invoice-totals.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { CreateInvoiceFromOrderInput } from './inputs/create-invoice-from-order.input';
 import { ListInvoicesQueryInput } from './inputs/list-invoices.query.input';
 import { UpdateInvoiceLineInput } from './inputs/update-invoice-line.input';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { ZohoInvoicesService } from 'src/domains/integration/zoho/zoho-invoices.service';
 import { ZohoService } from 'src/domains/integration/zoho/zoho.service';
 
@@ -40,7 +40,7 @@ export class InvoiceService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DbType,
     private readonly totals: InvoiceTotalsService,
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
     private readonly cache: CacheService,
     private readonly zohoInvoices: ZohoInvoicesService,
     private readonly zohoService: ZohoService,

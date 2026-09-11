@@ -9,7 +9,7 @@ import {
   SetMetadata,
   UseGuards,
 } from '@nestjs/common';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { PaystackSuccessDto } from '../dto/paystack-success.dto';
 import { ListPaymentsQueryDto } from '../dto/payment-list.dto';

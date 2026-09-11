@@ -9,7 +9,7 @@ import {
   Delete,
   Param,
 } from '@nestjs/common';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { UploadEditorImageDto } from './dto/upload-editor-image.dto';
 import { CreateMediaDto } from './dto/create-media.dto';
 import { GetMediaQueryDto } from './dto/get-media-query.dto';

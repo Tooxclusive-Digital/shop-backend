@@ -1,5 +1,5 @@
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
-import { User } from '../types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 
 const getCurrentUserByContext = (ctx: ExecutionContext): User => {
   const request = ctx.switchToHttp().getRequest();

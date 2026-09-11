@@ -3,7 +3,7 @@ import { Module } from '@nestjs/common';
 import { SubscriptionInvoicePdfService } from './invoices/subscription-invoice-pdf.service';
 import { SubscriptionInvoicingService } from './invoices/subscription-invoicing.service';
 import { HttpModule } from '@nestjs/axios';
-import { CreditModule } from 'src/domains/credits/credits.module';
+import { CreditModule } from 'src/domains/subscriptions/credits/credits.module';
 import { SubscriptionPlansService } from './services/subscription-plans.service';
 import { CompanySubscriptionsService } from './services/company-subscriptions.service';
 import { CreditTopupService } from './services/credit-topup.service';

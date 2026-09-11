@@ -20,7 +20,7 @@ import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { SubscriptionInvoicePdfService } from 'src/domains/subscriptions/invoices/subscription-invoice-pdf.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { SubscriptionPlansService } from 'src/domains/subscriptions/services/subscription-plans.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { CreditTopupService } from 'src/domains/subscriptions/services/credit-topup.service';

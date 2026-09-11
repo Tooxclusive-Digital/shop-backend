@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { CurrentUser } from 'src/channels/admin/common/decorator/current-user.decorator';
 import { JwtAuthGuard } from 'src/channels/admin/common/guards/jwt-auth.guard';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { PaymentReceiptService } from 'src/domains/billing/payment/services/payment-receipt.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 

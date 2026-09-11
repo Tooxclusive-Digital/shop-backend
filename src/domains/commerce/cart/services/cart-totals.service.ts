@@ -3,8 +3,8 @@ import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { AuditService } from 'src/domains/audit/audit.service';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
+import { User } from 'src/domains/iam/types/user.type';
 
 import {
   carts,
@@ -30,7 +30,7 @@ export class CartTotalsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cartQuery: CartQueryService,
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
     private readonly inventoryAvailability: InventoryAvailabilityService,
     private readonly discountValidation: DiscountValidationService,
     private readonly invoiceTotals: InvoiceTotalsService,

@@ -1,4 +1,4 @@
-// src/domains/credits/schema/credit-balance.schema.ts
+// src/domains/subscriptions/credits/schema/credit-balance.schema.ts
 import { pgTable, uuid, integer, timestamp, index } from 'drizzle-orm/pg-core';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { companies } from '../companies/companies.schema';

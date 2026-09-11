@@ -11,7 +11,7 @@ import {
   SetMetadata,
   UseGuards,
 } from '@nestjs/common';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { BookingResourcesService } from 'src/domains/booking/services/booking-resources.service';
 import { BookingAvailabilityService } from 'src/domains/booking/services/booking-availability.service';

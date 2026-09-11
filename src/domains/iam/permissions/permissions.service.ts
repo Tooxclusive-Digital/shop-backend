@@ -6,7 +6,7 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { companies, users } from 'src/infrastructure/drizzle/schema';
 import { PermissionsRegistryService } from './permissions-registry.service';
 import { CompanyAccessService } from './company-access.service';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 
 @Injectable()
 export class PermissionsService {

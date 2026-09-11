@@ -18,7 +18,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { AbandonedCartNotificationService } from 'src/domains/notification/email/services/abandoned-cart-notification.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { CreditService } from 'src/domains/credits/credits.service';
+import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 
 // How long before an active cart is considered abandoned (ms)
 const ABANDON_AFTER_MS = 60 * 60 * 1000; // 1 hour

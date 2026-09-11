@@ -12,7 +12,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { CreatePickupLocationDto } from './dto/create-pickup.dto';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { UpdatePickupDto } from './dto/update-pickup.dto';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { PickupService } from 'src/domains/fulfillment/pickup/pickup.service';

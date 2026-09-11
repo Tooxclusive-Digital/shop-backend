@@ -17,7 +17,7 @@ import { AbandonedCartService } from './services/abandoned-cart.service';
 import { AbandonedCartCronService } from './services/abandoned-cart-cron.service';
 import { InventoryModule } from '../inventory/inventory.module';
 import { NotificationModule } from 'src/domains/notification/notification.module';
-import { CreditModule } from 'src/domains/credits/credits.module';
+import { CreditModule } from 'src/domains/subscriptions/credits/credits.module';
 import { DiscountsModule } from '../discounts/discounts.module';
 import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
 import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';

@@ -12,7 +12,7 @@ import { campaigns, campaignEvents } from 'src/infrastructure/drizzle/schema';
 import { CampaignService } from './campaigns.service';
 import { CampaignAudienceService } from './campaign-audience.service';
 import { EmailSenderConfigService } from './email-sender-config.service';
-import { CreditService } from 'src/domains/credits/credits.service';
+import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { ResendProvider } from 'src/domains/notification/email/resend.provider';
 import { CampaignUnsubscribeService } from './campaign-unsubscribe.service';
 

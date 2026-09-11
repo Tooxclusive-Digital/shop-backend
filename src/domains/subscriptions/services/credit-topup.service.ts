@@ -13,7 +13,7 @@ import {
   creditTopupRequests,
   subscriptionInvoices,
 } from 'src/infrastructure/drizzle/schema';
-import { CreditService } from 'src/domains/credits/credits.service';
+import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { nanoid } from 'nanoid';
 import { BillingPaystackService } from './billing-paystack.service';
 

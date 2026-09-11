@@ -1,4 +1,4 @@
-import { PlanFeatureKey } from '../decorator/require-plan-feature.decorator';
+import { PlanFeatureKey } from './plan-feature-key';
 import { ENTERPRISE_PLAN_NAME } from 'src/domains/subscriptions/plan-tier';
 
 type PlanName =

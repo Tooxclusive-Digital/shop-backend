@@ -43,7 +43,7 @@ import {
   Bucket,
   OverviewArgs,
   resolvePreset,
-} from 'src/common/utils/resolve-preset';
+} from 'src/infrastructure/utils/resolve-preset';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 
 @Injectable()

@@ -4,7 +4,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { TaxService } from 'src/domains/billing/tax/tax.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 
 const mockTx = {
@@ -39,7 +39,7 @@ const mockCacheService = {
   bumpCompanyVersion: jest.fn().mockResolvedValue(undefined),
 };
 
-const mockAuditService = {
+const mockAuditLogService = {
   logAction: jest.fn().mockResolvedValue(undefined),
 };
 
@@ -92,7 +92,7 @@ describe('TaxService', () => {
         TaxService,
         { provide: DRIZZLE, useValue: mockDb },
         { provide: CacheService, useValue: mockCacheService },
-        { provide: AuditService, useValue: mockAuditService },
+        { provide: AuditLogService, useValue: mockAuditLogService },
         {
           provide: CompanySettingsService,
           useValue: mockCompanySettingsService,
@@ -132,7 +132,7 @@ describe('TaxService', () => {
       const dto = { name: 'GST', rateBps: 750 };
       await service.create(mockUser as any, dto as any);
 
-      expect(mockAuditService.logAction).toHaveBeenCalledWith(
+      expect(mockAuditLogService.logAction).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'create',
           entity: 'tax',
@@ -238,7 +238,7 @@ describe('TaxService', () => {
 
       await service.update(mockUser as any, 'tax-1', { rateBps: 1000 } as any);
 
-      expect(mockAuditService.logAction).toHaveBeenCalledWith(
+      expect(mockAuditLogService.logAction).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'update',
           entity: 'tax',

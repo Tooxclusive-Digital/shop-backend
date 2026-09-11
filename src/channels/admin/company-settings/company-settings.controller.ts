@@ -8,7 +8,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { MarkOnboardingStepDto } from './dto/mark-onboarding-step.dto';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';

@@ -22,7 +22,7 @@ import {
 import {
   wrapInHtml,
   renderOfferLetter,
-} from 'src/common/utils/renderOfferLetter';
+} from 'src/infrastructure/utils/renderOfferLetter';
 import {
   paymentReceiptThermalCss,
   paymentReceiptThermalTemplate,

@@ -12,7 +12,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { AuthService } from 'src/domains/auth/services/auth.service';
 import { UserService } from 'src/domains/auth/services/user.service';
 import { TokenGeneratorService } from 'src/domains/auth/services/token-generator.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { LoginVerificationService } from 'src/domains/auth/services/login-verification.service';
 import { PermissionsService } from 'src/domains/iam/permissions/permissions.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
@@ -105,7 +105,7 @@ describe('AuthService', () => {
           },
         },
         {
-          provide: AuditService,
+          provide: AuditLogService,
           useValue: {
             logAction: jest.fn().mockResolvedValue(undefined),
           },

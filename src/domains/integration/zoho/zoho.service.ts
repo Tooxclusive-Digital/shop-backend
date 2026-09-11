@@ -9,8 +9,8 @@ import { and, asc, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import type { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { AuditService } from 'src/domains/audit/audit.service';
-import type { User } from 'src/channels/admin/common/types/user.type';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
+import type { User } from 'src/domains/iam/types/user.type';
 import { zohoConnections } from 'src/infrastructure/drizzle/schema';
 import { AllowedZohoRegions, ZohoRegion } from './types/types';
 import { UpdateZohoConnectionInput } from './inputs/update-zoho-connect';
@@ -28,7 +28,7 @@ export class ZohoService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
   ) {}
 
   async isEnabled(companyId: string, storeId: string): Promise<boolean> {

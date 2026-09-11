@@ -15,7 +15,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { CategoriesService } from 'src/domains/catalog/services/categories.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -23,7 +23,7 @@ import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { PlanGuard } from '../../common/guards/plan.guard';
 import { CategoryContentGenerationService } from 'src/domains/assistant/services/category-content-generation.service';
 import { AI_GENERATION_CREDIT_COST } from 'src/domains/assistant/ai-credit-cost';
-import { CreditService } from 'src/domains/credits/credits.service';
+import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import {
   AssignCategoriesDto,
   CreateCategoryDto,

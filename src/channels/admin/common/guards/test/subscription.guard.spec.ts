@@ -1,6 +1,6 @@
 import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { SubscriptionGuard } from '../subscription.guard';
-import { isSubscriptionUsable } from '../subscription-status.util';
+import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
 
 /**
  * SubscriptionGuard is the blanket freeze applied globally to admin routes.

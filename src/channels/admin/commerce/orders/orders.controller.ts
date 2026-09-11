@@ -11,7 +11,7 @@ import {
   Patch,
   Delete,
 } from '@nestjs/common';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { ListOrdersDto } from './dto/list-orders.dto';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { UpdateManualOrderItemDto } from './dto/update-manual-order-item.dto';

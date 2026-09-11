@@ -10,7 +10,7 @@ import {
   campaignEvents,
   invoiceBranding,
 } from 'src/infrastructure/drizzle/schema';
-import { wrapInHtml } from 'src/common/utils/renderOfferLetter';
+import { wrapInHtml } from 'src/infrastructure/utils/renderOfferLetter';
 
 @Injectable()
 export class CampaignReportPdfService {

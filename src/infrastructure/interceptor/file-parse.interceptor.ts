@@ -13,7 +13,7 @@ import { join, extname } from 'path';
 import { mkdir, unlink } from 'fs/promises';
 import { createWriteStream } from 'fs';
 import { pipeline } from 'stream/promises';
-import { parseFile } from '../../common/utils/file-parser';
+import { parseFile } from 'src/infrastructure/utils/file-parser';
 import { uuidv7 } from 'uuidv7';
 
 export interface FileParseOptions {

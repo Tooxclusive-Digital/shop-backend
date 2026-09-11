@@ -7,10 +7,10 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
-import { CreditService } from 'src/domains/credits/credits.service';
+import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { CREDITS_PER_API_CALL } from 'src/domains/iam/api-keys/api-limits';
-import { planHasFeature } from 'src/channels/admin/common/guards/plan-features.map';
-import { isSubscriptionUsable } from 'src/channels/admin/common/guards/subscription-status.util';
+import { planHasFeature } from 'src/domains/subscriptions/plan-features.map';
+import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
 
 /**
  * Meters external API usage. Runs AFTER ApiKeyGuard (needs req.companyId):

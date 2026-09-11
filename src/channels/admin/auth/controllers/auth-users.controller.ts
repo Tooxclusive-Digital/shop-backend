@@ -16,7 +16,7 @@ import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { InviteUserDto } from '../dto/invite-user.dto';
 import { EditUserRoleDto } from '../dto/edit-user-role.dto';
 
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { UserService } from 'src/domains/auth/services';
 import { InvitationsService } from 'src/domains/auth/services/invitations.service';
 import { UserStoreAccessService } from 'src/domains/auth/services/user-store-access.service';

@@ -8,7 +8,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from 'src/channels/admin/common/guards/jwt-auth.guard';
 import { CurrentUser } from 'src/channels/admin/common/decorator/current-user.decorator';

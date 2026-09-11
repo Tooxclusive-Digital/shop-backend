@@ -8,11 +8,11 @@ import { and, eq, asc } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { CreateAnalyticsInput } from './input/create-analytics.type';
 import { UpdateAnalyticsInput } from './input/update-analytics.type';
 import { AnalyticsProviders, isValidProvider } from './analytics.providers';
-import type { User } from 'src/channels/admin/common/types/user.type';
+import type { User } from 'src/domains/iam/types/user.type';
 import { analyticsIntegrations } from 'src/infrastructure/drizzle/schema';
 
 @Injectable()
@@ -20,7 +20,7 @@ export class AnalyticsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
   ) {}
 
   /* ---------------------------------- */

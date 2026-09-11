@@ -17,7 +17,7 @@ import { CreateCompanyDto } from './dto/create-company.dto';
 import { CompaniesService } from 'src/domains/companies/companies.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { UpdateCompanyDto } from './dto/update-company.dto';
 import { CreateCompanyGoogleDto } from './dto/create-company-google.dto';
 import { AuthService } from 'src/domains/auth/services';

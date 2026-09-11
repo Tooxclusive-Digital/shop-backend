@@ -12,9 +12,9 @@ import {
   quoteRequestItems,
   quoteRequests,
 } from 'src/infrastructure/drizzle/schema';
-import { wrapInHtml } from 'src/common/utils/renderOfferLetter';
-import { buildSalesCentaPoweredByFooter } from 'src/common/utils/salescenta-footer';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { wrapInHtml } from 'src/infrastructure/utils/renderOfferLetter';
+import { buildSalesCentaPoweredByFooter } from 'src/infrastructure/utils/salescenta-footer';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 
 // Locale follows the currency so the symbol resolves — Intl with no
 // locale prints the bare ISO code for many currencies.
@@ -39,7 +39,7 @@ export class QuotePdfService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly awsService: AwsService,
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
   ) {}
 
   async generateAndUploadPdf(params: {

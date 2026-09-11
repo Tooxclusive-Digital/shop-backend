@@ -8,7 +8,7 @@ import * as bcrypt from 'bcryptjs';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { PasswordResetEmailService } from 'src/domains/notification/email/services/password-reset.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import {
   companyRoles,
   passwordResetTokens,
@@ -22,7 +22,7 @@ export class PasswordResetService {
     private readonly passwordResetEmailService: PasswordResetEmailService,
     private configService: ConfigService,
     private jwtService: JwtService,
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
   ) {}
 
   async generatePasswordResetToken(email: string) {

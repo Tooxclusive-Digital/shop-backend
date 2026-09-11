@@ -9,6 +9,7 @@ import {
   index,
 } from 'drizzle-orm/pg-core';
 import { users } from '../iam/users.schema';
+import { companies } from '../companies/companies.schema';
 import { adminUsers } from '../platform-content/platform-content.schema';
 import { uuidv7 } from 'uuidv7';
 
@@ -19,6 +20,24 @@ export const auditLogs = pgTable(
       .primaryKey()
       .$defaultFn(() => uuidv7()),
     timestamp: timestamp('timestamp').notNull().defaultNow(),
+
+    /**
+     * Denormalised from the acting user.
+     *
+     * Every read of this table is "what happened in my company", and without
+     * this the only route there was a join through users — so filtering by
+     * company meant scanning other companies' rows and discarding them. With
+     * every mutation now recorded rather than the handful that opted in,
+     * that stops being free.
+     *
+     * Nullable because a row can outlive its user: userId cascades on delete,
+     * and an audit entry whose actor is gone is still a record of what
+     * happened.
+     */
+    companyId: uuid('company_id').references(() => companies.id, {
+      onDelete: 'cascade',
+    }),
+
     userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
 
     // Set only when the action was performed by support staff acting in
@@ -44,6 +63,10 @@ export const auditLogs = pgTable(
   },
   (t) => [
     index('audit_logs_user_id_idx').on(t.userId),
+    // The query every audit screen makes: one company's history, newest
+    // first. Composite so page one is a range scan rather than a scan of
+    // every company's rows filtered down afterwards.
+    index('audit_logs_company_timestamp_idx').on(t.companyId, t.timestamp),
     index('audit_logs_entity_idx').on(t.entity, t.entityId),
     index('audit_logs_timestamp_idx').on(t.timestamp),
     // "What has support done, and when" — the query the merchant-facing

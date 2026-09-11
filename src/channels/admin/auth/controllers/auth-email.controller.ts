@@ -16,7 +16,7 @@ import {
   VerificationService,
 } from 'src/domains/auth/services';
 import { LoginVerificationService } from 'src/domains/auth/services/login-verification.service';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 
 import { ResponseInterceptor } from 'src/infrastructure/interceptor/error-interceptor';
 import { Audit } from 'src/channels/admin/audit/audit.decorator';

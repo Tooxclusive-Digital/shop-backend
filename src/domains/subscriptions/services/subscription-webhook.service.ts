@@ -2,7 +2,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { CreditTopupService } from './credit-topup.service';
 import { CompanySubscriptionsService } from './company-subscriptions.service';
-import { CreditService } from 'src/domains/credits/credits.service';
+import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { SubscriptionPlansService } from './subscription-plans.service';
 import { BillingPaystackService } from './billing-paystack.service';
 import { SubscriptionPaymentService } from './subscription-payment.service';

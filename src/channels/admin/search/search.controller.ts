@@ -1,7 +1,7 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { SearchService } from 'src/domains/search/search.service';
-import { User } from '../common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 
 @Controller('search')

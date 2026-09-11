@@ -9,7 +9,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { UpdateProfileDto } from '../dto/update-profile.dto';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { UserService } from 'src/domains/auth/services';
 import { ResponseInterceptor } from 'src/infrastructure/interceptor/error-interceptor';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';

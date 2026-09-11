@@ -5,7 +5,7 @@ import { PlanGuard } from '../../common/guards/plan.guard';
 import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { DashboardAnalyticsService } from 'src/domains/analytics/services/dashboard-analytics.service';
-import { User } from '../../common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 
 @Controller('analytics/dashboard')
 @UseGuards(JwtAuthGuard, PlanGuard)

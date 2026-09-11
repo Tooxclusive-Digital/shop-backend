@@ -3,8 +3,8 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { expenses } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { AuditService } from 'src/domains/audit/audit.service';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
+import { User } from 'src/domains/iam/types/user.type';
 import { ExpenseLookupsService } from './expense-lookups.service';
 import type { BulkExpenseResult, BulkExpenseRowInput } from './inputs';
 
@@ -115,7 +115,7 @@ export class ExpenseImportService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly lookups: ExpenseLookupsService,
     private readonly cache: CacheService,
-    private readonly audit: AuditService,
+    private readonly audit: AuditLogService,
   ) {}
 
   async bulkCreate(

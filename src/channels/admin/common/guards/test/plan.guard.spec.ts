@@ -1,6 +1,6 @@
 import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { PlanGuard } from '../plan.guard';
-import { planHasFeature } from '../plan-features.map';
+import { planHasFeature } from 'src/domains/subscriptions/plan-features.map';
 import { ENTERPRISE_PLAN_NAME } from 'src/domains/subscriptions/plan-tier';
 
 /** PlanGuard is the feature-tier gate — it decides paid entitlement. */

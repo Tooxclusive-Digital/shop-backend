@@ -8,7 +8,7 @@ import {
   SetMetadata,
   UseGuards,
 } from '@nestjs/common';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 
 // DTOs (admin queries + updates)
 import { ListSubscribersQueryDto } from './dto/list-subscribers.query.dto';

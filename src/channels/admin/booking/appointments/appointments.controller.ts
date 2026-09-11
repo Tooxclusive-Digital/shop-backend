@@ -11,7 +11,7 @@ import {
   SetMetadata,
   UseGuards,
 } from '@nestjs/common';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { AppointmentsService } from 'src/domains/booking/services/appointments.service';

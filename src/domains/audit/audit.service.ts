@@ -9,91 +9,66 @@ import {
   users,
 } from 'src/infrastructure/drizzle/schema';
 
+/**
+ * Reading audit logs — the admin audit screen.
+ *
+ * Writing them moved to infrastructure (AuditLogService): twelve domains
+ * record actions and none read them back, so recording is a cross-cutting
+ * side effect rather than something this domain owns. What's left here is a
+ * real feature, joining users and roles to show who did what.
+ */
 @Injectable()
 export class AuditService {
   constructor(@Inject(DRIZZLE) private db: db) {}
 
-  async logAction(params: {
-    action: string;
-    entity: string;
-    userId: string;
-    entityId?: string;
-    details?: string;
-    changes?: any;
-    ipAddress?: string;
-    correlationId?: string;
-    /** Support staff acting in this user's account; omitted otherwise. */
-    actingAdminUserId?: string;
-  }): Promise<void> {
-    await this.db
-      .insert(auditLogs)
-      .values({
-        action: params.action,
-        entity: params.entity,
-        userId: params.userId,
-        entityId: params.entityId,
-        details: params.details,
-        changes: params.changes,
-        ipAddress: params.ipAddress,
-        correlationId: params.correlationId,
-        actingAdminUserId: params.actingAdminUserId ?? null,
-      })
-      .execute();
-  }
+  /**
+   * @param opts.limit Page size. Bounded because every mutation is now
+   *   recorded, not just the handful of routes that opted in — an unbounded
+   *   select would grow into a timeout as a company's history accumulates.
+   */
+  async getAuditLogs(
+    companyId: string,
+    opts?: { limit?: number; offset?: number; entity?: string },
+  ) {
+    const limit = Math.min(Math.max(opts?.limit ?? 50, 1), 200);
+    const offset = Math.max(opts?.offset ?? 0, 0);
 
-  async bulkLogActions(
-    entries: Array<{
-      action: string;
-      entity: string;
-      userId: string;
-      entityId?: string;
-      details?: string;
-      changes?: any;
-      ipAddress?: string;
-      correlationId?: string;
-    }>,
-  ): Promise<void> {
-    if (!entries || entries.length === 0) {
-      return; // Nothing to insert
-    }
-
-    await this.db
-      .insert(auditLogs)
-      .values(
-        entries.map((entry) => ({
-          action: entry.action,
-          entity: entry.entity,
-          userId: entry.userId,
-          entityId: entry.entityId,
-          details: entry.details,
-          changes: entry.changes,
-          ipAddress: entry.ipAddress,
-          correlationId: entry.correlationId,
-        })),
-      )
-      .execute();
-  }
-
-  async getAuditLogs(companyId: string) {
-    return this.db
-      .select({
-        id: auditLogs.id,
-        timestamp: auditLogs.timestamp,
-        entity: auditLogs.entity,
-        entityId: auditLogs.entityId,
-        action: auditLogs.action,
-        details: auditLogs.details,
-        changes: auditLogs.changes,
-        ipAddress: auditLogs.ipAddress,
-        name: sql`${users.firstName} || ' ' || ${users.lastName}`,
-        role: companyRoles.name,
-      })
-      .from(auditLogs)
-      .innerJoin(users, eq(auditLogs.userId, users.id))
-      .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
-      .where(eq(users.companyId, companyId))
-      .orderBy(desc(auditLogs.timestamp))
-      .execute();
+    return (
+      this.db
+        .select({
+          id: auditLogs.id,
+          timestamp: auditLogs.timestamp,
+          entity: auditLogs.entity,
+          entityId: auditLogs.entityId,
+          action: auditLogs.action,
+          details: auditLogs.details,
+          changes: auditLogs.changes,
+          ipAddress: auditLogs.ipAddress,
+          name: sql`${users.firstName} || ' ' || ${users.lastName}`,
+          role: companyRoles.name,
+        })
+        .from(auditLogs)
+        // Left joins: an entry outlives its user (userId cascades on delete),
+        // and losing the actor shouldn't erase the record of what happened.
+        // The inner joins this replaced silently dropped those rows.
+        .leftJoin(users, eq(auditLogs.userId, users.id))
+        .leftJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
+        // Filtered on the denormalised column, not through the join — that's
+        // what makes this a range scan on (company_id, timestamp) rather than
+        // a walk through other companies' rows.
+        .where(
+          opts?.entity
+            ? and(
+                eq(auditLogs.companyId, companyId),
+                eq(auditLogs.entity, opts.entity),
+              )
+            : eq(auditLogs.companyId, companyId),
+        )
+        .orderBy(desc(auditLogs.timestamp))
+        .limit(limit)
+        .offset(offset)
+        .execute()
+    );
   }
 
   async getLoginAudit(companyId: string) {
@@ -111,11 +86,11 @@ export class AuditService {
         role: companyRoles.name,
       })
       .from(auditLogs)
-      .innerJoin(users, eq(auditLogs.userId, users.id))
-      .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
+      .leftJoin(users, eq(auditLogs.userId, users.id))
+      .leftJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
       .where(
         and(
-          eq(users.companyId, companyId),
+          eq(auditLogs.companyId, companyId),
           eq(auditLogs.entity, 'Authentication'),
         ),
       )

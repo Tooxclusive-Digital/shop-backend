@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
-import { User } from '../../common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { CompanyBankAccountsService } from 'src/domains/billing/company-bank-accounts/company-bank-accounts.service';
 import { PaystackSubaccountsService } from 'src/domains/billing/payment/services/paystack-subaccounts.service';

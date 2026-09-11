@@ -11,7 +11,7 @@ import {
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { AppleSubscriptionPaymentService } from 'src/domains/subscriptions/services/apple-subscription-payment.service';
 import { AppleWebhookService } from 'src/domains/subscriptions/services/apple-webhook.service';
 import { ConfirmApplePurchaseDto, AppleWebhookDto } from './dto/apple-iap.dto';

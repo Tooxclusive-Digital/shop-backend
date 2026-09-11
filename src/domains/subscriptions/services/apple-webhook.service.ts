@@ -8,7 +8,7 @@ import {
 import { AppleIapService } from './apple-iap.service';
 import { CompanySubscriptionsService } from './company-subscriptions.service';
 import { SubscriptionPlansService } from './subscription-plans.service';
-import { CreditService } from 'src/domains/credits/credits.service';
+import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { creditsForCycle } from '../billing-cycle';
 import { BillingCycle } from 'src/infrastructure/drizzle/schema/enum.schema';
 

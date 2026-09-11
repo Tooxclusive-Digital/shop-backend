@@ -13,7 +13,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { ProductsService } from 'src/domains/catalog/services/products.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -27,7 +27,7 @@ import { UpdateBundleComponentsDto } from './dto/update-bundle-components.dto';
 import { PlanGuard } from '../../common/guards/plan.guard';
 import { ProductContentGenerationService } from 'src/domains/assistant/services/product-content-generation.service';
 import { AI_GENERATION_CREDIT_COST } from 'src/domains/assistant/ai-credit-cost';
-import { CreditService } from 'src/domains/credits/credits.service';
+import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { GenerateProductContentDto } from './dto/generate-product-content.dto';
 import { ProductImportService } from 'src/domains/catalog/import/product-import.service';
 import { FileParseInterceptor } from 'src/infrastructure/interceptor/file-parse.interceptor';

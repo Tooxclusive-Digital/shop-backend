@@ -2,7 +2,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { InventoryLocationsService } from 'src/domains/commerce/inventory/services/inventory-locations.service';
 import { InventoryLedgerService } from 'src/domains/commerce/inventory/services/inventory-ledger.service';
@@ -30,7 +30,7 @@ describe('InventoryStockService.getLowStockItems', () => {
         InventoryStockService,
         { provide: DRIZZLE, useValue: mockDb },
         { provide: CacheService, useValue: mockCache },
-        { provide: AuditService, useValue: mockAudit },
+        { provide: AuditLogService, useValue: mockAudit },
         { provide: InventoryLocationsService, useValue: mockLocations },
         { provide: InventoryLedgerService, useValue: mockLedger },
       ],

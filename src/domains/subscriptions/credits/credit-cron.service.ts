@@ -1,4 +1,4 @@
-// src/domains/credits/credit-cron.service.ts
+// src/domains/subscriptions/credits/credit-cron.service.ts
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { and, eq, gt, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';

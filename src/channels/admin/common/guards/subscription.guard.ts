@@ -7,7 +7,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { AuthenticatedRequest } from '../types/custom-request.interface';
-import { isSubscriptionUsable } from './subscription-status.util';
+import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
 import { ALLOW_SUSPENDED_ACCESS_KEY } from '../decorator/allow-suspended-access.decorator';
 
 /**

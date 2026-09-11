@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ProductsService } from '../services/products.service';
 import { OptionsService } from '../services/options.service';
 import { VariantsService } from '../services/variants.service';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import {
   parseShopifyCsv,
   ParsedProduct,

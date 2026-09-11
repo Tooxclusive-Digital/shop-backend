@@ -8,8 +8,8 @@ import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { AuditService } from 'src/domains/audit/audit.service';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
+import { User } from 'src/domains/iam/types/user.type';
 import {
   companySubscriptions,
   inventoryItems,
@@ -45,7 +45,7 @@ export class ManualOrdersService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DbType,
     private readonly cache: CacheService,
-    private readonly audit: AuditService,
+    private readonly audit: AuditLogService,
     private readonly stock: InventoryStockService,
     private readonly invoiceService: InvoiceService,
     private readonly companySettings: CompanySettingsService,

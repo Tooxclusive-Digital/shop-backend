@@ -8,6 +8,7 @@ import {
 import { randomBytes, createHmac } from 'crypto';
 import { and, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { apiKeys } from 'src/infrastructure/drizzle/schema';
 import { CreateApiKeyInput } from './input/create-api-key.type';
@@ -22,6 +23,7 @@ export class ApiKeysService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly configService: ConfigService,
+    private readonly audit: AuditLogService,
   ) {}
 
   /**
@@ -79,6 +81,7 @@ export class ApiKeysService {
   async createKey(
     companyId: string,
     dto: CreateApiKeyInput,
+    actor?: { id: string; ip?: string },
   ): Promise<{ apiKey: ApiKeyRow; rawKey: string }> {
     const invalidScopes = (dto.scopes ?? []).filter((s) => !isApiScope(s));
     if (invalidScopes.length) {
@@ -106,6 +109,24 @@ export class ApiKeysService {
       .returning()
       .execute();
 
+    // An API key is standing access to the company's data that outlives any
+    // session — the raw key is shown once and never again, so the log is the
+    // only lasting record of who minted it and what it can reach.
+    if (actor) {
+      await this.audit.logAction({
+        action: 'create',
+        entity: 'api_key',
+        entityId: row.id,
+        userId: actor.id,
+        companyId,
+        ipAddress: actor.ip,
+        details: `Created API key "${row.name}"`,
+        // Scopes, not the key. The prefix identifies which key this is
+        // without being usable.
+        changes: { name: row.name, prefix: row.prefix, scopes: dto.scopes },
+      });
+    }
+
     return { apiKey: row, rawKey };
   }
 
@@ -125,9 +146,13 @@ export class ApiKeysService {
       .execute();
   }
 
-  async revokeKey(companyId: string, keyId: string): Promise<void> {
+  async revokeKey(
+    companyId: string,
+    keyId: string,
+    actor?: { id: string; ip?: string },
+  ): Promise<void> {
     const [existing] = await this.db
-      .select({ id: apiKeys.id })
+      .select({ id: apiKeys.id, name: apiKeys.name })
       .from(apiKeys)
       .where(and(eq(apiKeys.id, keyId), eq(apiKeys.companyId, companyId)))
       .execute();
@@ -139,6 +164,18 @@ export class ApiKeysService {
       .set({ isActive: false })
       .where(eq(apiKeys.id, keyId))
       .execute();
+
+    if (actor) {
+      await this.audit.logAction({
+        action: 'delete',
+        entity: 'api_key',
+        entityId: keyId,
+        userId: actor.id,
+        companyId,
+        ipAddress: actor.ip,
+        details: `Revoked API key "${existing.name}"`,
+      });
+    }
   }
 
   /**

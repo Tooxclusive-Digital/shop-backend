@@ -10,6 +10,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   companies,
@@ -34,6 +35,7 @@ export class InvitationsService {
     private readonly permissionsService: PermissionsService,
     private readonly userStoreAccessService: UserStoreAccessService,
     private readonly subscriptions: CompanySubscriptionsService,
+    private readonly audit: AuditLogService,
   ) {}
 
   /**
@@ -139,6 +141,22 @@ export class InvitationsService {
       roleLabel,
       inviteLink,
     );
+
+    // Inviting someone is granting access to the company's data under a
+    // named role — the point at which a new person can act, logged with what
+    // they were granted rather than just that an email went out.
+    await this.audit.logAction({
+      action: 'create',
+      entity: 'invitation',
+      userId: user.id,
+      companyId: user.companyId,
+      details: `Invited ${dto.email.toLowerCase()} as ${roleLabel}`,
+      changes: {
+        email: dto.email.toLowerCase(),
+        name: dto.name,
+        role: roleLabel,
+      },
+    });
 
     return { inviteLink };
   }

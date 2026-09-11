@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Ip,
   Param,
   Patch,
   Post,
@@ -38,10 +39,15 @@ export class ApiKeysController extends BaseController {
   @SetMetadata('permissions', ['apikeys.create'])
   @UseGuards(PlanGuard)
   @RequirePlanFeature('apiAccess')
-  async createApiKey(@CurrentUser() user: User, @Body() body: CreateApiKeyDto) {
+  async createApiKey(
+    @CurrentUser() user: User,
+    @Body() body: CreateApiKeyDto,
+    @Ip() ip: string,
+  ) {
     const { apiKey, rawKey } = await this.apiKeysService.createKey(
       user.companyId,
       body,
+      { id: user.id, ip },
     );
 
     return {
@@ -61,8 +67,15 @@ export class ApiKeysController extends BaseController {
 
   @Patch(':id/revoke')
   @SetMetadata('permissions', ['apikeys.update'])
-  async revokeApiKey(@CurrentUser() user: User, @Param('id') id: string) {
-    await this.apiKeysService.revokeKey(user.companyId, id);
+  async revokeApiKey(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Ip() ip: string,
+  ) {
+    await this.apiKeysService.revokeKey(user.companyId, id, {
+      id: user.id,
+      ip,
+    });
     return { message: 'API key revoked successfully' };
   }
 }

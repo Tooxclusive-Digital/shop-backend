@@ -10,7 +10,7 @@ import {
   productVariants,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { CreateOptionInput } from '../input/options/create-option.type';
 import { CreateOptionValueInput } from '../input/options/create-option-value.type';
@@ -22,7 +22,7 @@ export class OptionsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
   ) {}
 
   // ----------------- Helpers -----------------

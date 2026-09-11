@@ -23,7 +23,7 @@ import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { PlanGuard } from '../../common/guards/plan.guard';
 import { CategoryContentGenerationService } from 'src/domains/assistant/services/category-content-generation.service';
 import { AI_GENERATION_CREDIT_COST } from 'src/domains/assistant/ai-credit-cost';
-import { CreditService } from 'src/domains/credits/credits.service';
+import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import {
   AssignCategoriesDto,
   CreateCategoryDto,

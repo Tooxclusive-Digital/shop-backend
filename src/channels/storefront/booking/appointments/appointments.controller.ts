@@ -11,8 +11,8 @@ import {
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { AppointmentsService } from 'src/domains/booking/services/appointments.service';
-import { BookingCheckoutService } from 'src/domains/booking-checkout/services/booking-checkout.service';
-import { BookingEmailVerificationService } from 'src/domains/booking-checkout/services/booking-email-verification.service';
+import { BookingCheckoutService } from 'src/domains/booking/services/booking-checkout.service';
+import { BookingEmailVerificationService } from 'src/domains/booking/services/booking-email-verification.service';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { StorefrontGuard } from '../../common/guard/storefront.guard';
 import { CurrentCompanyId } from '../../common/decorators/current-company-id.decorator';

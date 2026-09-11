@@ -20,7 +20,7 @@ import { BillingPaystackService } from './billing-paystack.service';
 import { isEnterprisePlan } from '../plan-tier';
 import { CompanySubscriptionsService } from './company-subscriptions.service';
 import { SubscriptionPlansService } from './subscription-plans.service';
-import { CreditService } from 'src/domains/credits/credits.service';
+import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { priceForCycle, creditsForCycle } from '../billing-cycle';
 import { nanoid } from 'nanoid';
 

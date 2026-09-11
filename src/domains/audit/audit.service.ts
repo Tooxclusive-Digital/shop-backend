@@ -9,70 +9,17 @@ import {
   users,
 } from 'src/infrastructure/drizzle/schema';
 
+/**
+ * Reading audit logs — the admin audit screen.
+ *
+ * Writing them moved to infrastructure (AuditLogService): twelve domains
+ * record actions and none read them back, so recording is a cross-cutting
+ * side effect rather than something this domain owns. What's left here is a
+ * real feature, joining users and roles to show who did what.
+ */
 @Injectable()
 export class AuditService {
   constructor(@Inject(DRIZZLE) private db: db) {}
-
-  async logAction(params: {
-    action: string;
-    entity: string;
-    userId: string;
-    entityId?: string;
-    details?: string;
-    changes?: any;
-    ipAddress?: string;
-    correlationId?: string;
-    /** Support staff acting in this user's account; omitted otherwise. */
-    actingAdminUserId?: string;
-  }): Promise<void> {
-    await this.db
-      .insert(auditLogs)
-      .values({
-        action: params.action,
-        entity: params.entity,
-        userId: params.userId,
-        entityId: params.entityId,
-        details: params.details,
-        changes: params.changes,
-        ipAddress: params.ipAddress,
-        correlationId: params.correlationId,
-        actingAdminUserId: params.actingAdminUserId ?? null,
-      })
-      .execute();
-  }
-
-  async bulkLogActions(
-    entries: Array<{
-      action: string;
-      entity: string;
-      userId: string;
-      entityId?: string;
-      details?: string;
-      changes?: any;
-      ipAddress?: string;
-      correlationId?: string;
-    }>,
-  ): Promise<void> {
-    if (!entries || entries.length === 0) {
-      return; // Nothing to insert
-    }
-
-    await this.db
-      .insert(auditLogs)
-      .values(
-        entries.map((entry) => ({
-          action: entry.action,
-          entity: entry.entity,
-          userId: entry.userId,
-          entityId: entry.entityId,
-          details: entry.details,
-          changes: entry.changes,
-          ipAddress: entry.ipAddress,
-          correlationId: entry.correlationId,
-        })),
-      )
-      .execute();
-  }
 
   async getAuditLogs(companyId: string) {
     return this.db

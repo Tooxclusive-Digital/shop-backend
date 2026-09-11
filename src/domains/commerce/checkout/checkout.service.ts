@@ -10,7 +10,7 @@ import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import {
   carts,
@@ -62,7 +62,7 @@ export class CheckoutService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
-    private readonly audit: AuditService,
+    private readonly audit: AuditLogService,
     private readonly cartService: CartService,
     private readonly stock: InventoryStockService,
     private readonly shippingOptions: ShippingOptionsService,

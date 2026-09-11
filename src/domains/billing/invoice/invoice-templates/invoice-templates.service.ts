@@ -4,7 +4,7 @@ import { and, asc, desc, eq, isNull, or } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import {
   invoiceBranding,
@@ -75,7 +75,7 @@ function pickProvided<T>(dto: any, key: string, fallback: T): T {
 export class InvoiceTemplatesService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
     private readonly cache: CacheService,
     private readonly aws: AwsService,
   ) {}

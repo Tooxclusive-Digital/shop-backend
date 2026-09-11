@@ -9,7 +9,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { serviceAddons, stores } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { CreateServiceAddonInput } from '../input/create-service-addon.type';
 import { UpdateServiceAddonInput } from '../input/update-service-addon.type';
@@ -19,7 +19,7 @@ export class ServiceAddonsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
-    private readonly audit: AuditService,
+    private readonly audit: AuditLogService,
   ) {}
 
   async getStoreCurrency(storeId: string) {

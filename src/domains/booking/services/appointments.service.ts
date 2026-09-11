@@ -11,7 +11,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { appointments, services } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { CreateAppointmentInput } from '../input/create-appointment.type';
 import { UpdateAppointmentStatusInput } from '../input/update-appointment-status.type';
@@ -64,7 +64,7 @@ export class AppointmentsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
-    private readonly audit: AuditService,
+    private readonly audit: AuditLogService,
     private readonly resourcesService: BookingResourcesService,
     private readonly availability: AvailabilitySlotsService,
     private readonly bookingConfirmedEmail: BookingConfirmedNotificationService,

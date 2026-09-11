@@ -11,7 +11,7 @@ import {
   pickupLocations,
 } from 'src/infrastructure/drizzle/schema';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { CreatePickupLocationInput } from './input/create-pickup.type';
 import { UpdatePickupInput } from './input/update-pickup.type';
@@ -20,7 +20,7 @@ import { UpdatePickupInput } from './input/update-pickup.type';
 export class PickupService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
   ) {}
 
   /**

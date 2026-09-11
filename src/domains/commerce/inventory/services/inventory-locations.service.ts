@@ -15,7 +15,7 @@ import {
   storeLocations,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { CreateLocationInput } from '../input/create-location.type';
 import { UpdateLocationInput } from '../input/update-location.type';
@@ -26,7 +26,7 @@ export class InventoryLocationsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
   ) {}
 
   // ----------------- Helpers -----------------

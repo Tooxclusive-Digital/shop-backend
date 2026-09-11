@@ -35,7 +35,7 @@ import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { OrderPaymentConfirmedNotificationService } from 'src/domains/notification/email/services/order-payment-confirmed.service';
 import { PaymentReceiptService } from './payment-receipt.service';
 import { BankTransferEvidenceUploadedNotificationService } from 'src/domains/notification/email/services/bank-transfer-evidence-uploaded.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { RecordInvoicePaymentInput } from '../inputs/record-invoice-payment.type';
 import { FinalizePendingOrderBankTransferPaymentInput } from '../inputs/finalize-bank-transfer.type';
 import { RecordOrderPaymentInput } from '../inputs/record-order-payment.type';
@@ -77,7 +77,7 @@ export class PaymentService {
     private readonly paymentConfirmedEmail: OrderPaymentConfirmedNotificationService,
     private readonly paymentReceipt: PaymentReceiptService,
     private readonly evidenceUploadedEmail: BankTransferEvidenceUploadedNotificationService,
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
     private readonly companySettings: CompanySettingsService,
   ) {}
 

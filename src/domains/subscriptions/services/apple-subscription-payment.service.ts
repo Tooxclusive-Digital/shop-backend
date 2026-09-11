@@ -11,7 +11,7 @@ import { subscriptionInvoices } from 'src/infrastructure/drizzle/schema';
 import { AppleIapService } from './apple-iap.service';
 import { CompanySubscriptionsService } from './company-subscriptions.service';
 import { BillingPaystackService } from './billing-paystack.service';
-import { CreditService } from 'src/domains/credits/credits.service';
+import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { creditsForCycle } from '../billing-cycle';
 
 /**

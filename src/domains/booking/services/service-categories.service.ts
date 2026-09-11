@@ -9,7 +9,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { serviceCategories, services } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { CreateServiceCategoryInput } from '../input/create-service-category.type';
 import { UpdateServiceCategoryInput } from '../input/update-service-category.type';
@@ -20,7 +20,7 @@ export class ServiceCategoriesService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
-    private readonly audit: AuditService,
+    private readonly audit: AuditLogService,
   ) {}
 
   async findByIdOrThrow(companyId: string, categoryId: string) {

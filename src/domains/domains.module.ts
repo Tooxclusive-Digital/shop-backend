@@ -29,14 +29,13 @@ import { IntegrationModule } from './integration/integration.module';
 import { SetupModule } from './setup/setup.module';
 import { SearchModule } from './search/search.module';
 import { SupportModule } from './support/support.module';
-import { CreditModule } from './credits/credits.module';
+import { CreditModule } from './subscriptions/credits/credits.module';
 import { CampaignsModule } from './campaigns/campaigns.module';
 import { SubscriptionsModule } from './subscriptions/subscriptions.module';
 import { LoyaltyModule } from './loyalty/loyalty.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { DiscountsModule } from './commerce/discounts/discounts.module';
 import { BookingModule } from './booking/booking.module';
-import { BookingCheckoutModule } from './booking-checkout/booking-checkout.module';
 import { ReportsModule } from './reports/reports.module';
 
 @Global()
@@ -80,7 +79,6 @@ import { ReportsModule } from './reports/reports.module';
     AssistantModule,
     DiscountsModule,
     BookingModule,
-    BookingCheckoutModule,
   ],
   exports: [
     AuditModule,
@@ -119,7 +117,6 @@ import { ReportsModule } from './reports/reports.module';
     AssistantModule,
     DiscountsModule,
     BookingModule,
-    BookingCheckoutModule,
   ],
 })
 export class DomainsModule {}

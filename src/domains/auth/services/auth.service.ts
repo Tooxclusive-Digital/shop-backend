@@ -21,7 +21,7 @@ import {
 import { count } from 'drizzle-orm';
 import { UserService } from './user.service';
 import { TokenGeneratorService } from './token-generator.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { LoginVerificationService } from './login-verification.service';
 import { PermissionsService } from '../../iam/permissions/permissions.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
@@ -35,7 +35,7 @@ export class AuthService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly userService: UserService,
     private readonly tokenGeneratorService: TokenGeneratorService,
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
     private readonly verifyLogin: LoginVerificationService,
     private readonly configService: ConfigService,
     private readonly jwtService: JwtService,

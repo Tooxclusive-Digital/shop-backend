@@ -8,7 +8,7 @@ import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { User } from 'src/domains/iam/types/user.type';
 import { SeoGenerationService } from 'src/domains/assistant/services/seo-generation.service';
 import { AI_GENERATION_CREDIT_COST } from 'src/domains/assistant/ai-credit-cost';
-import { CreditService } from 'src/domains/credits/credits.service';
+import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { GenerateSeoDto } from './dto/generate-seo.dto';
 
 @Controller('admin/seo')

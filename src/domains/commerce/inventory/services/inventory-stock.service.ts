@@ -17,7 +17,7 @@ import {
   productVariants,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { InventoryLocationsService } from './inventory-locations.service';
 import { InventoryLedgerService } from './inventory-ledger.service';
@@ -49,7 +49,7 @@ export class InventoryStockService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
     private readonly locationsService: InventoryLocationsService,
     private readonly ledger: InventoryLedgerService,
   ) {}

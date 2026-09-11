@@ -26,7 +26,7 @@ import {
 } from 'src/infrastructure/drizzle/schema/commerce/quotes/quote-requests.schema';
 
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { CreateQuoteInput } from './input/create-quote.type';
 import { UpdateQuoteInput } from './input/update-quote.type';
@@ -55,7 +55,7 @@ export class QuoteService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
     private readonly manualOrdersService: ManualOrdersService,
     private readonly quoteNotification: QuoteNotificationService,
     private readonly notifications: NotificationsService,

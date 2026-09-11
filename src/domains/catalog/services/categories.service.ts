@@ -18,7 +18,7 @@ import {
   productVariants,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { CreateCategoryInput } from '../input/categories/create-category.type';
 import { UpdateCategoryInput } from '../input/categories/update-category.type';
@@ -34,7 +34,7 @@ export class CategoriesService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
-    private readonly audit: AuditService,
+    private readonly audit: AuditLogService,
     private readonly aws: AwsService,
     private readonly mediaService: MediaService,
   ) {}

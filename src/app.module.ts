@@ -11,6 +11,7 @@ import { ThrottlerModule, seconds } from '@nestjs/throttler';
 import { ChannelsModule } from './channels/channels.module';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { AuditModule } from './domains/audit/audit.module';
+import { AuditLogModule } from './infrastructure/audit/audit-log.module';
 import { AuditInterceptor } from './channels/admin/audit/audit.interceptor';
 
 @Module({
@@ -87,6 +88,7 @@ import { AuditInterceptor } from './channels/admin/audit/audit.interceptor';
       ],
     }),
     AuditModule,
+    AuditLogModule,
   ],
   providers: [
     // Global rather than per-controller: the interceptor early-returns on

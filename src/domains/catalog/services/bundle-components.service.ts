@@ -14,7 +14,7 @@ import {
   bundleComponents,
   bundleSettings,
 } from 'src/infrastructure/drizzle/schema';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { BundleComponentInput } from '../input/bundle-component.type';
 
@@ -28,7 +28,7 @@ import { BundleComponentInput } from '../input/bundle-component.type';
 export class BundleComponentsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
   ) {}
 
   private async assertIsBundleProduct(

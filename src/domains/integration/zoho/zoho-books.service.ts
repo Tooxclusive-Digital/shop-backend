@@ -15,7 +15,7 @@ import {
 } from 'src/infrastructure/drizzle/schema/commerce/quotes/quote-requests.schema';
 import { ZohoService } from './zoho.service';
 import { getZohoApiBase } from './zoho.oauth';
-import { AuditService } from 'src/domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { ZohoCommonHelper } from './helpers/zoho-common.helper';
@@ -36,7 +36,7 @@ export class ZohoBooksService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly zohoService: ZohoService,
     private readonly zohoHelper: ZohoCommonHelper,
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
     private readonly cache: CacheService,
   ) {}
 

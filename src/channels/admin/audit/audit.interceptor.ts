@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Observable, tap } from 'rxjs';
-import { AuditService } from '../../../domains/audit/audit.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { AUDIT_META_KEY } from './constant/audit.constant';
 
 export interface AuditMeta {
@@ -36,7 +36,7 @@ function routePath(req: any): string {
 @Injectable()
 export class AuditInterceptor implements NestInterceptor {
   constructor(
-    private readonly auditService: AuditService,
+    private readonly auditService: AuditLogService,
     private readonly reflector: Reflector,
   ) {}
 

@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { and, eq, ne } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   creditTopupRequests,
@@ -35,6 +36,7 @@ export class CreditTopupService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly credits: CreditService,
     private readonly billingPaystack: BillingPaystackService,
+    private readonly audit: AuditLogService,
   ) {}
 
   // ── Get available bundles ─────────────────────────────────
@@ -48,6 +50,7 @@ export class CreditTopupService {
     userEmail: string,
     credits: number,
     callbackUrl?: string,
+    actor?: { id: string; ip?: string },
   ) {
     const bundle = CREDIT_BUNDLES.find((b) => b.credits === credits);
     if (!bundle) {
@@ -98,6 +101,27 @@ export class CreditTopupService {
     this.logger.log(
       `[CreditTopup] Initiated ${bundle.credits} credits for company ${companyId} ref: ${reference}`,
     );
+
+    // The purchase decision, logged where a person made it. Confirmation
+    // arrives later by webhook with no user attached — logging that as an
+    // action would attribute a machine's callback to whoever happens to be
+    // convenient, which is worse than not logging it.
+    if (actor) {
+      await this.audit.logAction({
+        action: 'create',
+        entity: 'credit_topup',
+        entityId: request.id,
+        userId: actor.id,
+        companyId,
+        ipAddress: actor.ip,
+        details: `Started purchase of ${bundle.credits} credits (₦${bundle.amountNGN.toLocaleString()})`,
+        changes: {
+          credits: bundle.credits,
+          amountNGN: bundle.amountNGN,
+          reference,
+        },
+      });
+    }
 
     return {
       reference,

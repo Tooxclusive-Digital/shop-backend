@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   subscriptionPlans,
@@ -40,6 +41,7 @@ export class SubscriptionPaymentService {
     private readonly subscriptions: CompanySubscriptionsService,
     private readonly plans: SubscriptionPlansService,
     private readonly credits: CreditService,
+    private readonly audit: AuditLogService,
   ) {}
 
   // ── Initiate plan subscription payment ───────────────────
@@ -49,6 +51,7 @@ export class SubscriptionPaymentService {
     planId: string,
     billingCycle: BillingCycle,
     callbackUrl?: string,
+    actor?: { id: string; ip?: string },
   ) {
     const [plan] = await this.db
       .select()
@@ -90,6 +93,27 @@ export class SubscriptionPaymentService {
     this.logger.log(
       `[SubscriptionPayment] Initiated ${plan.name} ${billingCycle} for company ${companyId} ref: ${reference}`,
     );
+
+    // Who committed the company to a plan, and to which one. Confirmation
+    // arrives by webhook with no user attached, so the decision is logged
+    // here where a person actually made it.
+    if (actor) {
+      await this.audit.logAction({
+        action: 'create',
+        entity: 'subscription_payment',
+        userId: actor.id,
+        companyId,
+        ipAddress: actor.ip,
+        details: `Started ${billingCycle} subscription to ${plan.name} (₦${amountNGN.toLocaleString()})`,
+        changes: {
+          planId,
+          planName: plan.name,
+          billingCycle,
+          amountNGN,
+          reference,
+        },
+      });
+    }
 
     return {
       reference,

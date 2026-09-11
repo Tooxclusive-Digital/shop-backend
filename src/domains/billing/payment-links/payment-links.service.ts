@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { and, asc, eq, desc, isNull, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   paymentLinks,
@@ -25,6 +26,7 @@ export class PaymentLinksService {
     @Inject(DRIZZLE) private readonly db: DbType,
     private readonly stores: StoresService,
     private readonly paymentMethods: PaymentMethodsService,
+    private readonly audit: AuditLogService,
   ) {}
 
   // Every merchant has their own storefront domain — a payment link must
@@ -69,6 +71,24 @@ export class PaymentLinksService {
         createdByUserId: userId,
       })
       .returning();
+
+    // A payment link is a request for money sent outside the system — worth
+    // a record of who created it and for how much, since the link outlives
+    // the session that made it.
+    await this.audit.logAction({
+      action: 'create',
+      entity: 'payment_link',
+      entityId: link.id,
+      userId,
+      companyId,
+      details: `Created payment link for ${link.currency} ${(Number(link.amountMinor) / 100).toFixed(2)}`,
+      changes: {
+        title: link.title,
+        amountMinor: link.amountMinor,
+        currency: link.currency,
+        storeId: link.storeId,
+      },
+    });
 
     return link;
   }

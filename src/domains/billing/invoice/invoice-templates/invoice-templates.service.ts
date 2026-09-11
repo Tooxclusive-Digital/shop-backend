@@ -14,9 +14,9 @@ import { globalInvoiceTemplates } from './templates/global-invoice-templates';
 import {
   renderOfferLetter,
   wrapInHtml,
-} from 'src/common/utils/renderOfferLetter';
-import { extractHandlebarsVariables } from 'src/common/utils/extractHandlebarsVariables';
-import { hasPath } from 'src/common/utils/hasPath';
+} from 'src/infrastructure/utils/renderOfferLetter';
+import { extractHandlebarsVariables } from 'src/infrastructure/utils/extractHandlebarsVariables';
+import { hasPath } from 'src/infrastructure/utils/hasPath';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { UpdateInvoiceLogoInput } from '../inputs/update-invoice-logo.input';
 

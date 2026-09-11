@@ -11,13 +11,13 @@ import {
   invoices,
   invoiceTemplates,
 } from 'src/infrastructure/drizzle/schema';
-import { extractHandlebarsVariables } from 'src/common/utils/extractHandlebarsVariables';
-import { hasPath } from 'src/common/utils/hasPath';
+import { extractHandlebarsVariables } from 'src/infrastructure/utils/extractHandlebarsVariables';
+import { hasPath } from 'src/infrastructure/utils/hasPath';
 import {
   renderOfferLetter,
   wrapInHtml,
-} from 'src/common/utils/renderOfferLetter';
-import { buildSalesCentaPoweredByFooter } from 'src/common/utils/salescenta-footer';
+} from 'src/infrastructure/utils/renderOfferLetter';
+import { buildSalesCentaPoweredByFooter } from 'src/infrastructure/utils/salescenta-footer';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 
 function remapEachLineVars(template: string, vars: string[]) {

@@ -3,7 +3,7 @@ import { AuditModule } from './audit/audit.module';
 import { AuthModule } from './auth/auth.module';
 import { DrizzleModule } from 'src/infrastructure/drizzle/drizzle.module';
 import { CacheModule } from 'src/infrastructure/cache/cache.module';
-import { ExportCleanupService } from 'src/common/services/export-clean.service';
+import { ExportCleanupService } from 'src/infrastructure/exports/export-clean.service';
 import { CompaniesModule } from './companies/companies.module';
 import { CompanySettingsModule } from './company-settings/company-settings.module';
 import { IamModule } from './iam/iam.module';

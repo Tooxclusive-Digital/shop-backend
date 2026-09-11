@@ -12,7 +12,7 @@ import {
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { ExportUtil } from 'src/infrastructure/exports/export.util';
 import * as Handlebars from 'handlebars';
-import { buildSalesCentaPoweredByFooter } from 'src/common/utils/salescenta-footer';
+import { buildSalesCentaPoweredByFooter } from 'src/infrastructure/utils/salescenta-footer';
 
 type Col = { field: string; title: string };
 type Format = 'csv' | 'excel' | 'pdf';

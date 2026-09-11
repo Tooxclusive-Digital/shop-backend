@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type OpenAI from 'openai';
-import { resolvePreset, Preset } from 'src/common/utils/resolve-preset';
+import { resolvePreset, Preset } from 'src/infrastructure/utils/resolve-preset';
 import { DashboardCommerceAnalyticsService } from 'src/domains/analytics/services/dashboard-commerce-analytics.service';
 import { DashboardExtendedAnalyticsService } from 'src/domains/analytics/services/dashboard-extended-analytics.service';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';

@@ -12,8 +12,8 @@ import {
   quoteRequestItems,
   quoteRequests,
 } from 'src/infrastructure/drizzle/schema';
-import { wrapInHtml } from 'src/common/utils/renderOfferLetter';
-import { buildSalesCentaPoweredByFooter } from 'src/common/utils/salescenta-footer';
+import { wrapInHtml } from 'src/infrastructure/utils/renderOfferLetter';
+import { buildSalesCentaPoweredByFooter } from 'src/infrastructure/utils/salescenta-footer';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 
 // Locale follows the currency so the symbol resolves — Intl with no

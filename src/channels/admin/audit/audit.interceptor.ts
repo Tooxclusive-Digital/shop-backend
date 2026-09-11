@@ -128,36 +128,31 @@ export class AuditInterceptor implements NestInterceptor {
     // PrimaryGuard when the JWT carries an impersonation claim.
     const actingAdminUserId = req.user?.impersonatedBy as string | undefined;
 
-    // Every mutation is logged, whether or not the route opted in.
+    // Two reasons to log:
+    //   1. The route opted in with @Audit.
+    //   2. Someone from support is acting in a merchant's account, in which
+    //      case EVERY mutating request is recorded whether or not the route
+    //      opted in. Full CRUD by a third party is only defensible if there
+    //      is a complete record of it.
     //
-    // Opting in per route doesn't hold: 11 of 286 admin write routes carried
-    // @Audit, so an owner asking "who changed this?" got an answer for 4% of
-    // changes — and the next route someone adds would have been forgotten
-    // too. Recording by default inverts that: a route has to actively
-    // suppress auditing rather than remember to request it.
-    //
-    // @Audit is still worth having. It names the action and entity in the
-    // log ("PRODUCT_UPDATED" on "Product") where the derived fallback can
-    // only manage the method and route pattern.
+    // Recording every mutation by default was tried and reverted: the
+    // derived entry ("POST /api/taxes/:taxId/default" on "Default") is far
+    // thinner than what a service writes ("Set default tax" on "tax", with
+    // the changed fields attached), and filling the log with the weaker form
+    // makes it harder to read, not more useful. Coverage comes from services
+    // calling logAction method by method instead.
     const isMutation = MUTATING_METHODS.has((req.method ?? '').toUpperCase());
+    const logBecauseImpersonated = !!actingAdminUserId && isMutation;
 
-    if (!declared && !isMutation) {
+    if (!declared && !logBecauseImpersonated) {
       return next.handle();
     }
 
     const userId = req.user?.id as string;
 
-    // Nothing to attribute the change to — an unauthenticated route, or one
-    // that runs before the guard populates the user. Logging a row with a
-    // null actor is worse than not logging: it pads the trail without
-    // answering who.
-    if (!declared && !userId) {
-      return next.handle();
-    }
-
     // A route with no @Audit still needs an action/entity to file under.
-    // Derived from the request rather than left blank so the log stays
-    // queryable: "PATCH /catalog/products/:id" reads clearly enough.
+    // Derived from the request rather than left blank so an impersonated
+    // session summary stays queryable.
     const meta: AuditMeta = declared ?? {
       action: actionFromRequest(req.method, routePath(req)),
       entity: entityFromRoute(routePath(req)),

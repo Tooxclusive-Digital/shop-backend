@@ -10,6 +10,7 @@ import {
   Req,
   Res,
   Headers,
+  Ip,
   UseGuards,
   HttpCode,
   HttpStatus,
@@ -80,6 +81,7 @@ export class SubscriptionsController extends BaseController {
   initiateSubscription(
     @CurrentUser() user: User,
     @Body() body: InitiateSubscriptionDto,
+    @Ip() ip: string,
   ) {
     return this.subscriptionPayment.initiate(
       user.companyId,
@@ -87,6 +89,7 @@ export class SubscriptionsController extends BaseController {
       body.planId,
       body.billingCycle,
       body.callbackUrl,
+      { id: user.id, ip },
     );
   }
 
@@ -163,12 +166,17 @@ export class SubscriptionsController extends BaseController {
   // ── Initiate credit topup ─────────────────────────────────
   @Post('credits/initiate')
   @SetMetadata('permissions', ['credits.manage'])
-  initiateTopup(@CurrentUser() user: User, @Body() body: InitiateTopupDto) {
+  initiateTopup(
+    @CurrentUser() user: User,
+    @Body() body: InitiateTopupDto,
+    @Ip() ip: string,
+  ) {
     return this.topup.initiate(
       user.companyId,
       user.email,
       body.credits,
       body.callbackUrl,
+      { id: user.id, ip },
     );
   }
 

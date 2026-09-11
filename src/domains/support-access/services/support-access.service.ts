@@ -9,6 +9,7 @@ import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import { randomBytes, createHash } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   adminUsers,
@@ -45,6 +46,7 @@ export class SupportAccessService {
     private readonly tokens: TokenGeneratorService,
     private readonly cache: CacheService,
     private readonly permissions: PermissionsService,
+    private readonly audit: AuditLogService,
   ) {}
 
   private hash(token: string): string {
@@ -265,7 +267,11 @@ export class SupportAccessService {
    * can end a session they consented to — the control that makes
    * "someone else is in my account" tolerable.
    */
-  async revoke(grantId: string, companyId: string) {
+  async revoke(
+    grantId: string,
+    companyId: string,
+    actor?: { id: string; ip?: string },
+  ) {
     const [grant] = await this.db
       .select()
       .from(supportAccessGrants)
@@ -285,6 +291,21 @@ export class SupportAccessService {
       .set({ revokedAt: new Date(), updatedAt: new Date() })
       .where(eq(supportAccessGrants.id, grant.id))
       .execute();
+
+    // The grant row records when access ended, not who ended it — and
+    // cutting off a support operator mid-session is exactly the decision
+    // someone asks about afterwards.
+    if (actor) {
+      await this.audit.logAction({
+        action: 'update',
+        entity: 'support_access',
+        entityId: grant.id,
+        userId: actor.id,
+        companyId,
+        ipAddress: actor.ip,
+        details: 'Revoked support access',
+      });
+    }
 
     return { status: 'revoked' as const };
   }

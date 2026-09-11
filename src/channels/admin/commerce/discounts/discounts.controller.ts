@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Ip,
   Param,
   Patch,
   Post,
@@ -34,9 +35,16 @@ export class DiscountsController extends BaseController {
 
   @Post()
   @SetMetadata('permissions', ['discounts.create'])
-  create(@CurrentUser() user: User, @Body() dto: CreateDiscountCodeDto) {
+  create(
+    @CurrentUser() user: User,
+    @Body() dto: CreateDiscountCodeDto,
+    @Ip() ip: string,
+  ) {
     const { storeId, ...input } = dto;
-    return this.discountCodes.create(user.companyId, storeId, input);
+    return this.discountCodes.create(user.companyId, storeId, input, {
+      id: user.id,
+      ip,
+    });
   }
 
   @Get()
@@ -65,8 +73,12 @@ export class DiscountsController extends BaseController {
     @Param('id') id: string,
     @Query() q: StoreScopedQueryDto,
     @Body() dto: UpdateDiscountCodeDto,
+    @Ip() ip: string,
   ) {
-    return this.discountCodes.update(user.companyId, q.storeId, id, dto);
+    return this.discountCodes.update(user.companyId, q.storeId, id, dto, {
+      id: user.id,
+      ip,
+    });
   }
 
   @Delete(':id')
@@ -75,8 +87,12 @@ export class DiscountsController extends BaseController {
     @CurrentUser() user: User,
     @Param('id') id: string,
     @Query() q: StoreScopedQueryDto,
+    @Ip() ip: string,
   ) {
-    return this.discountCodes.delete(user.companyId, q.storeId, id);
+    return this.discountCodes.delete(user.companyId, q.storeId, id, {
+      id: user.id,
+      ip,
+    });
   }
 
   @Get(':id/redemptions')

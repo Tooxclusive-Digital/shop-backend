@@ -8,6 +8,7 @@ import {
 import * as bcrypt from 'bcryptjs';
 import { eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { companies, users } from 'src/infrastructure/drizzle/schema';
 import { PermissionsService } from '../iam/permissions/permissions.service';
@@ -33,6 +34,7 @@ export class CompaniesService {
     private readonly subscriptions: CompanySubscriptionsService, // ← add
     private readonly onboardingDrip: OnboardingDripService,
     private readonly newSignupAdmin: NewSignupAdminNotificationService,
+    private readonly audit: AuditLogService,
   ) {}
 
   // ── Helpers ───────────────────────────────────────────────
@@ -270,12 +272,16 @@ export class CompaniesService {
   }
 
   // ── Update company ────────────────────────────────────────
-  async updateCompany(companyId: string, dto: UpdateCompanyInput) {
+  async updateCompany(
+    companyId: string,
+    dto: UpdateCompanyInput,
+    actor?: { id: string; ip?: string },
+  ) {
     if (dto.slug) {
       await this.checkCompanySlugAvailable(dto.slug, companyId);
     }
 
-    await this.getCompanyById(companyId);
+    const before = await this.getCompanyById(companyId);
 
     const [updated] = await this.db
       .update(companies)
@@ -303,6 +309,47 @@ export class CompaniesService {
 
     if (!updated) {
       throw new NotFoundException('Company not found.');
+    }
+
+    // Currency, country and timezone from here decide how money is
+    // formatted, taxed and settled across the whole system, so a quiet
+    // change to one explains a lot of downstream confusion.
+    if (actor) {
+      const changed: Record<string, { from: unknown; to: unknown }> = {};
+      for (const key of [
+        'name',
+        'slug',
+        'legalName',
+        'country',
+        'vatNumber',
+        'defaultCurrency',
+        'timezone',
+        'billingEmail',
+        'isActive',
+      ] as const) {
+        if (
+          (before as Record<string, unknown>)[key] !==
+          (updated as Record<string, unknown>)[key]
+        ) {
+          changed[key] = {
+            from: (before as Record<string, unknown>)[key],
+            to: (updated as Record<string, unknown>)[key],
+          };
+        }
+      }
+
+      if (Object.keys(changed).length > 0) {
+        await this.audit.logAction({
+          action: 'update',
+          entity: 'company',
+          entityId: companyId,
+          userId: actor.id,
+          companyId,
+          ipAddress: actor.ip,
+          details: 'Updated company details',
+          changes: changed,
+        });
+      }
     }
 
     return updated;

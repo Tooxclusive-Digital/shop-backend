@@ -1,6 +1,7 @@
 import {
   SetMetadata,
   Body,
+  Ip,
   Controller,
   Post,
   HttpCode,
@@ -79,7 +80,11 @@ export class CompaniesController {
   async updateCompany(
     @CurrentUser() user: User,
     @Body() dto: UpdateCompanyDto,
+    @Ip() ip: string,
   ) {
-    return this.companyService.updateCompany(user.companyId, dto);
+    return this.companyService.updateCompany(user.companyId, dto, {
+      id: user.id,
+      ip,
+    });
   }
 }

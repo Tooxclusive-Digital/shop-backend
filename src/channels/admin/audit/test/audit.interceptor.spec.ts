@@ -2,10 +2,14 @@ import { of } from 'rxjs';
 import { AuditInterceptor } from '../audit.interceptor';
 
 /**
- * The owner's requirement is "see who changed or added what at all times",
- * which opting in per route cannot deliver — 11 of 286 admin write routes
- * carried @Audit, and the next one added would have been forgotten too.
- * These pin the default-on behaviour that replaced it.
+ * Logging is opt-in per route (@Audit), with one exception: an impersonated
+ * session records every mutation, because full CRUD by a third party is only
+ * defensible with a complete record.
+ *
+ * Recording everything by default was tried and reverted — the derived entry
+ * is far thinner than what a service writes, and filling the log with the
+ * weaker form made it harder to read. Coverage comes from services calling
+ * logAction, method by method.
  */
 describe('AuditInterceptor', () => {
   const logAction = jest.fn();
@@ -32,7 +36,7 @@ describe('AuditInterceptor', () => {
 
   beforeEach(() => jest.clearAllMocks());
 
-  it('logs a mutation on a route that never opted in', async () => {
+  it('stays out of a route that never opted in', async () => {
     await run({
       method: 'PATCH',
       user: { id: 'u1' },
@@ -40,21 +44,16 @@ describe('AuditInterceptor', () => {
       headers: {},
     });
 
-    expect(logAction).toHaveBeenCalledTimes(1);
-    expect(logAction.mock.calls[0][0]).toMatchObject({
-      userId: 'u1',
-      // Plain English, not "PATCH /catalog/products/:id" — the log is read
-      // by owners, not developers.
-      action: 'Updated',
-      entity: 'Products',
-    });
+    expect(logAction).not.toHaveBeenCalled();
   });
 
   it('names a trailing action segment rather than the generic verb', async () => {
-    // "/taxes/:taxId/default" is setting something, not a plain update.
+    // Only reached on an impersonated request now, but the derived wording
+    // still matters there: "/taxes/:taxId/default" is setting something,
+    // not a plain update.
     await run({
       method: 'POST',
-      user: { id: 'u1' },
+      user: { id: 'u1', impersonatedBy: 'support-7' },
       routeOptions: { url: '/taxes/:taxId/default' },
       headers: {},
     });
@@ -76,16 +75,15 @@ describe('AuditInterceptor', () => {
     expect(logAction).not.toHaveBeenCalled();
   });
 
-  it('skips an undecorated mutation with no authenticated user', async () => {
-    // A row with a null actor pads the trail without answering "who",
-    // which is the only question the log exists to answer.
+  it('records every mutation while support is impersonating', async () => {
     await run({
       method: 'POST',
-      routeOptions: { url: '/webhooks/something' },
+      user: { id: 'u1', impersonatedBy: 'support-7' },
+      routeOptions: { url: '/customers' },
       headers: {},
     });
 
-    expect(logAction).not.toHaveBeenCalled();
+    expect(logAction).toHaveBeenCalledTimes(1);
   });
 
   it('still honours @Audit, which names the action better than the fallback', async () => {

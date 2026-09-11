@@ -43,10 +43,25 @@ describe('AuditInterceptor', () => {
     expect(logAction).toHaveBeenCalledTimes(1);
     expect(logAction.mock.calls[0][0]).toMatchObject({
       userId: 'u1',
-      action: 'PATCH /catalog/products/:id',
-      // Derived from the route so entries stay scannable rather than all
-      // landing in one bucket.
+      // Plain English, not "PATCH /catalog/products/:id" — the log is read
+      // by owners, not developers.
+      action: 'Updated',
       entity: 'Products',
+    });
+  });
+
+  it('names a trailing action segment rather than the generic verb', async () => {
+    // "/taxes/:taxId/default" is setting something, not a plain update.
+    await run({
+      method: 'POST',
+      user: { id: 'u1' },
+      routeOptions: { url: '/taxes/:taxId/default' },
+      headers: {},
+    });
+
+    expect(logAction.mock.calls[0][0]).toMatchObject({
+      action: 'Set default',
+      entity: 'Default',
     });
   });
 
@@ -88,6 +103,43 @@ describe('AuditInterceptor', () => {
       action: 'PRODUCT_CREATED',
       entity: 'Product',
     });
+  });
+
+  it('stays quiet when a service already logged the change', async () => {
+    // The comparison that prompted this: a service row reads "update / tax /
+    // Set default tax" with the changed fields attached, and the
+    // interceptor's reads "POST /api/taxes/:taxId/default". Two rows for one
+    // change, the second worse than the first.
+    const { markAuditHandled } =
+      await import('src/infrastructure/audit/audit-context');
+
+    const reflector = { get: () => undefined } as never;
+    const interceptor = new AuditInterceptor(auditService, reflector);
+    const context = {
+      switchToHttp: () => ({
+        getRequest: () => ({
+          method: 'POST',
+          user: { id: 'u1' },
+          routeOptions: { url: '/taxes/:taxId/default' },
+          headers: {},
+        }),
+      }),
+      getHandler: () => () => undefined,
+    } as never;
+
+    await new Promise<void>((resolve) => {
+      interceptor
+        .intercept(context, {
+          // Stands in for the service logging mid-request.
+          handle: () => {
+            markAuditHandled();
+            return of('ok');
+          },
+        } as never)
+        .subscribe({ complete: () => resolve() });
+    });
+
+    expect(logAction).not.toHaveBeenCalled();
   });
 
   it('records who was impersonating, when someone was', async () => {

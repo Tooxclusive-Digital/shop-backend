@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  Ip,
   Query,
   SetMetadata,
   ParseUUIDPipe,
@@ -76,8 +77,12 @@ export class BankAccountsController extends BaseController {
 
   @Post()
   @SetMetadata('permissions', ['payments.write'])
-  async create(@CurrentUser() user: User, @Body() dto: CreateBankAccountDto) {
-    return this.service.create(user.companyId, dto);
+  async create(
+    @CurrentUser() user: User,
+    @Body() dto: CreateBankAccountDto,
+    @Ip() ip: string,
+  ) {
+    return this.service.create(user.companyId, dto, { id: user.id, ip });
   }
 
   @Patch(':id')
@@ -86,8 +91,9 @@ export class BankAccountsController extends BaseController {
     @CurrentUser() user: User,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateBankAccountDto,
+    @Ip() ip: string,
   ) {
-    return this.service.update(user.companyId, id, dto);
+    return this.service.update(user.companyId, id, dto, { id: user.id, ip });
   }
 
   /**
@@ -123,7 +129,8 @@ export class BankAccountsController extends BaseController {
   async remove(
     @CurrentUser() user: User,
     @Param('id', ParseUUIDPipe) id: string,
+    @Ip() ip: string,
   ) {
-    return this.service.remove(user.companyId, id);
+    return this.service.remove(user.companyId, id, { id: user.id, ip });
   }
 }

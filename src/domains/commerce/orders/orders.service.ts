@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { aliasedTable, and, desc, eq, gte, ilike, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { User } from 'src/domains/iam/types/user.type';
@@ -56,6 +57,7 @@ export class OrdersService {
     private readonly notifications: NotificationsService,
     private readonly paymentService: PaymentService,
     private readonly loyalty: LoyaltyService,
+    private readonly audit: AuditLogService,
   ) {}
 
   // -----------------------
@@ -743,6 +745,20 @@ export class OrdersService {
       })
       .catch(console.error);
 
+    // Money recognised against an order, by hand. The obvious thing to
+    // query later when a total doesn't match what was banked.
+    if (user) {
+      await this.audit.logAction({
+        action: 'update',
+        entity: 'order',
+        entityId: orderId,
+        userId: user.id,
+        companyId,
+        ipAddress: ip,
+        details: `Marked order #${(result as any).orderNumber ?? orderId} as paid`,
+      });
+    }
+
     return result;
   }
 
@@ -939,6 +955,18 @@ export class OrdersService {
       })
       .catch(console.error);
 
+    if (user) {
+      await this.audit.logAction({
+        action: 'update',
+        entity: 'order',
+        entityId: orderId,
+        userId: user.id,
+        companyId,
+        ipAddress: ip,
+        details: `Fulfilled order #${(result as any).orderNumber ?? orderId}`,
+      });
+    }
+
     return result;
   }
 
@@ -1124,6 +1152,25 @@ export class OrdersService {
         channel: 'both',
       })
       .catch(console.error);
+
+    // Cancellation moves stock back and may refund — the one order action
+    // most likely to be disputed after the fact.
+    if (user) {
+      await this.audit.logAction({
+        action: 'update',
+        entity: 'order',
+        entityId: orderId,
+        userId: user.id,
+        companyId,
+        ipAddress: ip,
+        details: `Cancelled order #${(result as any).orderNumber ?? orderId}`,
+        changes: {
+          status: result.status,
+          forceRefund: opts?.forceRefund ?? false,
+          refundNote: opts?.refundNote ?? null,
+        },
+      });
+    }
 
     return result;
   }

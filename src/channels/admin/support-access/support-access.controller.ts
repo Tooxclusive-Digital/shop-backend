@@ -2,6 +2,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Ip,
   Param,
   ParseUUIDPipe,
   Post,
@@ -62,6 +63,7 @@ export class AdminSupportAccessController extends BaseController {
   async revoke(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: User,
+    @Ip() ip: string,
   ) {
     // Ending the session is the merchant's decision. An operator acting
     // in their account is not them, and hiding the button while leaving
@@ -72,6 +74,9 @@ export class AdminSupportAccessController extends BaseController {
       );
     }
 
-    return this.supportAccess.revoke(id, user.companyId);
+    return this.supportAccess.revoke(id, user.companyId, {
+      id: user.id,
+      ip,
+    });
   }
 }

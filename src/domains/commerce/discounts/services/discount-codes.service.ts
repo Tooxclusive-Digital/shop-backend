@@ -1,6 +1,7 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   discountCodes,
@@ -13,7 +14,10 @@ import {
 
 @Injectable()
 export class DiscountCodesService {
-  constructor(@Inject(DRIZZLE) private readonly db: db) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly audit: AuditLogService,
+  ) {}
 
   private normalizeCode(code: string) {
     return code.trim().toUpperCase();
@@ -23,6 +27,7 @@ export class DiscountCodesService {
     companyId: string,
     storeId: string,
     input: CreateDiscountCodeInput,
+    actor?: { id: string; ip?: string },
   ) {
     const code = this.normalizeCode(input.code);
 
@@ -77,6 +82,29 @@ export class DiscountCodesService {
       })
       .returning()
       .execute();
+
+    // A discount code changes what customers pay and is usually created in
+    // a hurry — worth a record of who set the terms when the margin is
+    // questioned later.
+    if (actor) {
+      await this.audit.logAction({
+        action: 'create',
+        entity: 'discount_code',
+        entityId: created.id,
+        userId: actor.id,
+        companyId,
+        ipAddress: actor.ip,
+        details: `Created discount code ${created.code}`,
+        changes: {
+          code: created.code,
+          type: created.type,
+          value: created.value,
+          startsAt: created.startsAt,
+          endsAt: created.endsAt,
+          isActive: created.isActive,
+        },
+      });
+    }
 
     return created;
   }
@@ -143,8 +171,9 @@ export class DiscountCodesService {
     storeId: string,
     id: string,
     input: UpdateDiscountCodeInput,
+    actor?: { id: string; ip?: string },
   ) {
-    await this.getByIdOrThrow(companyId, storeId, id);
+    const before = await this.getByIdOrThrow(companyId, storeId, id);
 
     const [updated] = await this.db
       .update(discountCodes)
@@ -192,11 +221,48 @@ export class DiscountCodesService {
       .returning()
       .execute();
 
+    if (actor) {
+      // A diff, so the question "who changed the value to 50%?" has an
+      // answer without reading every field that didn't move.
+      const changed: Record<string, { from: unknown; to: unknown }> = {};
+      for (const key of [
+        'code',
+        'type',
+        'value',
+        'usageLimitTotal',
+        'startsAt',
+        'endsAt',
+        'isActive',
+      ] as const) {
+        if (String(before[key]) !== String(updated[key])) {
+          changed[key] = { from: before[key], to: updated[key] };
+        }
+      }
+
+      if (Object.keys(changed).length > 0) {
+        await this.audit.logAction({
+          action: 'update',
+          entity: 'discount_code',
+          entityId: id,
+          userId: actor.id,
+          companyId,
+          ipAddress: actor.ip,
+          details: `Updated discount code ${updated.code}`,
+          changes: changed,
+        });
+      }
+    }
+
     return updated;
   }
 
-  async delete(companyId: string, storeId: string, id: string) {
-    await this.getByIdOrThrow(companyId, storeId, id);
+  async delete(
+    companyId: string,
+    storeId: string,
+    id: string,
+    actor?: { id: string; ip?: string },
+  ) {
+    const existing = await this.getByIdOrThrow(companyId, storeId, id);
 
     await this.db
       .update(discountCodes)
@@ -205,6 +271,25 @@ export class DiscountCodesService {
         and(eq(discountCodes.companyId, companyId), eq(discountCodes.id, id)),
       )
       .execute();
+
+    if (actor) {
+      await this.audit.logAction({
+        action: 'delete',
+        entity: 'discount_code',
+        entityId: id,
+        userId: actor.id,
+        companyId,
+        ipAddress: actor.ip,
+        details: `Deleted discount code ${existing.code}`,
+        // Soft-deleted, but the row stops being listed — the log keeps what
+        // the code was worth.
+        changes: {
+          code: existing.code,
+          type: existing.type,
+          value: existing.value,
+        },
+      });
+    }
 
     return { success: true };
   }

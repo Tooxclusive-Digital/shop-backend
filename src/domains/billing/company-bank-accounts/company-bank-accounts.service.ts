@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { and, asc, eq, isNull, ne, or } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   bankAccounts,
@@ -28,7 +29,10 @@ import {
  */
 @Injectable()
 export class CompanyBankAccountsService {
-  constructor(@Inject(DRIZZLE) private readonly db: db) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly audit: AuditLogService,
+  ) {}
 
   /**
    * Accounts available to a store: its own, plus every company-wide one.
@@ -139,7 +143,11 @@ export class CompanyBankAccountsService {
       .execute();
   }
 
-  async create(companyId: string, input: CreateBankAccountInput) {
+  async create(
+    companyId: string,
+    input: CreateBankAccountInput,
+    actor?: { id: string; ip?: string },
+  ) {
     const [row] = await this.db
       .insert(bankAccounts)
       .values({
@@ -185,6 +193,32 @@ export class CompanyBankAccountsService {
       // rather than degrading — so the first account in a scope takes the
       // role by default rather than leaving bank transfer silently broken.
       await this.ensureCheckoutAccount(companyId, row.storeId ?? null);
+    }
+
+    // Where a merchant's money goes. Recorded with the account details
+    // rather than as a bare "created" so an owner reviewing the log can see
+    // which account appeared without opening the record.
+    if (actor) {
+      await this.audit.logAction({
+        action: 'create',
+        entity: 'bank_account',
+        entityId: row.id,
+        userId: actor.id,
+        companyId,
+        ipAddress: actor.ip,
+        details: `Added bank account "${row.label}"`,
+        changes: {
+          label: row.label,
+          bankName: row.bankName,
+          accountName: row.accountName,
+          // Last four only: the log is read by anyone with audit access, and
+          // a full account number there is more exposure than the record
+          // needs.
+          accountNumber: `••••${row.accountNumber.slice(-4)}`,
+          usableForInvoice: row.usableForInvoice,
+          usableForCheckout: row.usableForCheckout,
+        },
+      });
     }
 
     return row;
@@ -237,7 +271,12 @@ export class CompanyBankAccountsService {
       .execute();
   }
 
-  async update(companyId: string, id: string, input: UpdateBankAccountInput) {
+  async update(
+    companyId: string,
+    id: string,
+    input: UpdateBankAccountInput,
+    actor?: { id: string; ip?: string },
+  ) {
     const current = await this.findById(companyId, id);
 
     /**
@@ -305,6 +344,48 @@ export class CompanyBankAccountsService {
       .returning()
       .execute();
 
+    // A diff, not a dump: "what changed" is the question the log answers,
+    // and listing every field makes an owner hunt for the one that moved.
+    if (actor) {
+      const changed: Record<string, { from: unknown; to: unknown }> = {};
+      const track = <K extends keyof typeof row>(key: K, label = key) => {
+        if (current[key] !== row[key]) {
+          changed[label as string] = { from: current[key], to: row[key] };
+        }
+      };
+
+      track('label');
+      track('bankName');
+      track('accountName');
+      track('usableForInvoice');
+      track('usableForCheckout');
+      track('sortCode');
+      if (current.accountNumber !== row.accountNumber) {
+        changed.accountNumber = {
+          from: `••••${current.accountNumber.slice(-4)}`,
+          to: `••••${row.accountNumber.slice(-4)}`,
+        };
+      }
+      // Losing verification means the account can no longer take payouts,
+      // which is worth seeing even though nobody set it directly.
+      if (!!current.verifiedAt !== !!row.verifiedAt) {
+        changed.verified = { from: !!current.verifiedAt, to: !!row.verifiedAt };
+      }
+
+      if (Object.keys(changed).length > 0) {
+        await this.audit.logAction({
+          action: 'update',
+          entity: 'bank_account',
+          entityId: row.id,
+          userId: actor.id,
+          companyId,
+          ipAddress: actor.ip,
+          details: `Updated bank account "${row.label}"`,
+          changes: changed,
+        });
+      }
+    }
+
     if (input.usableForCheckout === true) {
       await this.clearOtherCheckoutAccounts(
         companyId,
@@ -320,7 +401,11 @@ export class CompanyBankAccountsService {
     return row;
   }
 
-  async remove(companyId: string, id: string) {
+  async remove(
+    companyId: string,
+    id: string,
+    actor?: { id: string; ip?: string },
+  ) {
     const account = await this.findById(companyId, id);
 
     if (account.isPayoutAccount) {
@@ -341,6 +426,26 @@ export class CompanyBankAccountsService {
 
     // The deleted account may have been the scope's checkout account.
     await this.ensureCheckoutAccount(companyId, account.storeId ?? null);
+
+    if (actor) {
+      await this.audit.logAction({
+        action: 'delete',
+        entity: 'bank_account',
+        entityId: account.id,
+        userId: actor.id,
+        companyId,
+        ipAddress: actor.ip,
+        details: `Removed bank account "${account.label}"`,
+        // The row is gone, so the log is the only remaining record of what
+        // it was.
+        changes: {
+          label: account.label,
+          bankName: account.bankName,
+          accountName: account.accountName,
+          accountNumber: `••••${account.accountNumber.slice(-4)}`,
+        },
+      });
+    }
 
     return { success: true };
   }

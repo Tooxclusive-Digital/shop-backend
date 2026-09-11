@@ -12,7 +12,7 @@ import { AuditService } from 'src/domains/audit/audit.service';
 import { CreateAnalyticsInput } from './input/create-analytics.type';
 import { UpdateAnalyticsInput } from './input/update-analytics.type';
 import { AnalyticsProviders, isValidProvider } from './analytics.providers';
-import type { User } from 'src/channels/admin/common/types/user.type';
+import type { User } from 'src/domains/iam/types/user.type';
 import { analyticsIntegrations } from 'src/infrastructure/drizzle/schema';
 
 @Injectable()

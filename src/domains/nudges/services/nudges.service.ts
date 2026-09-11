@@ -12,9 +12,9 @@ import {
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
 import { DashboardExtendedAnalyticsService } from 'src/domains/analytics/services/dashboard-extended-analytics.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
-import { planHasFeature } from 'src/channels/admin/common/guards/plan-features.map';
-import { isSubscriptionUsable } from 'src/channels/admin/common/guards/subscription-status.util';
-import type { PlanFeatureKey } from 'src/channels/admin/common/decorator/require-plan-feature.decorator';
+import { planHasFeature } from 'src/domains/subscriptions/plan-features.map';
+import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
+import type { PlanFeatureKey } from 'src/domains/subscriptions/plan-feature-key';
 import type { NudgeType } from 'src/infrastructure/drizzle/schema/nudges/nudges.schema';
 
 // Each nudge type requires the viewer to both (a) belong to a company whose

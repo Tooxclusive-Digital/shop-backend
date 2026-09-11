@@ -7,7 +7,7 @@ import {
   inventoryLocations,
   services,
 } from 'src/infrastructure/drizzle/schema';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { ManualOrdersService } from './manual-orders.service';
 
 type TxOrDb = DbType | any;

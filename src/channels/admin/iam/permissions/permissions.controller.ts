@@ -9,7 +9,7 @@ import {
   SetMetadata,
   Ip,
 } from '@nestjs/common';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { CreatePermissionDto } from './dto/create-permission.dto';
 import { UpdateCompanyPermissionsDto } from './dto/update-company-permission.dto';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';

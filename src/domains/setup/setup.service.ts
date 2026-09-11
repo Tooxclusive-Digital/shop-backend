@@ -23,7 +23,7 @@ import {
   orderSeries,
   quoteSeries,
 } from 'src/infrastructure/drizzle/schema';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { SetupCreateStoreAndDomainInput } from './input/setup-store.type';
 
 @Injectable()

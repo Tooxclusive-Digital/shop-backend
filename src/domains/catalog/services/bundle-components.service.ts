@@ -15,7 +15,7 @@ import {
   bundleSettings,
 } from 'src/infrastructure/drizzle/schema';
 import { AuditService } from 'src/domains/audit/audit.service';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { BundleComponentInput } from '../input/bundle-component.type';
 
 // Admin-facing CRUD for a "premium" bundle's components + discount setting.

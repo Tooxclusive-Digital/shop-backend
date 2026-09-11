@@ -18,7 +18,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { CreateStoreInput } from './input/create-store.type';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { UpdateStoreInput } from './input/update-store.type';

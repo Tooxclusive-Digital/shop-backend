@@ -15,7 +15,7 @@ import { LoginDto } from '../dto/login.dto';
 import { GoogleLoginDto } from '../dto/google-login.dto';
 import { VerifyLoginDto } from '../dto/token.dto';
 import { DeleteAccountDto } from '../dto/delete-account.dto';
-import { JwtType, User } from 'src/channels/admin/common/types/user.type';
+import { JwtType, User } from 'src/domains/iam/types/user.type';
 import { AuthService } from 'src/domains/auth/services';
 import { RefreshJwtGuard } from '../../common/guards/refresh.guard';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';

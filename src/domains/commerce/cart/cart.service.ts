@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { CreateCartInput } from './input/create-cart.type';
 import { CartQueryService } from './services/cart-query.service';
 import { CartLifecycleService } from './services/cart-lifecycle.service';

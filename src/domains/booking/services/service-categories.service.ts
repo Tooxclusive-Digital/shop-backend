@@ -10,7 +10,7 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { serviceCategories, services } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { CreateServiceCategoryInput } from '../input/create-service-category.type';
 import { UpdateServiceCategoryInput } from '../input/update-service-category.type';
 import { slugify } from 'src/domains/catalog/utils/slugify';

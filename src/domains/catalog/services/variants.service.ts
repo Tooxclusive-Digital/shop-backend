@@ -18,7 +18,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { CreateVariantInput } from '../input/variants/create-variant.type';
 import { UpdateVariantInput } from '../input/variants/update-variant.type';
 import { VariantQueryInput } from '../input/variants/variant-query.type';

@@ -19,7 +19,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { CreateCategoryInput } from '../input/categories/create-category.type';
 import { UpdateCategoryInput } from '../input/categories/update-category.type';
 import { AssignCategoriesInput } from '../input/categories/assign-categories.type';

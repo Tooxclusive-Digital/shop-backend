@@ -13,7 +13,7 @@ import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
-import { User } from '../common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { AssistantChatService } from 'src/domains/assistant/services/assistant-chat.service';
 import { ChatMessageDto } from './dto/chat-message.dto';
 import { HistoryQueryDto } from './dto/history-query.dto';

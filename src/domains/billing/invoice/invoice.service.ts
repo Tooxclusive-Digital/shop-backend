@@ -29,7 +29,7 @@ import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { CreateInvoiceFromOrderInput } from './inputs/create-invoice-from-order.input';
 import { ListInvoicesQueryInput } from './inputs/list-invoices.query.input';
 import { UpdateInvoiceLineInput } from './inputs/update-invoice-line.input';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { ZohoInvoicesService } from 'src/domains/integration/zoho/zoho-invoices.service';
 import { ZohoService } from 'src/domains/integration/zoho/zoho.service';
 

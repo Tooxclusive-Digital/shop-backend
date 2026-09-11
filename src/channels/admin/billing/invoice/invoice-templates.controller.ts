@@ -10,7 +10,7 @@ import {
   SetMetadata,
   UseGuards,
 } from '@nestjs/common';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { UpdateInvoiceBrandingDto } from './dto/invoice-templates-dto/update-invoice-branding.dto';
 import { UpdateInvoiceLogoDto } from './dto/invoice-templates-dto/update-invoice-logo.dto';

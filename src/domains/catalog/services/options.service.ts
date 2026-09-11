@@ -11,7 +11,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { CreateOptionInput } from '../input/options/create-option.type';
 import { CreateOptionValueInput } from '../input/options/create-option-value.type';
 import { UpdateOptionInput } from '../input/options/update-option.type';

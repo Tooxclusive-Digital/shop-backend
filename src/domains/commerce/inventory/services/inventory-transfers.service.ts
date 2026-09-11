@@ -20,7 +20,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { CreateTransferInput } from '../input/create-transfer.type';
 import { UpdateTransferStatusInput } from '../input/update-transfer-status.type';
 import { InventoryLocationsService } from './inventory-locations.service';

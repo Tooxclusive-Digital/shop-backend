@@ -17,7 +17,7 @@ import { ZohoService } from './zoho.service';
 import { getZohoApiBase } from './zoho.oauth';
 import { AuditService } from 'src/domains/audit/audit.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { User } from 'src/channels/admin/common/types/user.type';
+import { User } from 'src/domains/iam/types/user.type';
 import { ZohoCommonHelper } from './helpers/zoho-common.helper';
 
 type ZohoEstimateCreateResponse = {

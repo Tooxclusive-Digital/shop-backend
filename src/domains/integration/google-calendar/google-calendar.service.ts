@@ -10,7 +10,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import type { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditService } from 'src/domains/audit/audit.service';
-import type { User } from 'src/channels/admin/common/types/user.type';
+import type { User } from 'src/domains/iam/types/user.type';
 import { googleCalendarConnections } from 'src/infrastructure/drizzle/schema';
 import { UpsertGoogleCalendarConnectionInput } from './inputs/upsert-google-calendar-connect';
 import { UpdateGoogleCalendarConnectionInput } from './inputs/update-google-calendar-connect';

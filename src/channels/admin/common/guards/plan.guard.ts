@@ -10,9 +10,12 @@ import {
   PLAN_FEATURE_KEY,
   PlanFeatureKey,
 } from '../decorator/require-plan-feature.decorator';
-import { FEATURE_MIN_PLAN, planHasFeature } from './plan-features.map';
+import {
+  FEATURE_MIN_PLAN,
+  planHasFeature,
+} from 'src/domains/subscriptions/plan-features.map';
 import { AuthenticatedRequest } from '../types/custom-request.interface';
-import { isSubscriptionUsable } from './subscription-status.util';
+import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
 
 @Injectable()
 export class PlanGuard implements CanActivate {

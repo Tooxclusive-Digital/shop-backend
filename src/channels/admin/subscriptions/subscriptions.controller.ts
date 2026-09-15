@@ -24,6 +24,7 @@ import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { User } from 'src/domains/iam/types/user.type';
 import { SubscriptionPlansService } from 'src/domains/subscriptions/services/subscription-plans.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
+import { ProductsService } from 'src/domains/catalog/services/products.service';
 import { CreditTopupService } from 'src/domains/subscriptions/services/credit-topup.service';
 import { SubscriptionWebhookService } from 'src/domains/subscriptions/services/subscription-webhook.service';
 import { SubscriptionInvoicesService } from 'src/domains/subscriptions/services/subscription-invoices.service';
@@ -43,6 +44,7 @@ import { BillingSummaryService } from 'src/domains/subscriptions/services/billin
 export class SubscriptionsController extends BaseController {
   constructor(
     private readonly plans: SubscriptionPlansService,
+    private readonly products: ProductsService,
     private readonly subscriptions: CompanySubscriptionsService,
     private readonly topup: CreditTopupService,
     private readonly invoices: SubscriptionInvoicesService,
@@ -61,8 +63,17 @@ export class SubscriptionsController extends BaseController {
 
   // ── Current subscription ──────────────────────────────────
   @Get('me')
-  getMySubscription(@CurrentUser() user: User) {
-    return this.subscriptions.getWithPlan(user.companyId);
+  async getMySubscription(@CurrentUser() user: User) {
+    // hasProducts rides along on a call the admin already makes before
+    // rendering its sidebar, rather than adding a request of its own to
+    // every page. Not folded into getWithPlan: five other callers use
+    // that and none of them wants a product lookup.
+    const [subscription, hasProducts] = await Promise.all([
+      this.subscriptions.getWithPlan(user.companyId),
+      this.products.hasAnyProduct(user.companyId),
+    ]);
+
+    return { ...subscription, hasProducts };
   }
 
   // ── Cancel subscription ───────────────────────────────────

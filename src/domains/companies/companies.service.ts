@@ -10,7 +10,11 @@ import { eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { companies, users } from 'src/infrastructure/drizzle/schema';
+import {
+  companies,
+  companySubscriptions,
+  users,
+} from 'src/infrastructure/drizzle/schema';
 import { PermissionsService } from '../iam/permissions/permissions.service';
 import { CompanySettingsService } from '../company-settings/company-settings.service';
 import { VerificationService, TokenGeneratorService } from '../auth/services';
@@ -74,6 +78,7 @@ export class CompaniesService {
       .values({
         name: dto.companyName,
         country: dto.country,
+        useCase: dto.useCase ?? null,
         slug: dto.slug.toLowerCase(),
         defaultCurrency: currencyForCountry(dto.country),
         trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000), // 14 days
@@ -163,6 +168,25 @@ export class CompaniesService {
 
     // 4) start 14-day trial ← new
     await this.subscriptions.startTrial(company.id);
+
+    // 4b) Bookings entitlement, from the use case picked at signup.
+    // After startTrial, which is what creates the subscription row this
+    // writes to. Granted here rather than waiting for store setup so a
+    // services merchant sees Bookings from their first session.
+    const [{ useCase } = { useCase: null }] = await this.db
+      .select({ useCase: companies.useCase })
+      .from(companies)
+      .where(eq(companies.id, company.id))
+      .limit(1)
+      .execute();
+
+    if (useCase === 'booking') {
+      await this.db
+        .update(companySubscriptions)
+        .set({ bookingsEnabled: true, updatedAt: new Date() })
+        .where(eq(companySubscriptions.companyId, company.id))
+        .execute();
+    }
 
     // 5) onboarding email drip (fire-and-forget — never blocks signup)
     const [owner] = await this.db

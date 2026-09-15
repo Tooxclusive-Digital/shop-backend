@@ -56,6 +56,11 @@ export class CompaniesController {
         companyName: dto.companyName,
         slug: dto.slug,
         country: dto.country,
+        // Listed explicitly because this path rebuilds the input field
+        // by field rather than passing the dto through — omitting it
+        // would silently drop the bookings entitlement for anyone who
+        // signs up with Google.
+        useCase: dto.useCase,
         firstName: dto.firstName ?? profile.firstName ?? 'Owner',
         lastName: dto.lastName ?? profile.lastName ?? '',
         email: profile.email,

@@ -1,5 +1,10 @@
 import {
+  COMPANY_USE_CASES,
+  type CompanyUseCase,
+} from 'src/domains/companies/use-case';
+import {
   IsBoolean,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -23,6 +28,12 @@ export class CreateCompanyGoogleDto {
   @IsString()
   @IsNotEmpty()
   country: string;
+
+  // Required at registration: it decides the bookings entitlement, so a
+  // missing value would silently leave a services merchant without the
+  // feature they signed up for.
+  @IsIn(COMPANY_USE_CASES)
+  useCase: CompanyUseCase;
 
   @IsString()
   @MinLength(20)

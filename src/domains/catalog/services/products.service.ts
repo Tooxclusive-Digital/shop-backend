@@ -777,6 +777,28 @@ export class ProductsService {
 
   // Usage signal for the admin nav's progressive disclosure — "has this
   // merchant ever created a bundle" — not a full listing, just a cheap count.
+  /**
+   * Whether the company has any product at all.
+   *
+   * Backs the admin sidebar's hiding of the stock-dependent sections —
+   * Collections, Bundles and the Inventory group have no meaning for a
+   * services merchant who sells nothing. EXISTS rather than a count:
+   * the caller only asks "any?", and this runs on every page load.
+   *
+   * Products itself is never hidden, so adding the first one is always
+   * reachable and makes the rest reappear.
+   */
+  async hasAnyProduct(companyId: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ one: sql<number>`1` })
+      .from(products)
+      .where(and(eq(products.companyId, companyId), isNull(products.deletedAt)))
+      .limit(1)
+      .execute();
+
+    return !!row;
+  }
+
   async countBundles(companyId: string): Promise<number> {
     const [{ count }] = await this.db
       .select({ count: sql<number>`count(*)` })

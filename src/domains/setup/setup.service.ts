@@ -22,6 +22,7 @@ import {
   invoiceSeries,
   orderSeries,
   quoteSeries,
+  companySubscriptions,
 } from 'src/infrastructure/drizzle/schema';
 import { User } from 'src/domains/iam/types/user.type';
 import { SetupCreateStoreAndDomainInput } from './input/setup-store.type';
@@ -219,6 +220,29 @@ export class SetupService {
           .execute();
 
         if (c) updatedCompany = c;
+      }
+
+      // Bookings entitlement, from the use case the merchant picked at
+      // setup. It lives on the subscription rather than the company
+      // because it is an entitlement, not a profile field — but it is
+      // deliberately not tied to a plan tier, so any plan can have it.
+      //
+      // A backstop, not the primary path: the use case is asked at
+      // registration now, and companies.service.ts grants this right
+      // after startTrial. This catches a company whose use_case was set
+      // some other way — reading the persisted value rather than the
+      // input, since setup no longer sends one.
+      //
+      // Only ever granted, never revoked: a company may have been given
+      // bookings by hand, and re-running setup should not take that
+      // away. null and false read the same everywhere, so not writing is
+      // the safe no-op.
+      if (updatedCompany.useCase === 'booking') {
+        await tx
+          .update(companySubscriptions)
+          .set({ bookingsEnabled: true, updatedAt: new Date() })
+          .where(eq(companySubscriptions.companyId, companyId))
+          .execute();
       }
 
       // 1) slug unique

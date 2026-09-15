@@ -1,3 +1,4 @@
+import { CatalogModule } from 'src/domains/catalog/catalog.module';
 import { Module } from '@nestjs/common';
 import {
   SubscriptionsController,
@@ -10,7 +11,10 @@ import {
 import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
 
 @Module({
-  imports: [SubscriptionsModule],
+  // CatalogModule for ProductsService: /subscriptions/me returns a
+  // hasProducts flag the admin sidebar uses to hide the stock-dependent
+  // sections, so the flag rides along on a call it already makes.
+  imports: [SubscriptionsModule, CatalogModule],
   controllers: [
     SubscriptionsController,
     BillingWebhookController,

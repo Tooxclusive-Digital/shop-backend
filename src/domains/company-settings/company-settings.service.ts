@@ -5,7 +5,11 @@ import type { CompanySettingSeed } from './settings/types';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { companies, companySettings } from 'src/infrastructure/drizzle/schema';
+import {
+  companies,
+  companySettings,
+  companySubscriptions,
+} from 'src/infrastructure/drizzle/schema';
 import { eq, sql, and } from 'drizzle-orm';
 
 @Injectable()
@@ -170,16 +174,45 @@ export class CompanySettingsService {
   // -----------------------------
   // Onboarding helpers
   // -----------------------------
+  /**
+   * The setup checklist, shaped to the business.
+   *
+   * A bookings merchant has no products to add and nothing to ship, so
+   * telling them their setup is incomplete until they do both is both
+   * wrong and discouraging — the banner would never reach 5 of 5. They
+   * get services and availability in place of those two instead.
+   *
+   * Keyed on the same bookings entitlement the admin nav reads, so the
+   * checklist and the sidebar agree about what kind of business this is.
+   */
   async getOnboardingChecklist(companyId: string) {
-    const settings = await this.getSettingsByPrefix(companyId, 'onboarding.');
+    const [settings, sub] = await Promise.all([
+      this.getSettingsByPrefix(companyId, 'onboarding.'),
+      this.db.query.companySubscriptions.findFirst({
+        columns: { bookingsEnabled: true },
+        where: eq(companySubscriptions.companyId, companyId),
+      }),
+    ]);
 
-    return {
+    const common = {
       payment_setup: !!settings['onboarding.payment_setup_complete'],
       online_store_customization:
         !!settings['onboarding.online_store_customization_complete'],
+      tax_review: !!settings['onboarding.tax_review_complete'],
+    };
+
+    if (sub?.bookingsEnabled === true) {
+      return {
+        ...common,
+        services_added: !!settings['onboarding.services_added_complete'],
+        availability_set: !!settings['onboarding.availability_set_complete'],
+      };
+    }
+
+    return {
+      ...common,
       shipping_setup: !!settings['onboarding.shipping_setup_complete'],
       products_added: !!settings['onboarding.products_added_complete'],
-      tax_review: !!settings['onboarding.tax_review_complete'],
     };
   }
 

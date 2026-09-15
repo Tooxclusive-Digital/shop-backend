@@ -5,6 +5,7 @@ import { products } from './products.schema';
 import { productVariants } from './variants.schema';
 import { productOptions, productOptionValues } from './options.schema';
 import { productColors } from './product-colors.schema';
+import { productSpecs } from './product-specs.schema';
 import { productImages } from './images.schema';
 import { categories, productCategories } from './categories.schema';
 import { bundleItems } from './bundle-items.schema';
@@ -15,6 +16,7 @@ import { bundleSettings } from './bundle-settings.schema';
 export const productsRelations = relations(products, ({ one, many }) => ({
   variants: many(productVariants),
   options: many(productOptions),
+  specs: many(productSpecs),
   images: many(productImages),
   productCategories: many(productCategories),
 
@@ -136,5 +138,14 @@ export const bundleItemsRelations = relations(bundleItems, ({ one }) => ({
   componentVariant: one(productVariants, {
     fields: [bundleItems.componentVariantId],
     references: [productVariants.id],
+  }),
+}));
+
+// Product Specs ---------------------------------------------------------------
+
+export const productSpecsRelations = relations(productSpecs, ({ one }) => ({
+  product: one(products, {
+    fields: [productSpecs.productId],
+    references: [products.id],
   }),
 }));

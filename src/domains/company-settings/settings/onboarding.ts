@@ -21,6 +21,10 @@ export const onboardingSettings: CompanySettingSeed[] = [
     key: 'onboarding.products_added_complete',
     value: false,
   },
+  // Bookings-shaped equivalents of products_added and shipping_setup —
+  // see getOnboardingChecklist, which returns one pair or the other.
+  { key: 'onboarding.services_added_complete', value: false },
+  { key: 'onboarding.availability_set_complete', value: false },
 
   // -----------------
   // Recommended / optional steps

@@ -86,6 +86,20 @@ export type ProductDetailResponse = {
     options: string[];
   }[];
 
+  /**
+   * Grouped specifications. Empty for products with none, so a page
+   * renders its spec blocks only when there is data behind them.
+   */
+  specs: {
+    group: string | null;
+    items: {
+      key: string;
+      label: string;
+      value: string;
+      unit: string | null;
+    }[];
+  }[];
+
   description: string;
   short_description: string;
 
@@ -162,6 +176,8 @@ type ProductListRowStoreFront = {
   stock?: number;
 
   attributes?: ReturnType<typeof mapProductAttributes>;
+  /** Grouped specifications; empty for products with none. */
+  specs?: ReturnType<typeof mapProductSpecs>;
   variations?: ReturnType<typeof mapVariantToWooLike>[];
 };
 
@@ -256,6 +272,51 @@ function getVariantRegularPrice(v: VariantRow): number {
 
 function getVariantSalePrice(v: VariantRow): number | null {
   return v.salePrice != null ? Number(v.salePrice) : null;
+}
+
+/**
+ * Specs as the storefront consumes them: grouped, ordered, and carrying
+ * the label the shopper reads.
+ *
+ * Grouping happens here rather than on the client because the group is
+ * what decides layout — a "dimensions" group renders a size table, a
+ * "layers" group an ordered list — and every consumer would otherwise
+ * reimplement the same reduce.
+ */
+export function mapProductSpecs(product: ProductWithRelations) {
+  const rows = ((product as any).specs ?? []) as Array<{
+    group: string | null;
+    key: string;
+    label: string;
+    value: string;
+    unit: string | null;
+    position: number;
+  }>;
+
+  if (!rows.length) return [];
+
+  const byGroup = new Map<string, typeof rows>();
+  for (const row of rows) {
+    // Null group is a real bucket, not missing data — those render in a
+    // generic table rather than being dropped.
+    const group = row.group ?? '';
+    const list = byGroup.get(group) ?? [];
+    list.push(row);
+    byGroup.set(group, list);
+  }
+
+  return [...byGroup.entries()].map(([group, items]) => ({
+    group: group || null,
+    items: items
+      .slice()
+      .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+      .map((i) => ({
+        key: i.key,
+        label: i.label,
+        value: i.value,
+        unit: i.unit,
+      })),
+  }));
 }
 
 export function mapProductAttributes(product: ProductWithRelations) {
@@ -484,6 +545,7 @@ export function mapProductToDetailResponse(
   }));
 
   const attributes = mapProductAttributes(product);
+  const specs = mapProductSpecs(product);
   const activeVariants = (product.variants ?? []).filter((v) => v.isActive);
 
   const isVariable =
@@ -591,6 +653,7 @@ export function mapProductToDetailResponse(
 
     categories,
     attributes,
+    specs,
 
     description: product.description ?? '',
     short_description: '',
@@ -752,6 +815,7 @@ export function mapProductToCollectionListResponse(
 
   /* ================= ATTRIBUTES ================= */
   const attributes = mapProductAttributes(product);
+  const specs = mapProductSpecs(product);
   const isVariable = attributes.some((a) => a.variation);
 
   /* ================= VARIATIONS ================= */
@@ -796,6 +860,7 @@ export function mapProductToCollectionListResponse(
 
     categories,
     attributes,
+    specs,
     variations,
 
     price_html: buildPriceHtmlRange(minEffective, maxEffective, currency),

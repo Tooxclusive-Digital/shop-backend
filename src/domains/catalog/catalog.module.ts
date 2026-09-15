@@ -3,6 +3,7 @@ import { ProductsService } from './services/products.service';
 import { VariantsService } from './services/variants.service';
 import { ProductImportService } from './import/product-import.service';
 import { ProductColorsService } from './services/product-colors.service';
+import { ProductSpecsService } from './services/product-specs.service';
 import { OptionsService } from './services/options.service';
 import { ImagesService } from './services/images.service';
 import { CategoriesService } from './services/categories.service';
@@ -25,6 +26,7 @@ import { InventoryAvailabilityService } from '../commerce/inventory/services/inv
   providers: [
     ProductImportService,
     ProductColorsService,
+    ProductSpecsService,
     ProductsService,
     InventoryAvailabilityService,
     VariantsService,
@@ -48,6 +50,7 @@ import { InventoryAvailabilityService } from '../commerce/inventory/services/inv
   exports: [
     ProductImportService,
     ProductColorsService,
+    ProductSpecsService,
     ProductsService,
     BarcodeService,
     VariantsService,

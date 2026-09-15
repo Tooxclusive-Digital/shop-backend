@@ -1499,6 +1499,10 @@ export class ProductsService {
       with: {
         variants: true,
         options: { with: { values: { with: { color: true } } } },
+        // Specs ride along on the relation the storefront already
+        // loads: a handful of rows per product, and the blocks they
+        // drive are rendered on the same page as the options.
+        specs: true,
         images: true,
         productCategories: { with: { category: true } },
         defaultVariant: true,
@@ -1572,6 +1576,10 @@ export class ProductsService {
         defaultImage: true,
         variants: { with: { image: true } },
         options: { with: { values: { with: { color: true } } } },
+        // Specs ride along on the relation the storefront already
+        // loads: a handful of rows per product, and the blocks they
+        // drive are rendered on the same page as the options.
+        specs: true,
         images: true,
         productCategories: { with: { category: true } },
         defaultVariant: true,
@@ -3076,6 +3084,10 @@ export class ProductsService {
           defaultImage: true,
           images: true,
           options: { with: { values: { with: { color: true } } } },
+          // Specs ride along on the relation the storefront already
+          // loads: a handful of rows per product, and the blocks they
+          // drive are rendered on the same page as the options.
+          specs: true,
           productCategories: { with: { category: true } },
           // Colour swatches + hover image-swap on the storefront card read
           // variations off each product — only meaningful for variable

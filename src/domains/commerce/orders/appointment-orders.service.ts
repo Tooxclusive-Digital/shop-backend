@@ -1,10 +1,13 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   appointments,
   inventoryLocations,
+  orderEvents,
+  orders,
+  payments,
   services,
 } from 'src/infrastructure/drizzle/schema';
 import { User } from 'src/domains/iam/types/user.type';
@@ -165,5 +168,190 @@ export class AppointmentOrdersService {
       .execute();
 
     return { orderId: order.id, created: true };
+  }
+
+  /**
+   * What is still owed on an appointment's order, in minor units.
+   *
+   * Reads the `payments` ledger rather than `invoices.paidMinor`: booking
+   * money is recorded through PaymentService.recordOrderPayment, which
+   * writes payments with invoiceId null, so the invoice rollup reads 0
+   * for a deposit that was genuinely taken.
+   */
+  async getOutstandingMinor(
+    tx: TxOrDb,
+    companyId: string,
+    orderId: string,
+  ): Promise<{
+    totalMinor: number;
+    paidMinor: number;
+    outstandingMinor: number;
+  }> {
+    const [order] = await tx
+      .select()
+      .from(orders)
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .execute();
+
+    if (!order) throw new BadRequestException('Order not found');
+
+    const [{ paid }] = await tx
+      .select({
+        paid: sql<number>`COALESCE(SUM(${payments.amountMinor}), 0)`,
+      })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.companyId, companyId),
+          eq(payments.orderId, orderId),
+          eq(payments.status, 'succeeded'),
+        ),
+      )
+      .execute();
+
+    // Same fallback as recordOrderPayment: some orders never had
+    // totalMinor populated.
+    const totalMinor =
+      Number((order as any).totalMinor) ||
+      Math.round(Number((order as any).total ?? 0) * 100);
+    const paidMinor = Number(paid ?? 0);
+
+    return {
+      totalMinor,
+      paidMinor,
+      outstandingMinor: Math.max(totalMinor - paidMinor, 0),
+    };
+  }
+
+  /**
+   * Marks a service order fulfilled.
+   *
+   * Separate from OrdersService.fulfil, which reserves and then deducts
+   * stock for every line. A service order has no variant lines at all —
+   * addServiceItem never sets variantId — so that path is a guaranteed
+   * no-op wrapped in inventory machinery, and any future change to it
+   * would be reasoning about stock for a haircut. This writes the status
+   * transition and nothing else.
+   *
+   * fulfilledAt matters beyond bookkeeping: it is the date gross-sales
+   * analytics recognises revenue on, so a completed appointment whose
+   * order never reaches 'fulfilled' is work done that never counts as a
+   * sale.
+   */
+  async fulfilServiceOrder(
+    tx: TxOrDb,
+    companyId: string,
+    orderId: string,
+    actor?: User,
+    ip?: string,
+    message = 'Service order fulfilled',
+  ) {
+    const [before] = await tx
+      .select()
+      .from(orders)
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .for('update')
+      .execute();
+
+    if (!before) throw new BadRequestException('Order not found');
+
+    // Already closed out — nothing to do, and re-stamping fulfilledAt
+    // would move the revenue-recognition date.
+    if (
+      ['fulfilled', 'cancelled', 'refunded', 'void'].includes(before.status)
+    ) {
+      return before;
+    }
+
+    const [updated] = await tx
+      .update(orders)
+      .set({
+        status: 'fulfilled',
+        fulfilledAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .returning()
+      .execute();
+
+    await tx.insert(orderEvents).values({
+      companyId,
+      orderId,
+      type: 'order_fulfilled',
+      fromStatus: before.status,
+      toStatus: 'fulfilled',
+      actorUserId: actor?.id ?? null,
+      ipAddress: ip ?? null,
+      message,
+    });
+
+    return updated;
+  }
+
+  /**
+   * Closes out the order behind a no-show.
+   *
+   * Not OrdersService.cancel: that rejects a 'draft' order (which is what
+   * a booking order is until money lands) and reads invoices.paidMinor to
+   * decide whether a refund is involved — which is 0 for booking deposits,
+   * for the reason getOutstandingMinor documents. The refund decision here
+   * comes from the merchant instead, who is the only one who knows whether
+   * they gave the money back.
+   */
+  async closeNoShowOrder(
+    tx: TxOrDb,
+    companyId: string,
+    orderId: string,
+    depositRefunded: boolean,
+    actor?: User,
+    ip?: string,
+  ) {
+    const [before] = await tx
+      .select()
+      .from(orders)
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .for('update')
+      .execute();
+
+    if (!before) throw new BadRequestException('Order not found');
+
+    if (['cancelled', 'refunded', 'void'].includes(before.status)) {
+      return before;
+    }
+
+    const { paidMinor } = await this.getOutstandingMinor(
+      tx,
+      companyId,
+      orderId,
+    );
+
+    // 'refunded' only where there was money to give back. A no-show on a
+    // booking that never paid a deposit is just a cancellation.
+    const status = depositRefunded && paidMinor > 0 ? 'refunded' : 'cancelled';
+
+    const [updated] = await tx
+      .update(orders)
+      .set({ status, updatedAt: new Date() })
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .returning()
+      .execute();
+
+    await tx.insert(orderEvents).values({
+      companyId,
+      orderId,
+      type: status === 'refunded' ? 'refunded' : 'order_cancelled',
+      fromStatus: before.status,
+      toStatus: status,
+      actorUserId: actor?.id ?? null,
+      ipAddress: ip ?? null,
+      message:
+        status === 'refunded'
+          ? 'Guest did not attend — deposit refunded'
+          : paidMinor > 0
+            ? 'Guest did not attend — deposit kept'
+            : 'Guest did not attend',
+    });
+
+    return updated;
   }
 }

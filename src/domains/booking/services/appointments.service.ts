@@ -545,31 +545,51 @@ export class AppointmentsService {
     }
 
     const isCancelling = dto.status === 'cancelled';
+    const isCompleting = dto.status === 'completed';
+    const isNoShow = dto.status === 'no_show';
 
-    const [updated] = await this.db
-      .update(appointments)
-      .set({
-        status: dto.status,
-        internalNote:
-          dto.internalNote !== undefined
-            ? dto.internalNote
-            : existing.internalNote,
-        cancelledAt: isCancelling ? new Date() : existing.cancelledAt,
-        cancellationReason: isCancelling
-          ? (dto.cancellationReason ?? existing.cancellationReason)
-          : existing.cancellationReason,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(appointments.companyId, companyId),
-          eq(appointments.id, appointmentId),
-        ),
-      )
-      .returning()
-      .execute();
+    // The work is done, so the money side follows from it rather than
+    // waiting on the merchant to go and repeat the outcome in Orders.
+    // Inside the same transaction as the status write, deliberately: if
+    // the settlement fails, the completion must fail with it, or a
+    // merchant is left with an appointment that says paid and an order
+    // that says otherwise. (Contrast the emails below, which are
+    // fire-and-forget precisely because they must not undo a committed
+    // status change.)
+    const updated = await this.db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(appointments)
+        .set({
+          status: dto.status,
+          internalNote:
+            dto.internalNote !== undefined
+              ? dto.internalNote
+              : existing.internalNote,
+          cancelledAt: isCancelling ? new Date() : existing.cancelledAt,
+          cancellationReason: isCancelling
+            ? (dto.cancellationReason ?? existing.cancellationReason)
+            : existing.cancellationReason,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(appointments.companyId, companyId),
+            eq(appointments.id, appointmentId),
+          ),
+        )
+        .returning()
+        .execute();
 
-    if (!updated) throw new NotFoundException('Appointment not found');
+      if (!row) throw new NotFoundException('Appointment not found');
+
+      if (isCompleting) {
+        await this.settleCompletedAppointment(tx, companyId, row, user, ip);
+      } else if (isNoShow) {
+        await this.settleNoShowAppointment(tx, companyId, row, dto, user, ip);
+      }
+
+      return row;
+    });
 
     await this.cache.bumpCompanyVersion(companyId);
 
@@ -682,6 +702,132 @@ export class AppointmentsService {
     }
 
     return updated;
+  }
+
+  /**
+   * Closes out the money side of a completed appointment: the balance is
+   * recorded as settled and the order is fulfilled.
+   *
+   * Recording the balance automatically assumes the guest paid at the
+   * appointment, which is the normal case for the businesses that take
+   * deposits — a salon, a clinic, a trade. The payment carries a note
+   * saying so, so a merchant who completed something early can find it
+   * and reverse it.
+   *
+   * Order matters: recordOrderPayment only accepts an order in
+   * pending_payment/pending_whatsapp/draft, so the balance has to land
+   * BEFORE the order is fulfilled, not after.
+   */
+  private async settleCompletedAppointment(
+    tx: any,
+    companyId: string,
+    appointment: typeof appointments.$inferSelect,
+    user?: User,
+    ip?: string,
+  ) {
+    // Nothing was ever chargeable — an appointment with no price and no
+    // deposit has no order and needs none.
+    const hasMoney =
+      Number(appointment.priceMinor ?? 0) > 0 ||
+      Number(appointment.depositMinor ?? 0) > 0;
+    if (!hasMoney && !appointment.orderId) return;
+
+    if (!user?.id) {
+      throw new BadRequestException(
+        'A staff user is required to complete a paid appointment',
+      );
+    }
+
+    const { orderId } = await this.appointmentOrders.ensureOrderForAppointment(
+      tx,
+      companyId,
+      appointment.id,
+      user,
+      ip,
+    );
+
+    const { outstandingMinor } =
+      await this.appointmentOrders.getOutstandingMinor(tx, companyId, orderId);
+
+    if (outstandingMinor > 0) {
+      await this.paymentService.recordOrderPayment(
+        {
+          orderId,
+          amount: outstandingMinor / 100,
+          currency: appointment.currency,
+          method: 'other',
+          reference: null,
+          note: 'Balance collected on completion',
+        },
+        companyId,
+        user.id,
+        { tx },
+      );
+    }
+
+    await this.appointmentOrders.fulfilServiceOrder(
+      tx,
+      companyId,
+      orderId,
+      user,
+      ip,
+      'Appointment completed — service delivered',
+    );
+
+    // The cached rollup on the appointment row, kept in step with the
+    // ledger it summarises (see appointments.schema.ts on paymentStatus).
+    await tx
+      .update(appointments)
+      .set({ paymentStatus: 'succeeded', updatedAt: new Date() })
+      .where(
+        and(
+          eq(appointments.companyId, companyId),
+          eq(appointments.id, appointment.id),
+        ),
+      )
+      .execute();
+  }
+
+  /**
+   * Closes out the order behind a no-show.
+   *
+   * Whether the deposit was refunded is not derivable — the money moved
+   * outside the system, if it moved at all — so the merchant is asked,
+   * and a no-show on a deposit-taking appointment is refused without an
+   * answer rather than guessing one.
+   */
+  private async settleNoShowAppointment(
+    tx: any,
+    companyId: string,
+    appointment: typeof appointments.$inferSelect,
+    dto: UpdateAppointmentStatusInput,
+    user?: User,
+    ip?: string,
+  ) {
+    // No order means no money ever landed: nothing to close out.
+    if (!appointment.orderId) return;
+
+    const { paidMinor } = await this.appointmentOrders.getOutstandingMinor(
+      tx,
+      companyId,
+      appointment.orderId,
+    );
+
+    if (paidMinor > 0 && dto.depositRefunded === undefined) {
+      throw new BadRequestException(
+        `This booking has ${(paidMinor / 100).toFixed(2)} ${appointment.currency} paid. ` +
+          'Say whether it was refunded before marking the guest as a no-show.',
+      );
+    }
+
+    await this.appointmentOrders.closeNoShowOrder(
+      tx,
+      companyId,
+      appointment.orderId,
+      dto.depositRefunded === true,
+      user,
+      ip,
+    );
   }
 
   /**

@@ -8,6 +8,7 @@ import { AdminProductsModule } from './products/products.module';
 import { BarcodeModule } from './barcode/barcode.module';
 import { AdminProductColorsModule } from './product-colors/product-colors.module';
 import { AdminProductSpecsModule } from './product-specs/product-specs.module';
+import { AdminOptionValueImagesModule } from './option-value-images/option-value-images.module';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { AdminProductSpecsModule } from './product-specs/product-specs.module';
     BarcodeModule,
     AdminProductColorsModule,
     AdminProductSpecsModule,
+    AdminOptionValueImagesModule,
   ],
 })
 export class AdminCatalogModule {}

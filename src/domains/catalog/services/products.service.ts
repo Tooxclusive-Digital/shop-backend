@@ -1548,7 +1548,11 @@ export class ProductsService {
       with: {
         variants: true,
         options: {
-          with: { values: { with: { color: true } } },
+          with: {
+            values: {
+              with: { color: true, images: { with: { image: true } } },
+            },
+          },
         },
         images: true,
         productCategories: {
@@ -1597,7 +1601,20 @@ export class ProductsService {
       with: {
         defaultImage: true,
         variants: { with: { image: true } },
-        options: { with: { values: { with: { color: true } } } },
+        // Colour-tagged galleries ride along with the option values,
+        // for the same reason specs do below: one small join on the
+        // page that actually renders them, and shipping the URLs
+        // inline means selecting a colour swaps the gallery with no
+        // round-trip. Deliberately NOT added to the list queries — a
+        // product card shows one image and would pay the join for
+        // nothing.
+        options: {
+          with: {
+            values: {
+              with: { color: true, images: { with: { image: true } } },
+            },
+          },
+        },
         // Specs ride along on the relation the storefront already
         // loads: a handful of rows per product, and the blocks they
         // drive are rendered on the same page as the options.

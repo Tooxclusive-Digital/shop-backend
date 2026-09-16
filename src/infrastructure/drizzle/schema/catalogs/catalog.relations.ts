@@ -7,6 +7,7 @@ import { productOptions, productOptionValues } from './options.schema';
 import { productColors } from './product-colors.schema';
 import { productSpecs } from './product-specs.schema';
 import { productImages } from './images.schema';
+import { productOptionValueImages } from './option-value-images.schema';
 import { categories, productCategories } from './categories.schema';
 import { bundleItems } from './bundle-items.schema';
 import { bundleComponents } from './bundle-components.schema';
@@ -73,7 +74,7 @@ export const productOptionsRelations = relations(
 
 export const productOptionValuesRelations = relations(
   productOptionValues,
-  ({ one }) => ({
+  ({ one, many }) => ({
     option: one(productOptions, {
       fields: [productOptionValues.productOptionId],
       references: [productOptions.id],
@@ -83,6 +84,28 @@ export const productOptionValuesRelations = relations(
     color: one(productColors, {
       fields: [productOptionValues.productColorId],
       references: [productColors.id],
+    }),
+    // The gallery shown when this value is selected. Empty for every
+    // value a merchant has not tagged, which is the default and renders
+    // exactly as it did before.
+    images: many(productOptionValueImages),
+  }),
+);
+
+export const productOptionValueImagesRelations = relations(
+  productOptionValueImages,
+  ({ one }) => ({
+    optionValue: one(productOptionValues, {
+      fields: [productOptionValueImages.optionValueId],
+      references: [productOptionValues.id],
+    }),
+    image: one(productImages, {
+      fields: [productOptionValueImages.imageId],
+      references: [productImages.id],
+    }),
+    product: one(products, {
+      fields: [productOptionValueImages.productId],
+      references: [products.id],
     }),
   }),
 );

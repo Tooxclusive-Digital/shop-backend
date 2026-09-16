@@ -30,7 +30,17 @@ export type ProductWithRelations = ProductRow & {
   images?: ProductImageRow[];
   defaultImage?: ProductImageRow | null;
 
-  options?: (ProductOptionRow & { values?: ProductOptionValueRow[] })[];
+  options?: (ProductOptionRow & {
+    values?: (ProductOptionValueRow & {
+      // Populated by the product query's `with`; absent everywhere the
+      // caller did not ask for it, which is most callers.
+      images?: {
+        position: number | null;
+        imageId: string;
+        image?: ProductImageRow | null;
+      }[];
+    })[];
+  })[];
 
   productCategories?: (ProductCategoryRow & {
     category?: CategoryRow | null;
@@ -84,6 +94,16 @@ export type ProductDetailResponse = {
     visible: boolean;
     variation: boolean;
     options: string[];
+    /** Merchant palette hex per value; absent for non-colour options. */
+    optionSwatches?: { value: string; hex: string | null }[];
+    /**
+     * The gallery for each value that has one — "Navy" -> its five
+     * shots. Absent when nothing is tagged, which is the default.
+     */
+    optionImages?: {
+      value: string;
+      images: { id: string; src: string; alt: string | null }[];
+    }[];
   }[];
 
   /**
@@ -343,6 +363,29 @@ export function mapProductAttributes(product: ProductWithRelations) {
         hex: (v as any).color?.hex ?? null,
       }))
       .filter((o) => o.hex),
+    // The gallery to show when this value is selected — the five Navy
+    // shots. Keyed by value string like optionSwatches above, not by
+    // option-value id: the storefront only ever sees `options` as
+    // strings, so ids would be unmatchable there.
+    //
+    // Omitted entirely when a merchant has tagged nothing, which is
+    // every product but the ones deliberately set up this way. The
+    // storefront falls back to the product's own gallery, exactly as
+    // before.
+    optionImages: (opt.values ?? [])
+      .map((v) => ({
+        value: v.value,
+        images: ((v as any).images ?? [])
+          .slice()
+          .sort((a: any, b: any) => (a.position ?? 0) - (b.position ?? 0))
+          .map((row: any) => ({
+            id: row.image?.id ?? row.imageId,
+            src: toCdnUrl(row.image?.url ?? ''),
+            alt: row.image?.altText ?? null,
+          }))
+          .filter((img: { src: string }) => !!img.src),
+      }))
+      .filter((o) => o.images.length),
   }));
 }
 

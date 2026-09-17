@@ -159,6 +159,7 @@ export class InventoryController extends BaseController {
       dto.safetyStock,
       user,
       ip,
+      dto.locationId ? { locationId: dto.locationId } : undefined,
     );
   }
 

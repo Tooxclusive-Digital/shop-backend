@@ -1,8 +1,14 @@
-import { IsInt, IsUUID, Min } from 'class-validator';
+import { IsInt, IsOptional, IsUUID, Min } from 'class-validator';
 
 export class SetInventoryLevelDto {
   @IsUUID()
   productVariantId: string;
+
+  /** Omit for the store's default warehouse — the original behaviour.
+   * A stock tally counts one location, so it names the one it counted. */
+  @IsOptional()
+  @IsUUID()
+  locationId?: string;
 
   @IsInt()
   @Min(0)

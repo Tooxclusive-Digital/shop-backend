@@ -154,6 +154,11 @@ export class InventoryStockService {
   /**
    * Hard-set the available quantity for a variant at a location.
    * Useful for initial stock, full stocktakes, etc.
+   *
+   * `locationId` is optional and falls back to the store's default
+   * warehouse, which is what every existing caller relies on. A stock
+   * tally counts one location and commits what it counted there, so it
+   * names that location explicitly.
    */
   async setInventoryLevel(
     companyId: string,
@@ -162,7 +167,7 @@ export class InventoryStockService {
     safetyStock = 0,
     user?: User,
     ip?: string,
-    opts?: SetInventoryOptions,
+    opts?: SetInventoryOptions & { locationId?: string },
   ) {
     const tx = opts?.tx ?? this.db;
 
@@ -176,10 +181,24 @@ export class InventoryStockService {
     });
     if (!variant) throw new NotFoundException('Variant not found');
 
-    const locationId = await this.getDefaultWarehouseLocationId(
-      companyId,
-      variant.storeId,
-    );
+    let locationId: string | null;
+    if (opts?.locationId) {
+      // Verified, not trusted: a location id from the client must belong
+      // to this company, or a tally could write stock into another
+      // tenant's warehouse.
+      const owned = await tx.query.inventoryLocations.findFirst({
+        columns: { id: true },
+        where: (f, { and, eq }) =>
+          and(eq(f.companyId, companyId), eq(f.id, opts.locationId!)),
+      });
+      if (!owned) throw new NotFoundException('Location not found');
+      locationId = owned.id;
+    } else {
+      locationId = await this.getDefaultWarehouseLocationId(
+        companyId,
+        variant.storeId,
+      );
+    }
 
     if (!locationId) {
       return { items: [], locationId: null };
@@ -436,6 +455,10 @@ export class InventoryStockService {
             ilike(products.name, q),
             ilike(productVariants.title, q),
             ilike(productVariants.sku, q),
+            // Barcode was selected in the result but never searched, so
+            // the mobile stock-adjust scanner could not find a variant
+            // by the code it had just scanned.
+            ilike(productVariants.barcode, q),
           ),
         );
       }

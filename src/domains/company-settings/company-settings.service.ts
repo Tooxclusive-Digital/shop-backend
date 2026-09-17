@@ -233,6 +233,11 @@ export class CompanySettingsService {
       | 'online_store_customization_complete'
       | 'shipping_setup_complete'
       | 'products_added_complete'
+      // Bookings-shaped equivalents — see getOnboardingChecklist, which
+      // returns this pair instead of products/shipping for a bookings
+      // company.
+      | 'services_added_complete'
+      | 'availability_set_complete'
       | 'checkout_review_complete'
       | 'tax_review_complete'
       | 'team_invite_complete',

@@ -15,6 +15,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { CreateServiceInput } from '../input/create-service.type';
 import { UpdateServiceInput } from '../input/update-service.type';
@@ -26,6 +27,7 @@ export class ServicesService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
     private readonly audit: AuditLogService,
+    private readonly companySettings: CompanySettingsService,
   ) {}
 
   // ----------------- Helpers -----------------
@@ -313,6 +315,14 @@ export class ServicesService {
       .execute();
 
     await this.cache.bumpCompanyVersion(companyId);
+
+    // The bookings-shaped counterpart to products_added — without this the
+    // checklist step could never complete, since nothing else writes it.
+    await this.companySettings.markOnboardingStep(
+      companyId,
+      'services_added_complete',
+      true,
+    );
 
     if (user && ip) {
       await this.audit.logAction({

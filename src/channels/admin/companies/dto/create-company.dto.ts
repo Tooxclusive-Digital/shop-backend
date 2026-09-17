@@ -29,11 +29,15 @@ export class CreateCompanyDto {
   @IsNotEmpty()
   country: string;
 
-  // Required at registration: it decides the bookings entitlement, so a
-  // missing value would silently leave a services merchant without the
-  // feature they signed up for.
+  // Optional on the wire, required by the current clients. It decides
+  // the bookings entitlement, so a merchant who answers it gets the
+  // feature they signed up for — but making it mandatory here rejected
+  // every signup from an already-released app that predates the field,
+  // which took registration down in production. New clients send it;
+  // older ones are recorded as null and can be granted bookings later.
+  @IsOptional()
   @IsIn(COMPANY_USE_CASES)
-  useCase: CompanyUseCase;
+  useCase?: CompanyUseCase;
 
   // ---- User (Owner) Information ----
   @IsString()

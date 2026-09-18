@@ -444,6 +444,8 @@ export class InvoiceTemplatesService {
         discount: '₦0',
         hasDiscount: false,
         tax: '₦1,875',
+        hasTax: true,
+        taxLabel: 'VAT (7.5%)',
         shipping: '₦0',
         total: '₦26,875',
         paid: '₦0',

@@ -506,6 +506,23 @@ export class InvoicePdfService {
       totals: {
         subtotal: fmt(inv.subtotalMinor as any),
         tax: fmt(inv.taxMinor as any),
+        hasTax: Number(inv.taxMinor ?? 0) > 0,
+        // Label the tax row with the real name/rate off the lines (e.g.
+        // "VAT (7.5%)") when every taxed line agrees — falls back to the
+        // generic "Tax" when lines mix rates, so the rate is never a lie.
+        taxLabel: (() => {
+          const labels = new Set(
+            lines
+              .filter((l: any) => Number(l.taxRateBps ?? 0) > 0)
+              .map(
+                (l: any) =>
+                  `${l.taxName ?? 'Tax'} (${(
+                    Number(l.taxRateBps ?? 0) / 100
+                  ).toFixed(1)}%)`,
+              ),
+          );
+          return labels.size === 1 ? [...labels][0] : 'Tax';
+        })(),
         discount: fmt((inv.discountMinor as any) ?? 0),
         hasDiscount: Number(inv.discountMinor ?? 0) > 0,
         total: fmt(inv.totalMinor as any),
@@ -565,6 +582,8 @@ export class InvoicePdfService {
       totals: {
         subtotal: fmt(2500000),
         tax: fmt(187500),
+        hasTax: true,
+        taxLabel: 'VAT (7.5%)',
         discount: fmt(0),
         hasDiscount: false,
         total: fmt(2687500),

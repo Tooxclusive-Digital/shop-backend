@@ -21,6 +21,7 @@ import { CreditModule } from 'src/domains/subscriptions/credits/credits.module';
 import { DiscountsModule } from '../discounts/discounts.module';
 import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
 import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
+import { CompanySettingsModule } from 'src/domains/company-settings/company-settings.module';
 
 @Module({
   imports: [
@@ -32,6 +33,9 @@ import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals
     // CartModule provides its own CheckoutService instance (not imported
     // from CheckoutModule), so it needs the subscription dependency too.
     SubscriptionsModule,
+    // The abandoned-cart sweep checks each company's recovery plugin
+    // before mailing their customers.
+    CompanySettingsModule,
   ],
   providers: [
     CartService,

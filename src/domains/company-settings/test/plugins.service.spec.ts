@@ -212,6 +212,33 @@ describe('plugins', () => {
     });
   });
 
+  describe('abandoned_carts', () => {
+    it('is off unless the merchant turned it on', async () => {
+      // The one plugin that sends rather than shows: the sweep mails a
+      // merchant's customers every half hour, so defaulting it on would
+      // opt them into contacting people who never heard from them.
+      const { service } = makeService({});
+
+      const plugins = await service.getPlugins(COMPANY);
+
+      expect(plugins.abandoned_carts).toBe(false);
+    });
+
+    it('is freely disableable', async () => {
+      // Stopping future sends breaks nothing: carts stay recorded, and
+      // an email already sent cannot be unsent.
+      const { service, setSetting } = makeService({ inUse: 0 });
+
+      await service.setPlugin(COMPANY, 'abandoned_carts', false);
+
+      expect(setSetting).toHaveBeenCalledWith(
+        COMPANY,
+        'plugins.abandoned_carts',
+        false,
+      );
+    });
+  });
+
   describe('blog', () => {
     it('is always disableable', async () => {
       // Published posts are served from the storefront whether or not

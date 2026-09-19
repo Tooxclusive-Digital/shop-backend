@@ -26,7 +26,8 @@ export type PluginKey =
   | 'payment_links'
   | 'campaigns'
   | 'blog'
-  | 'invoicing';
+  | 'invoicing'
+  | 'abandoned_carts';
 
 export type PluginDefinition = {
   key: PluginKey;
@@ -234,6 +235,23 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     // Note Enterprise always has invoicing regardless of this setting
     // (see isInvoicingEnabled) — the toggle is only meaningful below
     // that tier, and the Features screen should say so.
+    inUseReason: () => '',
+    countInUse: async () => 0,
+  },
+
+  abandoned_carts: {
+    key: 'abandoned_carts',
+    label: 'Abandoned cart recovery',
+    description:
+      'Email a customer who left something in their cart, and see what was left behind.',
+    // The only plugin that sends on its own. Everything else here is a
+    // screen a merchant chooses to open; this one mails their customers
+    // every half hour whether or not they ever asked for it, which is
+    // not a default anyone should be opted into.
+    default: false,
+    // No guard: turning it off stops future sends and hides the list.
+    // Carts already recorded stay recorded, and an email already sent
+    // cannot be unsent, so there is nothing to protect.
     inUseReason: () => '',
     countInUse: async () => 0,
   },

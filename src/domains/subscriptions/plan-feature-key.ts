@@ -29,6 +29,7 @@ export type PlanFeatureKey =
   | 'pos'
   | 'productReviews'
   | 'revenueReports'
+  | 'comprehensiveReports'
   | 'seoGeneration'
   | 'sms'
   | 'staffActivityLogs'

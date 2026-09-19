@@ -1,0 +1,181 @@
+import { ConflictException } from '@nestjs/common';
+import { CompanySettingsService } from '../company-settings.service';
+import { PLUGIN_REGISTRY, PLUGIN_KEYS } from '../plugins.registry';
+
+/**
+ * The disable guard is the only thing standing between a merchant and
+ * silently breaking something outside the app — a barcode already on a
+ * shelf, points a customer earned, a payment link already sent. Turning
+ * a plugin ON is always safe; every test here is about refusing to turn
+ * one OFF at the wrong moment, and about defaults resolving when the
+ * merchant has never touched the setting.
+ */
+
+const COMPANY = 'company-1';
+
+function makeService(opts: {
+  stored?: Record<string, unknown>;
+  inUse?: number;
+}) {
+  const setSetting = jest.fn().mockResolvedValue(undefined);
+  const service = Object.create(
+    CompanySettingsService.prototype,
+  ) as CompanySettingsService;
+
+  (service as unknown as { db: unknown }).db = {};
+  service.getSettingsByPrefix = jest
+    .fn()
+    .mockResolvedValue(opts.stored ?? {});
+  service.setSetting = setSetting;
+
+  // Every registry entry's real count query is replaced — the queries
+  // themselves are exercised against the database elsewhere; what is
+  // under test is what the service does with the number.
+  for (const key of PLUGIN_KEYS) {
+    jest
+      .spyOn(PLUGIN_REGISTRY[key], 'countInUse')
+      .mockResolvedValue(opts.inUse ?? 0);
+  }
+
+  return { service, setSetting };
+}
+
+afterEach(() => jest.restoreAllMocks());
+
+describe('plugins', () => {
+  describe('getPlugins', () => {
+    it('falls back to the registry default when the merchant has no row', async () => {
+      const { service } = makeService({ stored: {} });
+
+      const plugins = await service.getPlugins(COMPANY);
+
+      expect(plugins.barcodes).toBe(PLUGIN_REGISTRY.barcodes.default);
+      expect(plugins.loyalty).toBe(PLUGIN_REGISTRY.loyalty.default);
+    });
+
+    it('prefers a stored value over the default', async () => {
+      const { service } = makeService({
+        stored: { 'plugins.barcodes': true },
+      });
+
+      const plugins = await service.getPlugins(COMPANY);
+
+      expect(plugins.barcodes).toBe(true);
+    });
+
+    it('treats a stored false as off, not as missing', async () => {
+      // Distinct from the key being absent: a merchant who explicitly
+      // turned something off must not have a truthy default applied
+      // back over the top of that decision.
+      const { service } = makeService({
+        stored: { 'plugins.blog': false },
+      });
+
+      const plugins = await service.getPlugins(COMPANY);
+
+      expect(plugins.blog).toBe(false);
+    });
+
+    it('returns every key in the registry', async () => {
+      const { service } = makeService({});
+
+      const plugins = await service.getPlugins(COMPANY);
+
+      expect(Object.keys(plugins).sort()).toEqual([...PLUGIN_KEYS].sort());
+    });
+  });
+
+  describe('setPlugin', () => {
+    it('enables without consulting the in-use count', async () => {
+      // Turning on is always safe, so the count query should not even
+      // run — it is a table scan per plugin we do not need.
+      const { service, setSetting } = makeService({ inUse: 99 });
+
+      await service.setPlugin(COMPANY, 'barcodes', true);
+
+      expect(PLUGIN_REGISTRY.barcodes.countInUse).not.toHaveBeenCalled();
+      expect(setSetting).toHaveBeenCalledWith(
+        COMPANY,
+        'plugins.barcodes',
+        true,
+      );
+    });
+
+    it('disables when nothing depends on it', async () => {
+      const { service, setSetting } = makeService({ inUse: 0 });
+
+      await service.setPlugin(COMPANY, 'barcodes', false);
+
+      expect(setSetting).toHaveBeenCalledWith(
+        COMPANY,
+        'plugins.barcodes',
+        false,
+      );
+    });
+
+    it('refuses to disable while something still depends on it', async () => {
+      const { service, setSetting } = makeService({ inUse: 3 });
+
+      await expect(
+        service.setPlugin(COMPANY, 'payment_links', false),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(setSetting).not.toHaveBeenCalled();
+    });
+
+    it('names what is at risk rather than stating a rule', async () => {
+      const { service } = makeService({ inUse: 3 });
+
+      await expect(
+        service.setPlugin(COMPANY, 'payment_links', false),
+      ).rejects.toThrow(/3 payment links are still live/);
+    });
+  });
+
+  describe('getPluginsWithUsage', () => {
+    it('reports a plugin as undisableable while in use', async () => {
+      const { service } = makeService({
+        stored: { 'plugins.loyalty': true },
+        inUse: 5,
+      });
+
+      const rows = await service.getPluginsWithUsage(COMPANY);
+      const loyalty = rows.find((r) => r.key === 'loyalty')!;
+
+      expect(loyalty.canDisable).toBe(false);
+      expect(loyalty.inUseCount).toBe(5);
+      expect(loyalty.inUseReason).toMatch(/unspent points/);
+    });
+
+    it('does not count usage for a plugin that is already off', async () => {
+      // A disabled plugin cannot be disabled again, and this runs on
+      // every load of the Features screen — one query per plugin adds up.
+      const { service } = makeService({
+        stored: { 'plugins.loyalty': false },
+        inUse: 5,
+      });
+
+      const rows = await service.getPluginsWithUsage(COMPANY);
+      const loyalty = rows.find((r) => r.key === 'loyalty')!;
+
+      expect(PLUGIN_REGISTRY.loyalty.countInUse).not.toHaveBeenCalled();
+      expect(loyalty.inUseCount).toBe(0);
+      expect(loyalty.inUseReason).toBeNull();
+    });
+  });
+
+  describe('blog', () => {
+    it('is always disableable', async () => {
+      // Published posts are served from the storefront whether or not
+      // the editor is reachable, so turning this off hides a tool rather
+      // than breaking anything a reader sees.
+      jest.restoreAllMocks();
+      const { service, setSetting } = makeService({});
+      (PLUGIN_REGISTRY.blog.countInUse as jest.Mock).mockRestore?.();
+
+      await service.setPlugin(COMPANY, 'blog', false);
+
+      expect(setSetting).toHaveBeenCalledWith(COMPANY, 'plugins.blog', false);
+    });
+  });
+});

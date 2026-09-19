@@ -1,5 +1,5 @@
 // src/company-settings/company-settings.service.ts
-import { Inject, Injectable } from '@nestjs/common';
+import { ConflictException, Inject, Injectable } from '@nestjs/common';
 import { allCompanySettings } from './settings';
 import type { CompanySettingSeed } from './settings/types';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -11,6 +11,12 @@ import {
   companySubscriptions,
 } from 'src/infrastructure/drizzle/schema';
 import { eq, sql, and } from 'drizzle-orm';
+import {
+  PLUGIN_KEYS,
+  PLUGIN_REGISTRY,
+  pluginSettingKey,
+  type PluginKey,
+} from './plugins.registry';
 
 @Injectable()
 export class CompanySettingsService {
@@ -294,5 +300,90 @@ export class CompanySettingsService {
       currency_mode: settings['checkout.currency_mode'] ?? 'single',
       cart_ttl_minutes: settings['checkout.cart_ttl_minutes'] ?? 60 * 24,
     };
+  }
+
+  // ── Plugins ────────────────────────────────────────────────────────
+  //
+  // Opt-in features, stored under the `plugins.` prefix. See
+  // plugins.registry.ts for why they live here rather than as columns.
+
+  /**
+   * Every plugin's on/off state, with registry defaults filling in any
+   * key the merchant has never touched — so a caller never has to know
+   * whether a row exists.
+   */
+  async getPlugins(companyId: string): Promise<Record<PluginKey, boolean>> {
+    const stored = await this.getSettingsByPrefix(companyId, 'plugins.');
+
+    return PLUGIN_KEYS.reduce(
+      (acc, key) => {
+        const value = stored[pluginSettingKey(key)];
+        acc[key] = value === undefined ? PLUGIN_REGISTRY[key].default : value === true;
+        return acc;
+      },
+      {} as Record<PluginKey, boolean>,
+    );
+  }
+
+  /** One plugin's state — the check enforcement points use. */
+  async isPluginEnabled(companyId: string, key: PluginKey): Promise<boolean> {
+    const plugins = await this.getPlugins(companyId);
+    return plugins[key];
+  }
+
+  /**
+   * State plus how much would break if each were turned off.
+   *
+   * The Features screen needs the count to disable the toggle and say
+   * why, rather than letting the merchant tap it and get an error — so
+   * this is the read that screen uses, and setPlugin's own check is the
+   * authority the UI cannot bypass.
+   */
+  async getPluginsWithUsage(companyId: string) {
+    const enabled = await this.getPlugins(companyId);
+
+    return Promise.all(
+      PLUGIN_KEYS.map(async (key) => {
+        const def = PLUGIN_REGISTRY[key];
+        // Only worth counting for something currently on: a disabled
+        // plugin cannot be disabled again, and the count is a query per
+        // plugin we would otherwise run on every page load.
+        const inUseCount = enabled[key] ? await def.countInUse(this.db, companyId) : 0;
+
+        return {
+          key,
+          label: def.label,
+          description: def.description,
+          enabled: enabled[key],
+          inUseCount,
+          canDisable: inUseCount === 0,
+          inUseReason: inUseCount > 0 ? def.inUseReason(inUseCount) : null,
+        };
+      }),
+    );
+  }
+
+  /**
+   * Turn a plugin on or off.
+   *
+   * Turning on is always safe. Turning off is refused while anything a
+   * customer can still see depends on it — a barcode on a shelf, points
+   * someone earned, a payment link already sent. The merchant has to
+   * clear those first, which is deliberate: the alternative is silently
+   * breaking something outside the app.
+   */
+  async setPlugin(
+    companyId: string,
+    key: PluginKey,
+    enabled: boolean,
+  ): Promise<void> {
+    if (!enabled) {
+      const inUse = await PLUGIN_REGISTRY[key].countInUse(this.db, companyId);
+      if (inUse > 0) {
+        throw new ConflictException(PLUGIN_REGISTRY[key].inUseReason(inUse));
+      }
+    }
+
+    await this.setSetting(companyId, pluginSettingKey(key), enabled);
   }
 }

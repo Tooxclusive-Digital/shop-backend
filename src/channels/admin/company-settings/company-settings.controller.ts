@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Get,
   Post,
@@ -8,6 +9,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { MarkOnboardingStepDto } from './dto/mark-onboarding-step.dto';
+import { SetPluginDto } from './dto/set-plugin.dto';
 import { User } from 'src/domains/iam/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -78,10 +80,48 @@ export class CompanySettingsController extends BaseController {
     @CurrentUser() user: User,
     @Body() body: { key: string; value: string },
   ) {
+    // plugins.* is not writable here. The dedicated endpoint below runs
+    // the in-use guard before turning one off; letting this generic
+    // setter reach the same keys would make that guard decorative,
+    // since a client could just write the key directly.
+    if (body.key?.startsWith('plugins.')) {
+      throw new BadRequestException(
+        'Use PATCH /company-settings/plugins to change a plugin.',
+      );
+    }
+
     await this.companySettingsService.setSetting(
       user.companyId,
       body.key,
       body.value,
     );
+  }
+
+  // ── Plugins ────────────────────────────────────────────────────────
+
+  /**
+   * Every plugin with its state and how much would break if it were
+   * turned off — the Features screen disables a toggle and says why,
+   * rather than letting the merchant tap it and get an error back.
+   */
+  @Get('plugins')
+  async getPlugins(@CurrentUser() user: User) {
+    return this.companySettingsService.getPluginsWithUsage(user.companyId);
+  }
+
+  /**
+   * Turning a plugin on is always safe. Turning one off is refused by
+   * the service while something a customer can still see depends on it,
+   * which surfaces here as a 409 the UI shows verbatim.
+   */
+  @Patch('plugins')
+  async setPlugin(@CurrentUser() user: User, @Body() body: SetPluginDto) {
+    await this.companySettingsService.setPlugin(
+      user.companyId,
+      body.key,
+      body.enabled,
+    );
+
+    return { success: true };
   }
 }

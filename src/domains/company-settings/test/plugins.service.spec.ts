@@ -18,6 +18,8 @@ function makeService(opts: {
   inUse?: number;
   /** Values for keys that live outside the `plugins.` prefix. */
   offPrefix?: Record<string, unknown>;
+  /** The company's plan, for plugins a plan turns on outright. */
+  planName?: string | null;
 }) {
   const setSetting = jest.fn().mockResolvedValue(undefined);
   const service = Object.create(
@@ -38,6 +40,9 @@ function makeService(opts: {
       opts.offPrefix?.[key] ?? null,
     );
   service.setSetting = setSetting;
+  (
+    service as unknown as { getPlanName: () => Promise<string | null> }
+  ).getPlanName = jest.fn().mockResolvedValue(opts.planName ?? null);
 
   // Every registry entry's real count query is replaced — the queries
   // themselves are exercised against the database elsewhere; what is
@@ -98,6 +103,25 @@ describe('plugins', () => {
       const plugins = await service.getPlugins(COMPANY);
 
       expect(plugins.invoicing).toBe(true);
+    });
+
+    it('is on for a plan that includes it, with no setting written', async () => {
+      // Enterprise has had invoicing unconditionally since long before
+      // this registry, so resolving from the setting alone would hide
+      // Invoices from an Enterprise merchant who never wrote the key.
+      const { service } = makeService({});
+
+      const plugins = await service.getPlugins(COMPANY, 'Enterprise');
+
+      expect(plugins.invoicing).toBe(true);
+    });
+
+    it('leaves other plugins alone on that plan', async () => {
+      const { service } = makeService({});
+
+      const plugins = await service.getPlugins(COMPANY, 'Enterprise');
+
+      expect(plugins.barcodes).toBe(false);
     });
 
     it('returns every key in the registry', async () => {

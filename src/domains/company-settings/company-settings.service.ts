@@ -9,6 +9,7 @@ import {
   companies,
   companySettings,
   companySubscriptions,
+  subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
 import { eq, sql, and } from 'drizzle-orm';
 import {
@@ -312,7 +313,16 @@ export class CompanySettingsService {
    * key the merchant has never touched — so a caller never has to know
    * whether a row exists.
    */
-  async getPlugins(companyId: string): Promise<Record<PluginKey, boolean>> {
+  async getPlugins(
+    companyId: string,
+    /**
+     * Needed only for plugins a plan turns on regardless of the setting
+     * — invoicing on Enterprise. Callers that do not have the plan to
+     * hand get the setting-only answer, which is correct for every
+     * other plugin.
+     */
+    planName?: string | null,
+  ): Promise<Record<PluginKey, boolean>> {
     // Two reads, because not every plugin lives under the prefix:
     // invoicing keeps its original billing.invoicing_enabled key rather
     // than being migrated (see plugins.registry.ts). Fetching those
@@ -334,12 +344,41 @@ export class CompanySettingsService {
 
     return PLUGIN_KEYS.reduce(
       (acc, key) => {
+        const def = PLUGIN_REGISTRY[key];
+
+        if (planName && def.alwaysOnForPlans?.includes(planName)) {
+          acc[key] = true;
+          return acc;
+        }
+
         const value = stored[pluginSettingKey(key)];
-        acc[key] = value === undefined ? PLUGIN_REGISTRY[key].default : value === true;
+        acc[key] = value === undefined ? def.default : value === true;
         return acc;
       },
       {} as Record<PluginKey, boolean>,
     );
+  }
+
+  /**
+   * The plan this company is on, for the handful of plugins a plan
+   * turns on regardless of the setting.
+   */
+  private async getPlanName(companyId: string): Promise<string | null> {
+    // An explicit join, not a `with`: company_subscriptions has no
+    // declared relation to subscription_plans, so the relational form
+    // typechecks and then fails at runtime.
+    const [row] = await this.db
+      .select({ name: subscriptionPlans.name })
+      .from(companySubscriptions)
+      .innerJoin(
+        subscriptionPlans,
+        eq(companySubscriptions.planId, subscriptionPlans.id),
+      )
+      .where(eq(companySubscriptions.companyId, companyId))
+      .limit(1)
+      .execute();
+
+    return row?.name ?? null;
   }
 
   /** One plugin's state — the check enforcement points use. */
@@ -357,7 +396,13 @@ export class CompanySettingsService {
    * authority the UI cannot bypass.
    */
   async getPluginsWithUsage(companyId: string) {
-    const enabled = await this.getPlugins(companyId);
+    // Resolved here rather than asked of every caller: only invoicing
+    // needs it, and a sidebar that hid Invoices from an Enterprise
+    // merchant would be a worse bug than one extra cached read.
+    const enabled = await this.getPlugins(
+      companyId,
+      await this.getPlanName(companyId),
+    );
 
     return Promise.all(
       PLUGIN_KEYS.map(async (key) => {

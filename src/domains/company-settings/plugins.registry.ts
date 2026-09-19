@@ -41,6 +41,16 @@ export type PluginDefinition = {
    * can be renamed later as its own piece of work.
    */
   settingKey?: string;
+  /**
+   * Plans where this is on regardless of the setting.
+   *
+   * Only invoicing: Enterprise has had real invoicing unconditionally
+   * since long before this registry (see isInvoicingEnabled), so
+   * resolving it from the setting alone would hide Invoices from an
+   * Enterprise merchant who never wrote the key. Deliberately a flat
+   * list rather than a general plan system — one entry needs it.
+   */
+  alwaysOnForPlans?: readonly string[];
   /** Shown on the Features screen. */
   label: string;
   /** One line on the Features screen: what turning this on does. */
@@ -215,6 +225,7 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     key: 'invoicing',
     label: 'Invoices',
     settingKey: 'billing.invoicing_enabled',
+    alwaysOnForPlans: ['Enterprise'],
     description:
       'Create a proper invoice record for each order, rather than just recording payment.',
     default: false,

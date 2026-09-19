@@ -71,6 +71,12 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     label: 'Barcodes',
     description:
       'Generate scannable barcodes for your products, and count stock by scanning them.',
+    // Turning this on does not retroactively generate anything: products
+    // created while it was off have no barcode. The existing bulk
+    // generate (POST barcodes/bulk/store, skipExisting) is the catch-up,
+    // and is deliberately left as the merchant's own action rather than
+    // a side effect of the toggle — it renders and uploads a PNG per
+    // variant, which is not something a settings write should do.
     default: false,
     inUseReason: (n) =>
       `${n} ${n === 1 ? 'product has' : 'products have'} a barcode. Scanning would stop working.`,

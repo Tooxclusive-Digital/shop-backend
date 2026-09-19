@@ -653,8 +653,14 @@ export class ProductsService {
 
     await this.cache.bumpCompanyVersion(companyId);
 
-    // ✅ Auto-generate barcode for simple product after TX + cache bump
-    if (productType === 'simple') {
+    // Auto-generate barcode for simple product after TX + cache bump,
+    // and only for merchants who use barcodes at all — each call renders
+    // a PNG and uploads it to S3. Enabling the plugin later backfills
+    // these, so nothing is lost by skipping.
+    if (
+      productType === 'simple' &&
+      (await this.companySettings.isPluginEnabled(companyId, 'barcodes'))
+    ) {
       // Load the variant we just created to get its ID
       const variant = await this.db.query.productVariants.findFirst({
         where: and(

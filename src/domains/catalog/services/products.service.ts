@@ -655,8 +655,9 @@ export class ProductsService {
 
     // Auto-generate barcode for simple product after TX + cache bump,
     // and only for merchants who use barcodes at all — each call renders
-    // a PNG and uploads it to S3. Enabling the plugin later backfills
-    // these, so nothing is lost by skipping.
+    // a PNG and uploads it to S3. Turning the plugin on later does not
+    // retroactively create these — the bulk generate endpoint
+    // (skipExisting) is the catch-up.
     if (
       productType === 'simple' &&
       (await this.companySettings.isPluginEnabled(companyId, 'barcodes'))

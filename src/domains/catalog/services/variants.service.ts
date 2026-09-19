@@ -1159,8 +1159,9 @@ export class VariantsService {
     // Auto-generate barcodes non-blocking — after SKUs are set, and
     // only for merchants who use barcodes at all. Each call renders a
     // PNG and uploads it to S3, so a 20-variant product was 20 renders
-    // and 20 uploads for a shop that will never print a label. Enabling
-    // the plugin later backfills these, so nothing is lost by skipping.
+    // and 20 uploads for a shop that will never print a label. Turning the
+    // plugin on later does not retroactively create these — the bulk
+    // generate endpoint (skipExisting) is the catch-up.
     if (await this.companySettings.isPluginEnabled(companyId, 'barcodes')) {
       for (const variant of withSkus) {
         this.barcodeService

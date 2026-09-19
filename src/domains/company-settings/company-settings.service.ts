@@ -313,7 +313,24 @@ export class CompanySettingsService {
    * whether a row exists.
    */
   async getPlugins(companyId: string): Promise<Record<PluginKey, boolean>> {
-    const stored = await this.getSettingsByPrefix(companyId, 'plugins.');
+    // Two reads, because not every plugin lives under the prefix:
+    // invoicing keeps its original billing.invoicing_enabled key rather
+    // than being migrated (see plugins.registry.ts). Fetching those
+    // individually is a cached lookup each, and there is one of them.
+    const [stored, ...offPrefix] = await Promise.all([
+      this.getSettingsByPrefix(companyId, 'plugins.'),
+      ...PLUGIN_KEYS.filter((k) => PLUGIN_REGISTRY[k].settingKey).map(
+        async (k) =>
+          [
+            PLUGIN_REGISTRY[k].settingKey!,
+            await this.getSetting(companyId, PLUGIN_REGISTRY[k].settingKey!),
+          ] as const,
+      ),
+    ]);
+
+    for (const [key, value] of offPrefix) {
+      if (value !== undefined && value !== null) stored[key] = value;
+    }
 
     return PLUGIN_KEYS.reduce(
       (acc, key) => {

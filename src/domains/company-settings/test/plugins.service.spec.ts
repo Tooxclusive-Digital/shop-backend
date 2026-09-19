@@ -16,6 +16,8 @@ const COMPANY = 'company-1';
 function makeService(opts: {
   stored?: Record<string, unknown>;
   inUse?: number;
+  /** Values for keys that live outside the `plugins.` prefix. */
+  offPrefix?: Record<string, unknown>;
 }) {
   const setSetting = jest.fn().mockResolvedValue(undefined);
   const service = Object.create(
@@ -23,9 +25,18 @@ function makeService(opts: {
   ) as CompanySettingsService;
 
   (service as unknown as { db: unknown }).db = {};
+  // A fresh object each call: getPlugins writes off-prefix values into
+  // what this returns, and a shared literal would leak between tests.
   service.getSettingsByPrefix = jest
     .fn()
-    .mockResolvedValue(opts.stored ?? {});
+    .mockImplementation(async () => ({ ...(opts.stored ?? {}) }));
+  // Invoicing reads billing.invoicing_enabled rather than a plugins.*
+  // key, so getPlugins fetches it individually.
+  service.getSetting = jest
+    .fn()
+    .mockImplementation(async (_c: string, key: string) =>
+      opts.offPrefix?.[key] ?? null,
+    );
   service.setSetting = setSetting;
 
   // Every registry entry's real count query is replaced — the queries
@@ -74,6 +85,19 @@ describe('plugins', () => {
       const plugins = await service.getPlugins(COMPANY);
 
       expect(plugins.blog).toBe(false);
+    });
+
+    it('reads a plugin whose key lives outside the plugins. prefix', async () => {
+      // Invoicing predates this registry and keeps
+      // billing.invoicing_enabled, so a prefix read alone would report
+      // it as off for a merchant who has it on.
+      const { service } = makeService({
+        offPrefix: { 'billing.invoicing_enabled': true },
+      });
+
+      const plugins = await service.getPlugins(COMPANY);
+
+      expect(plugins.invoicing).toBe(true);
     });
 
     it('returns every key in the registry', async () => {

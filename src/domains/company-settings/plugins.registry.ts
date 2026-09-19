@@ -25,10 +25,22 @@ export type PluginKey =
   | 'loyalty'
   | 'payment_links'
   | 'campaigns'
-  | 'blog';
+  | 'blog'
+  | 'invoicing';
 
 export type PluginDefinition = {
   key: PluginKey;
+  /**
+   * The company_settings key this reads and writes.
+   *
+   * Almost always `plugins.<key>`. Invoicing is the exception: it
+   * predates this registry, already has enforcement reading
+   * billing.invoicing_enabled across orders and payments, and is live
+   * on real companies — so it keeps its key rather than being migrated
+   * for tidiness. The registry is what makes it visible here; the key
+   * can be renamed later as its own piece of work.
+   */
+  settingKey?: string;
   /** Shown on the Features screen. */
   label: string;
   /** One line on the Features screen: what turning this on does. */
@@ -199,6 +211,22 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
       ),
   },
 
+  invoicing: {
+    key: 'invoicing',
+    label: 'Invoices',
+    settingKey: 'billing.invoicing_enabled',
+    description:
+      'Create a proper invoice record for each order, rather than just recording payment.',
+    default: false,
+    // No count guard: existing invoices stay valid and reachable, and
+    // turning this off only stops NEW orders creating invoice records.
+    // Note Enterprise always has invoicing regardless of this setting
+    // (see isInvoicingEnabled) — the toggle is only meaningful below
+    // that tier, and the Features screen should say so.
+    inUseReason: () => '',
+    countInUse: async () => 0,
+  },
+
   blog: {
     key: 'blog',
     label: 'Blog',
@@ -216,7 +244,7 @@ export const PLUGIN_KEYS = Object.keys(PLUGIN_REGISTRY) as PluginKey[];
 
 /** The `company_settings.key` a plugin's state is stored under. */
 export function pluginSettingKey(key: PluginKey): string {
-  return `plugins.${key}`;
+  return PLUGIN_REGISTRY[key].settingKey ?? `plugins.${key}`;
 }
 
 export function isPluginKey(value: string): value is PluginKey {

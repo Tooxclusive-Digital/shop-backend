@@ -10,12 +10,14 @@ import { NavService } from '../nav.service';
 
 const COMPANY = 'company-1';
 
-function makeService(over: {
-  subscription?: unknown;
-  plugins?: Record<string, boolean>;
-  hasProducts?: boolean;
-  hasMultipleLocations?: boolean;
-} = {}) {
+function makeService(
+  over: {
+    subscription?: unknown;
+    plugins?: Record<string, boolean>;
+    hasProducts?: boolean;
+    hasMultipleLocations?: boolean;
+  } = {},
+) {
   const getPlugins = jest
     .fn()
     .mockResolvedValue(over.plugins ?? { barcodes: false });

@@ -410,7 +410,9 @@ export class CompanySettingsService {
         // Only worth counting for something currently on: a disabled
         // plugin cannot be disabled again, and the count is a query per
         // plugin we would otherwise run on every page load.
-        const inUseCount = enabled[key] ? await def.countInUse(this.db, companyId) : 0;
+        const inUseCount = enabled[key]
+          ? await def.countInUse(this.db, companyId)
+          : 0;
 
         return {
           key,

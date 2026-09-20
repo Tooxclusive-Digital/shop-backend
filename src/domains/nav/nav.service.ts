@@ -60,12 +60,13 @@ export class NavService {
     // Every one of these is individually cached and versioned by
     // company, so the fan-out costs little after the first call and the
     // existing bumpCompanyVersion invalidation keeps working untouched.
-    const [subscription, hasProducts, hasMultipleLocations] =
-      await Promise.all([
+    const [subscription, hasProducts, hasMultipleLocations] = await Promise.all(
+      [
         this.subscriptions.getWithPlan(companyId),
         this.products.hasAnyProduct(companyId),
         this.locations.hasMultipleLocations(companyId),
-      ]);
+      ],
+    );
 
     // Sequenced after the subscription rather than alongside it: some
     // plugins are on outright for a plan regardless of their setting

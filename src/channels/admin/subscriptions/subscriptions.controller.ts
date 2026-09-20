@@ -74,12 +74,13 @@ export class SubscriptionsController extends BaseController {
     // hasMultipleLocations drives Transfers, which the plan gate alone
     // cannot decide — multiLocation says the feature is available, not
     // that there is anywhere to move stock to.
-    const [subscription, hasProducts, hasMultipleLocations] =
-      await Promise.all([
+    const [subscription, hasProducts, hasMultipleLocations] = await Promise.all(
+      [
         this.subscriptions.getWithPlan(user.companyId),
         this.products.hasAnyProduct(user.companyId),
         this.locations.hasMultipleLocations(user.companyId),
-      ]);
+      ],
+    );
 
     return { ...subscription, hasProducts, hasMultipleLocations };
   }

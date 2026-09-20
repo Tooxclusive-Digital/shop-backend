@@ -36,8 +36,8 @@ function makeService(opts: {
   // key, so getPlugins fetches it individually.
   service.getSetting = jest
     .fn()
-    .mockImplementation(async (_c: string, key: string) =>
-      opts.offPrefix?.[key] ?? null,
+    .mockImplementation(
+      async (_c: string, key: string) => opts.offPrefix?.[key] ?? null,
     );
   service.setSetting = setSetting;
   (

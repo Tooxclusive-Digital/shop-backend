@@ -52,9 +52,17 @@ export type PluginDefinition = {
    * list rather than a general plan system — one entry needs it.
    */
   alwaysOnForPlans?: readonly string[];
-  /** Shown on the Features screen. */
+  /** Shown on the Plugins screen. */
   label: string;
-  /** One line on the Features screen: what turning this on does. */
+  /**
+   * The card's explanation, on the Plugins screen.
+   *
+   * A full paragraph, not a tagline: there is no second "Learn more"
+   * page behind this card the way a marketplace listing has one, so
+   * this is the only thing a merchant reads before deciding whether to
+   * flip the switch. It has to say what the feature actually does,
+   * concretely, not just name it.
+   */
   description: string;
   /**
    * What a merchant sees when they cannot turn it off. Written to name
@@ -93,7 +101,7 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     key: 'barcodes',
     label: 'Barcodes',
     description:
-      'Generate scannable barcodes for your products, and count stock by scanning them.',
+      'Every new product variant gets its own scannable barcode, printable straight from its page. Scan one to pull up that variant, count what is on the shelf against what the system expects, or adjust a quantity in seconds. Built for anyone doing physical stock takes rather than typing numbers in by hand.',
     // Turning this on does not retroactively generate anything: products
     // created while it was off have no barcode. The existing bulk
     // generate (POST barcodes/bulk/store, skipExisting) is the catch-up,
@@ -121,7 +129,8 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
   bundles: {
     key: 'bundles',
     label: 'Bundles',
-    description: 'Sell several products together as one item at a set price.',
+    description:
+      'Combine two or more of your products into a single listing with its own price and its own stock count, separate from the items inside it. A gift set, a starter kit, a "buy the pair" offer — the customer checks out once, and each component\'s stock still tracks correctly behind the scenes.',
     default: false,
     inUseReason: (n) =>
       `${n} ${n === 1 ? 'bundle is' : 'bundles are'} set up. They would stop being sellable.`,
@@ -139,7 +148,7 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     key: 'loyalty',
     label: 'Loyalty points',
     description:
-      'Reward repeat customers with points they can spend against an order.',
+      'Customers earn points on what they spend, and can redeem them for a discount on a later order — set your own rate for how much a point is worth. It runs itself once it is on: no codes to hand out, no manual tracking, just a running balance attached to each customer.',
     default: false,
     // Points are money a customer already earned. Turning the programme
     // off with balances outstanding takes something from them, which is
@@ -165,7 +174,7 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     key: 'payment_links',
     label: 'Payment links',
     description:
-      'Send a customer a link to pay you, without them going through your store.',
+      'Generate a one-off checkout link for a specific amount and send it directly to a customer — over WhatsApp, email, anywhere — without them browsing your storefront. Useful for a custom quote, a deposit, or anyone who wants to pay you but is not shopping in the usual sense.',
     default: false,
     // The strictest guard here, and the only one that clears itself: a
     // link is a live URL a customer may be about to open. Old paid or
@@ -201,7 +210,8 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
   campaigns: {
     key: 'campaigns',
     label: 'Email & SMS campaigns',
-    description: 'Send announcements and offers to your customer list.',
+    description:
+      'Write once, send to your whole customer list by email or SMS — a new arrival, a sale, a reminder you are open on a holiday. Schedule it ahead of time or send immediately, and see who opened it and who did not.',
     default: false,
     // Only work already in flight blocks this. A draft is not a promise
     // to anyone, and sent campaigns are history.
@@ -228,7 +238,7 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     settingKey: 'billing.invoicing_enabled',
     alwaysOnForPlans: ['Enterprise'],
     description:
-      'Create a proper invoice record for each order, rather than just recording payment.',
+      'Every order gets a numbered, dated invoice document a customer can download or be emailed — the kind an accountant or a business customer expects — instead of the order simply being marked paid. Worth turning on the moment you start selling to other businesses, even occasionally.',
     default: false,
     // No count guard: existing invoices stay valid and reachable, and
     // turning this off only stops NEW orders creating invoice records.
@@ -243,7 +253,7 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     key: 'abandoned_carts',
     label: 'Abandoned cart recovery',
     description:
-      'Email a customer who left something in their cart, and see what was left behind.',
+      'When a signed-in customer adds something to their cart and leaves without paying, they get a reminder email a little while later, with what they left behind. You will also see the list of abandoned carts yourself, so you can see what almost sold and follow up in your own way if you want to.',
     // The only plugin that sends on its own. Everything else here is a
     // screen a merchant chooses to open; this one mails their customers
     // every half hour whether or not they ever asked for it, which is
@@ -259,7 +269,8 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
   blog: {
     key: 'blog',
     label: 'Blog',
-    description: 'Write posts that appear on your store.',
+    description:
+      'A simple editor for writing posts that appear on a blog page on your storefront — a launch announcement, a how-to, a behind-the-scenes story. Good for search visibility and for customers who want more than a product grid, without needing a separate website.',
     default: false,
     // No guard: published posts are served from the storefront whether
     // or not the merchant can still reach the editor, so turning this

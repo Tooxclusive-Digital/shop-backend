@@ -1,5 +1,5 @@
 // src/company-settings/company-settings.service.ts
-import { Inject, Injectable } from '@nestjs/common';
+import { ConflictException, Inject, Injectable } from '@nestjs/common';
 import { allCompanySettings } from './settings';
 import type { CompanySettingSeed } from './settings/types';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -9,8 +9,15 @@ import {
   companies,
   companySettings,
   companySubscriptions,
+  subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
 import { eq, sql, and } from 'drizzle-orm';
+import {
+  PLUGIN_KEYS,
+  PLUGIN_REGISTRY,
+  pluginSettingKey,
+  type PluginKey,
+} from './plugins.registry';
 
 @Injectable()
 export class CompanySettingsService {
@@ -294,5 +301,153 @@ export class CompanySettingsService {
       currency_mode: settings['checkout.currency_mode'] ?? 'single',
       cart_ttl_minutes: settings['checkout.cart_ttl_minutes'] ?? 60 * 24,
     };
+  }
+
+  // ── Plugins ────────────────────────────────────────────────────────
+  //
+  // Opt-in features, stored under the `plugins.` prefix. See
+  // plugins.registry.ts for why they live here rather than as columns.
+
+  /**
+   * Every plugin's on/off state, with registry defaults filling in any
+   * key the merchant has never touched — so a caller never has to know
+   * whether a row exists.
+   */
+  async getPlugins(
+    companyId: string,
+    /**
+     * Needed only for plugins a plan turns on regardless of the setting
+     * — invoicing on Enterprise. Callers that do not have the plan to
+     * hand get the setting-only answer, which is correct for every
+     * other plugin.
+     */
+    planName?: string | null,
+  ): Promise<Record<PluginKey, boolean>> {
+    // Two reads, because not every plugin lives under the prefix:
+    // invoicing keeps its original billing.invoicing_enabled key rather
+    // than being migrated (see plugins.registry.ts). Fetching those
+    // individually is a cached lookup each, and there is one of them.
+    const [stored, ...offPrefix] = await Promise.all([
+      this.getSettingsByPrefix(companyId, 'plugins.'),
+      ...PLUGIN_KEYS.filter((k) => PLUGIN_REGISTRY[k].settingKey).map(
+        async (k) =>
+          [
+            PLUGIN_REGISTRY[k].settingKey!,
+            await this.getSetting(companyId, PLUGIN_REGISTRY[k].settingKey!),
+          ] as const,
+      ),
+    ]);
+
+    for (const [key, value] of offPrefix) {
+      if (value !== undefined && value !== null) stored[key] = value;
+    }
+
+    return PLUGIN_KEYS.reduce(
+      (acc, key) => {
+        const def = PLUGIN_REGISTRY[key];
+
+        if (planName && def.alwaysOnForPlans?.includes(planName)) {
+          acc[key] = true;
+          return acc;
+        }
+
+        const value = stored[pluginSettingKey(key)];
+        acc[key] = value === undefined ? def.default : value === true;
+        return acc;
+      },
+      {} as Record<PluginKey, boolean>,
+    );
+  }
+
+  /**
+   * The plan this company is on, for the handful of plugins a plan
+   * turns on regardless of the setting.
+   */
+  private async getPlanName(companyId: string): Promise<string | null> {
+    // An explicit join, not a `with`: company_subscriptions has no
+    // declared relation to subscription_plans, so the relational form
+    // typechecks and then fails at runtime.
+    const [row] = await this.db
+      .select({ name: subscriptionPlans.name })
+      .from(companySubscriptions)
+      .innerJoin(
+        subscriptionPlans,
+        eq(companySubscriptions.planId, subscriptionPlans.id),
+      )
+      .where(eq(companySubscriptions.companyId, companyId))
+      .limit(1)
+      .execute();
+
+    return row?.name ?? null;
+  }
+
+  /** One plugin's state — the check enforcement points use. */
+  async isPluginEnabled(companyId: string, key: PluginKey): Promise<boolean> {
+    const plugins = await this.getPlugins(companyId);
+    return plugins[key];
+  }
+
+  /**
+   * State plus how much would break if each were turned off.
+   *
+   * The Features screen needs the count to disable the toggle and say
+   * why, rather than letting the merchant tap it and get an error — so
+   * this is the read that screen uses, and setPlugin's own check is the
+   * authority the UI cannot bypass.
+   */
+  async getPluginsWithUsage(companyId: string) {
+    // Resolved here rather than asked of every caller: only invoicing
+    // needs it, and a sidebar that hid Invoices from an Enterprise
+    // merchant would be a worse bug than one extra cached read.
+    const enabled = await this.getPlugins(
+      companyId,
+      await this.getPlanName(companyId),
+    );
+
+    return Promise.all(
+      PLUGIN_KEYS.map(async (key) => {
+        const def = PLUGIN_REGISTRY[key];
+        // Only worth counting for something currently on: a disabled
+        // plugin cannot be disabled again, and the count is a query per
+        // plugin we would otherwise run on every page load.
+        const inUseCount = enabled[key]
+          ? await def.countInUse(this.db, companyId)
+          : 0;
+
+        return {
+          key,
+          label: def.label,
+          description: def.description,
+          enabled: enabled[key],
+          inUseCount,
+          canDisable: inUseCount === 0,
+          inUseReason: inUseCount > 0 ? def.inUseReason(inUseCount) : null,
+        };
+      }),
+    );
+  }
+
+  /**
+   * Turn a plugin on or off.
+   *
+   * Turning on is always safe. Turning off is refused while anything a
+   * customer can still see depends on it — a barcode on a shelf, points
+   * someone earned, a payment link already sent. The merchant has to
+   * clear those first, which is deliberate: the alternative is silently
+   * breaking something outside the app.
+   */
+  async setPlugin(
+    companyId: string,
+    key: PluginKey,
+    enabled: boolean,
+  ): Promise<void> {
+    if (!enabled) {
+      const inUse = await PLUGIN_REGISTRY[key].countInUse(this.db, companyId);
+      if (inUse > 0) {
+        throw new ConflictException(PLUGIN_REGISTRY[key].inUseReason(inUse));
+      }
+    }
+
+    await this.setSetting(companyId, pluginSettingKey(key), enabled);
   }
 }

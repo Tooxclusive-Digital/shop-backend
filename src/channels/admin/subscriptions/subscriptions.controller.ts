@@ -25,6 +25,7 @@ import { User } from 'src/domains/iam/types/user.type';
 import { SubscriptionPlansService } from 'src/domains/subscriptions/services/subscription-plans.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { ProductsService } from 'src/domains/catalog/services/products.service';
+import { InventoryLocationsService } from 'src/domains/commerce/inventory/services/inventory-locations.service';
 import { CreditTopupService } from 'src/domains/subscriptions/services/credit-topup.service';
 import { SubscriptionWebhookService } from 'src/domains/subscriptions/services/subscription-webhook.service';
 import { SubscriptionInvoicesService } from 'src/domains/subscriptions/services/subscription-invoices.service';
@@ -45,6 +46,7 @@ export class SubscriptionsController extends BaseController {
   constructor(
     private readonly plans: SubscriptionPlansService,
     private readonly products: ProductsService,
+    private readonly locations: InventoryLocationsService,
     private readonly subscriptions: CompanySubscriptionsService,
     private readonly topup: CreditTopupService,
     private readonly invoices: SubscriptionInvoicesService,
@@ -64,16 +66,23 @@ export class SubscriptionsController extends BaseController {
   // ── Current subscription ──────────────────────────────────
   @Get('me')
   async getMySubscription(@CurrentUser() user: User) {
-    // hasProducts rides along on a call the admin already makes before
-    // rendering its sidebar, rather than adding a request of its own to
+    // Both flags ride along on a call the admin already makes before
+    // rendering its sidebar, rather than adding requests of their own to
     // every page. Not folded into getWithPlan: five other callers use
-    // that and none of them wants a product lookup.
-    const [subscription, hasProducts] = await Promise.all([
-      this.subscriptions.getWithPlan(user.companyId),
-      this.products.hasAnyProduct(user.companyId),
-    ]);
+    // that and none of them wants these lookups.
+    //
+    // hasMultipleLocations drives Transfers, which the plan gate alone
+    // cannot decide — multiLocation says the feature is available, not
+    // that there is anywhere to move stock to.
+    const [subscription, hasProducts, hasMultipleLocations] = await Promise.all(
+      [
+        this.subscriptions.getWithPlan(user.companyId),
+        this.products.hasAnyProduct(user.companyId),
+        this.locations.hasMultipleLocations(user.companyId),
+      ],
+    );
 
-    return { ...subscription, hasProducts };
+    return { ...subscription, hasProducts, hasMultipleLocations };
   }
 
   // ── Cancel subscription ───────────────────────────────────

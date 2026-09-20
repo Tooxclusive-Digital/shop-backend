@@ -27,6 +27,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { AdminCreditsModule } from './credits/credits.module';
 import { CampaignsAdminModule } from './campaigns/campaigns-admin.module';
 import { AdminSubscriptionsModule } from './subscriptions/subscriptions.module';
+import { AdminNavModule } from './nav/nav.module';
 import { LoyaltyAdminModule } from './loyalty/loyalty-admin.module';
 import { AssistantAdminModule } from './assistant/assistant-admin.module';
 import { NudgesAdminModule } from './nudges/nudges-admin.module';
@@ -63,6 +64,7 @@ import { AdminReportsModule } from './reports/reports.module';
     AdminCreditsModule,
     CampaignsAdminModule,
     AdminSubscriptionsModule,
+    AdminNavModule,
     LoyaltyAdminModule,
     AssistantAdminModule,
     NudgesAdminModule,

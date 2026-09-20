@@ -925,6 +925,13 @@
       "when": 1789558459790,
       "tag": "0131_mean_rawhide_kid",
       "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1789813273484,
+      "tag": "0132_square_energizer",
+      "breakpoints": true
     }
   ]
 }

@@ -64,6 +64,21 @@ export const subscriptionPlans = pgTable(
     appleSemiannualProductId: text('apple_semiannual_product_id'),
     appleAnnualProductId: text('apple_annual_product_id'),
 
+    // Google Play base plan IDs — one per billing cycle, created once in
+    // Play Console. Unlike Apple (a separate product per cycle), Google
+    // models this as ONE subscription per tier holding four base plans,
+    // so the product ID is shared across all four columns and only the
+    // base plan ID differs. A purchase identifies as the pair, which is
+    // why the base plan is stored rather than derived from the cycle:
+    // Starter's is "quarterly-v2", not "quarterly", because the original
+    // was created with the wrong billing period and Play does not allow
+    // an ID to be edited, deleted or reused.
+    googleProductId: text('google_product_id'),
+    googleMonthlyBasePlanId: text('google_monthly_base_plan_id'),
+    googleQuarterlyBasePlanId: text('google_quarterly_base_plan_id'),
+    googleSemiannualBasePlanId: text('google_semiannual_base_plan_id'),
+    googleAnnualBasePlanId: text('google_annual_base_plan_id'),
+
     isActive: boolean('is_active').notNull().default(true),
     sortOrder: integer('sort_order').notNull().default(0),
   },

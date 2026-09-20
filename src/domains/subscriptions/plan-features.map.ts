@@ -39,6 +39,11 @@ export const FEATURE_MIN_PLAN: Record<PlanFeatureKey, PlanName> = {
   customerGroups: 'Starter',
   productReviews: 'Starter',
   revenueReports: 'Starter',
+  // The reports hub itself: receivables, tax and payment reconciliation
+  // are desk work for a finance team. Distinct from revenueReports,
+  // which still gates the individual report pages at Starter so the
+  // finance three stay reachable from the Expenses tab.
+  comprehensiveReports: 'Enterprise',
   googleAnalytics: 'Starter',
   facebookPixel: 'Starter',
   sms: 'Starter',

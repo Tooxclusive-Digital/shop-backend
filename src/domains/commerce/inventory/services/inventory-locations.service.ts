@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
@@ -540,5 +540,31 @@ export class InventoryLocationsService {
     }
 
     return inserted;
+  }
+
+  /**
+   * Whether stock could move anywhere — i.e. there is more than one
+   * place to move it between.
+   *
+   * Drives the admin sidebar's Transfers entry. The plan gate
+   * (multiLocation) says the feature is available, which is a different
+   * question from whether it can do anything: a merchant with one
+   * warehouse has nothing to transfer to, so the screen is an empty
+   * form. Cheap because it stops at two rows.
+   */
+  async hasMultipleLocations(companyId: string): Promise<boolean> {
+    const rows = await this.db
+      .select({ one: sql<number>`1` })
+      .from(inventoryLocations)
+      .where(
+        and(
+          eq(inventoryLocations.companyId, companyId),
+          isNull(inventoryLocations.deletedAt),
+        ),
+      )
+      .limit(2)
+      .execute();
+
+    return rows.length > 1;
   }
 }

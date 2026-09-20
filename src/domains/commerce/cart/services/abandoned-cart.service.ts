@@ -17,6 +17,7 @@ import {
   stores,
 } from 'src/infrastructure/drizzle/schema';
 import { AbandonedCartNotificationService } from 'src/domains/notification/email/services/abandoned-cart-notification.service';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 
@@ -63,6 +64,7 @@ export class AbandonedCartService {
     private readonly config: ConfigService,
     private readonly cache: CacheService,
     private readonly credits: CreditService,
+    private readonly companySettings: CompanySettingsService,
   ) {}
 
   // ── Called by cron every 30 min ───────────────────────────────────────────
@@ -107,10 +109,31 @@ export class AbandonedCartService {
         ),
       );
 
-    // Auto-send recovery emails for carts with identified customers
+    // Auto-send recovery emails for carts with identified customers, for
+    // the companies that asked for it. This runs every half hour against
+    // every company, so without the check it mails a merchant's
+    // customers on their behalf whether or not they ever turned recovery
+    // on — the one plugin that does something rather than showing
+    // something, and the reason it exists.
+    //
+    // Resolved once per company, not per cart: a sweep can carry many
+    // carts for the same merchant, and this is a cached read either way.
     const companyIds = [...new Set(stale.map((c) => c.companyId))];
+    const recoveryOn = new Map(
+      await Promise.all(
+        companyIds.map(
+          async (id) =>
+            [
+              id,
+              await this.companySettings.isPluginEnabled(id, 'abandoned_carts'),
+            ] as const,
+        ),
+      ),
+    );
+
     for (const cart of stale) {
       if (!cart.customerId) continue;
+      if (!recoveryOn.get(cart.companyId)) continue;
       try {
         await this.sendRecoveryEmailForCart(cart.id, cart.companyId);
       } catch (err: any) {

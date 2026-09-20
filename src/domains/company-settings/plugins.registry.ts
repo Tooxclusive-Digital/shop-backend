@@ -1,0 +1,292 @@
+import { and, eq, gt, inArray, isNotNull, or, sql, isNull } from 'drizzle-orm';
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import * as schema from 'src/infrastructure/drizzle/schema';
+
+/**
+ * Features a merchant opts into, rather than ones we assume.
+ *
+ * A shop selling handmade goods never prints a barcode; a consultant
+ * taking appointments never sends a campaign. Showing all of it to
+ * everyone made the product feel like homework on signup, and in the
+ * barcode case it also cost real work — a PNG rendered and uploaded to
+ * S3 for every variant of every product, for merchants who would never
+ * print a label.
+ *
+ * State lives in company_settings under the `plugins.` prefix, beside
+ * `onboarding.` and `security.`: new plugins are rows, not columns, so
+ * adding one later is a constant rather than a migration. (This is also
+ * why plugins are not on company_subscriptions like bookings_enabled is
+ * — the plan governs what is *available*, a plugin governs what the
+ * merchant has *turned on*, and those are different questions.)
+ */
+export type PluginKey =
+  | 'barcodes'
+  | 'bundles'
+  | 'loyalty'
+  | 'payment_links'
+  | 'campaigns'
+  | 'blog'
+  | 'invoicing'
+  | 'abandoned_carts';
+
+export type PluginDefinition = {
+  key: PluginKey;
+  /**
+   * The company_settings key this reads and writes.
+   *
+   * Almost always `plugins.<key>`. Invoicing is the exception: it
+   * predates this registry, already has enforcement reading
+   * billing.invoicing_enabled across orders and payments, and is live
+   * on real companies — so it keeps its key rather than being migrated
+   * for tidiness. The registry is what makes it visible here; the key
+   * can be renamed later as its own piece of work.
+   */
+  settingKey?: string;
+  /**
+   * Plans where this is on regardless of the setting.
+   *
+   * Only invoicing: Enterprise has had real invoicing unconditionally
+   * since long before this registry (see isInvoicingEnabled), so
+   * resolving it from the setting alone would hide Invoices from an
+   * Enterprise merchant who never wrote the key. Deliberately a flat
+   * list rather than a general plan system — one entry needs it.
+   */
+  alwaysOnForPlans?: readonly string[];
+  /** Shown on the Plugins screen. */
+  label: string;
+  /**
+   * The card's explanation, on the Plugins screen.
+   *
+   * A full paragraph, not a tagline: there is no second "Learn more"
+   * page behind this card the way a marketplace listing has one, so
+   * this is the only thing a merchant reads before deciding whether to
+   * flip the switch. It has to say what the feature actually does,
+   * concretely, not just name it.
+   */
+  description: string;
+  /**
+   * What a merchant sees when they cannot turn it off. Written to name
+   * the thing at risk, not the rule — "3 unpaid payment links" tells
+   * them what to go and do.
+   */
+  inUseReason: (count: number) => string;
+  /** Every plugin starts off. Existing merchants are seeded from usage. */
+  default: boolean;
+  /**
+   * How many things would break if this were turned off right now.
+   *
+   * The test is deliberately "would a CUSTOMER notice", not "has this
+   * ever been used": a barcode on a shelf, points someone earned, a
+   * payment URL already sent. Blog is the exception with no check at
+   * all — posts are served from the storefront whether or not the
+   * merchant can still see the editor here.
+   */
+  countInUse: (
+    db: NodePgDatabase<typeof schema>,
+    companyId: string,
+  ) => Promise<number>;
+};
+
+/** Shared shape for the count queries below. */
+async function countRows(
+  db: NodePgDatabase<typeof schema>,
+  query: Promise<{ count: number }[]>,
+): Promise<number> {
+  const [row] = await query;
+  return Number(row?.count ?? 0);
+}
+
+export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
+  barcodes: {
+    key: 'barcodes',
+    label: 'Barcodes',
+    description:
+      'Every new product variant gets its own scannable barcode, printable straight from its page. Scan one to pull up that variant, count what is on the shelf against what the system expects, or adjust a quantity in seconds. Built for anyone doing physical stock takes rather than typing numbers in by hand.',
+    // Turning this on does not retroactively generate anything: products
+    // created while it was off have no barcode. The existing bulk
+    // generate (POST barcodes/bulk/store, skipExisting) is the catch-up,
+    // and is deliberately left as the merchant's own action rather than
+    // a side effect of the toggle — it renders and uploads a PNG per
+    // variant, which is not something a settings write should do.
+    default: false,
+    inUseReason: (n) =>
+      `${n} ${n === 1 ? 'product has' : 'products have'} a barcode. Scanning would stop working.`,
+    countInUse: (db, companyId) =>
+      countRows(
+        db,
+        db
+          .select({ count: sql<number>`count(*)` })
+          .from(schema.productVariants)
+          .where(
+            and(
+              eq(schema.productVariants.companyId, companyId),
+              isNotNull(schema.productVariants.barcode),
+            ),
+          ),
+      ),
+  },
+
+  bundles: {
+    key: 'bundles',
+    label: 'Bundles',
+    description:
+      'Combine two or more of your products into a single listing with its own price and its own stock count, separate from the items inside it. A gift set, a starter kit, a "buy the pair" offer — the customer checks out once, and each component\'s stock still tracks correctly behind the scenes.',
+    default: false,
+    inUseReason: (n) =>
+      `${n} ${n === 1 ? 'bundle is' : 'bundles are'} set up. They would stop being sellable.`,
+    countInUse: (db, companyId) =>
+      countRows(
+        db,
+        db
+          .select({ count: sql<number>`count(*)` })
+          .from(schema.bundleItems)
+          .where(eq(schema.bundleItems.companyId, companyId)),
+      ),
+  },
+
+  loyalty: {
+    key: 'loyalty',
+    label: 'Loyalty points',
+    description:
+      'Customers earn points on what they spend, and can redeem them for a discount on a later order — set your own rate for how much a point is worth. It runs itself once it is on: no codes to hand out, no manual tracking, just a running balance attached to each customer.',
+    default: false,
+    // Points are money a customer already earned. Turning the programme
+    // off with balances outstanding takes something from them, which is
+    // why this blocks on a non-zero balance rather than on any history.
+    inUseReason: (n) =>
+      `${n} ${n === 1 ? 'customer has' : 'customers have'} unspent points.`,
+    countInUse: (db, companyId) =>
+      countRows(
+        db,
+        db
+          .select({ count: sql<number>`count(*)` })
+          .from(schema.loyaltyBalances)
+          .where(
+            and(
+              eq(schema.loyaltyBalances.companyId, companyId),
+              gt(schema.loyaltyBalances.points, 0),
+            ),
+          ),
+      ),
+  },
+
+  payment_links: {
+    key: 'payment_links',
+    label: 'Payment links',
+    description:
+      'Generate a one-off checkout link for a specific amount and send it directly to a customer — over WhatsApp, email, anywhere — without them browsing your storefront. Useful for a custom quote, a deposit, or anyone who wants to pay you but is not shopping in the usual sense.',
+    default: false,
+    // The strictest guard here, and the only one that clears itself: a
+    // link is a live URL a customer may be about to open. Old paid or
+    // expired links must not lock the merchant out forever, so this
+    // counts only those still payable.
+    inUseReason: (n) =>
+      `${n} payment ${n === 1 ? 'link is' : 'links are'} still live. Anyone holding one could not pay.`,
+    countInUse: (db, companyId) =>
+      countRows(
+        db,
+        db
+          .select({ count: sql<number>`count(*)` })
+          .from(schema.paymentLinks)
+          .where(
+            and(
+              eq(schema.paymentLinks.companyId, companyId),
+              eq(schema.paymentLinks.status, 'active'),
+              or(
+                isNull(schema.paymentLinks.expiresAt),
+                gt(schema.paymentLinks.expiresAt, new Date()),
+              ),
+              // A link with maxUses set is spent once usedCount reaches
+              // it; one without is open-ended and always still payable.
+              or(
+                isNull(schema.paymentLinks.maxUses),
+                sql`${schema.paymentLinks.usedCount} < ${schema.paymentLinks.maxUses}`,
+              ),
+            ),
+          ),
+      ),
+  },
+
+  campaigns: {
+    key: 'campaigns',
+    label: 'Email & SMS campaigns',
+    description:
+      'Write once, send to your whole customer list by email or SMS — a new arrival, a sale, a reminder you are open on a holiday. Schedule it ahead of time or send immediately, and see who opened it and who did not.',
+    default: false,
+    // Only work already in flight blocks this. A draft is not a promise
+    // to anyone, and sent campaigns are history.
+    inUseReason: (n) =>
+      `${n} ${n === 1 ? 'campaign is' : 'campaigns are'} scheduled or sending.`,
+    countInUse: (db, companyId) =>
+      countRows(
+        db,
+        db
+          .select({ count: sql<number>`count(*)` })
+          .from(schema.campaigns)
+          .where(
+            and(
+              eq(schema.campaigns.companyId, companyId),
+              inArray(schema.campaigns.status, ['scheduled', 'sending']),
+            ),
+          ),
+      ),
+  },
+
+  invoicing: {
+    key: 'invoicing',
+    label: 'Invoices',
+    settingKey: 'billing.invoicing_enabled',
+    alwaysOnForPlans: ['Enterprise'],
+    description:
+      'Every order gets a numbered, dated invoice document a customer can download or be emailed — the kind an accountant or a business customer expects — instead of the order simply being marked paid. Worth turning on the moment you start selling to other businesses, even occasionally.',
+    default: false,
+    // No count guard: existing invoices stay valid and reachable, and
+    // turning this off only stops NEW orders creating invoice records.
+    // Note Enterprise always has invoicing regardless of this setting
+    // (see isInvoicingEnabled) — the toggle is only meaningful below
+    // that tier, and the Features screen should say so.
+    inUseReason: () => '',
+    countInUse: async () => 0,
+  },
+
+  abandoned_carts: {
+    key: 'abandoned_carts',
+    label: 'Abandoned cart recovery',
+    description:
+      'When a signed-in customer adds something to their cart and leaves without paying, they get a reminder email a little while later, with what they left behind. You will also see the list of abandoned carts yourself, so you can see what almost sold and follow up in your own way if you want to.',
+    // The only plugin that sends on its own. Everything else here is a
+    // screen a merchant chooses to open; this one mails their customers
+    // every half hour whether or not they ever asked for it, which is
+    // not a default anyone should be opted into.
+    default: false,
+    // No guard: turning it off stops future sends and hides the list.
+    // Carts already recorded stay recorded, and an email already sent
+    // cannot be unsent, so there is nothing to protect.
+    inUseReason: () => '',
+    countInUse: async () => 0,
+  },
+
+  blog: {
+    key: 'blog',
+    label: 'Blog',
+    description:
+      'A simple editor for writing posts that appear on a blog page on your storefront — a launch announcement, a how-to, a behind-the-scenes story. Good for search visibility and for customers who want more than a product grid, without needing a separate website.',
+    default: false,
+    // No guard: published posts are served from the storefront whether
+    // or not the merchant can still reach the editor, so turning this
+    // off hides a tool rather than breaking anything a reader sees.
+    inUseReason: () => '',
+    countInUse: async () => 0,
+  },
+};
+
+export const PLUGIN_KEYS = Object.keys(PLUGIN_REGISTRY) as PluginKey[];
+
+/** The `company_settings.key` a plugin's state is stored under. */
+export function pluginSettingKey(key: PluginKey): string {
+  return PLUGIN_REGISTRY[key].settingKey ?? `plugins.${key}`;
+}
+
+export function isPluginKey(value: string): value is PluginKey {
+  return value in PLUGIN_REGISTRY;
+}

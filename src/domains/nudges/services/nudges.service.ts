@@ -12,21 +12,33 @@ import {
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
 import { DashboardExtendedAnalyticsService } from 'src/domains/analytics/services/dashboard-extended-analytics.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { planHasFeature } from 'src/domains/subscriptions/plan-features.map';
 import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
 import type { PlanFeatureKey } from 'src/domains/subscriptions/plan-feature-key';
+import type { PluginKey } from 'src/domains/company-settings/plugins.registry';
 import type { NudgeType } from 'src/infrastructure/drizzle/schema/nudges/nudges.schema';
 
 // Each nudge type requires the viewer to both (a) belong to a company whose
 // plan includes the relevant feature, and (b) personally hold the
 // permission to act on what the nudge is about — a nudge is worthless (and
 // actively confusing) if the viewer can't reach the screen it links to.
+//
+// pluginKey is a third, independent gate: a plan feature says the company
+// COULD use this; the plugin says whether they actually turned it on. A
+// merchant who switched invoicing or abandoned-cart recovery off in
+// Plugins has deliberately opted out of the thing the nudge is about, so
+// nudging them toward it anyway is the exact wall-of-features-nobody-
+// wanted problem plugins exist to solve, just moved into a notification.
+// Not every nudge type has one — low_stock_top_seller and
+// dispatch_backlog aren't plugin-gated features on their own terms.
 const NUDGE_REQUIREMENTS: Record<
   NudgeType,
-  { planFeature?: PlanFeatureKey; permission: string }
+  { planFeature?: PlanFeatureKey; pluginKey?: PluginKey; permission: string }
 > = {
   abandoned_cart_value: {
     planFeature: 'abandonedCarts',
+    pluginKey: 'abandoned_carts',
     permission: 'orders.read',
   },
   low_stock_top_seller: { permission: 'inventory.read' },
@@ -36,6 +48,7 @@ const NUDGE_REQUIREMENTS: Record<
   },
   invoice_overdue: {
     planFeature: 'invoicing',
+    pluginKey: 'invoicing',
     permission: 'billing.invoices.read',
   },
 };
@@ -105,6 +118,7 @@ export class NudgesService {
     private readonly inventoryStock: InventoryStockService,
     private readonly extendedAnalytics: DashboardExtendedAnalyticsService,
     private readonly subscriptions: CompanySubscriptionsService,
+    private readonly companySettings: CompanySettingsService,
   ) {}
 
   private async companyHasFeature(
@@ -153,13 +167,24 @@ export class NudgesService {
     const periodKey = currentPeriodKey();
 
     const entitled = await Promise.all(
-      (Object.keys(NUDGE_REQUIREMENTS) as NudgeType[]).map(async (type) => [
-        type,
-        await this.companyHasFeature(
+      (Object.keys(NUDGE_REQUIREMENTS) as NudgeType[]).map(async (type) => {
+        const req = NUDGE_REQUIREMENTS[type];
+        const hasPlan = await this.companyHasFeature(
           store.companyId,
-          NUDGE_REQUIREMENTS[type].planFeature,
-        ),
-      ]),
+          req.planFeature,
+        );
+        // Plugin check only runs once the plan already qualifies — no
+        // point reading company_settings for a company that fails the
+        // cheaper, already-cached plan check anyway.
+        const hasPlugin = req.pluginKey
+          ? hasPlan &&
+            (await this.companySettings.isPluginEnabled(
+              store.companyId,
+              req.pluginKey,
+            ))
+          : hasPlan;
+        return [type, hasPlugin] as const;
+      }),
     );
     const entitledTypes = new Set(
       entitled.filter(([, ok]) => ok).map(([type]) => type),

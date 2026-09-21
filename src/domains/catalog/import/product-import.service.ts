@@ -2,25 +2,28 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ProductsService } from '../services/products.service';
 import { OptionsService } from '../services/options.service';
 import { VariantsService } from '../services/variants.service';
+import { CategoriesService } from '../services/categories.service';
 import { User } from 'src/domains/iam/types/user.type';
 import {
-  parseShopifyCsv,
-  ParsedProduct,
-  ParseWarning,
-} from './shopify-csv.parser';
+  parseClientCsv,
+  ParsedClientProduct,
+  ClientParseWarning,
+} from './client-csv.parser';
 
 export type ImportPlanEntry = {
   handle: string;
-  title: string;
-  /** What the product will be created as, which is not always its Shopify status. */
-  status: 'draft' | 'active';
+  name: string;
+  category: string;
+  subcategory?: string;
+  /** Resolved from CATEGORY/SUBCATEGORY by name; empty when no match exists yet. */
+  matchedCategoryNames: string[];
+  unmatchedCategoryNames: string[];
   variantCount: number;
-  optionNames: string[];
 };
 
 export type ImportSkip = {
   handle: string;
-  title: string;
+  name: string;
   reason: string;
 };
 
@@ -28,13 +31,13 @@ export type ImportPlan = {
   storeId: string;
   willImport: ImportPlanEntry[];
   skipped: ImportSkip[];
-  warnings: ParseWarning[];
+  warnings: ClientParseWarning[];
   totals: {
     productsInFile: number;
     productsToImport: number;
     variantsToImport: number;
     productsSkipped: number;
-    imageOnlyRowsIgnored: number;
+    categoriesUnmatched: number;
   };
 };
 
@@ -43,7 +46,7 @@ export type ImportResult = {
   importedVariants: number;
   skipped: ImportSkip[];
   failures: Array<{ handle: string; error: string }>;
-  warnings: ParseWarning[];
+  warnings: ClientParseWarning[];
 };
 
 @Injectable()
@@ -54,55 +57,92 @@ export class ProductImportService {
     private readonly products: ProductsService,
     private readonly options: OptionsService,
     private readonly variants: VariantsService,
+    private readonly categoriesService: CategoriesService,
   ) {}
 
   /**
-   * Decides what happens to each product, without touching the database.
-   *
-   * Kept separate from the write so the same rules produce the preview and
-   * the import — a dry run that used different logic would be worth very
-   * little.
+   * Resolves a product's CATEGORY/SUBCATEGORY names against the store's
+   * actual categories, most-specific first: subcategory match alone if the
+   * subcategory row exists, else the top-level category. Matching is by
+   * name, case-insensitive — the categories were created from this same
+   * CSV's own vocabulary, so an exact (trimmed, case-folded) match is the
+   * expected common case rather than a fuzzy one.
    */
-  buildPlan(rows: Record<string, any>[], storeId: string): ImportPlan {
+  private async resolveCategoryLookup(
+    companyId: string,
+    storeId: string,
+  ): Promise<Map<string, string>> {
+    const rows = await this.categoriesService.getCategories(companyId, storeId);
+    const byName = new Map<string, string>();
+    for (const c of rows) {
+      byName.set(c.name.trim().toLowerCase(), c.id);
+    }
+    return byName;
+  }
+
+  private matchCategoryIds(
+    p: ParsedClientProduct,
+    byName: Map<string, string>,
+  ): { matched: string[]; matchedNames: string[]; unmatchedNames: string[] } {
+    const wanted = [p.subcategory, p.category].filter(Boolean) as string[];
+    const matched: string[] = [];
+    const matchedNames: string[] = [];
+    const unmatchedNames: string[] = [];
+
+    for (const name of wanted) {
+      const id = byName.get(name.trim().toLowerCase());
+      if (id) {
+        matched.push(id);
+        matchedNames.push(name);
+      } else {
+        unmatchedNames.push(name);
+      }
+    }
+
+    return { matched, matchedNames, unmatchedNames };
+  }
+
+  /**
+   * Decides what happens to each product, without touching the database —
+   * kept separate from the write for the same reason the Shopify importer
+   * did: a preview that used different logic than the real import would be
+   * worth very little.
+   */
+  async buildPlan(
+    rows: Record<string, any>[],
+    companyId: string,
+    storeId: string,
+  ): Promise<ImportPlan> {
     if (!rows?.length) throw new BadRequestException('No rows provided.');
 
-    const { products, warnings, imageOnlyRows } = parseShopifyCsv(rows);
+    const { products, warnings } = parseClientCsv(rows);
+    const byName = await this.resolveCategoryLookup(companyId, storeId);
 
     const willImport: ImportPlanEntry[] = [];
     const skipped: ImportSkip[] = [];
+    let categoriesUnmatched = 0;
 
     for (const p of products) {
-      // Shopify drafts are unfinished work, not catalogue — they include the
-      // "Untitled Jul22_12:47:59" scratch rows.
-      if (p.status === 'draft') {
+      if (!p.variants.length) {
         skipped.push({
           handle: p.handle,
-          title: p.title,
-          reason: 'Draft in Shopify',
+          name: p.name,
+          reason: 'No price rows found for this product.',
         });
         continue;
       }
 
-      // Archived means retired from sale; importing it would resurrect it.
-      if (p.status === 'archived') {
-        skipped.push({
-          handle: p.handle,
-          title: p.title,
-          reason: 'Archived in Shopify',
-        });
-        continue;
-      }
+      const { matchedNames, unmatchedNames } = this.matchCategoryIds(p, byName);
+      if (unmatchedNames.length) categoriesUnmatched++;
 
-      // Published is storefront visibility, not whether the product is real:
-      // plenty of active products are simply toggled off. They come in as
-      // drafts so nothing appears on the storefront that was hidden before,
-      // and nothing real is silently dropped from the migration.
       willImport.push({
         handle: p.handle,
-        title: p.title,
-        status: p.published ? 'active' : 'draft',
+        name: p.name,
+        category: p.category,
+        subcategory: p.subcategory,
+        matchedCategoryNames: matchedNames,
+        unmatchedCategoryNames: unmatchedNames,
         variantCount: p.variants.length,
-        optionNames: p.optionNames,
       });
     }
 
@@ -116,7 +156,7 @@ export class ProductImportService {
         productsToImport: willImport.length,
         variantsToImport: willImport.reduce((n, p) => n + p.variantCount, 0),
         productsSkipped: skipped.length,
-        imageOnlyRowsIgnored: imageOnlyRows,
+        categoriesUnmatched,
       },
     };
   }
@@ -128,18 +168,18 @@ export class ProductImportService {
     user?: User,
     ip?: string,
   ): Promise<ImportResult> {
-    const { products } = parseShopifyCsv(rows);
-    const plan = this.buildPlan(rows, storeId);
+    const { products } = parseClientCsv(rows);
+    const plan = await this.buildPlan(rows, companyId, storeId);
     const byHandle = new Map(products.map((p) => [p.handle, p]));
+    const byName = await this.resolveCategoryLookup(companyId, storeId);
 
     let importedProducts = 0;
     let importedVariants = 0;
     const failures: Array<{ handle: string; error: string }> = [];
 
-    // Sequential on purpose. Each product is several writes, and a failure
-    // part-way through one should not be racing a dozen others — a slower
-    // import that reports precisely which handle failed is worth more here
-    // than a fast one that half-succeeds.
+    // Sequential on purpose, same reasoning as before: each product is
+    // several writes, and one bad row should not race a dozen others when
+    // the whole point of the run is to know precisely which handle failed.
     for (const entry of plan.willImport) {
       const parsed = byHandle.get(entry.handle);
       if (!parsed) continue;
@@ -149,7 +189,7 @@ export class ProductImportService {
           companyId,
           storeId,
           parsed,
-          entry.status,
+          byName,
           user,
           ip,
         );
@@ -177,18 +217,19 @@ export class ProductImportService {
   private async importOne(
     companyId: string,
     storeId: string,
-    parsed: ParsedProduct,
-    status: 'draft' | 'active',
+    parsed: ParsedClientProduct,
+    byName: Map<string, string>,
     user?: User,
     ip?: string,
   ): Promise<number> {
-    // A single option named "Title" with the value "Default Title" is how
-    // Shopify represents "no options at all", so it becomes a simple
-    // product rather than a variable one with a meaningless dropdown.
-    const isSingle =
-      parsed.optionNames.length <= 1 &&
-      parsed.variants.length === 1 &&
-      /^default title$/i.test(parsed.variants[0].option1 ?? '');
+    const { matched: categoryIds } = this.matchCategoryIds(parsed, byName);
+
+    // A product with neither a size nor a colour on any of its rows has
+    // nothing to make an option out of — one plain variant, same as the
+    // Shopify importer's "Default Title" case.
+    const hasSize = parsed.variants.some((v) => v.size);
+    const hasColour = parsed.variants.some((v) => v.colour);
+    const isSingle = !hasSize && !hasColour && parsed.variants.length === 1;
 
     const first = parsed.variants[0];
 
@@ -196,19 +237,25 @@ export class ProductImportService {
       companyId,
       {
         storeId,
-        name: parsed.title,
+        name: parsed.name,
         slug: parsed.handle,
-        // Explicit: createProduct defaults to 'draft', which would undo the
-        // published→active decision made in the plan.
-        status,
+        description: parsed.description,
+        status: 'draft',
         productType: isSingle ? 'simple' : 'variable',
+        categoryIds,
         metadata: {
-          importedFrom: 'shopify',
-          shopifyHandle: parsed.handle,
-          ...(parsed.vendor ? { shopifyVendor: parsed.vendor } : {}),
+          importedFrom: 'client-csv',
+          sourceCategory: parsed.category,
+          ...(parsed.subcategory
+            ? { sourceSubcategory: parsed.subcategory }
+            : {}),
         },
         ...(isSingle
-          ? { regularPrice: first.regularPrice, weight: first.weight }
+          ? {
+              regularPrice: first.regularPrice,
+              salePrice: first.salePrice,
+              weight: first.weight,
+            }
           : {}),
       },
       user,
@@ -217,17 +264,22 @@ export class ProductImportService {
 
     if (isSingle) return 1;
 
-    // Options carry the position that variants' option1..3 line up with, so
-    // they must exist before the variants that reference them.
-    for (const [i, name] of parsed.optionNames.entries()) {
+    // Options carry the position variants' option1/option2 line up with —
+    // Size first (if present), then Colour — so they must exist before the
+    // variants that reference them.
+    const optionNames: ('Size' | 'Colour')[] = [];
+    if (hasSize) optionNames.push('Size');
+    if (hasColour) optionNames.push('Colour');
+
+    for (const [i, optName] of optionNames.entries()) {
       const option = await this.options.createOption(companyId, product.id, {
-        name,
+        name: optName,
         position: i + 1,
       });
 
       const seen = new Set<string>();
       for (const v of parsed.variants) {
-        const value = [v.option1, v.option2, v.option3][i];
+        const value = optName === 'Size' ? v.size : v.colour;
         if (!value || seen.has(value)) continue;
         seen.add(value);
         await this.options.createOptionValue(companyId, option.id, {
@@ -239,16 +291,19 @@ export class ProductImportService {
 
     let count = 0;
     for (const v of parsed.variants) {
+      const option1 = hasSize ? v.size : hasColour ? v.colour : undefined;
+      const option2 = hasSize && hasColour ? v.colour : undefined;
+
       await this.variants.createVariant(
         companyId,
         product.id,
         {
           storeId,
-          title: [v.option1, v.option2, v.option3].filter(Boolean).join(' / '),
-          option1: v.option1,
-          option2: v.option2,
-          option3: v.option3,
+          title: [v.size, v.colour].filter(Boolean).join(' / '),
+          option1,
+          option2,
           regularPrice: v.regularPrice,
+          salePrice: v.salePrice,
           weight: v.weight,
         },
         user,

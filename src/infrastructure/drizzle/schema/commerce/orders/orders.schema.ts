@@ -150,7 +150,19 @@ export const orders = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
   },
   (t) => [
-    uniqueIndex('order_number_unique').on(t.companyId, t.orderNumber),
+    // Order numbers are allocated per store now (order_series is scoped
+    // by companyId+storeId — see the "Move order/quote numbering to
+    // per-store series" migration), so two stores in the same company
+    // both legitimately produce ORD-000001. This constraint was never
+    // updated to match when that migration landed, so it still rejects
+    // the second store's first order as a duplicate of the first's.
+    // storeId included here is the actual fix — generate and run the
+    // migration for this before relying on it.
+    uniqueIndex('order_number_unique').on(
+      t.companyId,
+      t.storeId,
+      t.orderNumber,
+    ),
 
     uniqueIndex('orders_company_cart_unique').on(t.companyId, t.cartId),
     uniqueIndex('orders_company_checkout_unique').on(t.companyId, t.checkoutId),

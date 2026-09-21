@@ -9,6 +9,11 @@ export type POSVariant = {
   suggestedUnitPrice: number | null;
   available: number;
   label: string;
+  /** Every category (Collection) the underlying product belongs to —
+   * plural, since product_categories is many-to-many. The POS grid
+   * filters by this rather than a separate per-category endpoint;
+   * GET /catalog/categories still supplies the tab list itself. */
+  categoryIds: string[];
 };
 
 export type POSVariantQuery = {

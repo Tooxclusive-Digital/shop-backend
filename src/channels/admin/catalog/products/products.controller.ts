@@ -287,25 +287,29 @@ export class ProductsController extends BaseController {
     return { url: res?.url ?? null };
   }
 
-  // ----------------- Bulk import (Shopify CSV) -----------------
+  // ----------------- Bulk import (client catalogue CSV) -----------------
 
   /**
    * Previews an import without writing anything.
    *
-   * A Shopify export carries drafts, archived items and products that are
-   * simply toggled off the storefront, so the counts are rarely what a
-   * merchant expects from the row count. This returns the same decisions
-   * the real import will make, to be confirmed before committing.
+   * Returns the same category matches and skip decisions the real import
+   * will make, to be confirmed before committing — including which
+   * CATEGORY/SUBCATEGORY names in the file have no matching category yet,
+   * since those products would otherwise land uncategorised.
    *
    * maxRows is well above the row count of a typical catalogue export:
-   * these files run one row per variant plus one per extra image, so a
-   * few hundred products is already several thousand rows.
+   * these files run one row per variant, so a few hundred products is
+   * already several thousand rows.
    */
   @Post('import/:storeId/dry-run')
   @SetMetadata('permissions', ['products.create'])
   @UseInterceptors(FileParseInterceptor({ field: 'file', maxRows: 10000 }))
-  dryRunImport(@Body() rows: any[], @Param('storeId') storeId: string) {
-    return this.productImport.buildPlan(rows, storeId);
+  dryRunImport(
+    @Body() rows: any[],
+    @CurrentUser() user: User,
+    @Param('storeId') storeId: string,
+  ) {
+    return this.productImport.buildPlan(rows, user.companyId, storeId);
   }
 
   @Post('import/:storeId')

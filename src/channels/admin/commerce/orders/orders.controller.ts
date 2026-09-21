@@ -99,6 +99,20 @@ export class OrdersController extends BaseController {
     return this.posService.checkout(user.companyId, dto, user);
   }
 
+  // The real tax the till will actually apply for this store (store-
+  // specific, falling back to the company default) — lets the UI show
+  // and compute the correct rate instead of a hardcoded guess. Same
+  // plan gate as checkout itself, not the tax-management permission —
+  // a cashier reading "what's the tax rate" isn't managing tax settings.
+  @RequirePlanFeature('pos')
+  @Get('pos-tax')
+  async getPosTax(
+    @CurrentUser() user: User,
+    @Query('storeId') storeId: string,
+  ) {
+    return this.posService.getPosTax(user.companyId, storeId);
+  }
+
   @Get(':id')
   @SetMetadata('permissions', ['orders.read'])
   get(@CurrentUser() user: User, @Param('id') id: string) {
@@ -156,6 +170,21 @@ export class OrdersController extends BaseController {
     @Body() body: { forceRefund?: boolean; refundNote?: string },
   ) {
     return this.orders.cancel(user.companyId, id, user, ip, body);
+  }
+
+  // Placeholder ahead of the full Returns/Exchanges feature — whole-
+  // order only, tags status as refunded and returns stock to
+  // inventory. Uses orders.refund, an already-seeded permission that
+  // had no route consuming it yet.
+  @Post(':id/refund')
+  @SetMetadata('permissions', ['orders.refund'])
+  refundFulfilledOrder(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Ip() ip: string,
+    @Body() body: { note?: string },
+  ) {
+    return this.orders.refundFulfilledOrder(user.companyId, id, user, ip, body);
   }
 
   @Patch(':id/lay-buy')

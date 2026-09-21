@@ -1175,6 +1175,135 @@ export class OrdersService {
     return result;
   }
 
+  /**
+   * The stock-return-and-refund-tag action for an already-fulfilled
+   * order — deliberately separate from cancel() rather than an
+   * extension of it, since cancel() only ever operates on pre-fulfilled
+   * statuses (pending_payment/paid/awaiting_dispatch/etc) and its stock
+   * step releases a *reservation*, which no longer exists once an order
+   * is fulfilled (fulfillOrderReservationsInTx already deducted it from
+   * both available and reserved). This restocks by adding straight back
+   * to available via adjustInventoryInTx instead.
+   *
+   * Placeholder for the real Returns feature (see returns/exchanges
+   * scoping): whole-order only, no partial-quantity/per-item return, no
+   * real payment-gateway reversal — same "tag as refunded, no real
+   * money movement" limitation cancel()'s forceRefund path already has.
+   * The invoice is left alone (still issued/paid) rather than voided —
+   * unlike cancel(), which voids an invoice that was never paid or is
+   * being abandoned, a fulfilled order's invoice is a true paid record
+   * of what happened and shouldn't be erased by a refund tag.
+   */
+  async refundFulfilledOrder(
+    companyId: string,
+    orderId: string,
+    user?: User,
+    ip?: string,
+    opts?: { note?: string },
+  ) {
+    const result = await this.db.transaction(async (tx) => {
+      const [before] = await tx
+        .select()
+        .from(orders)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .for('update')
+        .execute();
+
+      if (!before) throw new NotFoundException('Order not found');
+
+      if (before.status !== 'fulfilled') {
+        throw new BadRequestException(
+          `Cannot refund a fulfilled order with status: ${before.status}`,
+        );
+      }
+
+      const items = await tx
+        .select()
+        .from(orderItems)
+        .where(
+          and(
+            eq(orderItems.companyId, companyId),
+            eq(orderItems.orderId, orderId),
+          ),
+        )
+        .execute();
+
+      const origin = (before as any).originInventoryLocationId;
+
+      if (origin) {
+        for (const it of items) {
+          if (!it.variantId) continue;
+          const qty = Number(it.quantity ?? 0);
+          if (qty <= 0) continue;
+          await this.stock.adjustInventoryInTx(
+            tx,
+            companyId,
+            it.variantId,
+            origin,
+            qty,
+            0,
+          );
+        }
+      }
+
+      const [after] = await tx
+        .update(orders)
+        .set({ status: 'refunded' as any, updatedAt: new Date() })
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .returning()
+        .execute();
+
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId,
+        type: 'refunded',
+        fromStatus: before.status,
+        toStatus: after.status,
+        actorUserId: user?.id ?? null,
+        ipAddress: ip ?? null,
+        message: `Fulfilled order refunded — stock returned to inventory${opts?.note ? `: ${opts.note}` : ''}`,
+      });
+
+      return after;
+    });
+
+    await this.cache.bumpCompanyVersion(companyId);
+
+    this.notifications
+      .create({
+        companyId,
+        storeId: (result as any).storeId,
+        type: 'order_cancelled',
+        title: 'Order refunded',
+        body: `Order #${(result as any).orderNumber ?? orderId} has been refunded — stock returned to inventory`,
+        data: {
+          orderId,
+          orderNumber: (result as any).orderNumber ?? null,
+          status: result.status,
+        },
+        channel: 'both',
+      })
+      .catch(console.error);
+
+    if (user) {
+      await this.audit.logAction({
+        action: 'update',
+        entity: 'order',
+        entityId: orderId,
+        userId: user.id,
+        companyId,
+        ipAddress: ip,
+        details: `Refunded fulfilled order #${(result as any).orderNumber ?? orderId} — stock returned`,
+        changes: {
+          status: result.status,
+          note: opts?.note ?? null,
+        },
+      });
+    }
+
+    return result;
+  }
+
   // In orders.service.ts — add this method
 
   async convertToLayBuy(

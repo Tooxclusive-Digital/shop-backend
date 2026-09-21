@@ -2018,10 +2018,45 @@ export class ManualOrdersService {
       )
       .execute();
 
+    // Tax lives on the invoice (see POSService.applyStoreTax, which
+    // writes tax_rate_bps onto invoice_lines and recalculates the
+    // invoice's own totals), not computed here — this used to
+    // unconditionally write taxTotal: '0.00', so a POS sale with VAT
+    // applied showed the correct tax on its invoice but the order
+    // itself, and everything that reads order.taxTotal/order.total
+    // (the orders list, analytics, this same order's own detail page),
+    // never saw it.
+    //
+    // The order's own total is read from invoice.totalMinor directly,
+    // not re-derived as subtotal + tax - discount here — orderItems'
+    // lineTotal is the cashier-entered/gross price, which for an
+    // inclusive tax already has the tax baked in, so adding taxMinor on
+    // top a second time double-counted it (an inclusive-tax order's
+    // total came out taxMinor too high). recalculateDraftTotals on the
+    // invoice already gets this right (its own subtotal is the net,
+    // tax-excluded figure, correctly summed once), so this defers to
+    // that instead of re-implementing the inclusive/exclusive branch a
+    // second time. Defaults to the naive subtotal+shipping-discount sum
+    // for an order with no invoice yet (a draft, before
+    // syncInvoiceAfterItems has run) rather than assuming one exists.
+    const [inv] = await tx
+      .select({ taxMinor: invoices.taxMinor, totalMinor: invoices.totalMinor })
+      .from(invoices)
+      .where(
+        and(eq(invoices.companyId, companyId), eq(invoices.orderId, orderId)),
+      )
+      .limit(1)
+      .execute();
+    const taxMinor = Number(inv?.taxMinor ?? 0);
+    const taxNum = taxMinor / 100;
+
     const subtotalNum = Number(subtotal ?? '0') + Number(customSubtotal ?? '0');
     const shippingNum = Number(ord.shippingTotal ?? '0');
     const discountNum = Number(ord.discountTotal ?? '0');
-    const totalNum = Math.max(subtotalNum + shippingNum - discountNum, 0);
+    const totalMinorExact = inv
+      ? Number(inv.totalMinor)
+      : this.toMinor(Math.max(subtotalNum + shippingNum - discountNum, 0));
+    const totalNum = totalMinorExact / 100;
 
     // Every order-creation path (checkout, manual, POS) must populate the
     // *Minor columns as real kobo — analytics queries sum these directly
@@ -2034,18 +2069,29 @@ export class ManualOrdersService {
       .set({
         subtotal: subtotalNum.toFixed(2),
         discountTotal: discountNum.toFixed(2),
-        taxTotal: '0.00',
+        taxTotal: taxNum.toFixed(2),
         shippingTotal: (ord.shippingTotal ?? '0.00').toString(),
         total: totalNum.toFixed(2),
         subtotalMinor: this.toMinor(subtotalNum),
         discountTotalMinor: this.toMinor(discountNum),
-        taxTotalMinor: 0,
+        taxTotalMinor: taxMinor,
         shippingTotalMinor: this.toMinor(shippingNum),
-        totalMinor: this.toMinor(totalNum),
+        totalMinor: totalMinorExact,
         updatedAt: new Date(),
       } as any)
       .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
       .execute();
+  }
+
+  /** Public, non-transactional entry point to recalculateTotalsInTx —
+   * for callers outside this service (POSService, after applyStoreTax
+   * writes tax onto the invoice) that need the order row's own totals
+   * resynced but aren't already inside one of this service's own
+   * transactions. */
+  async recalculateTotals(companyId: string, orderId: string) {
+    await this.db.transaction(async (tx) => {
+      await this.recalculateTotalsInTx(tx, companyId, orderId);
+    });
   }
 
   private toMinor(n: number): number {

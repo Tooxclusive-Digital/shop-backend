@@ -15,6 +15,7 @@ import {
   products,
   productVariants,
   productChannels,
+  productCategories,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
@@ -534,8 +535,10 @@ export class VariantsService {
     const cacheKey = [
       'products',
       'variants',
-      // v3: sales-channel (pos) filter added
-      'pos-search-v3',
+      // v4: categoryIds added to the response shape — bumped so a
+      // cached v3 entry (no categoryIds field) is never served to a
+      // client expecting it.
+      'pos-search-v4',
       'store',
       storeId,
       'location',
@@ -611,6 +614,15 @@ export class VariantsService {
       // the product's default image so the POS grid isn't full of blanks.
       const defaultImages = aliasedTable(productImages, 'default_images');
 
+      // array_agg + FILTER, not a plain array_agg: without the FILTER a
+      // product with zero categories produces [null] (one row from the
+      // left join, category_id NULL) instead of an empty array, and the
+      // POS grid's category filter would then need to know to treat
+      // [null] as "uncategorised" specially.
+      const categoryIdsExpr = sql<
+        string[]
+      >`COALESCE(array_agg(DISTINCT ${productCategories.categoryId}) FILTER (WHERE ${productCategories.categoryId} IS NOT NULL), '{}')`;
+
       const rows = await this.db
         .select({
           id: productVariants.id,
@@ -623,6 +635,7 @@ export class VariantsService {
           >`COALESCE(MAX(${productImages.url}), MAX(${defaultImages.url}))`,
           suggestedUnitPrice: suggestedUnitPriceExpr,
           available: availableAtLocationExpr,
+          categoryIds: categoryIdsExpr,
         })
         .from(productVariants)
         // ← innerJoin to only return variants that EXIST at this location
@@ -655,6 +668,13 @@ export class VariantsService {
             eq(defaultImages.id, products.defaultImageId),
           ),
         )
+        .leftJoin(
+          productCategories,
+          and(
+            eq(productCategories.companyId, productVariants.companyId),
+            eq(productCategories.productId, productVariants.productId),
+          ),
+        )
         .where(and(...where))
         .groupBy(
           productVariants.id,
@@ -679,6 +699,7 @@ export class VariantsService {
         imageUrl: r.imageUrl ?? null,
         suggestedUnitPrice: r.suggestedUnitPrice ?? null,
         available: Number(r.available ?? 0),
+        categoryIds: r.categoryIds ?? [],
         label: `${r.productName ?? 'Product'} • ${r.title}${r.sku ? ` • ${r.sku}` : ''} • ${Number(r.available ?? 0)} in stock`,
       }));
     });

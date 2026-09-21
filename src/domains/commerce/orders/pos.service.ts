@@ -37,13 +37,23 @@ export class POSService {
     const currency = dto.currency ?? 'NGN';
 
     // ── 1. Create order ────────────────────────────────────────────────────────
+    // Was hardcoded to 'payment_first', which createManualOrder's own
+    // Enterprise-only gate then silently downgraded to 'stock_first' for
+    // every other plan — meaning the field here did nothing below
+    // Enterprise and was actively misleading above it (asking for no
+    // stock check on a walk-up till sale). Forwarded as-is instead: the
+    // admin UI only shows a fulfillment-model picker to Enterprise
+    // merchants (mirroring the manual-order form), so every other plan
+    // simply never sends this and gets createManualOrder's stock_first
+    // default — the gate that decides who MAY use payment_first still
+    // lives in exactly one place.
     const order = await this.manualOrders.createManualOrder(
       companyId,
       {
         storeId: dto.storeId,
         currency,
         channel: 'pos',
-        fulfillmentModel: 'payment_first',
+        fulfillmentModel: dto.fulfillmentModel,
         originInventoryLocationId: dto.originInventoryLocationId,
         skipDraft: false,
       },

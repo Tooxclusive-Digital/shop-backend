@@ -128,4 +128,18 @@ export class POSCheckoutDto {
   @IsString()
   @MaxLength(2000)
   note?: string | null;
+
+  /**
+   * Whether stock is confirmed/reserved before the sale completes
+   * (stock_first) or only checked later at dispatch (payment_first).
+   * Optional and forwarded as-is to createManualOrder, which is the
+   * single source of truth on who may actually use payment_first
+   * (Enterprise only, same gate the manual-order form already goes
+   * through) — the admin UI only shows a picker to Enterprise
+   * merchants, so every other plan simply never sends this and falls
+   * through to createManualOrder's stock_first default.
+   */
+  @IsOptional()
+  @IsEnum(['stock_first', 'payment_first'])
+  fulfillmentModel?: 'stock_first' | 'payment_first';
 }

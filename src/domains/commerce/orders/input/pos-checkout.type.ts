@@ -40,4 +40,9 @@ export type POSCheckoutInput = {
   loyaltyPoints?: number;
 
   note?: string | null;
+
+  /** Forwarded as-is to createManualOrder, whose own plan gate is the
+   * authority — Enterprise only, same as the manual-order form. See
+   * POSCheckoutDto for the full reasoning. */
+  fulfillmentModel?: 'stock_first' | 'payment_first';
 };

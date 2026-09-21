@@ -142,4 +142,14 @@ export class POSCheckoutDto {
   @IsOptional()
   @IsEnum(['stock_first', 'payment_first'])
   fulfillmentModel?: 'stock_first' | 'payment_first';
+
+  /**
+   * Applied via the same OrdersService.updateShippingFee path the
+   * standalone order's shipping-fee editor uses — folded into checkout
+   * so the till can set it in one call instead of a follow-up PATCH.
+   */
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  shippingFee?: number;
 }

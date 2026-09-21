@@ -45,4 +45,10 @@ export type POSCheckoutInput = {
    * authority — Enterprise only, same as the manual-order form. See
    * POSCheckoutDto for the full reasoning. */
   fulfillmentModel?: 'stock_first' | 'payment_first';
+
+  /** Applied the same way the standalone order's shipping-fee endpoint
+   * does (OrdersService.updateShippingFee) — folded into checkout so a
+   * merchant can set it in the one till flow instead of a second edit
+   * against the order after the fact. Major units, same as discounts. */
+  shippingFee?: number;
 };

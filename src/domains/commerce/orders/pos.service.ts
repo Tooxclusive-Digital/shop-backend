@@ -14,6 +14,7 @@ import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { ManualOrdersService } from './manual-orders.service';
+import { OrdersService } from './orders.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { sql } from 'drizzle-orm/sql/sql';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
@@ -26,6 +27,7 @@ export class POSService {
     @Inject(DRIZZLE) private readonly db: DbType,
     private readonly cache: CacheService,
     private readonly manualOrders: ManualOrdersService,
+    private readonly orders_: OrdersService,
     private readonly invoiceService: InvoiceService,
     private readonly paymentService: PaymentService,
     private readonly notifications: NotificationsService,
@@ -180,6 +182,21 @@ export class POSService {
       }
     }
 
+    // ── 4b. Shipping fee ────────────────────────────────────────────────────────
+    // Same OrdersService.updateShippingFee path the standalone order's
+    // shipping-fee editor uses. Must run after discount above — it reads
+    // the order's current discountTotal to recompute total, so applying
+    // it first would have this overwrite that recalculation with a stale
+    // (pre-discount) figure.
+    if (dto.shippingFee && dto.shippingFee > 0) {
+      await this.orders_.updateShippingFee(
+        companyId,
+        orderId,
+        dto.shippingFee,
+        actor,
+      );
+    }
+
     // ── 5. Submit for payment (draft → pending_payment) ────────────────────────
     await this.manualOrders.submitForPayment(
       companyId,
@@ -203,6 +220,12 @@ export class POSService {
     // ── 7. Apply VAT if enabled ────────────────────────────────────────────────
     if (dto.applyVat) {
       await this.applyStoreTax(companyId, dto.storeId, invoice.id);
+      // applyStoreTax only updates the invoice's own totals — the order
+      // row (order.taxTotal/order.total) doesn't read from the invoice
+      // automatically, so without this a POS sale with VAT applied
+      // showed correct tax on the invoice but not on the order itself
+      // (order list, analytics, the order's own detail page).
+      await this.manualOrders.recalculateTotals(companyId, orderId);
     }
 
     // ── 8. Issue invoice ───────────────────────────────────────────────────────
@@ -215,10 +238,67 @@ export class POSService {
       { autoSyncZoho: false },
     );
 
-    // ── 9. Record payment ──────────────────────────────────────────────────────
     const totalMinor = Number(issuedInvoice.totalMinor ?? 0);
     const totalMajor = totalMinor / 100;
 
+    // payment_first (Enterprise only — see createManualOrder's gate):
+    // the counter is recording a sale to invoice, not a payment that
+    // already happened. Nothing here is paid or fulfilled yet — the
+    // invoice is issued and left pending, and stock is only checked and
+    // reserved later at dispatch (order-dispatch.service.ts's own
+    // payment_first branch), same as any other payment_first order.
+    // Steps 9-10 below (record payment, reserve+fulfill stock) are the
+    // stock_first-only path; skipping them here is the entire
+    // difference between the two fulfillment models at POS checkout.
+    if (dto.fulfillmentModel === 'payment_first') {
+      onPaymentRecorded();
+
+      if (
+        !dto.customerId &&
+        (dto.customer?.name || dto.customer?.phone || dto.customer?.email)
+      ) {
+        this.findOrCreateCustomer(
+          companyId,
+          dto.storeId,
+          orderId,
+          dto.customer,
+        ).catch(console.error);
+      }
+
+      this.notifications
+        .create({
+          companyId,
+          storeId: dto.storeId,
+          type: 'payment_received',
+          title: 'POS order sent to invoice',
+          body: `${currency} ${totalMajor.toLocaleString()} invoiced — Order #${order.orderNumber}`,
+          data: {
+            orderId,
+            orderNumber: order.orderNumber,
+            invoiceId: issuedInvoice.id,
+            fulfilled: false,
+          },
+          channel: 'both',
+        })
+        .catch(console.error);
+
+      await this.cache.bumpCompanyVersion(companyId);
+
+      return {
+        orderId,
+        orderNumber: order.orderNumber,
+        invoiceId: issuedInvoice.id,
+        paymentId: null,
+        receiptId: null,
+        receiptNumber: null,
+        totalMinor,
+        totalMajor,
+        currency,
+        fulfillmentModel: 'payment_first' as const,
+      };
+    }
+
+    // ── 9. Record payment ──────────────────────────────────────────────────────
     const { paymentId, receiptId, receipt } =
       await this.paymentService.recordInvoicePayment(
         {
@@ -338,6 +418,7 @@ export class POSService {
       totalMinor,
       totalMajor,
       currency,
+      fulfillmentModel: 'stock_first' as const,
     };
   }
 
@@ -380,29 +461,69 @@ export class POSService {
     });
   }
 
+  /**
+   * The single tax that applies automatically at the till for a store —
+   * store-specific first (a tax row scoped to this exact storeId), and
+   * only if none exists, the company default (storeId IS NULL). Was
+   * previously store-only with no fallback, meaning any store without
+   * its own tax row silently applied no tax at all even when the
+   * company had a default tax with applyToPos on — the same
+   * store-then-fallback order TaxService.list() already uses elsewhere,
+   * just not shared code (that method returns every matching row for
+   * management UI; this needs exactly one, or none).
+   */
+  private async getApplicablePosTax(companyId: string, storeId: string) {
+    const activeAndPos = (extra: ReturnType<typeof eq>) =>
+      and(
+        eq(taxes.companyId, companyId),
+        eq(taxes.isActive, true),
+        // The till's own flag, so a tax can apply here without applying
+        // to the storefront (and vice versa). Defaults to true, so
+        // existing rows keep taxing POS sales exactly as before.
+        eq(taxes.applyToPos, true),
+        extra,
+      );
+
+    const [storeTax] = await this.db
+      .select()
+      .from(taxes)
+      .where(activeAndPos(eq(taxes.storeId, storeId)))
+      .orderBy(desc(taxes.isDefault), desc(taxes.createdAt))
+      .limit(1)
+      .execute();
+
+    if (storeTax) return storeTax;
+
+    const [defaultTax] = await this.db
+      .select()
+      .from(taxes)
+      .where(activeAndPos(sql`${taxes.storeId} IS NULL` as any))
+      .orderBy(desc(taxes.isDefault), desc(taxes.createdAt))
+      .limit(1)
+      .execute();
+
+    return defaultTax ?? null;
+  }
+
+  /** Read-only lookup for the POS UI to show/calculate the real tax
+   * rate instead of a hardcoded guess. */
+  async getPosTax(companyId: string, storeId: string) {
+    const tax = await this.getApplicablePosTax(companyId, storeId);
+    if (!tax) return null;
+    return {
+      id: tax.id,
+      name: tax.name,
+      rateBps: tax.rateBps,
+      isInclusive: tax.isInclusive,
+    };
+  }
+
   private async applyStoreTax(
     companyId: string,
     storeId: string,
     invoiceId: string,
   ) {
-    // The tax that applies at the till for this store
-    const [tax] = await this.db
-      .select()
-      .from(taxes)
-      .where(
-        and(
-          eq(taxes.companyId, companyId),
-          eq(taxes.storeId, storeId),
-          eq(taxes.isActive, true),
-          // The till's own flag, so a tax can apply here without applying
-          // to the storefront (and vice versa). Defaults to true, so
-          // existing rows keep taxing POS sales exactly as before.
-          eq(taxes.applyToPos, true),
-        ),
-      )
-      .orderBy(desc(taxes.isDefault), desc(taxes.createdAt))
-      .limit(1)
-      .execute();
+    const tax = await this.getApplicablePosTax(companyId, storeId);
 
     if (!tax) return; // no tax applies at the till — skip
 

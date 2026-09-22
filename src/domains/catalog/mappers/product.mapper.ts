@@ -180,7 +180,12 @@ type ProductListRowStoreFront = {
   /** Second gallery photo — the storefront card crossfades to this on
    * hover, when present. */
   secondImageUrl?: string | null;
-  categories: { id: string; name: string }[];
+  categories: {
+    id: string;
+    name: string;
+    slug: string;
+    parentId: string | null;
+  }[];
 
   averageRating: number | null;
   ratingCount: number | null;
@@ -792,6 +797,11 @@ export function mapProductsListToStorefront(
       tags: (p.categories ?? [])
         .slice(0, 1)
         .map((c) => ({ name: c.name, slug: c.id })),
+
+      // Full list, unlike tags above — a rail building a filter-pill row
+      // across several products needs every category each one belongs
+      // to, not just the first.
+      categories: p.categories ?? [],
 
       manage_stock: true,
       stock_quantity: stockQuantity,

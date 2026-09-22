@@ -548,12 +548,19 @@ export class ProductDiscoveryService {
       });
     }
 
-    // 4) Categories (for tags)
+    // 4) Categories — every category a product belongs to, not just the
+    // first (the mapper's own `tags` field truncates to one, which is
+    // fine for a card badge but not enough to build a filter-pill row
+    // across a whole rail of products; slug/parentId ride along so a
+    // consumer can build hub-aware filters the same way collection pages
+    // already do).
     const catRows = await this.db
       .select({
         productId: productCategories.productId,
         categoryId: categories.id,
         categoryName: categories.name,
+        categorySlug: categories.slug,
+        categoryParentId: categories.parentId,
       })
       .from(productCategories)
       .innerJoin(
@@ -572,10 +579,18 @@ export class ProductDiscoveryService {
       )
       .execute();
 
-    const catsByProductId = new Map<string, { id: string; name: string }[]>();
+    const catsByProductId = new Map<
+      string,
+      { id: string; name: string; slug: string; parentId: string | null }[]
+    >();
     for (const r of catRows) {
       const list = catsByProductId.get(r.productId) ?? [];
-      list.push({ id: r.categoryId, name: r.categoryName });
+      list.push({
+        id: r.categoryId,
+        name: r.categoryName,
+        slug: r.categorySlug,
+        parentId: r.categoryParentId,
+      });
       catsByProductId.set(r.productId, list);
     }
 

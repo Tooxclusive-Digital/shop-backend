@@ -155,7 +155,7 @@ export class ProductsService {
       where: and(eq(products.companyId, companyId), eq(products.id, productId)),
       with: {
         // basic relations; you can extend this as needed
-        variants: true,
+        variants: { where: isNull(productVariants.deletedAt) },
         images: true,
         productCategories: true,
       },
@@ -1080,6 +1080,8 @@ export class ProductsService {
              ${sortLocationId ? sql`AND ${inventoryItems.locationId} = ${sortLocationId}` : sql``}
             WHERE ${productVariants.companyId} = ${products.companyId}
               AND ${productVariants.productId} = ${products.id}
+              AND ${productVariants.deletedAt} IS NULL
+              AND ${productVariants.isActive} = true
           )`;
           orderBy =
             sort === 'stock_asc'
@@ -1170,6 +1172,14 @@ export class ProductsService {
             and(
               eq(productVariants.companyId, companyId),
               inArray(productVariants.productId, productIds),
+              // A soft-deleted variant (deleteVariant sets deletedAt +
+              // isActive: false) keeps its inventory_items rows untouched,
+              // so without this a deleted variant's leftover stock still
+              // counted toward the product's total here — this is the
+              // "stock" badge shown on the admin product list, storefront
+              // listing cards, and the external API.
+              isNull(productVariants.deletedAt),
+              eq(productVariants.isActive, true),
             ),
           )
           .groupBy(productVariants.productId)
@@ -1526,7 +1536,7 @@ export class ProductsService {
     const products = await this.db.query.products.findMany({
       where: (fields, { eq }) => eq(fields.companyId, companyId),
       with: {
-        variants: true,
+        variants: { where: isNull(productVariants.deletedAt) },
         options: { with: { values: { with: { color: true } } } },
         // Specs ride along on the relation the storefront already
         // loads: a handful of rows per product, and the blocks they
@@ -1553,7 +1563,7 @@ export class ProductsService {
       where: (fields, { and, eq }) =>
         and(eq(fields.id, productId), eq(fields.companyId, companyId)),
       with: {
-        variants: true,
+        variants: { where: isNull(productVariants.deletedAt) },
         options: {
           with: {
             values: {
@@ -1607,7 +1617,11 @@ export class ProductsService {
         ),
       with: {
         defaultImage: true,
-        variants: { with: { image: true } },
+        variants: {
+          where: (fields, { and, eq, isNull: isNullOp }) =>
+            and(isNullOp(fields.deletedAt), eq(fields.isActive, true)),
+          with: { image: true },
+        },
         // Colour-tagged galleries ride along with the option values,
         // for the same reason specs do below: one small join on the
         // page that actually renders them, and shipping the URLs
@@ -3690,6 +3704,11 @@ export class ProductsService {
         and(
           eq(productVariants.companyId, companyId),
           inArray(productVariants.productId, productIds),
+          // Same reasoning as listProducts's stockPriceRows above: a
+          // soft-deleted variant's leftover inventory_items rows must not
+          // count toward the product's total stock.
+          isNull(productVariants.deletedAt),
+          eq(productVariants.isActive, true),
         ),
       )
       .groupBy(productVariants.productId)

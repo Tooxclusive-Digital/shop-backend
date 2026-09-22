@@ -172,6 +172,20 @@ export class ProductDiscoveryService {
   // - uses order_items.product_id when present
   // - falls back to variant->product lookup when product_id is null
   // ---------------------------------------------------------------------------
+  /**
+   * Slug(s) a merchant might use for a manually-curated "best seller"
+   * category — checked in order, first match wins. Kept as a list rather
+   * than one fixed string since merchants set this up themselves and
+   * "best-seller" vs "bestsellers" is a real naming split we can't
+   * control.
+   */
+  private static readonly BEST_SELLER_CATEGORY_SLUGS = [
+    'best-seller',
+    'best-sellers',
+    'bestseller',
+    'bestsellers',
+  ];
+
   async listBestSellerStorefrontProducts(
     companyId: string,
     storeId: string,
@@ -191,7 +205,7 @@ export class ProductDiscoveryService {
       'catalog',
       'discovery',
       'bestSellers',
-      'v4', // bump when the row shape changes (v4: description added)
+      'v5', // bump when the row shape changes (v5: category-slug fallback merged in)
       storeId,
       JSON.stringify({ limit, offset, windowDays }),
     ];
@@ -245,12 +259,96 @@ export class ProductDiscoveryService {
         .offset(offset)
         .execute();
 
-      const productIds = rows
-        .map((r) => r.productId)
-        .filter(Boolean) as string[];
+      let productIds = rows.map((r) => r.productId).filter(Boolean) as string[];
+
+      // Order-history results are the primary signal and keep their rank
+      // order first. If that didn't fill the page (a new store with no
+      // sales yet, or just fewer than `limit` distinct products sold in
+      // the window), a merchant-curated "best seller" category — if one
+      // exists — fills the remaining slots, deduped against what's
+      // already there.
+      if (productIds.length < limit) {
+        const seen = new Set(productIds);
+        const fromCategory = await this.listActiveProductIdsForCategorySlugs(
+          companyId,
+          storeId,
+          ProductDiscoveryService.BEST_SELLER_CATEGORY_SLUGS,
+          limit - productIds.length,
+          seen,
+        );
+        productIds = [...productIds, ...fromCategory];
+      }
 
       return this.hydrateStorefrontRows(companyId, storeId, productIds);
     });
+  }
+
+  /**
+   * Product ids belonging to any of the given category slugs, in
+   * category-position order, excluding anything already in `exclude` and
+   * capped at `limit`. First matching slug wins — a store is not expected
+   * to have both "best-seller" and "best-sellers" set up at once, but if
+   * it somehow did, only one is used rather than merging both.
+   */
+  private async listActiveProductIdsForCategorySlugs(
+    companyId: string,
+    storeId: string,
+    slugs: string[],
+    limit: number,
+    exclude: Set<string>,
+  ): Promise<string[]> {
+    if (limit <= 0) return [];
+
+    const [category] = await this.db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(
+        and(
+          eq(categories.companyId, companyId),
+          eq(categories.storeId, storeId),
+          inArray(categories.slug, slugs),
+          isNull(categories.deletedAt),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    if (!category) return [];
+
+    const rows = await this.db
+      .select({ productId: productCategories.productId })
+      .from(productCategories)
+      .innerJoin(
+        products,
+        and(
+          eq(products.id, productCategories.productId),
+          eq(products.companyId, companyId),
+          eq(products.storeId, storeId),
+          eq(products.status, 'active'),
+          isNull(products.deletedAt),
+          sql`EXISTS (
+            SELECT 1 FROM ${productChannels} pc
+            WHERE pc.product_id = ${products.id}
+              AND pc.channel = 'storefront'
+          )`,
+        ),
+      )
+      .where(
+        and(
+          eq(productCategories.companyId, companyId),
+          eq(productCategories.categoryId, category.id),
+        ),
+      )
+      .orderBy(productCategories.position)
+      .execute();
+
+    const out: string[] = [];
+    for (const r of rows) {
+      if (exclude.has(r.productId) || out.includes(r.productId)) continue;
+      out.push(r.productId);
+      if (out.length >= limit) break;
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------------------

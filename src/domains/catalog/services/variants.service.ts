@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { aliasedTable, and, eq, gt, ilike, or, sql } from 'drizzle-orm';
+import { aliasedTable, and, eq, gt, ilike, isNull, or, sql } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
@@ -266,7 +266,16 @@ export class VariantsService {
     ];
 
     return this.cache.getOrSetVersioned(companyId, cacheKey, async () => {
-      const where: any[] = [eq(productVariants.companyId, companyId)];
+      // Unconditional, not tied to the isActive param: a soft-deleted
+      // variant (deleteVariant sets deletedAt + isActive: false) should
+      // never come back from this listing, active-only filter or not —
+      // this is what the admin's product-edit variants table calls with
+      // no isActive param at all, so without this it silently included
+      // every "deleted" variant.
+      const where: any[] = [
+        eq(productVariants.companyId, companyId),
+        isNull(productVariants.deletedAt),
+      ];
 
       if (productId) {
         where.push(eq(productVariants.productId, productId));

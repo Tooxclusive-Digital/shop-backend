@@ -1,0 +1,787 @@
+/// <reference types="jest" />
+import { Test, TestingModule } from '@nestjs/testing';
+import { BadRequestException } from '@nestjs/common';
+import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { POSService } from '../pos.service';
+import { ManualOrdersService } from '../manual-orders.service';
+import { OrdersService } from '../orders.service';
+import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
+import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
+import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
+import { InventoryStockService } from '../../inventory/services/inventory-stock.service';
+import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
+import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { POSCheckoutInput } from '../input/pos-checkout.type';
+import { User } from 'src/domains/iam/types/user.type';
+
+// ── Static mocks ──────────────────────────────────────────────────────────────
+
+const mockTx = {
+  execute: jest.fn().mockResolvedValue(undefined),
+  update: jest.fn().mockReturnThis(),
+  set: jest.fn().mockReturnThis(),
+  where: jest.fn().mockReturnThis(),
+  insert: jest.fn().mockReturnThis(),
+  values: jest.fn().mockResolvedValue(undefined),
+};
+
+const mockDb = {
+  select: jest.fn().mockReturnThis(),
+  from: jest.fn().mockReturnThis(),
+  where: jest.fn().mockReturnThis(),
+  orderBy: jest.fn().mockReturnThis(),
+  limit: jest.fn().mockReturnThis(),
+  update: jest.fn().mockReturnThis(),
+  set: jest.fn().mockReturnThis(),
+  insert: jest.fn().mockReturnThis(),
+  values: jest.fn().mockReturnThis(),
+  returning: jest.fn().mockResolvedValue([]),
+  execute: jest.fn().mockResolvedValue([]),
+  transaction: jest.fn(),
+};
+
+const mockCacheService = {
+  bumpCompanyVersion: jest.fn().mockResolvedValue(undefined),
+};
+
+const mockManualOrders = {
+  createManualOrder: jest.fn(),
+  addItem: jest.fn().mockResolvedValue(undefined),
+  addCustomItem: jest.fn().mockResolvedValue(undefined),
+  applyDiscount: jest.fn().mockResolvedValue(undefined),
+  submitForPayment: jest.fn().mockResolvedValue(undefined),
+  syncInvoiceAfterItems: jest.fn(),
+  recalculateTotals: jest.fn().mockResolvedValue(undefined),
+  isInvoicingEnabled: jest.fn(),
+  recalculateTotalsWithTax: jest.fn().mockResolvedValue(undefined),
+};
+
+const mockOrdersService = {
+  updateShippingFee: jest.fn().mockResolvedValue(undefined),
+};
+
+const mockInvoiceService = {
+  issueInvoice: jest.fn(),
+  recalculateDraftTotals: jest.fn().mockResolvedValue(undefined),
+};
+
+const mockPaymentService = {
+  recordInvoicePayment: jest.fn(),
+  recordOrderPayment: jest.fn(),
+};
+
+const mockNotifications = {
+  create: jest.fn().mockResolvedValue(undefined),
+};
+
+const mockStock = {
+  reserveForOrderInTx: jest.fn().mockResolvedValue(undefined),
+  fulfillOrderReservationsInTx: jest.fn().mockResolvedValue(undefined),
+};
+
+const mockLoyalty = {
+  quoteRedemption: jest.fn(),
+  burnPointsForOrder: jest.fn().mockResolvedValue(undefined),
+};
+
+// ── Fixtures ──────────────────────────────────────────────────────────────────
+
+const COMPANY = 'company-1';
+const STORE = 'store-1';
+const ORDER_ID = 'order-1';
+const ORDER_NUMBER = 'POS-0001';
+const LOCATION = 'location-1';
+
+const actor = { id: 'user-1' } as User;
+
+const mockOrder = { id: ORDER_ID, orderNumber: ORDER_NUMBER };
+
+const mockInvoice = { id: 'invoice-1' };
+
+const mockIssuedInvoice = { id: 'invoice-1', totalMinor: 500_000 }; // ₦5,000.00
+
+const baseDto: POSCheckoutInput = {
+  storeId: STORE,
+  originInventoryLocationId: LOCATION,
+  applyVat: false,
+  items: [{ variantId: 'variant-1', quantity: 2, unitPrice: 2500 }],
+  customItems: [],
+  discounts: [],
+  paymentMethod: 'cash',
+};
+
+const storeTax = {
+  id: 'tax-1',
+  name: 'VAT',
+  rateBps: 750,
+  isInclusive: true,
+  isActive: true,
+  applyToPos: true,
+  storeId: STORE,
+  isDefault: false,
+};
+
+const companyDefaultTax = {
+  ...storeTax,
+  id: 'tax-default',
+  storeId: null,
+  isDefault: true,
+};
+
+function resetMocks() {
+  jest.clearAllMocks();
+
+  mockTx.execute.mockResolvedValue(undefined);
+  mockTx.update.mockReturnThis();
+  mockTx.set.mockReturnThis();
+  mockTx.where.mockReturnThis();
+  mockTx.insert.mockReturnThis();
+  mockTx.values.mockResolvedValue(undefined);
+
+  mockDb.select.mockReturnThis();
+  mockDb.from.mockReturnThis();
+  mockDb.where.mockReturnThis();
+  mockDb.orderBy.mockReturnThis();
+  mockDb.limit.mockReturnThis();
+  mockDb.update.mockReturnThis();
+  mockDb.set.mockReturnThis();
+  mockDb.insert.mockReturnThis();
+  mockDb.values.mockReturnThis();
+  mockDb.returning.mockResolvedValue([]);
+  mockDb.execute.mockResolvedValue([]); // default: no tax row found
+  mockDb.transaction.mockImplementation(
+    async (fn: (tx: typeof mockTx) => Promise<any>) => fn(mockTx),
+  );
+
+  mockCacheService.bumpCompanyVersion.mockResolvedValue(undefined);
+
+  mockManualOrders.createManualOrder.mockResolvedValue(mockOrder);
+  mockManualOrders.addItem.mockResolvedValue(undefined);
+  mockManualOrders.addCustomItem.mockResolvedValue(undefined);
+  mockManualOrders.applyDiscount.mockResolvedValue(undefined);
+  mockManualOrders.submitForPayment.mockResolvedValue(undefined);
+  mockManualOrders.syncInvoiceAfterItems.mockResolvedValue(mockInvoice);
+  mockManualOrders.recalculateTotals.mockResolvedValue(undefined);
+  // Invoicing on by default — the existing tests cover the invoice path;
+  // the "invoicing plugin off" block below flips it.
+  mockManualOrders.isInvoicingEnabled.mockResolvedValue(true);
+  mockManualOrders.recalculateTotalsWithTax.mockResolvedValue(undefined);
+
+  mockOrdersService.updateShippingFee.mockResolvedValue(undefined);
+
+  mockInvoiceService.issueInvoice.mockResolvedValue(mockIssuedInvoice);
+  mockInvoiceService.recalculateDraftTotals.mockResolvedValue(undefined);
+
+  mockPaymentService.recordInvoicePayment.mockResolvedValue({
+    paymentId: 'payment-1',
+    receiptId: 'receipt-1',
+    receipt: { receiptNumber: 'RCT-0001' },
+  });
+  mockPaymentService.recordOrderPayment.mockResolvedValue({
+    paymentId: 'payment-2',
+    receipt: { id: 'receipt-2', receiptNumber: 'RCT-LAG-000001' },
+  });
+
+  mockNotifications.create.mockResolvedValue(undefined);
+
+  mockStock.reserveForOrderInTx.mockResolvedValue(undefined);
+  mockStock.fulfillOrderReservationsInTx.mockResolvedValue(undefined);
+
+  mockLoyalty.quoteRedemption.mockResolvedValue({ discountMinor: 0 });
+  mockLoyalty.burnPointsForOrder.mockResolvedValue(undefined);
+}
+
+describe('POSService', () => {
+  let service: POSService;
+
+  beforeEach(async () => {
+    resetMocks();
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        POSService,
+        { provide: DRIZZLE, useValue: mockDb },
+        { provide: CacheService, useValue: mockCacheService },
+        { provide: ManualOrdersService, useValue: mockManualOrders },
+        { provide: OrdersService, useValue: mockOrdersService },
+        { provide: InvoiceService, useValue: mockInvoiceService },
+        { provide: PaymentService, useValue: mockPaymentService },
+        { provide: NotificationsService, useValue: mockNotifications },
+        { provide: InventoryStockService, useValue: mockStock },
+        { provide: LoyaltyService, useValue: mockLoyalty },
+      ],
+    }).compile();
+
+    service = module.get<POSService>(POSService);
+  });
+
+  // ── checkout: order creation and aborted-order cleanup ───────────────────────
+
+  describe('checkout — aborted-order cleanup', () => {
+    it('deletes the half-built order when checkout fails before payment is recorded', async () => {
+      mockManualOrders.addItem.mockRejectedValueOnce(new Error('boom'));
+
+      await expect(service.checkout(COMPANY, baseDto, actor)).rejects.toThrow(
+        'boom',
+      );
+
+      // deleteAbortedOrder runs its own transaction with raw DELETE statements
+      expect(mockDb.transaction).toHaveBeenCalled();
+      expect(mockTx.execute).toHaveBeenCalled();
+    });
+
+    it('does not delete the order when failure happens after payment was recorded', async () => {
+      mockPaymentService.recordInvoicePayment.mockResolvedValueOnce({
+        paymentId: 'payment-1',
+        receiptId: 'receipt-1',
+        receipt: { receiptNumber: 'RCT-0001' },
+      });
+      // Fail on the fulfillment step, which runs after payment is recorded
+      mockStock.reserveForOrderInTx.mockRejectedValueOnce(
+        new Error('stock error'),
+      );
+
+      await expect(service.checkout(COMPANY, baseDto, actor)).rejects.toThrow(
+        'stock error',
+      );
+
+      // The transaction call count should only be from the fulfillment
+      // step's own tx (via mockDb.transaction), not a second cleanup tx —
+      // deleteAbortedOrder is gated on paymentRecorded, which onPaymentRecorded
+      // already flipped by this point.
+      const deleteCalls = mockTx.execute.mock.calls.filter((c) =>
+        String(c[0]).includes('DELETE FROM orders'),
+      );
+      expect(deleteCalls).toHaveLength(0);
+    });
+
+    it('links an existing customerId to the order immediately on creation', async () => {
+      await service.checkout(
+        COMPANY,
+        { ...baseDto, customerId: 'customer-1' },
+        actor,
+      );
+
+      expect(mockDb.update).toHaveBeenCalled();
+      expect(mockDb.set).toHaveBeenCalledWith(
+        expect.objectContaining({ customerId: 'customer-1' }),
+      );
+    });
+  });
+
+  // ── completeCheckout: fulfillment model branching ─────────────────────────────
+
+  describe('checkout — fulfillmentModel branching', () => {
+    it('stock_first (default/undefined): records payment and reserves+fulfills stock', async () => {
+      const result = await service.checkout(COMPANY, baseDto, actor);
+
+      expect(mockPaymentService.recordInvoicePayment).toHaveBeenCalled();
+      expect(mockStock.reserveForOrderInTx).toHaveBeenCalledWith(
+        mockTx,
+        COMPANY,
+        ORDER_ID,
+        LOCATION,
+        'variant-1',
+        2,
+        expect.stringContaining('POS sale'),
+      );
+      expect(mockStock.fulfillOrderReservationsInTx).toHaveBeenCalledWith(
+        mockTx,
+        COMPANY,
+        ORDER_ID,
+      );
+      expect(mockTx.update).toHaveBeenCalled(); // order marked fulfilled, inside the fulfillment tx
+      expect(result.fulfillmentModel).toBe('stock_first');
+      expect(result.paymentId).toBe('payment-1');
+      expect(result.receiptId).toBe('receipt-1');
+      expect(result.receiptNumber).toBe('RCT-0001');
+    });
+
+    it('payment_first: skips payment recording and stock reservation entirely', async () => {
+      const result = await service.checkout(
+        COMPANY,
+        { ...baseDto, fulfillmentModel: 'payment_first' },
+        actor,
+      );
+
+      expect(mockPaymentService.recordInvoicePayment).not.toHaveBeenCalled();
+      expect(mockStock.reserveForOrderInTx).not.toHaveBeenCalled();
+      expect(mockStock.fulfillOrderReservationsInTx).not.toHaveBeenCalled();
+      expect(mockLoyalty.burnPointsForOrder).not.toHaveBeenCalled();
+
+      expect(result.fulfillmentModel).toBe('payment_first');
+      expect(result.paymentId).toBeNull();
+      expect(result.receiptId).toBeNull();
+      expect(result.receiptNumber).toBeNull();
+      expect(result.orderId).toBe(ORDER_ID);
+      expect(result.invoiceId).toBe(mockIssuedInvoice.id);
+      expect(result.totalMinor).toBe(500_000);
+      expect(result.totalMajor).toBe(5000);
+    });
+
+    it('payment_first forwards dto.fulfillmentModel to createManualOrder as-is', async () => {
+      await service.checkout(
+        COMPANY,
+        { ...baseDto, fulfillmentModel: 'payment_first' },
+        actor,
+      );
+
+      expect(mockManualOrders.createManualOrder).toHaveBeenCalledWith(
+        COMPANY,
+        expect.objectContaining({ fulfillmentModel: 'payment_first' }),
+        actor,
+      );
+    });
+
+    it('payment_first still notifies and bumps the cache version', async () => {
+      await service.checkout(
+        COMPANY,
+        { ...baseDto, fulfillmentModel: 'payment_first' },
+        actor,
+      );
+
+      expect(mockNotifications.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'payment_received',
+          title: 'POS order sent to invoice',
+        }),
+      );
+      expect(mockCacheService.bumpCompanyVersion).toHaveBeenCalledWith(COMPANY);
+    });
+  });
+
+  // ── Tax application ────────────────────────────────────────────────────────
+
+  describe('checkout — VAT application', () => {
+    it('does not touch tax at all when applyVat is false', async () => {
+      await service.checkout(COMPANY, { ...baseDto, applyVat: false }, actor);
+
+      // getApplicablePosTax's own select-chain .execute() calls would show
+      // up here too if it ran at all — asserting zero calls confirms the
+      // lookup itself never happened, not just that no write followed it.
+      expect(mockDb.execute).not.toHaveBeenCalled();
+      expect(mockManualOrders.recalculateTotals).not.toHaveBeenCalled();
+    });
+
+    it('applies the store-specific tax row when one exists', async () => {
+      mockDb.execute.mockResolvedValueOnce([storeTax]); // store-scoped lookup hits
+
+      await service.checkout(COMPANY, { ...baseDto, applyVat: true }, actor);
+
+      // Second execute() call is the invoice_lines UPDATE (raw sql).
+      expect(mockDb.execute).toHaveBeenCalledTimes(2);
+      expect(mockManualOrders.recalculateTotals).toHaveBeenCalledWith(
+        COMPANY,
+        ORDER_ID,
+      );
+      expect(mockInvoiceService.recalculateDraftTotals).toHaveBeenCalledWith(
+        COMPANY,
+        mockInvoice.id,
+      );
+    });
+
+    it('falls back to the company default tax when no store-specific row exists', async () => {
+      mockDb.execute
+        .mockResolvedValueOnce([]) // store-scoped lookup: nothing
+        .mockResolvedValueOnce([companyDefaultTax]); // company-default lookup: hit
+
+      await service.checkout(COMPANY, { ...baseDto, applyVat: true }, actor);
+
+      expect(mockManualOrders.recalculateTotals).toHaveBeenCalledWith(
+        COMPANY,
+        ORDER_ID,
+      );
+    });
+
+    it('skips the invoice_lines write, but still recalculates order totals, when neither store nor default tax exists', async () => {
+      mockDb.execute.mockResolvedValueOnce([]).mockResolvedValueOnce([]); // neither lookup hits
+
+      await service.checkout(COMPANY, { ...baseDto, applyVat: true }, actor);
+
+      // Exactly the two lookup calls, and nothing beyond them (no
+      // invoice_lines write) — the same spy backs both, so this is a
+      // count check rather than "not called at all".
+      expect(mockDb.execute).toHaveBeenCalledTimes(2);
+      // recalculateTotals is unconditional on dto.applyVat in
+      // completeCheckout — it runs even when applyStoreTax found no tax
+      // to apply, not just when a tax was actually found.
+      expect(mockManualOrders.recalculateTotals).toHaveBeenCalledWith(
+        COMPANY,
+        ORDER_ID,
+      );
+    });
+
+    it('getPosTax returns null when no applicable tax exists', async () => {
+      mockDb.execute.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+
+      const result = await service.getPosTax(COMPANY, STORE);
+
+      expect(result).toBeNull();
+    });
+
+    it('getPosTax returns the resolved tax shape for the UI', async () => {
+      mockDb.execute.mockResolvedValueOnce([storeTax]);
+
+      const result = await service.getPosTax(COMPANY, STORE);
+
+      expect(result).toEqual({
+        id: storeTax.id,
+        name: storeTax.name,
+        rateBps: storeTax.rateBps,
+        isInclusive: storeTax.isInclusive,
+      });
+    });
+  });
+
+  // ── Loyalty discount folding ──────────────────────────────────────────────────
+
+  describe('checkout — loyalty redemption', () => {
+    it('does not quote redemption when customerId is absent, even with loyaltyPoints set', async () => {
+      await service.checkout(
+        COMPANY,
+        { ...baseDto, loyaltyPoints: 100 },
+        actor,
+      );
+
+      expect(mockLoyalty.quoteRedemption).not.toHaveBeenCalled();
+    });
+
+    it('does not quote redemption when loyaltyPoints is zero/absent', async () => {
+      await service.checkout(
+        COMPANY,
+        { ...baseDto, customerId: 'customer-1' },
+        actor,
+      );
+
+      expect(mockLoyalty.quoteRedemption).not.toHaveBeenCalled();
+    });
+
+    it('quotes redemption and folds it into the discount step as a flat discount', async () => {
+      mockLoyalty.quoteRedemption.mockResolvedValueOnce({
+        discountMinor: 50_000, // ₦500
+      });
+
+      await service.checkout(
+        COMPANY,
+        { ...baseDto, customerId: 'customer-1', loyaltyPoints: 50 },
+        actor,
+      );
+
+      expect(mockLoyalty.quoteRedemption).toHaveBeenCalledWith(
+        COMPANY,
+        'customer-1',
+        50,
+      );
+      expect(mockManualOrders.applyDiscount).toHaveBeenCalledWith(
+        COMPANY,
+        ORDER_ID,
+        { type: 'flat', value: 500 },
+        actor,
+      );
+    });
+
+    it('combines loyalty discount with explicit discounts into one applyDiscount call', async () => {
+      mockLoyalty.quoteRedemption.mockResolvedValueOnce({
+        discountMinor: 20_000, // ₦200
+      });
+
+      await service.checkout(
+        COMPANY,
+        {
+          ...baseDto,
+          customerId: 'customer-1',
+          loyaltyPoints: 20,
+          discounts: [{ label: 'Manager discount', amount: 300 }],
+        },
+        actor,
+      );
+
+      expect(mockManualOrders.applyDiscount).toHaveBeenCalledWith(
+        COMPANY,
+        ORDER_ID,
+        { type: 'flat', value: 500 }, // 300 + 200
+        actor,
+      );
+    });
+
+    it('does not call applyDiscount when there are no discounts and no loyalty redemption', async () => {
+      await service.checkout(COMPANY, baseDto, actor);
+
+      expect(mockManualOrders.applyDiscount).not.toHaveBeenCalled();
+    });
+
+    it('burns loyalty points only after payment succeeds (stock_first)', async () => {
+      mockLoyalty.quoteRedemption.mockResolvedValueOnce({
+        discountMinor: 10_000,
+      });
+
+      await service.checkout(
+        COMPANY,
+        { ...baseDto, customerId: 'customer-1', loyaltyPoints: 10 },
+        actor,
+      );
+
+      expect(mockLoyalty.burnPointsForOrder).toHaveBeenCalledWith(
+        COMPANY,
+        'customer-1',
+        ORDER_ID,
+        10,
+      );
+    });
+
+    it('never burns loyalty points on payment_first, since payment has not happened yet', async () => {
+      mockLoyalty.quoteRedemption.mockResolvedValueOnce({
+        discountMinor: 10_000,
+      });
+
+      await service.checkout(
+        COMPANY,
+        {
+          ...baseDto,
+          customerId: 'customer-1',
+          loyaltyPoints: 10,
+          fulfillmentModel: 'payment_first',
+        },
+        actor,
+      );
+
+      expect(mockLoyalty.burnPointsForOrder).not.toHaveBeenCalled();
+    });
+  });
+
+  // ── Shipping fee ──────────────────────────────────────────────────────────────
+
+  describe('checkout — shipping fee', () => {
+    it('does not call updateShippingFee when shippingFee is absent or zero', async () => {
+      await service.checkout(COMPANY, { ...baseDto, shippingFee: 0 }, actor);
+
+      expect(mockOrdersService.updateShippingFee).not.toHaveBeenCalled();
+    });
+
+    it('applies shipping fee after discounts are applied', async () => {
+      const callOrder: string[] = [];
+      mockManualOrders.applyDiscount.mockImplementationOnce(async () => {
+        callOrder.push('discount');
+      });
+      mockOrdersService.updateShippingFee.mockImplementationOnce(async () => {
+        callOrder.push('shipping');
+      });
+
+      await service.checkout(
+        COMPANY,
+        {
+          ...baseDto,
+          discounts: [{ label: 'Promo', amount: 100 }],
+          shippingFee: 1500,
+        },
+        actor,
+      );
+
+      expect(mockOrdersService.updateShippingFee).toHaveBeenCalledWith(
+        COMPANY,
+        ORDER_ID,
+        1500,
+        actor,
+      );
+      expect(callOrder).toEqual(['discount', 'shipping']);
+    });
+  });
+
+  // ── Invoice sync failure ──────────────────────────────────────────────────────
+
+  describe('checkout — invoice sync failure', () => {
+    it('throws BadRequestException when syncInvoiceAfterItems returns nothing', async () => {
+      mockManualOrders.syncInvoiceAfterItems.mockResolvedValue(null);
+
+      await expect(service.checkout(COMPANY, baseDto, actor)).rejects.toThrow(
+        new BadRequestException('Failed to create invoice for POS order'),
+      );
+    });
+  });
+
+  // ── Items and custom items ────────────────────────────────────────────────────
+
+  describe('checkout — items', () => {
+    it('adds every variant item via manualOrders.addItem', async () => {
+      await service.checkout(
+        COMPANY,
+        {
+          ...baseDto,
+          items: [
+            { variantId: 'v1', quantity: 1, unitPrice: 1000 },
+            { variantId: 'v2', quantity: 3, unitPrice: null },
+          ],
+        },
+        actor,
+      );
+
+      expect(mockManualOrders.addItem).toHaveBeenCalledTimes(2);
+      expect(mockManualOrders.addItem).toHaveBeenNthCalledWith(
+        1,
+        COMPANY,
+        expect.objectContaining({
+          orderId: ORDER_ID,
+          variantId: 'v1',
+          quantity: 1,
+          unitPrice: 1000,
+        }),
+        false,
+        actor,
+      );
+      expect(mockManualOrders.addItem).toHaveBeenNthCalledWith(
+        2,
+        COMPANY,
+        expect.objectContaining({
+          orderId: ORDER_ID,
+          variantId: 'v2',
+          quantity: 3,
+          unitPrice: undefined,
+        }),
+        false,
+        actor,
+      );
+    });
+
+    it('adds every custom item via manualOrders.addCustomItem', async () => {
+      await service.checkout(
+        COMPANY,
+        {
+          ...baseDto,
+          customItems: [
+            { name: 'Gift wrap', quantity: 1, unitPrice: 500, note: 'red' },
+          ],
+        },
+        actor,
+      );
+
+      expect(mockManualOrders.addCustomItem).toHaveBeenCalledWith(
+        COMPANY,
+        expect.objectContaining({
+          orderId: ORDER_ID,
+          storeId: STORE,
+          name: 'Gift wrap',
+          unitPrice: 500,
+          quantity: 1,
+          note: 'red',
+        }),
+        actor,
+      );
+    });
+  });
+
+  // ── Payment method mapping ────────────────────────────────────────────────────
+
+  describe('checkout — payment method', () => {
+    it('maps pos_machine to "pos" when recording payment', async () => {
+      await service.checkout(
+        COMPANY,
+        { ...baseDto, paymentMethod: 'pos_machine' },
+        actor,
+      );
+
+      expect(mockPaymentService.recordInvoicePayment).toHaveBeenCalledWith(
+        expect.objectContaining({ method: 'pos' }),
+        COMPANY,
+        actor.id,
+      );
+    });
+
+    it('passes cash and bank_transfer through unchanged', async () => {
+      await service.checkout(
+        COMPANY,
+        { ...baseDto, paymentMethod: 'bank_transfer' },
+        actor,
+      );
+
+      expect(mockPaymentService.recordInvoicePayment).toHaveBeenCalledWith(
+        expect.objectContaining({ method: 'bank_transfer' }),
+        COMPANY,
+        actor.id,
+      );
+    });
+  });
+
+  // ── Invoicing plugin off ──────────────────────────────────────────────────────
+
+  describe('checkout — invoicing plugin off', () => {
+    beforeEach(() => {
+      mockManualOrders.isInvoicingEnabled.mockResolvedValue(false);
+      // The order-total read after recalculateTotalsWithTax
+      mockDb.execute.mockResolvedValueOnce([{ totalMinor: 500_000 }]);
+    });
+
+    it('creates no invoice and records the payment against the order', async () => {
+      const result = await service.checkout(COMPANY, baseDto, actor);
+
+      expect(mockManualOrders.syncInvoiceAfterItems).not.toHaveBeenCalled();
+      expect(mockInvoiceService.issueInvoice).not.toHaveBeenCalled();
+      expect(mockPaymentService.recordInvoicePayment).not.toHaveBeenCalled();
+      expect(mockPaymentService.recordOrderPayment).toHaveBeenCalledWith(
+        {
+          orderId: ORDER_ID,
+          amount: 5000,
+          currency: 'NGN',
+          method: 'cash',
+          reference: null,
+        },
+        COMPANY,
+        actor.id,
+        { skipNotification: true },
+      );
+
+      expect(result.invoiceId).toBeNull();
+      expect(result.paymentId).toBe('payment-2');
+      expect(result.receiptId).toBe('receipt-2');
+      expect(result.receiptNumber).toBe('RCT-LAG-000001');
+      expect(result.totalMinor).toBe(500_000);
+    });
+
+    it('recalculates order totals without tax when applyVat is false', async () => {
+      await service.checkout(COMPANY, baseDto, actor);
+
+      expect(mockManualOrders.recalculateTotalsWithTax).toHaveBeenCalledWith(
+        COMPANY,
+        ORDER_ID,
+        null,
+      );
+    });
+
+    it('applies the store tax to the order itself when applyVat is true', async () => {
+      mockDb.execute.mockReset();
+      mockDb.execute
+        .mockResolvedValueOnce([storeTax]) // getApplicablePosTax
+        .mockResolvedValueOnce([{ totalMinor: 537_500 }]); // order total
+
+      const result = await service.checkout(
+        COMPANY,
+        { ...baseDto, applyVat: true },
+        actor,
+      );
+
+      expect(mockManualOrders.recalculateTotalsWithTax).toHaveBeenCalledWith(
+        COMPANY,
+        ORDER_ID,
+        expect.objectContaining({ rateBps: 750, isInclusive: true }),
+      );
+      expect(result.totalMinor).toBe(537_500);
+    });
+
+    it('still reserves and fulfils stock', async () => {
+      await service.checkout(COMPANY, baseDto, actor);
+
+      expect(mockStock.reserveForOrderInTx).toHaveBeenCalled();
+      expect(mockStock.fulfillOrderReservationsInTx).toHaveBeenCalled();
+    });
+
+    it('treats a payment_first request as a stock_first sale, since there is no invoice to send it to', async () => {
+      const result = await service.checkout(
+        COMPANY,
+        { ...baseDto, fulfillmentModel: 'payment_first' },
+        actor,
+      );
+
+      expect(mockPaymentService.recordOrderPayment).toHaveBeenCalled();
+      expect(result.fulfillmentModel).toBe('stock_first');
+    });
+  });
+});

@@ -5,7 +5,7 @@ import {
   Inject,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, isNull, or, desc, sql } from 'drizzle-orm';
+import { and, eq, isNull, or, desc } from 'drizzle-orm';
 import { chromium } from 'playwright-chromium';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
@@ -17,7 +17,6 @@ import {
   orders,
   invoiceBranding,
   companies,
-  receiptCounters,
 } from 'src/infrastructure/drizzle/schema';
 import {
   wrapInHtml,
@@ -27,6 +26,10 @@ import {
   paymentReceiptThermalCss,
   paymentReceiptThermalTemplate,
 } from '../payment-receipt.template';
+import {
+  nextReceiptNumberTx,
+  resolveReceiptStoreIdTx,
+} from './receipt-numbering';
 
 @Injectable()
 export class PaymentReceiptService {
@@ -129,36 +132,6 @@ export class PaymentReceiptService {
   /* Receipt ensure (idempotent, fixes "Receipt not found")        */
   /* ------------------------------------------------------------ */
 
-  private formatReceiptNumber(seq: number) {
-    return `RCT-${String(seq).padStart(6, '0')}`;
-  }
-
-  private async nextReceiptSequenceTx(tx: any, companyId: string) {
-    const res = await tx.execute(
-      sql`SELECT * FROM receipt_counters WHERE company_id = ${companyId} FOR UPDATE`,
-    );
-    const row = (res as any)?.rows?.[0] ?? null;
-
-    if (!row) {
-      await tx.insert(receiptCounters).values({
-        companyId,
-        nextNumber: 2,
-        updatedAt: new Date(),
-      } as any);
-      return 1;
-    }
-
-    const seq = Number(row.next_number ?? 1);
-
-    await tx
-      .update(receiptCounters)
-      .set({ nextNumber: seq + 1, updatedAt: new Date() } as any)
-      .where(eq(receiptCounters.companyId, companyId))
-      .execute();
-
-    return seq;
-  }
-
   private async ensureReceiptForPaymentTx(
     tx: any,
     companyId: string,
@@ -218,8 +191,16 @@ export class PaymentReceiptService {
       orderNumber = ord?.orderNumber ?? null;
     }
 
-    const seq = await this.nextReceiptSequenceTx(tx, companyId);
-    const receiptNumber = this.formatReceiptNumber(seq);
+    const storeId = await resolveReceiptStoreIdTx(tx, companyId, {
+      paymentId,
+      invoiceId: (p as any).invoiceId ?? null,
+      orderId,
+    });
+    const { sequenceNumber: seq, receiptNumber } = await nextReceiptNumberTx(
+      tx,
+      companyId,
+      storeId,
+    );
 
     const currency =
       (p as any).currency ??
@@ -231,6 +212,7 @@ export class PaymentReceiptService {
       .insert(paymentReceipts)
       .values({
         companyId,
+        storeId,
         paymentId,
 
         invoiceId: (p as any).invoiceId ?? null,
@@ -325,7 +307,7 @@ export class PaymentReceiptService {
       .execute();
     if (!co) throw new BadRequestException('Company not found');
 
-    const storeId = inv?.storeId ?? null;
+    const storeId = (r as any).storeId ?? inv?.storeId ?? null;
     const branding = this.normalizeBranding(
       await this.getBranding(companyId, storeId),
     );
@@ -374,6 +356,25 @@ export class PaymentReceiptService {
   }
 
   async generateReceiptPdfUrl(companyId: string, paymentId: string) {
+    // A receipt is an immutable document, so the PDF only needs rendering
+    // once — re-rendering launches a headless browser on every print.
+    const [cached] = await this.db
+      .select({
+        pdfUrl: paymentReceipts.pdfUrl,
+        storageKey: paymentReceipts.pdfStorageKey,
+      })
+      .from(paymentReceipts)
+      .where(
+        and(
+          eq(paymentReceipts.companyId, companyId),
+          eq(paymentReceipts.paymentId, paymentId),
+        ),
+      )
+      .execute();
+    if (cached?.pdfUrl && cached.storageKey) {
+      return { pdfUrl: cached.pdfUrl, storageKey: cached.storageKey };
+    }
+
     const data = await this.getReceiptViewModel(companyId, paymentId);
 
     const template = paymentReceiptThermalTemplate();
@@ -386,6 +387,15 @@ export class PaymentReceiptService {
 
     const key = `company-${companyId}/receipts/payments/${paymentId}/receipt.pdf`;
     const uploaded = await this.aws.uploadPublicPdf({ key, pdfBuffer });
+
+    // Saved here rather than left to callers — the bank-transfer finalize
+    // routes generate without attaching, so they never hit the cache.
+    await this.attachPdfToReceiptByPaymentId(
+      companyId,
+      paymentId,
+      uploaded.url,
+      uploaded.key,
+    );
 
     return { pdfUrl: uploaded.url, storageKey: uploaded.key };
   }

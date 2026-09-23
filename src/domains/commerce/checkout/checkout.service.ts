@@ -41,6 +41,7 @@ import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { CompleteCheckoutInput } from './input/complete-checkout.type';
 import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
 import {
   buildWhatsAppCheckoutUrl,
@@ -69,6 +70,7 @@ export class CheckoutService {
     private readonly invoiceService: InvoiceService,
     private readonly paymentMethods: PaymentMethodsService,
     private readonly subscriptions: CompanySubscriptionsService,
+    private readonly companySettings: CompanySettingsService,
   ) {}
 
   /**
@@ -1663,10 +1665,15 @@ export class CheckoutService {
       // 8.5) Invoice is optional for online checkout
       // Create/issue only for non-online, non-WhatsApp channels (e.g.
       // POS/offline) — WhatsApp orders aren't paid yet, so nothing to
-      // invoice until a merchant records payment manually.
+      // invoice until a merchant records payment manually — and only when
+      // the Invoicing plugin is on.
       let invoice: any = null;
 
-      if (channel !== 'online' && !isWhatsAppCheckout) {
+      if (
+        channel !== 'online' &&
+        !isWhatsAppCheckout &&
+        (await this.companySettings.isPluginEnabled(companyId, 'invoicing'))
+      ) {
         invoice = await this.invoiceService.createDraftFromOrder(
           {
             orderId: orderRow.id,

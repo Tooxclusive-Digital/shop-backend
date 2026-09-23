@@ -17,7 +17,6 @@ import {
   orders,
   orderEvents,
   paymentReceipts,
-  receiptCounters,
   checkouts,
   customers,
   stores,
@@ -34,6 +33,10 @@ import { NotificationsService } from 'src/domains/notification/in-app/notificati
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { OrderPaymentConfirmedNotificationService } from 'src/domains/notification/email/services/order-payment-confirmed.service';
 import { PaymentReceiptService } from './payment-receipt.service';
+import {
+  nextReceiptNumberTx,
+  resolveReceiptStoreIdTx,
+} from './receipt-numbering';
 import { BankTransferEvidenceUploadedNotificationService } from 'src/domains/notification/email/services/bank-transfer-evidence-uploaded.service';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { RecordInvoicePaymentInput } from '../inputs/record-invoice-payment.type';
@@ -1040,47 +1043,6 @@ export class PaymentService {
       .execute();
   }
 
-  private formatReceiptNumber(seq: number) {
-    return `RCT-${String(seq).padStart(6, '0')}`;
-  }
-
-  private async nextReceiptSequenceTx(tx: any, companyId: string) {
-    const result = await tx.execute(
-      sql`
-      SELECT *
-      FROM receipt_counters
-      WHERE company_id = ${companyId}
-      FOR UPDATE
-    `,
-    );
-
-    const row = (result as any)?.rows?.[0] ?? null;
-
-    if (!row) {
-      await tx.insert(receiptCounters).values({
-        companyId,
-        nextNumber: 2,
-        updatedAt: new Date(),
-      } as any);
-
-      return 1;
-    }
-
-    const currentNext = Number(row.next_number ?? 1);
-    const seq = currentNext;
-
-    await tx
-      .update(receiptCounters)
-      .set({
-        nextNumber: seq + 1,
-        updatedAt: new Date(),
-      } as any)
-      .where(eq(receiptCounters.companyId, companyId))
-      .execute();
-
-    return seq;
-  }
-
   private async createReceiptForPaymentTx(
     tx: any,
     args: {
@@ -1119,13 +1081,22 @@ export class PaymentService {
 
     if (existing) return existing;
 
-    const seq = await this.nextReceiptSequenceTx(tx, args.companyId);
-    const receiptNumber = this.formatReceiptNumber(seq);
+    const storeId = await resolveReceiptStoreIdTx(tx, args.companyId, {
+      paymentId: args.paymentId,
+      invoiceId: args.invoiceId,
+      orderId: args.orderId,
+    });
+    const { sequenceNumber: seq, receiptNumber } = await nextReceiptNumberTx(
+      tx,
+      args.companyId,
+      storeId,
+    );
 
     const [row] = await tx
       .insert(paymentReceipts)
       .values({
         companyId: args.companyId,
+        storeId,
         paymentId: args.paymentId,
 
         invoiceId: args.invoiceId ?? null,
@@ -2219,7 +2190,8 @@ export class PaymentService {
     dto: RecordOrderPaymentInput,
     companyId: string,
     userId: string,
-    ctx?: { tx?: any },
+    // skipNotification: for callers that send their own, richer one (POS).
+    ctx?: { tx?: any; skipNotification?: boolean },
   ) {
     const run = async (tx: any) => {
       const [order] = await tx
@@ -2299,7 +2271,7 @@ export class PaymentService {
         .returning({ id: payments.id })
         .execute();
 
-      await this.createReceiptForPaymentTx(tx, {
+      const receipt = await this.createReceiptForPaymentTx(tx, {
         companyId,
         paymentId: p.id,
         invoiceId: null,
@@ -2362,20 +2334,23 @@ export class PaymentService {
         },
       });
 
-      await this.notifications
-        .create({
-          companyId,
-          storeId: (order as any).storeId ?? null,
-          type: 'payment_received',
-          title: fullyPaid ? 'Order fully paid' : 'Payment recorded',
-          body: `${(requestedMinor / 100).toFixed(2)} ${currency} recorded for order #${(order as any).orderNumber ?? dto.orderId}`,
-          data: { orderId: dto.orderId },
-          channel: 'both',
-        })
-        .catch(() => null);
+      if (!ctx?.skipNotification) {
+        await this.notifications
+          .create({
+            companyId,
+            storeId: (order as any).storeId ?? null,
+            type: 'payment_received',
+            title: fullyPaid ? 'Order fully paid' : 'Payment recorded',
+            body: `${(requestedMinor / 100).toFixed(2)} ${currency} recorded for order #${(order as any).orderNumber ?? dto.orderId}`,
+            data: { orderId: dto.orderId },
+            channel: 'both',
+          })
+          .catch(() => null);
+      }
 
       return {
         paymentId: p.id,
+        receipt,
         amountMinor: requestedMinor,
         fullyPaid,
         remainingMinor: Math.max(orderTotalMinor - newPaidMinor, 0),

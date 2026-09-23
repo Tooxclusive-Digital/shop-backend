@@ -2,6 +2,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Ip,
   Param,
@@ -28,6 +29,7 @@ import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { InvoiceReportService } from 'src/domains/reports/services/invoice-report.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 
 @Controller('invoices')
 @UseGuards(JwtAuthGuard, PlanGuard)
@@ -37,16 +39,26 @@ export class AdminInvoiceController extends BaseController {
     private readonly invoiceService: InvoiceService,
     private readonly invoiceReportService: InvoiceReportService,
     private readonly paymentService: PaymentService,
+    private readonly companySettings: CompanySettingsService,
   ) {
     super();
   }
 
+  // Only creating a new invoice is blocked when the plugin is off —
+  // existing invoices stay viewable, issuable and payable.
   @Post('from-order')
   @SetMetadata('permissions', ['billing.invoices.createFromOrder'])
   async createDraftFromOrder(
     @CurrentUser() user: User,
     @Body() dto: CreateInvoiceFromOrderDto,
   ) {
+    if (
+      !(await this.companySettings.isPluginEnabled(user.companyId, 'invoicing'))
+    ) {
+      throw new ForbiddenException(
+        'Invoicing is turned off. Turn on the Invoices feature to create invoices.',
+      );
+    }
     return this.invoiceService.createDraftFromOrder(dto, user.companyId);
   }
 

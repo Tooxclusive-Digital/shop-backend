@@ -1,7 +1,16 @@
 // src/domains/subscriptions/services/google-iap.service.ts
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { google, androidpublisher_v3 } from 'googleapis';
+// Importing from the androidpublisher sub-path instead of the
+// 'googleapis' root barrel — the root index re-exports typings for
+// every Google API (Gmail, Sheets, Drive, ...) and loading that whole
+// type graph is what was spiking tsc/eslint memory in CI, this scopes
+// it to just the one API actually used here.
+import {
+  androidpublisher,
+  androidpublisher_v3,
+} from 'googleapis/build/src/apis/androidpublisher';
+import { GoogleAuth } from 'google-auth-library';
 import { SubscriptionPlansService } from './subscription-plans.service';
 
 type SubscriptionPurchaseV2 = androidpublisher_v3.Schema$SubscriptionPurchaseV2;
@@ -73,12 +82,12 @@ export class GoogleIapService {
   private getClient(): androidpublisher_v3.Androidpublisher {
     if (this.clientCache) return this.clientCache;
 
-    const auth = new google.auth.GoogleAuth({
+    const auth = new GoogleAuth({
       credentials: this.serviceAccountCredentials,
       scopes: ['https://www.googleapis.com/auth/androidpublisher'],
     });
 
-    this.clientCache = google.androidpublisher({ version: 'v3', auth });
+    this.clientCache = androidpublisher({ version: 'v3', auth });
     return this.clientCache;
   }
 

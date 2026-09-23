@@ -90,4 +90,59 @@ export class SubscriptionPlansService {
 
     return { plan, billingCycle };
   }
+
+  /**
+   * Resolves a Google Play (productId, basePlanId) pair back to (plan,
+   * billingCycle).
+   *
+   * Structurally different from getByAppleProductId above: Apple issues a
+   * distinct product ID per cycle, so product ID alone identifies the
+   * cycle. Google's model is one subscription (= one shared productId)
+   * per tier holding multiple base plans, so productId alone only
+   * narrows to a tier — the base plan ID is what actually picks the
+   * cycle, and the two must be matched together or a purchase of
+   * Growth's monthly base plan could be read back as Growth's quarterly
+   * one. (Base plan IDs are not even guaranteed unique across tiers on
+   * our side — see Starter's "quarterly-v2", created after the original
+   * "quarterly" was set up with the wrong billing period; Play does not
+   * allow a base plan ID to be edited, deleted, or reused, so the
+   * mismatch is permanent and matching on productId scopes the search to
+   * the right tier before basePlanId is even compared.)
+   */
+  async getByGoogleProductId(
+    productId: string,
+    basePlanId: string,
+  ): Promise<{
+    plan: typeof subscriptionPlans.$inferSelect;
+    billingCycle: BillingCycle;
+  } | null> {
+    const [plan] = await this.db
+      .select()
+      .from(subscriptionPlans)
+      .where(eq(subscriptionPlans.googleProductId, productId))
+      .limit(1)
+      .execute();
+
+    if (!plan) return null;
+
+    const billingCycle: BillingCycle | null =
+      plan.googleMonthlyBasePlanId === basePlanId
+        ? 'monthly'
+        : plan.googleQuarterlyBasePlanId === basePlanId
+          ? 'quarterly'
+          : plan.googleSemiannualBasePlanId === basePlanId
+            ? 'semiannual'
+            : plan.googleAnnualBasePlanId === basePlanId
+              ? 'annual'
+              : null;
+
+    // productId matched a plan, but basePlanId didn't match any of ITS
+    // four columns — e.g. Growth's productId paired with Starter's
+    // "quarterly-v2" base plan ID. Treat as unresolved rather than
+    // silently picking a cycle; a caller misreporting the cycle here
+    // would activate the wrong billing period.
+    if (!billingCycle) return null;
+
+    return { plan, billingCycle };
+  }
 }

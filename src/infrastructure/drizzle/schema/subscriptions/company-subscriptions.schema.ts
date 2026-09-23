@@ -80,6 +80,15 @@ export const companySubscriptions = pgTable(
     appleOriginalTransactionId: text('apple_original_transaction_id'),
     appleTransactionId: text('apple_transaction_id'),
 
+    // Google Play references. purchaseToken is the durable identifier —
+    // stable across renewals, what it takes to call
+    // purchases.subscriptionsv2.get, and what Real-time Developer
+    // Notifications key off (mirrors Apple's originalTransactionId).
+    // orderId is the most recent individual transaction (mirrors
+    // appleTransactionId / paystackReference).
+    googlePurchaseToken: text('google_purchase_token'),
+    googleOrderId: text('google_order_id'),
+
     // Per-company entitlement, independent of plan tier and storefront theme.
     // null/false = off; set explicitly per company to grant access.
     bookingsEnabled: boolean('bookings_enabled'),
@@ -95,6 +104,12 @@ export const companySubscriptions = pgTable(
     // subscription.
     uniqueIndex('company_subscriptions_apple_original_txn_uq').on(
       t.appleOriginalTransactionId,
+    ),
+    // Same reasoning as the Apple index above, mirrored for Google:
+    // guarantees one company per Play purchaseToken while every
+    // non-Google row (NULL here) coexists freely.
+    uniqueIndex('company_subscriptions_google_purchase_token_uq').on(
+      t.googlePurchaseToken,
     ),
   ],
 );

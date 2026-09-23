@@ -103,6 +103,20 @@ export class CompanySubscriptionsService {
     return sub ?? null;
   }
 
+  // Mirrors getByAppleOriginalTransactionId above — Google's Real-time
+  // Developer Notifications key off purchaseToken the same way Apple's
+  // App Store Server Notifications key off originalTransactionId.
+  async getByGooglePurchaseToken(purchaseToken: string) {
+    const [sub] = await this.db
+      .select()
+      .from(companySubscriptions)
+      .where(eq(companySubscriptions.googlePurchaseToken, purchaseToken))
+      .limit(1)
+      .execute();
+
+    return sub ?? null;
+  }
+
   // ── Get with plan — cached ────────────────────────────────
   async getWithPlan(companyId: string) {
     return this.cache.getOrSetVersioned(
@@ -130,6 +144,8 @@ export class CompanySubscriptionsService {
       paystackEmailToken?: string;
       appleOriginalTransactionId?: string;
       appleTransactionId?: string;
+      googlePurchaseToken?: string;
+      googleOrderId?: string;
     },
   ): Promise<void> {
     const now = new Date();
@@ -179,6 +195,8 @@ export class CompanySubscriptionsService {
         appleOriginalTransactionId:
           providerRefs?.appleOriginalTransactionId ?? null,
         appleTransactionId: providerRefs?.appleTransactionId ?? null,
+        googlePurchaseToken: providerRefs?.googlePurchaseToken ?? null,
+        googleOrderId: providerRefs?.googleOrderId ?? null,
         updatedAt: now,
       })
       .where(eq(companySubscriptions.companyId, companyId))

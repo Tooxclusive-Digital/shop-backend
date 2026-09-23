@@ -46,6 +46,7 @@ const CONFIG: Record<string, string> = {
   APPLE_IAP_ISSUER_ID: 'issuer-456',
   // "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----" in base64
   APPLE_IAP_PRIVATE_KEY_BASE64: Buffer.from('PEM-CONTENT').toString('base64'),
+  APPLE_IAP_APP_APPLE_ID: '6740000000',
 };
 
 describe('AppleIapService', () => {
@@ -192,6 +193,35 @@ describe('AppleIapService', () => {
       const [, enableOnlineChecks, , bundleId] = verifierCtor.mock.calls[0];
       expect(enableOnlineChecks).toBe(true);
       expect(bundleId).toBe('com.app.bundle');
+    });
+
+    /**
+     * Apple's verifier refuses to build for Production without the app's
+     * numeric Apple ID — without it every live App Store purchase failed
+     * to confirm. Sandbox ignores it.
+     */
+    it('passes the numeric app Apple ID to the production verifier only', async () => {
+      const svc = build();
+      verifyAndDecodeTransaction
+        .mockRejectedValueOnce(new Error('prod failed'))
+        .mockResolvedValueOnce({});
+      await svc.verifyTransaction('jws');
+
+      expect(verifierCtor.mock.calls[0][2]).toBe(Environment.PRODUCTION);
+      expect(verifierCtor.mock.calls[0][4]).toBe(6740000000);
+      expect(verifierCtor.mock.calls[1][2]).toBe(Environment.SANDBOX);
+      expect(verifierCtor.mock.calls[1][4]).toBeUndefined();
+    });
+
+    it('still verifies sandbox transactions when the app Apple ID is not configured', async () => {
+      const svc = build({ APPLE_IAP_APP_APPLE_ID: undefined });
+      verifyAndDecodeTransaction.mockResolvedValueOnce({ transactionId: 's1' });
+
+      await expect(svc.verifyTransaction('jws')).resolves.toEqual({
+        transactionId: 's1',
+      });
+      expect(verifierCtor).toHaveBeenCalledTimes(1);
+      expect(verifierCtor.mock.calls[0][2]).toBe(Environment.SANDBOX);
     });
   });
 

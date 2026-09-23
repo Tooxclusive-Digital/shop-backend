@@ -206,39 +206,61 @@ export class POSService {
       { skipInvoice: true },
     );
 
-    // ── 6. Sync invoice with items ─────────────────────────────────────────────
-    const invoice = await this.manualOrders.syncInvoiceAfterItems(
-      companyId,
-      orderId,
-      { skipPlanGate: true },
-    );
+    // ── 6–8. Invoice, or tax straight onto the order ───────────────────────────
+    // With the Invoicing plugin off, no invoice is created at all — tax is
+    // applied to the order itself and the payment recorded against it, the
+    // same arithmetic either way so the sale totals identically.
+    const invoicingOn = await this.manualOrders.isInvoicingEnabled(companyId);
 
-    if (!invoice) {
-      throw new BadRequestException('Failed to create invoice for POS order');
+    let invoiceId: string | null = null;
+    let totalMinor: number;
+
+    if (invoicingOn) {
+      const invoice = await this.manualOrders.syncInvoiceAfterItems(
+        companyId,
+        orderId,
+        { skipPlanGate: true },
+      );
+
+      if (!invoice) {
+        throw new BadRequestException('Failed to create invoice for POS order');
+      }
+
+      if (dto.applyVat) {
+        await this.applyStoreTax(companyId, dto.storeId, invoice.id);
+        // applyStoreTax only updates the invoice's own totals — the order
+        // row (order.taxTotal/order.total) doesn't read from the invoice
+        // automatically, so without this a POS sale with VAT applied
+        // showed correct tax on the invoice but not on the order itself
+        // (order list, analytics, the order's own detail page).
+        await this.manualOrders.recalculateTotals(companyId, orderId);
+      }
+
+      const issuedInvoice = await this.invoiceService.issueInvoice(
+        invoice.id,
+        { storeId: dto.storeId },
+        companyId,
+        actor.id,
+        undefined,
+        { autoSyncZoho: false },
+      );
+
+      invoiceId = issuedInvoice.id;
+      totalMinor = Number(issuedInvoice.totalMinor ?? 0);
+    } else {
+      const tax = dto.applyVat
+        ? await this.getApplicablePosTax(companyId, dto.storeId)
+        : null;
+      await this.manualOrders.recalculateTotalsWithTax(companyId, orderId, tax);
+
+      const [row] = await this.db
+        .select({ totalMinor: orders.totalMinor })
+        .from(orders)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .execute();
+      totalMinor = Number(row?.totalMinor ?? 0);
     }
 
-    // ── 7. Apply VAT if enabled ────────────────────────────────────────────────
-    if (dto.applyVat) {
-      await this.applyStoreTax(companyId, dto.storeId, invoice.id);
-      // applyStoreTax only updates the invoice's own totals — the order
-      // row (order.taxTotal/order.total) doesn't read from the invoice
-      // automatically, so without this a POS sale with VAT applied
-      // showed correct tax on the invoice but not on the order itself
-      // (order list, analytics, the order's own detail page).
-      await this.manualOrders.recalculateTotals(companyId, orderId);
-    }
-
-    // ── 8. Issue invoice ───────────────────────────────────────────────────────
-    const issuedInvoice = await this.invoiceService.issueInvoice(
-      invoice.id,
-      { storeId: dto.storeId },
-      companyId,
-      actor.id,
-      undefined,
-      { autoSyncZoho: false },
-    );
-
-    const totalMinor = Number(issuedInvoice.totalMinor ?? 0);
     const totalMajor = totalMinor / 100;
 
     // payment_first (Enterprise only — see createManualOrder's gate):
@@ -250,7 +272,9 @@ export class POSService {
     // Steps 9-10 below (record payment, reserve+fulfill stock) are the
     // stock_first-only path; skipping them here is the entire
     // difference between the two fulfillment models at POS checkout.
-    if (dto.fulfillmentModel === 'payment_first') {
+    // Requires an invoice: payment_first is Enterprise-only, and Enterprise
+    // always has invoicing, so without one the order is stock_first.
+    if (dto.fulfillmentModel === 'payment_first' && invoiceId) {
       onPaymentRecorded();
 
       if (
@@ -275,7 +299,7 @@ export class POSService {
           data: {
             orderId,
             orderNumber: order.orderNumber,
-            invoiceId: issuedInvoice.id,
+            invoiceId,
             fulfilled: false,
           },
           channel: 'both',
@@ -287,7 +311,7 @@ export class POSService {
       return {
         orderId,
         orderNumber: order.orderNumber,
-        invoiceId: issuedInvoice.id,
+        invoiceId,
         paymentId: null,
         receiptId: null,
         receiptNumber: null,
@@ -299,14 +323,20 @@ export class POSService {
     }
 
     // ── 9. Record payment ──────────────────────────────────────────────────────
-    const { paymentId, receiptId, receipt } =
-      await this.paymentService.recordInvoicePayment(
+    const method =
+      dto.paymentMethod === 'pos_machine' ? 'pos' : dto.paymentMethod;
+
+    let paymentId: string;
+    let receiptId: string | null;
+    let receiptNumber: string | null;
+
+    if (invoiceId) {
+      const recorded = await this.paymentService.recordInvoicePayment(
         {
-          invoiceId: issuedInvoice.id,
+          invoiceId,
           amount: totalMajor,
           currency,
-          method:
-            dto.paymentMethod === 'pos_machine' ? 'pos' : dto.paymentMethod,
+          method,
           reference: null,
           meta: {
             channel: 'pos',
@@ -316,6 +346,22 @@ export class POSService {
         companyId,
         actor.id,
       );
+      paymentId = recorded.paymentId;
+      receiptId = recorded.receiptId ?? null;
+      receiptNumber = recorded.receipt?.receiptNumber ?? null;
+    } else {
+      // The POS notification below is the richer one, so the generic
+      // "Order fully paid" one is skipped rather than sent twice.
+      const recorded = await this.paymentService.recordOrderPayment(
+        { orderId, amount: totalMajor, currency, method, reference: null },
+        companyId,
+        actor.id,
+        { skipNotification: true },
+      );
+      paymentId = recorded.paymentId;
+      receiptId = recorded.receipt?.id ?? null;
+      receiptNumber = recorded.receipt?.receiptNumber ?? null;
+    }
 
     onPaymentRecorded();
 
@@ -411,10 +457,10 @@ export class POSService {
     return {
       orderId,
       orderNumber: order.orderNumber,
-      invoiceId: issuedInvoice.id,
+      invoiceId,
       paymentId,
       receiptId,
-      receiptNumber: receipt?.receiptNumber ?? null,
+      receiptNumber,
       totalMinor,
       totalMajor,
       currency,

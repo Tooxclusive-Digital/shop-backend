@@ -680,8 +680,17 @@ export class InvoiceService {
       (l) => l.meta?.kind === 'shipping',
     );
 
-    // Calculate totals on taxable lines only
-    const taxableTotals = this.totals.calcInvoice(
+    // Shipping total — no tax
+    const shippingMinor = shippingLines.reduce(
+      (sum, l) => sum + Number(l.lineTotalMinor ?? 0),
+      0,
+    );
+
+    const {
+      subtotalMinor,
+      taxMinor,
+      totalMinor: totalAfterDiscount,
+    } = this.totals.calcDiscountedTotals(
       taxableLines.map((l) => ({
         quantity: Number(l.quantity),
         unitPriceMinor: Number(l.unitPriceMinor),
@@ -691,31 +700,8 @@ export class InvoiceService {
           taxExempt: Boolean(l.taxExempt),
         },
       })),
-    );
-
-    // Shipping total — no tax
-    const shippingMinor = shippingLines.reduce(
-      (sum, l) => sum + Number(l.lineTotalMinor ?? 0),
-      0,
-    );
-
-    // ✅ Apply discount only to taxable subtotal, not shipping
-    const taxableBase = Math.max(
-      taxableTotals.subtotalMinor - orderDiscountMinor,
-      0,
-    );
-    const discountRatio =
-      taxableTotals.subtotalMinor > 0
-        ? taxableBase / taxableTotals.subtotalMinor
-        : 1;
-    const taxAfterDiscount = Math.round(taxableTotals.taxMinor * discountRatio);
-
-    // Final totals
-    const subtotalMinor = taxableTotals.subtotalMinor + shippingMinor;
-    const taxMinor = taxAfterDiscount;
-    const totalAfterDiscount = Math.max(
-      taxableBase + taxAfterDiscount + shippingMinor,
-      0,
+      orderDiscountMinor,
+      shippingMinor,
     );
 
     const paidMinor = Number(inv.paidMinor ?? 0);

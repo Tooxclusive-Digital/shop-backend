@@ -75,6 +75,31 @@ export class InvoiceTotalsService {
     };
   }
 
+  /**
+   * Document totals once an order-level discount and untaxed shipping are
+   * in play. The discount comes off the net taxable subtotal and tax is
+   * scaled down in proportion; shipping is added untaxed. Shared by
+   * invoices and invoice-less orders so both arrive at the same total.
+   */
+  calcDiscountedTotals(
+    taxableLines: LineForCalc[],
+    discountMinor: number,
+    shippingMinor: number,
+  ): CalcInvoiceTotals {
+    const taxable = this.calcInvoice(taxableLines);
+
+    const taxableBase = Math.max(taxable.subtotalMinor - discountMinor, 0);
+    const discountRatio =
+      taxable.subtotalMinor > 0 ? taxableBase / taxable.subtotalMinor : 1;
+    const taxMinor = Math.round(taxable.taxMinor * discountRatio);
+
+    return {
+      subtotalMinor: taxable.subtotalMinor + shippingMinor,
+      taxMinor,
+      totalMinor: Math.max(taxableBase + taxMinor + shippingMinor, 0),
+    };
+  }
+
   private roundHalfUp(x: number): number {
     // safe for typical invoice arithmetic
     return Math.round(x);

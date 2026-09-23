@@ -69,6 +69,20 @@ export class AppleIapService {
     return Buffer.from(encoded, 'base64').toString('utf8');
   }
 
+  // The numeric "Apple ID" from App Store Connect → App Information, not
+  // the bundle ID. The verifier refuses to build without it for
+  // Production, so every live App Store purchase fails to confirm.
+  private get appAppleId(): number {
+    const raw = this.config.get<string>('APPLE_IAP_APP_APPLE_ID');
+    const id = Number(raw);
+    if (!raw || !Number.isInteger(id) || id <= 0) {
+      throw new BadRequestException(
+        'APPLE_IAP_APP_APPLE_ID is not configured (the numeric Apple ID from App Store Connect)',
+      );
+    }
+    return id;
+  }
+
   private loadRootCertificates(): Buffer[] {
     return [fs.readFileSync(ROOT_CA_PATH)];
   }
@@ -87,10 +101,9 @@ export class AppleIapService {
       true, // enableOnlineChecks
       environment,
       this.bundleId,
-      // appAppleId is required in Production but not Sandbox — omitted
-      // here since this app doesn't do App Store Connect promotions/
-      // offer-code redemption flows that need it; revisit if that changes.
-      undefined,
+      // Required for Production, ignored for Sandbox — read only when
+      // needed so sandbox/TestFlight testing works before it's set.
+      environment === Environment.PRODUCTION ? this.appAppleId : undefined,
     );
     this.verifierCache = { env: environment, verifier };
     return verifier;

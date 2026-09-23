@@ -1,10 +1,12 @@
 // src/domains/subscriptions/services/google-subscription-payment.service.ts
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   Logger,
 } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { subscriptionInvoices } from 'src/infrastructure/drizzle/schema';
@@ -13,6 +15,9 @@ import { CompanySubscriptionsService } from './company-subscriptions.service';
 import { BillingPaystackService } from './billing-paystack.service';
 import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { creditsForCycle } from '../billing-cycle';
+
+const ALREADY_LINKED_MESSAGE =
+  'This Google Play subscription is already linked to another SalesCenta account.';
 
 /**
  * Google's purchase flow is the same shape as Apple's: Play Billing
@@ -60,12 +65,23 @@ export class GoogleSubscriptionPaymentService {
       );
     }
 
+    // ── Ownership ────────────────────────────────────────────
+    // A Play subscription follows the Google account, not the SalesCenta
+    // login — restoring on a phone signed into a different company would
+    // otherwise hand that company someone else's purchase. Checked before
+    // any side effect.
+    const owner =
+      await this.subscriptions.getByGooglePurchaseToken(purchaseToken);
+    if (owner && owner.companyId !== companyId) {
+      throw new ConflictException(ALREADY_LINKED_MESSAGE);
+    }
+
     // ── Cross-rail conflict ──────────────────────────────────
-    // Mirrors AppleSubscriptionPaymentService exactly: Play Billing has
-    // already charged the user by the time this runs, so an existing
-    // active Paystack subscription is not a hard block — Google wins,
-    // activate below, best-effort cancel the old Paystack sub so it
-    // does not also keep billing. An existing active GOOGLE subscription
+    // Play Billing has already charged the user by the time this runs, so
+    // an existing active Paystack subscription is not a hard block —
+    // Google wins, and the old Paystack sub is cancelled once activation
+    // below has succeeded (never before: a failed activation would leave
+    // the company with nothing). An existing active GOOGLE subscription
     // is a legitimate re-confirm (app relaunch replaying a queued
     // purchase, a retried confirm after a dropped response), which must
     // succeed idempotently.
@@ -89,25 +105,6 @@ export class GoogleSubscriptionPaymentService {
     if (isGoogleToGoogleSwitch) {
       this.logger.log(
         `[GoogleSubscriptionPayment] Plan switch via Google for company ${companyId}: ${existing.planId} -> ${plan.id} (order ${orderId})`,
-      );
-    }
-
-    if (hasActivePaystackSub) {
-      if (existing.paystackSubscriptionCode && existing.paystackEmailToken) {
-        try {
-          await this.billingPaystack.cancelSubscription(
-            existing.paystackSubscriptionCode,
-            existing.paystackEmailToken,
-          );
-        } catch (e: any) {
-          this.logger.error(
-            `[GoogleSubscriptionPayment] Failed to auto-cancel Paystack subscription for company ${companyId} during Google switch-over — needs manual cancellation: ${e?.message}`,
-          );
-        }
-      }
-      await this.subscriptions.cancel(
-        companyId,
-        'Switched to Google Play In-App Purchase',
       );
     }
 
@@ -135,6 +132,19 @@ export class GoogleSubscriptionPaymentService {
       .execute();
 
     if (inserted.length === 0) {
+      // The order was recorded by an earlier call. If that was another
+      // company whose activation never finished, the ownership check
+      // above can't see it — the invoice row is the only trace.
+      const [recorded] = await this.db
+        .select({ companyId: subscriptionInvoices.companyId })
+        .from(subscriptionInvoices)
+        .where(eq(subscriptionInvoices.googleOrderId, orderId))
+        .limit(1)
+        .execute();
+      if (recorded && recorded.companyId !== companyId) {
+        throw new ConflictException(ALREADY_LINKED_MESSAGE);
+      }
+
       // Same gap as Apple's equivalent check: the invoice row only
       // proves this order was recorded once, not that activate() ever
       // completed. Re-check before bailing.
@@ -170,6 +180,10 @@ export class GoogleSubscriptionPaymentService {
       },
     );
 
+    if (hasActivePaystackSub) {
+      await this.cancelSupersededPaystack(companyId, existing);
+    }
+
     const creditsGranted = creditsForCycle(plan, billingCycle);
     if (creditsGranted > 0) {
       await this.credits.topUp(
@@ -185,6 +199,39 @@ export class GoogleSubscriptionPaymentService {
     this.logger.log(
       `[GoogleSubscriptionPayment] Activated ${plan.name} ${billingCycle} for company ${companyId} via Google (order ${orderId})`,
     );
+  }
+
+  /**
+   * Stops the old Paystack subscription billing after Google has taken
+   * over. Takes the codes from the row as it was before activate(), which
+   * clears them. Best-effort: a Paystack failure must not undo a plan the
+   * user already paid Google for, so it's logged for manual follow-up.
+   */
+  private async cancelSupersededPaystack(
+    companyId: string,
+    previous: {
+      paystackSubscriptionCode: string | null;
+      paystackEmailToken: string | null;
+    },
+  ): Promise<void> {
+    this.logger.log(
+      `[GoogleSubscriptionPayment] Company ${companyId} switched from Paystack to Google Play`,
+    );
+    // Only recurring Paystack plans carry a subscription code — periodic
+    // one-time charges have nothing to cancel on Paystack's side.
+    if (!previous.paystackSubscriptionCode || !previous.paystackEmailToken) {
+      return;
+    }
+    try {
+      await this.billingPaystack.cancelSubscription(
+        previous.paystackSubscriptionCode,
+        previous.paystackEmailToken,
+      );
+    } catch (e: any) {
+      this.logger.error(
+        `[GoogleSubscriptionPayment] Failed to auto-cancel Paystack subscription for company ${companyId} during Google switch-over — needs manual cancellation: ${e?.message}`,
+      );
+    }
   }
 
   /**

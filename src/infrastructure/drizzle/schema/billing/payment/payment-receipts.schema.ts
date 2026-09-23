@@ -14,6 +14,7 @@ import { companies } from '../../companies/companies.schema';
 import { payments } from './payments.schema';
 import { invoices } from '../invoice/invoices.schema';
 import { orders } from '../../commerce/orders/orders.schema';
+import { stores } from '../../commerce/stores/stores.schema';
 import { paymentMethodEnum } from '../../enum.schema';
 
 export const paymentReceipts = pgTable(
@@ -24,6 +25,12 @@ export const paymentReceipts = pgTable(
     companyId: uuid('company_id')
       .notNull()
       .references(() => companies.id, { onDelete: 'cascade' }),
+
+    // Receipt numbers run per store, so the store is part of a receipt's
+    // identity, not optional metadata.
+    storeId: uuid('store_id')
+      .notNull()
+      .references(() => stores.id, { onDelete: 'cascade' }),
 
     // 1:1 with payment
     paymentId: uuid('payment_id')
@@ -41,9 +48,9 @@ export const paymentReceipts = pgTable(
     invoiceNumber: text('invoice_number'), // e.g. INV-000123
     orderNumber: text('order_number'), // e.g. ORD-000555 (your orderNumber)
 
-    // sequential number per company
+    // sequential number per store
     sequenceNumber: integer('sequence_number').notNull(),
-    receiptNumber: text('receipt_number').notNull(), // e.g. RCT-000045
+    receiptNumber: text('receipt_number').notNull(), // e.g. RCT-LAG-000045
 
     currency: text('currency').notNull(),
     amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
@@ -77,8 +84,11 @@ export const paymentReceipts = pgTable(
       t.companyId,
       t.paymentId,
     ),
-    uniqueIndex('payment_receipts_company_receipt_number_uq').on(
+    // Every store runs its own sequence and two stores can share a
+    // three-letter code, so the number is only unique within a store.
+    uniqueIndex('payment_receipts_company_store_receipt_number_uq').on(
       t.companyId,
+      t.storeId,
       t.receiptNumber,
     ),
     index('payment_receipts_company_invoice_idx').on(t.companyId, t.invoiceId),
@@ -94,8 +104,13 @@ export const receiptCounters = pgTable(
     companyId: uuid('company_id')
       .notNull()
       .references(() => companies.id, { onDelete: 'cascade' }),
+    storeId: uuid('store_id')
+      .notNull()
+      .references(() => stores.id, { onDelete: 'cascade' }),
     nextNumber: integer('next_number').notNull().default(1),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
   },
-  (t) => [uniqueIndex('receipt_counters_company_uq').on(t.companyId)],
+  (t) => [
+    uniqueIndex('receipt_counters_company_store_uq').on(t.companyId, t.storeId),
+  ],
 );

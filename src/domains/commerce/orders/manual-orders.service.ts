@@ -31,6 +31,7 @@ import { AddManualOrderItemInput } from './input/add-manual-order-item.type';
 import { AddManualOrderServiceItemInput } from './input/add-manual-order-service-item.type';
 import { UpdateManualOrderItemInput } from './input/update-manual-order-item.type';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
+import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
 import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
 import {
   isInvoicingEnabled,
@@ -49,7 +50,14 @@ export class ManualOrdersService {
     private readonly stock: InventoryStockService,
     private readonly invoiceService: InvoiceService,
     private readonly companySettings: CompanySettingsService,
+    private readonly invoiceTotals: InvoiceTotalsService,
   ) {}
+
+  /** Whether new orders get an invoice — the Invoicing plugin, which
+   * Enterprise always has on. */
+  async isInvoicingEnabled(companyId: string): Promise<boolean> {
+    return this.companySettings.isPluginEnabled(companyId, 'invoicing');
+  }
 
   // Counters are seeded per store, at store-creation time (see
   // StoresService.createStore / SetupService) — a company has no stores
@@ -2092,6 +2100,120 @@ export class ManualOrdersService {
     await this.db.transaction(async (tx) => {
       await this.recalculateTotalsInTx(tx, companyId, orderId);
     });
+  }
+
+  /**
+   * Order totals with tax, for an order that has no invoice to carry it.
+   * Lines and totals are built exactly as createDraftFromOrder and
+   * recalculateDraftTotals build them, so a sale comes to the same amount
+   * whether or not invoicing is on.
+   */
+  async recalculateTotalsWithTax(
+    companyId: string,
+    orderId: string,
+    tax: { rateBps: number; isInclusive: boolean } | null,
+  ) {
+    await this.db.transaction(async (tx) => {
+      const [ord] = await tx
+        .select({
+          shippingTotal: orders.shippingTotal,
+          shippingTotalMinor: orders.shippingTotalMinor,
+          discountTotal: orders.discountTotal,
+          discountTotalMinor: orders.discountTotalMinor,
+        })
+        .from(orders)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .execute();
+      if (!ord) throw new NotFoundException('Order not found');
+
+      const items = await tx
+        .select({
+          quantity: orderItems.quantity,
+          unitPrice: orderItems.unitPrice,
+          unitPriceMinor: orderItems.unitPriceMinor,
+          lineTotal: orderItems.lineTotal,
+        })
+        .from(orderItems)
+        .where(
+          and(
+            eq(orderItems.companyId, companyId),
+            eq(orderItems.orderId, orderId),
+          ),
+        )
+        .execute();
+
+      const customItems = await tx
+        .select({
+          quantity: orderCustomItems.quantity,
+          unitPrice: orderCustomItems.unitPrice,
+          unitPriceMinor: orderCustomItems.unitPriceMinor,
+          lineTotal: orderCustomItems.lineTotal,
+        })
+        .from(orderCustomItems)
+        .where(
+          and(
+            eq(orderCustomItems.companyId, companyId),
+            eq(orderCustomItems.orderId, orderId),
+          ),
+        )
+        .execute();
+
+      const pickMinor = (minor: unknown, major: unknown) =>
+        Number(minor ?? 0) > 0
+          ? Number(minor)
+          : this.toMinor(Number(major ?? 0));
+
+      const lineTax = {
+        taxRateBps: tax?.rateBps ?? 0,
+        taxInclusive: tax?.isInclusive ?? false,
+        taxExempt: !tax,
+      };
+      const lines = [...items, ...customItems].map((l) => ({
+        quantity: Number(l.quantity ?? 1),
+        unitPriceMinor: pickMinor(l.unitPriceMinor, l.unitPrice),
+        tax: lineTax,
+      }));
+
+      const discountMinor = pickMinor(
+        ord.discountTotalMinor,
+        ord.discountTotal,
+      );
+      const shippingMinor = pickMinor(
+        ord.shippingTotalMinor,
+        ord.shippingTotal,
+      );
+
+      const totals = this.invoiceTotals.calcDiscountedTotals(
+        lines,
+        discountMinor,
+        shippingMinor,
+      );
+
+      const grossSubtotal = [...items, ...customItems].reduce(
+        (sum, l) => sum + Number(l.lineTotal ?? 0),
+        0,
+      );
+
+      await tx
+        .update(orders)
+        .set({
+          subtotal: grossSubtotal.toFixed(2),
+          subtotalMinor: this.toMinor(grossSubtotal),
+          discountTotal: (discountMinor / 100).toFixed(2),
+          discountTotalMinor: discountMinor,
+          taxTotal: (totals.taxMinor / 100).toFixed(2),
+          taxTotalMinor: totals.taxMinor,
+          shippingTotal: (shippingMinor / 100).toFixed(2),
+          shippingTotalMinor: shippingMinor,
+          total: (totals.totalMinor / 100).toFixed(2),
+          totalMinor: totals.totalMinor,
+          updatedAt: new Date(),
+        } as any)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .execute();
+    });
+
+    await this.cache.bumpCompanyVersion(companyId);
   }
 
   private toMinor(n: number): number {

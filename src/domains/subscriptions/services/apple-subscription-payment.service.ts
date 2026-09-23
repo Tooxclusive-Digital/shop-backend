@@ -1,10 +1,12 @@
 // src/domains/subscriptions/services/apple-subscription-payment.service.ts
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   Logger,
 } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { subscriptionInvoices } from 'src/infrastructure/drizzle/schema';
@@ -13,6 +15,9 @@ import { CompanySubscriptionsService } from './company-subscriptions.service';
 import { BillingPaystackService } from './billing-paystack.service';
 import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { creditsForCycle } from '../billing-cycle';
+
+const ALREADY_LINKED_MESSAGE =
+  'This App Store subscription is already linked to another SalesCenta account.';
 
 /**
  * Apple's purchase flow is the inverse of Paystack's: StoreKit already
@@ -53,14 +58,27 @@ export class AppleSubscriptionPaymentService {
       );
     }
 
+    // ── Ownership ────────────────────────────────────────────
+    // An App Store subscription follows the Apple ID, not the SalesCenta
+    // login — Restore Purchases on a phone signed into a different company
+    // would otherwise hand that company someone else's purchase. Checked
+    // before any side effect.
+    const owner = await this.subscriptions.getByAppleOriginalTransactionId(
+      originalTransactionId,
+    );
+    if (owner && owner.companyId !== companyId) {
+      throw new ConflictException(ALREADY_LINKED_MESSAGE);
+    }
+
     // ── Cross-rail conflict ──────────────────────────────────
     // By the time this runs, StoreKit has already charged the user —
     // there is no "reject and refund" option available to us, so an
     // existing active Paystack subscription can no longer be treated as
     // a hard block (it was, until this was caught in testing: blocking
     // here left a paying customer with nothing activated). Instead,
-    // Apple wins — activate it below — and we best-effort cancel the
-    // old Paystack subscription so it doesn't also keep billing.
+    // Apple wins, and the old Paystack subscription is cancelled once
+    // activation below has succeeded — never before, or a failed
+    // activation leaves the company with nothing.
     // An existing active APPLE subscription is not a conflict at all:
     // it just means this is a legitimate re-confirm (Restore Purchases,
     // or a retried confirm after a dropped network response), which
@@ -94,32 +112,6 @@ export class AppleSubscriptionPaymentService {
       );
     }
 
-    if (hasActivePaystackSub) {
-      // Only real Paystack recurring plans (monthly/annual) carry a
-      // subscription code — quarterly/semiannual are periodic one-time
-      // charges with nothing to cancel via Paystack's API, so local
-      // status alone is sufficient there.
-      if (existing.paystackSubscriptionCode && existing.paystackEmailToken) {
-        try {
-          await this.billingPaystack.cancelSubscription(
-            existing.paystackSubscriptionCode,
-            existing.paystackEmailToken,
-          );
-        } catch (e: any) {
-          // Do not let a failed Paystack cancel block the Apple
-          // activation the user already paid for — log for manual
-          // follow-up (support needs to cancel it by hand) instead.
-          this.logger.error(
-            `[AppleSubscriptionPayment] Failed to auto-cancel Paystack subscription for company ${companyId} during Apple switch-over — needs manual cancellation: ${e?.message}`,
-          );
-        }
-      }
-      await this.subscriptions.cancel(
-        companyId,
-        'Switched to Apple In-App Purchase',
-      );
-    }
-
     // ── Idempotency gate ────────────────────────────────────
     // Mirrors subscription-payment.service.ts::confirm exactly: insert
     // first, race on the unique apple_transaction_id index. Whichever
@@ -145,6 +137,19 @@ export class AppleSubscriptionPaymentService {
       .execute();
 
     if (inserted.length === 0) {
+      // Recorded by an earlier call. If that was another company whose
+      // activation never finished, the ownership check above can't see
+      // it — the invoice row is the only trace.
+      const [recorded] = await this.db
+        .select({ companyId: subscriptionInvoices.companyId })
+        .from(subscriptionInvoices)
+        .where(eq(subscriptionInvoices.appleTransactionId, transactionId))
+        .limit(1)
+        .execute();
+      if (recorded && recorded.companyId !== companyId) {
+        throw new ConflictException(ALREADY_LINKED_MESSAGE);
+      }
+
       // The invoice row only proves Apple's charge was recorded once —
       // it does NOT prove activate() ever ran to completion (a crash,
       // deploy, or thrown error between the insert and activate() below
@@ -181,6 +186,10 @@ export class AppleSubscriptionPaymentService {
       },
     );
 
+    if (hasActivePaystackSub) {
+      await this.cancelSupersededPaystack(companyId, existing);
+    }
+
     const creditsGranted = creditsForCycle(plan, billingCycle);
     if (creditsGranted > 0) {
       await this.credits.topUp(
@@ -194,5 +203,39 @@ export class AppleSubscriptionPaymentService {
     this.logger.log(
       `[AppleSubscriptionPayment] Activated ${plan.name} ${billingCycle} for company ${companyId} via Apple (txn ${transactionId})`,
     );
+  }
+
+  /**
+   * Stops the old Paystack subscription billing after Apple has taken
+   * over. Takes the codes from the row as it was before activate(), which
+   * clears them. Best-effort: a Paystack failure must not undo a plan the
+   * user already paid Apple for, so it's logged for manual follow-up.
+   */
+  private async cancelSupersededPaystack(
+    companyId: string,
+    previous: {
+      paystackSubscriptionCode: string | null;
+      paystackEmailToken: string | null;
+    },
+  ): Promise<void> {
+    this.logger.log(
+      `[AppleSubscriptionPayment] Company ${companyId} switched from Paystack to Apple`,
+    );
+    // Only recurring Paystack plans (monthly/annual) carry a subscription
+    // code — quarterly/semiannual are periodic one-time charges with
+    // nothing to cancel on Paystack's side.
+    if (!previous.paystackSubscriptionCode || !previous.paystackEmailToken) {
+      return;
+    }
+    try {
+      await this.billingPaystack.cancelSubscription(
+        previous.paystackSubscriptionCode,
+        previous.paystackEmailToken,
+      );
+    } catch (e: any) {
+      this.logger.error(
+        `[AppleSubscriptionPayment] Failed to auto-cancel Paystack subscription for company ${companyId} during Apple switch-over — needs manual cancellation: ${e?.message}`,
+      );
+    }
   }
 }

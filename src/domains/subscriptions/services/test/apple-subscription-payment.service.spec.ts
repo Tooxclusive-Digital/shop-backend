@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { AppleSubscriptionPaymentService } from '../apple-subscription-payment.service';
 
 /**
@@ -22,16 +22,21 @@ describe('AppleSubscriptionPaymentService', () => {
   let appleIap: { verifyTransaction: jest.Mock; mapProductIdToPlan: jest.Mock };
   let subscriptions: {
     getByCompany: jest.Mock;
+    getByAppleOriginalTransactionId: jest.Mock;
     activate: jest.Mock;
     cancel: jest.Mock;
   };
   let billingPaystack: { cancelSubscription: jest.Mock };
   let credits: { topUp: jest.Mock };
   let insertedRows: unknown[];
+  // The invoice already holding this transaction, read when the insert
+  // loses the idempotency race.
+  let recordedRows: unknown[];
   let db: any;
 
   const build = () => {
     insertedRows = [{ id: 'invoice-1' }];
+    recordedRows = [];
     appleIap = {
       verifyTransaction: jest.fn().mockResolvedValue(txn()),
       mapProductIdToPlan: jest
@@ -40,6 +45,7 @@ describe('AppleSubscriptionPaymentService', () => {
     };
     subscriptions = {
       getByCompany: jest.fn().mockResolvedValue(null),
+      getByAppleOriginalTransactionId: jest.fn().mockResolvedValue(null),
       activate: jest.fn().mockResolvedValue(undefined),
       cancel: jest.fn().mockResolvedValue(undefined),
     };
@@ -48,12 +54,19 @@ describe('AppleSubscriptionPaymentService', () => {
     };
     credits = { topUp: jest.fn().mockResolvedValue(undefined) };
 
+    let mode: 'insert' | 'select' = 'insert';
     const chain: any = {
-      insert: jest.fn(() => chain),
+      insert: jest.fn(() => ((mode = 'insert'), chain)),
+      select: jest.fn(() => ((mode = 'select'), chain)),
       values: jest.fn(() => chain),
       onConflictDoNothing: jest.fn(() => chain),
       returning: jest.fn(() => chain),
-      execute: jest.fn(() => Promise.resolve(insertedRows)),
+      from: jest.fn(() => chain),
+      where: jest.fn(() => chain),
+      limit: jest.fn(() => chain),
+      execute: jest.fn(() =>
+        Promise.resolve(mode === 'select' ? recordedRows : insertedRows),
+      ),
     };
     db = chain;
 
@@ -100,15 +113,65 @@ describe('AppleSubscriptionPaymentService', () => {
     );
   });
 
+  describe('ownership', () => {
+    /**
+     * An App Store subscription follows the Apple ID, not the SalesCenta
+     * login. Restoring on a phone signed into a different company must
+     * not hand it that purchase — or cancel anything it already has.
+     */
+    it('rejects a transaction already linked to another company, before any side effect', async () => {
+      const svc = build();
+      subscriptions.getByAppleOriginalTransactionId.mockResolvedValue({
+        companyId: 'company-b',
+      });
+      subscriptions.getByCompany.mockResolvedValue({
+        billingProvider: 'paystack',
+        status: 'active',
+        paystackSubscriptionCode: 'SUB_123',
+        paystackEmailToken: 'tok_abc',
+      });
+
+      await expect(svc.confirmPurchase('company-a', 'jws')).rejects.toThrow(
+        ConflictException,
+      );
+      expect(db.insert).not.toHaveBeenCalled();
+      expect(subscriptions.activate).not.toHaveBeenCalled();
+      expect(subscriptions.cancel).not.toHaveBeenCalled();
+      expect(billingPaystack.cancelSubscription).not.toHaveBeenCalled();
+    });
+
+    it('allows a re-confirm by the company that already owns the transaction', async () => {
+      const svc = build();
+      subscriptions.getByAppleOriginalTransactionId.mockResolvedValue({
+        companyId: 'company-a',
+      });
+
+      await svc.confirmPurchase('company-a', 'jws');
+      expect(subscriptions.activate).toHaveBeenCalled();
+    });
+
+    it('rejects when the transaction was recorded by another company whose activation never finished', async () => {
+      const svc = build();
+      insertedRows = [];
+      recordedRows = [{ companyId: 'company-b' }];
+
+      await expect(svc.confirmPurchase('company-a', 'jws')).rejects.toThrow(
+        ConflictException,
+      );
+      expect(subscriptions.activate).not.toHaveBeenCalled();
+      expect(credits.topUp).not.toHaveBeenCalled();
+    });
+  });
+
   describe('cross-rail switch-over', () => {
     // StoreKit has already charged the user by the time confirmPurchase()
     // runs — there is no "reject and refund" available to us, so an
     // active Paystack subscription can no longer be a hard block (that
     // left a paying customer with nothing activated). Apple wins:
-    // activate it, and best-effort cancel the old Paystack subscription
+    // activate it, then best-effort cancel the old Paystack subscription
     // so it doesn't keep billing too.
     it.each(['trialing', 'active'])(
-      'activates on Apple and cancels the Paystack subscription (%s)',
+      'activates on Apple, then cancels the Paystack subscription (%s)',
       async (status) => {
         const svc = build();
         subscriptions.getByCompany.mockResolvedValue({
@@ -124,13 +187,31 @@ describe('AppleSubscriptionPaymentService', () => {
           'SUB_123',
           'tok_abc',
         );
-        expect(subscriptions.cancel).toHaveBeenCalledWith(
-          'company-a',
-          'Switched to Apple In-App Purchase',
-        );
-        expect(subscriptions.activate).toHaveBeenCalled();
+        expect(
+          billingPaystack.cancelSubscription.mock.invocationCallOrder[0],
+        ).toBeGreaterThan(subscriptions.activate.mock.invocationCallOrder[0]);
+        // activate() overwrites the row, so marking it cancelled would
+        // cancel the Apple subscription just activated.
+        expect(subscriptions.cancel).not.toHaveBeenCalled();
       },
     );
+
+    it('leaves the Paystack subscription untouched when activation fails', async () => {
+      const svc = build();
+      subscriptions.getByCompany.mockResolvedValue({
+        billingProvider: 'paystack',
+        status: 'active',
+        paystackSubscriptionCode: 'SUB_123',
+        paystackEmailToken: 'tok_abc',
+      });
+      subscriptions.activate.mockRejectedValue(new Error('db down'));
+
+      await expect(svc.confirmPurchase('company-a', 'jws')).rejects.toThrow(
+        'db down',
+      );
+      expect(billingPaystack.cancelSubscription).not.toHaveBeenCalled();
+      expect(subscriptions.cancel).not.toHaveBeenCalled();
+    });
 
     it('skips the Paystack API call when there is no subscription code (quarterly/semiannual one-time charges)', async () => {
       const svc = build();
@@ -144,7 +225,6 @@ describe('AppleSubscriptionPaymentService', () => {
       await svc.confirmPurchase('company-a', 'jws');
 
       expect(billingPaystack.cancelSubscription).not.toHaveBeenCalled();
-      expect(subscriptions.cancel).toHaveBeenCalled();
       expect(subscriptions.activate).toHaveBeenCalled();
     });
 

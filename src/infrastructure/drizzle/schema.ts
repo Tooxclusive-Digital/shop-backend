@@ -111,6 +111,11 @@ export * from './schema/commerce/orders/order-custom-items.schema';
 export * from './schema/commerce/orders/inventory-reservations.schema';
 export * from './schema/commerce/orders/order-events.schema';
 export * from './schema/commerce/orders/order-dispatch.schema';
+export * from './schema/commerce/orders/refunds.schema';
+export * from './schema/commerce/orders/refund-items.schema';
+export * from './schema/commerce/orders/returns.schema';
+export * from './schema/commerce/orders/return-items.schema';
+export * from './schema/commerce/orders/exchange-items.schema';
 // ---------------------------------------------------------
 
 //  QUOTE REQUESTS

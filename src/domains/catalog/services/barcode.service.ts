@@ -15,6 +15,7 @@ import {
   BarcodeFormat,
   GenerateBarcodeResult,
   BarcodeLabelData,
+  LabelSheetLayout,
 } from '../input/barcode.type';
 
 @Injectable()
@@ -258,6 +259,7 @@ export class BarcodeService {
     companyId: string,
     variantIds: string[],
     format: BarcodeFormat = 'code128',
+    layout: LabelSheetLayout = 'a4_sheet',
   ) {
     if (!variantIds.length) throw new NotFoundException('No variants provided');
 
@@ -316,8 +318,11 @@ export class BarcodeService {
       }),
     );
 
-    const html = this.buildLabelSheetHtml(labels);
-    const pdfBuffer = await this.htmlToPdf(html);
+    const html =
+      layout === 'thermal_40x30'
+        ? this.buildThermalLabelHtml(labels)
+        : this.buildLabelSheetHtml(labels);
+    const pdfBuffer = await this.htmlToPdf(html, layout);
 
     const stamp = Date.now();
     const key = `companies/${companyId}/barcodes/label-sheets/labels-${stamp}.pdf`;
@@ -439,6 +444,107 @@ export class BarcodeService {
     `;
   }
 
+  // ─────────────────────────────────────────────────────────────
+  // 6b. Thermal roll template — one label per page, sized to a
+  //     40x30mm direct-thermal roll (Zebra/TSC/Xprinter — the common
+  //     small-retail size). No grid, no page margin: the printer's
+  //     own feed handles spacing between labels, and each "page" in
+  //     the PDF is exactly one physical label.
+  // ─────────────────────────────────────────────────────────────
+
+  private buildThermalLabelHtml(labels: BarcodeLabelData[]): string {
+    const labelPages = labels
+      .map(
+        (l) => `
+        <div class="label">
+          <div class="product-name">${this.escape(l.productName)}</div>
+          ${l.variantTitle ? `<div class="variant-title">${this.escape(l.variantTitle)}</div>` : ''}
+          <img class="barcode-img" src="${l.barcodeImageUrl}" alt="${l.barcode}" />
+          <div class="barcode-value">${this.escape(l.barcode)}</div>
+          ${l.regularPrice ? `<div class="price">${l.currency ?? ''} ${Number(l.regularPrice).toLocaleString('en-NG', { minimumFractionDigits: 2 })}</div>` : ''}
+        </div>
+      `,
+      )
+      .join('');
+
+    return `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="UTF-8" />
+        <style>
+          * { box-sizing: border-box; margin: 0; padding: 0; }
+
+          @page {
+            size: 40mm 30mm;
+            margin: 0;
+          }
+
+          body {
+            font-family: -apple-system, Arial, sans-serif;
+            background: #fff;
+          }
+
+          .label {
+            width: 40mm;
+            height: 30mm;
+            padding: 1.5mm 2mm;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            page-break-after: always;
+            overflow: hidden;
+          }
+
+          .label:last-child { page-break-after: auto; }
+
+          .product-name {
+            font-size: 7px;
+            font-weight: 700;
+            color: #1a1a2e;
+            line-height: 1.1;
+            max-height: 16px;
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+            width: 100%;
+          }
+
+          .variant-title {
+            font-size: 6px;
+            color: #555;
+          }
+
+          .barcode-img {
+            width: 34mm;
+            height: auto;
+            display: block;
+            margin: 0.5mm 0;
+          }
+
+          .barcode-value {
+            font-size: 6.5px;
+            color: #333;
+            letter-spacing: 0.5px;
+          }
+
+          .price {
+            font-size: 8px;
+            font-weight: 700;
+            color: #00626F;
+            margin-top: 0.5mm;
+          }
+        </style>
+      </head>
+      <body>
+        ${labelPages}
+      </body>
+      </html>
+    `;
+  }
+
   private escape(str: string): string {
     return str
       .replace(/&/g, '&amp;')
@@ -451,7 +557,10 @@ export class BarcodeService {
   // 7. Playwright PDF renderer — same pattern as InvoicePdfService
   // ─────────────────────────────────────────────────────────────
 
-  private async htmlToPdf(html: string): Promise<Buffer> {
+  private async htmlToPdf(
+    html: string,
+    layout: LabelSheetLayout = 'a4_sheet',
+  ): Promise<Buffer> {
     const { chromium } = await import('playwright-chromium');
 
     const browser = await chromium.launch({
@@ -479,11 +588,24 @@ export class BarcodeService {
       );
     });
 
-    const pdfBuffer = await page.pdf({
-      format: 'A4',
-      margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' },
-      printBackground: true,
-    });
+    // The thermal layout sets its own @page size (40x30mm, one label per
+    // page) in the HTML itself — passing a `format`/`width`/`height` here
+    // too would conflict with it, so only the A4 sheet gets explicit
+    // dimensions from Playwright.
+    const pdfBuffer = await page.pdf(
+      layout === 'thermal_40x30'
+        ? { printBackground: true, preferCSSPageSize: true }
+        : {
+            format: 'A4',
+            margin: {
+              top: '10mm',
+              bottom: '10mm',
+              left: '10mm',
+              right: '10mm',
+            },
+            printBackground: true,
+          },
+    );
 
     await browser.close();
     return pdfBuffer;
@@ -539,10 +661,14 @@ export class BarcodeService {
 
     return {
       total: variants.length,
+      skipped: 0,
       succeeded: succeeded.length,
       failed: failed.length,
       results: succeeded,
       errors: failed,
+      // This path always regenerates every variant (no skipExisting
+      // option), so "succeeded" already covers all of them.
+      allVariantIds: succeeded.map((r) => r.variantId),
     };
   }
 
@@ -585,6 +711,10 @@ export class BarcodeService {
       : variants;
 
     if (!toProcess.length) {
+      // Every variant already had a barcode — nothing to generate, but the
+      // caller (e.g. "Print all" in the barcodes modal) still needs to know
+      // which variants have one so it isn't left with an empty result set
+      // after a no-op run.
       return {
         total: variants.length,
         skipped: variants.length,
@@ -592,6 +722,7 @@ export class BarcodeService {
         failed: 0,
         results: [],
         errors: [],
+        allVariantIds: variants.map((v) => v.id),
       };
     }
 
@@ -621,6 +752,15 @@ export class BarcodeService {
 
     await this.cache.bumpCompanyVersion(companyId);
 
+    // Every variant that now has a barcode — newly generated this run, plus
+    // whatever was already skipped for already having one. `results` only
+    // carries the newly-generated ones (it includes barcode image data),
+    // so callers that just need "everything printable" use this instead.
+    const processedIds = new Set(toProcess.map((v) => v.id));
+    const alreadyHadOne = variants
+      .filter((v) => !processedIds.has(v.id))
+      .map((v) => v.id);
+
     return {
       total: variants.length,
       skipped: variants.length - toProcess.length,
@@ -628,6 +768,7 @@ export class BarcodeService {
       failed: failed.length,
       results: succeeded,
       errors: failed,
+      allVariantIds: [...succeeded.map((r) => r.variantId), ...alreadyHadOne],
     };
   }
 }

@@ -597,7 +597,12 @@ export class BarcodeService {
         ? { printBackground: true, preferCSSPageSize: true }
         : {
             format: 'A4',
-            margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' },
+            margin: {
+              top: '10mm',
+              bottom: '10mm',
+              left: '10mm',
+              right: '10mm',
+            },
             printBackground: true,
           },
     );

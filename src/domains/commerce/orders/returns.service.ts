@@ -539,7 +539,9 @@ export class ReturnsService {
             ? `, ₦${(totalRefundedMinor / 100).toLocaleString('en-NG')} refunded`
             : ''
         }${
-          exchangeOrder ? `, exchange order ${exchangeOrder.orderNumber} created` : ''
+          exchangeOrder
+            ? `, exchange order ${exchangeOrder.orderNumber} created`
+            : ''
         }`,
         meta: {
           returnId: ret.id,
@@ -752,7 +754,9 @@ export class ReturnsService {
         ),
       )
       .execute();
-    const priceById = new Map(rows.map((r) => [r.id, Number(r.unitPriceMinor ?? 0)]));
+    const priceById = new Map(
+      rows.map((r) => [r.id, Number(r.unitPriceMinor ?? 0)]),
+    );
     return lines.reduce(
       (sum, l) => sum + (priceById.get(l.orderItemId) ?? 0) * l.quantity,
       0,
@@ -784,7 +788,9 @@ export class ReturnsService {
     const rows = await this.db
       .select()
       .from(returns)
-      .where(and(eq(returns.companyId, companyId), eq(returns.orderId, orderId)))
+      .where(
+        and(eq(returns.companyId, companyId), eq(returns.orderId, orderId)),
+      )
       .execute();
 
     if (rows.length === 0) return [];

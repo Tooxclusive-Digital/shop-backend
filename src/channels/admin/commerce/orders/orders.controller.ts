@@ -300,7 +300,13 @@ export class OrdersController extends BaseController {
     @Ip() ip: string,
     @Body() body: CreateReturnDto,
   ) {
-    return this.returnsService.requestReturn(user.companyId, id, body, user, ip);
+    return this.returnsService.requestReturn(
+      user.companyId,
+      id,
+      body,
+      user,
+      ip,
+    );
   }
 
   @Patch(':id/lay-buy')

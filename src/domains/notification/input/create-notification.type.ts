@@ -9,7 +9,8 @@ export type NotificationType =
   | 'new_booking_request'
   | 'new_booking'
   | 'booking_cancelled'
-  | 'deposit_received';
+  | 'deposit_received'
+  | 'stock_oversold';
 
 export type NotificationChannel = 'in_app' | 'push' | 'both';
 

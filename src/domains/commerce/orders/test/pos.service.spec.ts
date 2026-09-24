@@ -9,6 +9,7 @@ import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { InventoryStockService } from '../../inventory/services/inventory-stock.service';
+import { InventoryLedgerService } from '../../inventory/services/inventory-ledger.service';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { POSCheckoutInput } from '../input/pos-checkout.type';
@@ -18,11 +19,19 @@ import { User } from 'src/domains/iam/types/user.type';
 
 const mockTx = {
   execute: jest.fn().mockResolvedValue(undefined),
+  select: jest.fn().mockReturnThis(),
+  from: jest.fn().mockReturnThis(),
+  limit: jest.fn().mockReturnThis(),
   update: jest.fn().mockReturnThis(),
   set: jest.fn().mockReturnThis(),
   where: jest.fn().mockReturnThis(),
   insert: jest.fn().mockReturnThis(),
   values: jest.fn().mockResolvedValue(undefined),
+  query: {
+    inventoryLocations: {
+      findFirst: jest.fn().mockResolvedValue({ storeId: 'store-1' }),
+    },
+  },
 };
 
 const mockDb = {
@@ -79,6 +88,10 @@ const mockStock = {
   fulfillOrderReservationsInTx: jest.fn().mockResolvedValue(undefined),
 };
 
+const mockLedger = {
+  logInTx: jest.fn().mockResolvedValue(undefined),
+};
+
 const mockLoyalty = {
   quoteRedemption: jest.fn(),
   burnPointsForOrder: jest.fn().mockResolvedValue(undefined),
@@ -132,11 +145,17 @@ function resetMocks() {
   jest.clearAllMocks();
 
   mockTx.execute.mockResolvedValue(undefined);
+  mockTx.select.mockReturnThis();
+  mockTx.from.mockReturnThis();
+  mockTx.limit.mockReturnThis();
   mockTx.update.mockReturnThis();
   mockTx.set.mockReturnThis();
   mockTx.where.mockReturnThis();
   mockTx.insert.mockReturnThis();
   mockTx.values.mockResolvedValue(undefined);
+  mockTx.query.inventoryLocations.findFirst.mockResolvedValue({
+    storeId: 'store-1',
+  });
 
   mockDb.select.mockReturnThis();
   mockDb.from.mockReturnThis();
@@ -187,6 +206,8 @@ function resetMocks() {
   mockStock.reserveForOrderInTx.mockResolvedValue(undefined);
   mockStock.fulfillOrderReservationsInTx.mockResolvedValue(undefined);
 
+  mockLedger.logInTx.mockResolvedValue(undefined);
+
   mockLoyalty.quoteRedemption.mockResolvedValue({ discountMinor: 0 });
   mockLoyalty.burnPointsForOrder.mockResolvedValue(undefined);
 }
@@ -209,6 +230,7 @@ describe('POSService', () => {
         { provide: NotificationsService, useValue: mockNotifications },
         { provide: InventoryStockService, useValue: mockStock },
         { provide: LoyaltyService, useValue: mockLoyalty },
+        { provide: InventoryLedgerService, useValue: mockLedger },
       ],
     }).compile();
 
@@ -782,6 +804,155 @@ describe('POSService', () => {
 
       expect(mockPaymentService.recordOrderPayment).toHaveBeenCalled();
       expect(result.fulfillmentModel).toBe('stock_first');
+    });
+  });
+
+  // ── checkout: offline-sync idempotency ──────────────────────────────────────
+  // Only ever set by the mobile till's offline queue — see
+  // docs/pos-gaps/offline-mode.md. A live checkout never sends this and
+  // every test above (baseDto has no idempotencyKey) is unaffected.
+
+  describe('checkout — idempotency (offline sync)', () => {
+    const IDEMPOTENCY_KEY = '11111111-1111-1111-1111-111111111111';
+    const dtoWithKey = { ...baseDto, idempotencyKey: IDEMPOTENCY_KEY };
+
+    it('creates a fresh order and stamps the key when none exists yet', async () => {
+      // findByIdempotencyKey's first lookup (orders) finds nothing —
+      // mockDb.execute's default resolved value ([]) covers that.
+      const result = await service.checkout(COMPANY, dtoWithKey, actor);
+
+      expect(mockManualOrders.createManualOrder).toHaveBeenCalled();
+      // The stamping UPDATE runs against mockDb directly (not inside a
+      // tx) — same call shape as the existing customerId-linking UPDATE
+      // a few lines above it in the source.
+      expect(mockDb.update).toHaveBeenCalledWith(expect.anything());
+      expect(mockDb.set).toHaveBeenCalledWith(
+        expect.objectContaining({ idempotencyKey: IDEMPOTENCY_KEY }),
+      );
+      expect(result.orderId).toBe(ORDER_ID);
+    });
+
+    it('returns the existing order instead of creating a duplicate when the key already matches one', async () => {
+      mockDb.execute.mockReset();
+      mockDb.execute
+        .mockResolvedValueOnce([
+          {
+            id: ORDER_ID,
+            orderNumber: ORDER_NUMBER,
+            currency: 'NGN',
+            totalMinor: 500_000,
+            fulfillmentModel: 'stock_first',
+          },
+        ]) // orders lookup — found
+        .mockResolvedValueOnce([{ id: 'invoice-1' }]) // invoices lookup
+        .mockResolvedValueOnce([{ id: 'payment-1' }]) // payments lookup
+        .mockResolvedValueOnce([
+          { id: 'receipt-1', receiptNumber: 'RCT-0001' },
+        ]); // receipts lookup
+
+      const result = await service.checkout(COMPANY, dtoWithKey, actor);
+
+      expect(mockManualOrders.createManualOrder).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        orderId: ORDER_ID,
+        orderNumber: ORDER_NUMBER,
+        invoiceId: 'invoice-1',
+        paymentId: 'payment-1',
+        receiptId: 'receipt-1',
+        receiptNumber: 'RCT-0001',
+        totalMinor: 500_000,
+        totalMajor: 5000,
+        currency: 'NGN',
+        fulfillmentModel: 'stock_first',
+      });
+    });
+
+    it('reconstructs a payment_first result with null payment/receipt fields when the matched order has no payment yet', async () => {
+      mockDb.execute.mockReset();
+      mockDb.execute
+        .mockResolvedValueOnce([
+          {
+            id: ORDER_ID,
+            orderNumber: ORDER_NUMBER,
+            currency: 'NGN',
+            totalMinor: 500_000,
+            fulfillmentModel: 'payment_first',
+          },
+        ]) // orders lookup — found
+        .mockResolvedValueOnce([{ id: 'invoice-1' }]) // invoices lookup
+        .mockResolvedValueOnce([]); // payments lookup — none yet
+
+      const result = await service.checkout(COMPANY, dtoWithKey, actor);
+
+      expect(result.paymentId).toBeNull();
+      expect(result.receiptId).toBeNull();
+      expect(result.receiptNumber).toBeNull();
+      expect(result.fulfillmentModel).toBe('payment_first');
+    });
+  });
+
+  // ── checkout: offline-sync stock oversell ───────────────────────────────────
+
+  describe('checkout — offline sync forces an oversold reservation through', () => {
+    const IDEMPOTENCY_KEY = '22222222-2222-2222-2222-222222222222';
+    const dtoWithKey = { ...baseDto, idempotencyKey: IDEMPOTENCY_KEY };
+
+    it('does not force anything and behaves normally for a live (online) sale when stock is short', async () => {
+      mockStock.reserveForOrderInTx.mockRejectedValueOnce(
+        new BadRequestException('Insufficient sellable stock to reserve.'),
+      );
+
+      await expect(service.checkout(COMPANY, baseDto, actor)).rejects.toThrow(
+        'Insufficient sellable stock to reserve.',
+      );
+
+      // No idempotencyKey → no forced fallback attempted, no oversold
+      // notification — this is just an ordinary failed checkout, and
+      // deleteAbortedOrder should have run.
+      expect(mockNotifications.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'stock_oversold' }),
+      );
+    });
+
+    it('forces the sale through and flags it when an offline-synced sale hits insufficient stock', async () => {
+      mockStock.reserveForOrderInTx.mockRejectedValueOnce(
+        new BadRequestException('Insufficient sellable stock to reserve.'),
+      );
+
+      // forceReserveAndFulfillInTx's own "before" read, inside its own
+      // db.transaction(tx) call — mockTx.execute drives it, not mockDb.
+      mockTx.execute.mockResolvedValueOnce([{ available: 1 }]); // before-read for the one item (qty 2, so 1 - 2 < 0 → oversold)
+
+      const result = await service.checkout(COMPANY, dtoWithKey, actor);
+
+      expect(result.orderId).toBe(ORDER_ID);
+      expect(mockNotifications.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'stock_oversold',
+          data: expect.objectContaining({
+            orderId: ORDER_ID,
+            items: [{ variantId: 'variant-1', quantity: 2 }],
+          }),
+        }),
+      );
+    });
+
+    it('does not flag an item that was not actually oversold', async () => {
+      mockStock.reserveForOrderInTx.mockRejectedValueOnce(
+        new BadRequestException('Insufficient sellable stock to reserve.'),
+      );
+
+      // Plenty of stock — the guarded path's rejection here is standing
+      // in for some other transient failure, but the forced fallback's
+      // own before-read shows enough stock, so nothing should be
+      // reported as oversold.
+      mockTx.execute.mockResolvedValueOnce([{ available: 10 }]);
+
+      await service.checkout(COMPANY, dtoWithKey, actor);
+
+      expect(mockNotifications.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'stock_oversold' }),
+      );
     });
   });
 });

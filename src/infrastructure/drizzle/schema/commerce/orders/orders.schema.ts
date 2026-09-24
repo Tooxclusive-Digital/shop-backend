@@ -64,6 +64,14 @@ export const orders = pgTable(
     // appointmentId's existing convention on this same schema.
     originatingReturnId: uuid('originating_return_id'),
 
+    // Client-generated (mobile POS offline queue) — a UUID the till
+    // creates the moment the cashier taps "Complete sale", stored with
+    // the locally-queued sale and sent on every sync attempt. Lets a
+    // retried/duplicated sync return the original order instead of
+    // creating a second one. Null for every order that isn't from an
+    // offline-queued POS checkout — see docs/pos-gaps/offline-mode.md.
+    idempotencyKey: uuid('idempotency_key'),
+
     fulfillmentModel: text('fulfillment_model')
       .notNull()
       .default('stock_first')
@@ -176,6 +184,14 @@ export const orders = pgTable(
 
     uniqueIndex('orders_company_cart_unique').on(t.companyId, t.cartId),
     uniqueIndex('orders_company_checkout_unique').on(t.companyId, t.checkoutId),
+
+    // Postgres unique indexes allow any number of NULLs, so this only
+    // constrains the rows that actually have an idempotencyKey (offline-
+    // queued POS sales) — every other order is unaffected.
+    uniqueIndex('orders_company_idempotency_key_unique').on(
+      t.companyId,
+      t.idempotencyKey,
+    ),
 
     index('orders_status_idx').on(t.companyId, t.status),
     index('orders_delivery_idx').on(t.companyId, t.deliveryMethodType),

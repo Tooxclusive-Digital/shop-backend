@@ -51,4 +51,13 @@ export type POSCheckoutInput = {
    * merchant can set it in the one till flow instead of a second edit
    * against the order after the fact. Major units, same as discounts. */
   shippingFee?: number;
+
+  /** Client-generated UUID, set only by the mobile till's offline queue
+   * (generated the moment the cashier taps "Complete sale", before the
+   * request is even attempted). A retried sync for the same queued sale
+   * sends the same key — checkout() looks up an existing order by
+   * (companyId, idempotencyKey) first and returns it unchanged instead
+   * of creating a duplicate. Omitted entirely for a live (online) sale,
+   * which has no retry concept and doesn't need one. */
+  idempotencyKey?: string | null;
 };

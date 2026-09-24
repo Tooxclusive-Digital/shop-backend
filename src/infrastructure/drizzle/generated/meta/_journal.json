@@ -974,6 +974,13 @@
       "when": 1790253547494,
       "tag": "0138_add_exchange_items",
       "breakpoints": true
+    },
+    {
+      "idx": 139,
+      "version": "7",
+      "when": 1790280427960,
+      "tag": "0139_add_order_idempotency_key",
+      "breakpoints": true
     }
   ]
 }

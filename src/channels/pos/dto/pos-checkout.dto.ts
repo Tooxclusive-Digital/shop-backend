@@ -10,6 +10,7 @@ import {
   Min,
   MaxLength,
   IsNotEmpty,
+  IsUUID,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
@@ -152,4 +153,13 @@ export class POSCheckoutDto {
   @IsNumber()
   @Min(0)
   shippingFee?: number;
+
+  /**
+   * Set only by the mobile till's offline queue — see
+   * POSCheckoutInput.idempotencyKey for the full explanation. A live
+   * (online) checkout omits this entirely.
+   */
+  @IsOptional()
+  @IsUUID()
+  idempotencyKey?: string | null;
 }

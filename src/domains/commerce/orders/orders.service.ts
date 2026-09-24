@@ -40,6 +40,7 @@ import {
   sliceCursorPage,
 } from 'src/infrastructure/pagination/cursor';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
+import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
 import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
@@ -53,6 +54,7 @@ export class OrdersService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
     private readonly stock: InventoryStockService,
+    private readonly ledger: InventoryLedgerService,
     private readonly zohoBooks: ZohoBooksService,
     private readonly notifications: NotificationsService,
     private readonly paymentService: PaymentService,
@@ -1243,6 +1245,21 @@ export class OrdersService {
             qty,
             0,
           );
+          // adjustInventoryInTx only writes inventoryItems — every
+          // ledger caller elsewhere logs the movement itself right
+          // after, which this was skipping (a restock with no visible
+          // movement row anywhere).
+          await this.ledger.logInTx(tx, {
+            companyId,
+            locationId: origin,
+            productVariantId: it.variantId,
+            type: 'return_restock',
+            deltaAvailable: qty,
+            ref: { refType: 'order', refId: orderId },
+            note: 'Restocked from whole-order refund',
+            actorUserId: user?.id ?? null,
+            ipAddress: ip ?? null,
+          });
         }
       }
 

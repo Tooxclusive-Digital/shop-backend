@@ -54,6 +54,16 @@ export const orders = pgTable(
     currency: varchar('currency', { length: 8 }).notNull(),
 
     customerId: uuid('customer_id'),
+
+    // Set only on an exchange order created by ReturnsService.processReturn
+    // (Phase 3 of docs/pos-gaps/refund-plan.md) — points back at the
+    // returns.id that produced it. No FK: returns.schema.ts already
+    // imports orders.schema.ts for returns.orderId, so a reverse FK here
+    // would be a genuine circular module reference, not just a type-only
+    // one. Soft reference instead, matching order_items.serviceId/
+    // appointmentId's existing convention on this same schema.
+    originatingReturnId: uuid('originating_return_id'),
+
     fulfillmentModel: text('fulfillment_model')
       .notNull()
       .default('stock_first')

@@ -212,6 +212,29 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     group: 'sales',
     kind: 'period',
   },
+  // Phase 5 of docs/pos-gaps/refund-plan.md — registered ahead of the
+  // service existing (the pattern `available` exists for), so returns
+  // reporting shows on the roadmap without offering a page that cannot
+  // run anything yet.
+  {
+    key: 'returns_summary',
+    basis: 'Return Requested Date',
+    title: 'Returns Summary',
+    description:
+      'Return rate against sales for the period, and how much of it resolved to a refund versus an exchange.',
+    group: 'sales',
+    kind: 'period',
+    available: false,
+  },
+  {
+    key: 'return_reasons',
+    basis: 'Return Requested Date',
+    title: 'Top Return Reasons',
+    description: 'Why items come back, ranked by how often each reason is given.',
+    group: 'sales',
+    kind: 'period',
+    available: false,
+  },
 
   // ---- Tax ---------------------------------------------------------
   {

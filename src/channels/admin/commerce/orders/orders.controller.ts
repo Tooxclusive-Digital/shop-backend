@@ -31,8 +31,6 @@ import {
   ConfirmDispatchDto,
   RequestDispatchDto,
 } from './dto/request-dispatch.dto';
-import { POSService } from 'src/domains/commerce/orders/pos.service';
-import { POSCheckoutDto } from './dto/pos-checkout.dto';
 import { RefundsService } from 'src/domains/commerce/orders/refunds.service';
 import { CreateRefundDto } from './dto/create-refund.dto';
 import { ReturnsService } from 'src/domains/commerce/orders/returns.service';
@@ -47,7 +45,6 @@ export class OrdersController extends BaseController {
     private readonly orders: OrdersService,
     private readonly manualOrdersService: ManualOrdersService,
     private readonly dispatch: OrderDispatchService,
-    private readonly posService: POSService,
     private readonly refunds: RefundsService,
     private readonly returnsService: ReturnsService,
   ) {
@@ -97,28 +94,10 @@ export class OrdersController extends BaseController {
     );
   }
 
-  // ─────────────────────────────────────────────
-  // POS
-  // ─────────────────────────────────────────────
-  @RequirePlanFeature('pos')
-  @Post('pos-checkout')
-  async checkout(@CurrentUser() user: User, @Body() dto: POSCheckoutDto) {
-    return this.posService.checkout(user.companyId, dto, user);
-  }
-
-  // The real tax the till will actually apply for this store (store-
-  // specific, falling back to the company default) — lets the UI show
-  // and compute the correct rate instead of a hardcoded guess. Same
-  // plan gate as checkout itself, not the tax-management permission —
-  // a cashier reading "what's the tax rate" isn't managing tax settings.
-  @RequirePlanFeature('pos')
-  @Get('pos-tax')
-  async getPosTax(
-    @CurrentUser() user: User,
-    @Query('storeId') storeId: string,
-  ) {
-    return this.posService.getPosTax(user.companyId, storeId);
-  }
+  // POS checkout/tax routes moved to POSController
+  // (src/channels/pos/pos.controller.ts) — still the same /orders/
+  // pos-checkout and /orders/pos-tax paths, just relocated so
+  // offline-sync work has its own home. See that file's doc comment.
 
   // ✅ static routes before :id — 'returns' would otherwise be matched
   // as an :id value by the generic order routes below.

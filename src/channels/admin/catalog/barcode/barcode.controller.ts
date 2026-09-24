@@ -18,6 +18,7 @@ import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 
 type BarcodeFormat = 'code128' | 'ean13' | 'qrcode';
+type LabelSheetLayout = 'a4_sheet' | 'thermal_40x30';
 
 @Controller('catalog/barcodes')
 @UseGuards(JwtAuthGuard, PlanGuard)
@@ -80,11 +81,13 @@ export class BarcodeController extends BaseController {
     @CurrentUser() user: User,
     @Body('variantIds') variantIds: string[],
     @Body('format') format?: BarcodeFormat,
+    @Body('layout') layout?: LabelSheetLayout,
   ) {
     return this.barcodes.generateLabelsPdf(
       user.companyId,
       variantIds,
       format ?? 'code128',
+      layout ?? 'a4_sheet',
     );
   }
 

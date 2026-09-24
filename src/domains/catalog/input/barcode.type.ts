@@ -1,5 +1,12 @@
 export type BarcodeFormat = 'code128' | 'ean13' | 'qrcode';
 
+// 'a4_sheet': the original grid sheet — print on a regular office
+// printer, then cut labels apart by hand (or onto blank adhesive A4
+// sticker stock). 'thermal_40x30': one label per page sized to a
+// 40x30mm direct-thermal roll (Zebra/TSC/Xprinter) — the common small-
+// retail label size, fed straight to a thermal label printer.
+export type LabelSheetLayout = 'a4_sheet' | 'thermal_40x30';
+
 export type GenerateBarcodeResult = {
   variantId: string;
   barcode: string;

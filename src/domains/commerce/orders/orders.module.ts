@@ -14,6 +14,8 @@ import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.servic
 import { ZohoService } from 'src/domains/integration/zoho/zoho.service';
 import { ZohoCommonHelper } from 'src/domains/integration/zoho/helpers/zoho-common.helper';
 import { OrderDispatchService } from './order-dispatch.service';
+import { RefundsService } from './refunds.service';
+import { ReturnsService } from './returns.service';
 import { NotificationModule } from 'src/domains/notification/notification.module';
 import { POSService } from './pos.service';
 import { OrderInvoiceCronService } from './order-invoice.cron.service';
@@ -26,6 +28,8 @@ import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
     OrdersService,
     POSService,
     OrderDispatchService,
+    RefundsService,
+    ReturnsService,
     InventoryStockService,
     InventoryLocationsService,
     InventoryLedgerService,
@@ -47,6 +51,8 @@ import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
     AppointmentOrdersService,
     OrderDispatchService,
     POSService,
+    RefundsService,
+    ReturnsService,
   ],
 })
 export class OrdersModule {}

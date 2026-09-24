@@ -230,7 +230,8 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     key: 'return_reasons',
     basis: 'Return Requested Date',
     title: 'Top Return Reasons',
-    description: 'Why items come back, ranked by how often each reason is given.',
+    description:
+      'Why items come back, ranked by how often each reason is given.',
     group: 'sales',
     kind: 'period',
     available: false,

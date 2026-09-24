@@ -67,6 +67,22 @@ export const orderItems = pgTable(
       .notNull()
       .default(0),
 
+    // How much of this line has already been refunded — checked before
+    // accepting a further refund on the same line (see RefundsService),
+    // and read here rather than summed from refund_items on every request.
+    refundedQuantity: integer('refunded_quantity').notNull().default(0),
+    refundedAmountMinor: bigint('refunded_amount_minor', { mode: 'number' })
+      .notNull()
+      .default(0),
+
+    // How much of this line has been claimed by a Return (returns.schema),
+    // regardless of how each return resolves — distinct from
+    // refundedQuantity because a returned unit can be declined
+    // (resolution: 'none') or, from Phase 3, exchanged instead of
+    // refunded. Checked in ReturnsService.requestReturn so the same
+    // units can't be claimed by two overlapping return requests.
+    returnedQuantity: integer('returned_quantity').notNull().default(0),
+
     attributes: jsonb('attributes'),
 
     // ✅ NEW: carries structured line-item context that doesn't fit

@@ -8,6 +8,10 @@ import {
   orderEvents,
   orders,
   taxes,
+  payments,
+  paymentReceipts,
+  invoices,
+  inventoryItems,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
@@ -18,6 +22,7 @@ import { OrdersService } from './orders.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { sql } from 'drizzle-orm/sql/sql';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
+import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
 import { POSCheckoutInput } from './input/pos-checkout.type';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 
@@ -33,10 +38,27 @@ export class POSService {
     private readonly notifications: NotificationsService,
     private readonly stock: InventoryStockService, // ← add
     private readonly loyalty: LoyaltyService,
+    private readonly ledger: InventoryLedgerService,
   ) {}
 
   async checkout(companyId: string, dto: POSCheckoutInput, actor: User) {
     const currency = dto.currency ?? 'NGN';
+
+    // ── 0. Idempotency (offline-queued sales only) ─────────────────────────────
+    // Only the mobile till's offline queue ever sends this — a live
+    // checkout has no retry concept and always creates fresh. When it IS
+    // present, a matching order means this exact queued sale already
+    // synced (an earlier attempt succeeded but the response was lost —
+    // dropped connection on the way back, app killed mid-request, etc.)
+    // and the sync retried. Return the original result rather than
+    // creating a duplicate order/payment/stock deduction for one sale.
+    if (dto.idempotencyKey) {
+      const existing = await this.findByIdempotencyKey(
+        companyId,
+        dto.idempotencyKey,
+      );
+      if (existing) return existing;
+    }
 
     // ── 1. Create order ────────────────────────────────────────────────────────
     // Was hardcoded to 'payment_first', which createManualOrder's own
@@ -63,6 +85,45 @@ export class POSService {
     );
 
     const orderId = order.id;
+
+    // Stamped immediately (before any step that could fail) so a retried
+    // sync — even one that fails before completeCheckout finishes — has
+    // something to dedupe against on its next attempt. This is a
+    // deliberate exception to "delete the aborted order on failure"
+    // below: deleteAbortedOrder still runs and removes this row along
+    // with everything else, so a genuinely-failed attempt doesn't leave
+    // a stale key blocking a real retry.
+    //
+    // The unique index on (companyId, idempotencyKey) is the real guard
+    // against two concurrent syncs for the same queued sale racing past
+    // the findByIdempotencyKey check above (both find nothing, both
+    // create an order) — the loser hits 23505 here. Rather than surface
+    // that as a 500, delete this order (nothing external has happened
+    // yet) and return whichever order actually won the race.
+    if (dto.idempotencyKey) {
+      try {
+        await this.db
+          .update(orders)
+          .set({
+            idempotencyKey: dto.idempotencyKey,
+            updatedAt: new Date(),
+          } as any)
+          .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+          .execute();
+      } catch (err: any) {
+        if (this.isUniqueViolation(err)) {
+          await this.deleteAbortedOrder(companyId, orderId).catch(
+            console.error,
+          );
+          const winner = await this.findByIdempotencyKey(
+            companyId,
+            dto.idempotencyKey,
+          );
+          if (winner) return winner;
+        }
+        throw err;
+      }
+    }
 
     // Link the picked customer immediately so the order carries them even if
     // a later step fails, and so the invoice is drafted against them.
@@ -376,47 +437,76 @@ export class POSService {
     }
 
     // ── 10. Reserve + fulfill inventory + mark fulfilled ───────────────────────
-    await this.db.transaction(async (tx) => {
-      const origin = dto.originInventoryLocationId;
+    // Offline-queued sales (idempotencyKey present) get one extra
+    // allowance: if the normal guarded reserve/fulfill rejects for
+    // insufficient stock, force the deduction through anyway instead of
+    // failing the sync. By the time this runs, the sale already
+    // happened at the counter — money changed hands, the customer left
+    // with the goods — while the till was offline and couldn't have
+    // known someone else (or this same till) had already sold the last
+    // unit. Rejecting here doesn't undo the sale, it just leaves it
+    // permanently un-synced. See docs/pos-gaps/offline-mode.md #3.
+    //
+    // A live (online) checkout has no idempotencyKey and gets no such
+    // allowance — the guard stays exactly as strict as it's always
+    // been for a cashier selling in front of a customer right now.
+    const isOfflineSync = !!dto.idempotencyKey;
+    let overStockedItems: { variantId: string; quantity: number }[] = [];
 
-      // Reserve stock for each variant item
-      for (const item of dto.items) {
-        await this.stock.reserveForOrderInTx(
-          tx,
-          companyId,
-          orderId,
-          origin,
-          item.variantId,
-          item.quantity,
-          `POS sale — Order #${order.orderNumber}`,
-        );
-      }
+    try {
+      await this.db.transaction(async (tx) => {
+        const origin = dto.originInventoryLocationId;
 
-      // Fulfill reservations — deducts from available immediately
-      await this.stock.fulfillOrderReservationsInTx(tx, companyId, orderId);
+        for (const item of dto.items) {
+          await this.stock.reserveForOrderInTx(
+            tx,
+            companyId,
+            orderId,
+            origin,
+            item.variantId,
+            item.quantity,
+            `POS sale — Order #${order.orderNumber}`,
+          );
+        }
 
-      // Mark order fulfilled
-      await tx
-        .update(orders)
-        .set({
-          status: 'fulfilled',
-          fulfilledAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
-        .execute();
+        await this.stock.fulfillOrderReservationsInTx(tx, companyId, orderId);
+        await this.markOrderFulfilledInTx(tx, companyId, orderId, actor.id);
+      });
+    } catch (err) {
+      if (!isOfflineSync) throw err;
 
-      // Log fulfillment event
-      await tx.insert(orderEvents).values({
+      // Forced path: skip the shared service's stock-availability guard
+      // entirely rather than weaken it for every other caller (transfers,
+      // manual orders, refunds all rely on it staying strict). This does
+      // the same reserve→fulfill→mark-fulfilled work, just without the
+      // "insufficient stock" rejection.
+      overStockedItems = await this.forceReserveAndFulfillInTx(
         companyId,
         orderId,
-        type: 'fulfilled',
-        fromStatus: 'paid',
-        toStatus: 'fulfilled',
-        actorUserId: actor.id,
-        message: 'Auto-fulfilled at POS — goods handed over at counter',
-      } as any);
-    });
+        order.orderNumber,
+        dto.originInventoryLocationId,
+        dto.items,
+        actor.id,
+      );
+    }
+
+    if (overStockedItems.length > 0) {
+      this.notifications
+        .create({
+          companyId,
+          storeId: dto.storeId,
+          type: 'stock_oversold',
+          title: 'Offline sale oversold stock',
+          body: `Order #${order.orderNumber} synced from an offline sale and pushed ${overStockedItems.length} item(s) below zero stock — review and reconcile.`,
+          data: {
+            orderId,
+            orderNumber: order.orderNumber,
+            items: overStockedItems,
+          },
+          channel: 'both',
+        })
+        .catch(console.error);
+    }
 
     // ── 11. Link customer ──────────────────────────────────────────────────────
     // A picked customer was linked at order creation; fall back to
@@ -469,6 +559,241 @@ export class POSService {
   }
 
   // ── Private helpers ──────────────────────────────────────────────────────────
+
+  private isUniqueViolation(err: any) {
+    return err?.code === '23505';
+  }
+
+  private async markOrderFulfilledInTx(
+    tx: DbType,
+    companyId: string,
+    orderId: string,
+    actorUserId: string,
+  ) {
+    await tx
+      .update(orders)
+      .set({
+        status: 'fulfilled',
+        fulfilledAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .execute();
+
+    await tx.insert(orderEvents).values({
+      companyId,
+      orderId,
+      type: 'fulfilled',
+      fromStatus: 'paid',
+      toStatus: 'fulfilled',
+      actorUserId,
+      message: 'Auto-fulfilled at POS — goods handed over at counter',
+    } as any);
+  }
+
+  /**
+   * The offline-sync fallback for step 10 — same reserve→fulfill→mark-
+   * fulfilled outcome as the normal guarded path, but the availability
+   * check that path enforces (via InventoryStockService's shared
+   * WHERE-guarded UPDATEs) is skipped entirely here rather than made
+   * optional on the shared service. Every other caller of
+   * InventoryStockService — transfers, manual orders, refunds — needs
+   * that guard to stay unconditional; only an offline-queued POS sale
+   * (after the fact — the sale already happened at the counter) gets
+   * this allowance.
+   *
+   * One inventory_items row per variant is updated directly (available
+   * -= qty, no floor), each logged to the ledger as 'pos_deduct_forced'
+   * so the movement is visible and distinguishable from a normal
+   * deduction. Returns the list of items that actually went negative,
+   * for the merchant-facing notification — not every item in an
+   * offline sale is necessarily oversold, so this only flags the ones
+   * that were.
+   */
+  private async forceReserveAndFulfillInTx(
+    companyId: string,
+    orderId: string,
+    orderNumber: string,
+    locationId: string,
+    items: { variantId: string; quantity: number }[],
+    actorUserId: string,
+  ): Promise<{ variantId: string; quantity: number }[]> {
+    const oversold: { variantId: string; quantity: number }[] = [];
+
+    await this.db.transaction(async (tx) => {
+      for (const item of items) {
+        if (item.quantity <= 0) continue;
+
+        const [before] = await tx
+          .select({ available: inventoryItems.available })
+          .from(inventoryItems)
+          .where(
+            and(
+              eq(inventoryItems.companyId, companyId),
+              eq(inventoryItems.locationId, locationId),
+              eq(inventoryItems.productVariantId, item.variantId),
+            ),
+          )
+          .limit(1)
+          .execute();
+
+        const availableBefore = before?.available ?? 0;
+        if (availableBefore - item.quantity < 0) {
+          oversold.push({ variantId: item.variantId, quantity: item.quantity });
+        }
+
+        // Upsert-by-hand: most rows already exist (the guarded path
+        // above would have found and updated them); this only differs
+        // by having no floor on the result.
+        if (before) {
+          await tx
+            .update(inventoryItems)
+            .set({
+              available: sql<number>`${inventoryItems.available} - ${item.quantity}`,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(inventoryItems.companyId, companyId),
+                eq(inventoryItems.locationId, locationId),
+                eq(inventoryItems.productVariantId, item.variantId),
+              ),
+            )
+            .execute();
+        } else {
+          // No inventory_items row for this variant+location at all
+          // (never stocked here) — same edge case
+          // InventoryStockService.adjustInventoryInTx handles by
+          // reading the location's storeId first; mirrored here rather
+          // than reused since that method's own negative-stock guard is
+          // exactly what this path exists to bypass.
+          const loc = await tx.query.inventoryLocations.findFirst({
+            columns: { storeId: true },
+            where: (f, { and, eq }) =>
+              and(eq(f.companyId, companyId), eq(f.id, locationId)),
+          });
+
+          await tx.insert(inventoryItems).values({
+            companyId,
+            storeId: loc?.storeId,
+            locationId,
+            productVariantId: item.variantId,
+            available: -item.quantity,
+            reserved: 0,
+            safetyStock: 0,
+          } as any);
+        }
+
+        await this.ledger.logInTx(tx, {
+          companyId,
+          locationId,
+          productVariantId: item.variantId,
+          type: 'pos_deduct_forced',
+          deltaAvailable: -item.quantity,
+          ref: { refType: 'order', refId: orderId },
+          note: `Offline POS sale — Order #${orderNumber} (synced after the fact, stock guard bypassed)`,
+          meta: { availableBefore, requestedQty: item.quantity },
+        });
+
+        // No inventoryReservations row exists yet for this forced path
+        // (the guarded reserve above never succeeded), so there's
+        // nothing to release/mark-fulfilled there — available was
+        // deducted directly, matching what the guarded path's net
+        // effect would have been (reserve then immediately fulfill).
+      }
+
+      await this.markOrderFulfilledInTx(tx, companyId, orderId, actorUserId);
+    });
+
+    return oversold;
+  }
+
+  /**
+   * Reconstructs checkout()'s response shape from an already-completed
+   * order, for a retried offline-queue sync that matches an existing
+   * idempotencyKey. Returns null if no order has this key yet (the
+   * normal case — most sync attempts are the first and only one).
+   *
+   * Deliberately re-reads from the order/invoice/payment rows rather
+   * than caching the original response anywhere: the order is the
+   * single source of truth, and this way a sync retried much later
+   * (e.g. after a manual correction to the order) still reflects
+   * reality instead of a stale snapshot from the first attempt.
+   */
+  private async findByIdempotencyKey(
+    companyId: string,
+    idempotencyKey: string,
+  ) {
+    const [order] = await this.db
+      .select({
+        id: orders.id,
+        orderNumber: orders.orderNumber,
+        currency: orders.currency,
+        totalMinor: orders.totalMinor,
+        fulfillmentModel: orders.fulfillmentModel,
+      })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.companyId, companyId),
+          eq(orders.idempotencyKey, idempotencyKey),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    if (!order) return null;
+
+    const [invoice] = await this.db
+      .select({ id: invoices.id })
+      .from(invoices)
+      .where(
+        and(eq(invoices.companyId, companyId), eq(invoices.orderId, order.id)),
+      )
+      .limit(1)
+      .execute();
+
+    const [payment] = await this.db
+      .select({ id: payments.id })
+      .from(payments)
+      .where(
+        and(eq(payments.companyId, companyId), eq(payments.orderId, order.id)),
+      )
+      .limit(1)
+      .execute();
+
+    const [receipt] = payment
+      ? await this.db
+          .select({
+            id: paymentReceipts.id,
+            receiptNumber: paymentReceipts.receiptNumber,
+          })
+          .from(paymentReceipts)
+          .where(
+            and(
+              eq(paymentReceipts.companyId, companyId),
+              eq(paymentReceipts.paymentId, payment.id),
+            ),
+          )
+          .limit(1)
+          .execute()
+      : [undefined];
+
+    const totalMinor = Number(order.totalMinor ?? 0);
+
+    return {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      invoiceId: invoice?.id ?? null,
+      paymentId: payment?.id ?? null,
+      receiptId: receipt?.id ?? null,
+      receiptNumber: receipt?.receiptNumber ?? null,
+      totalMinor,
+      totalMajor: totalMinor / 100,
+      currency: order.currency,
+      fulfillmentModel: order.fulfillmentModel,
+    };
+  }
 
   /**
    * Removes an order that failed mid-checkout before any payment existed.

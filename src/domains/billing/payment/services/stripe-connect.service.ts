@@ -176,11 +176,38 @@ export class StripeConnectService {
         .limit(1)
         .execute();
 
-      const account = await client.accounts.create({
-        type: 'express',
-        email: store?.storeEmail ?? undefined,
-        business_profile: {
-          name: store?.name ?? undefined,
+      // Accounts v2 — the platform's Stripe dashboard is configured for
+      // Express Dashboard access with Stripe-managed risk (losses_collector:
+      // 'stripe'), which Stripe only allows through v2/core/accounts. The
+      // legacy `type: 'express'` (v1 Accounts) is rejected outright once a
+      // platform is configured this way — v2 has no `type` field at all;
+      // `dashboard` + `defaults.responsibilities` together replace it.
+      const account = await client.v2.core.accounts.create({
+        display_name: store?.name ?? undefined,
+        contact_email: store?.storeEmail ?? undefined,
+        dashboard: 'express',
+        identity: {
+          // TODO: derive from the store's real country once that's tracked
+          // — hardcoded pending the wider country-assumptions fix
+          // (see project_country_assumptions memory).
+          country: 'ng',
+        },
+        defaults: {
+          responsibilities: {
+            fees_collector: 'stripe',
+            losses_collector: 'stripe',
+            // No requirements_collector here — this SDK version's create
+            // params don't accept it (only the read-side Account type
+            // exposes it); Express Dashboard + Stripe-managed risk implies
+            // Stripe collects requirements too, without a separate flag.
+          },
+        },
+        configuration: {
+          merchant: {
+            capabilities: {
+              card_payments: { requested: true },
+            },
+          },
         },
         metadata: { companyId, storeId },
       });
@@ -192,17 +219,25 @@ export class StripeConnectService {
         storeId,
         {
           accountId,
-          chargesEnabled: account.charges_enabled,
-          payoutsEnabled: account.payouts_enabled,
-          detailsSubmitted: account.details_submitted,
-          country: account.country ?? null,
-          defaultCurrency: account.default_currency ?? null,
+          // Freshly created, nothing submitted or active yet — applyAccount
+          // (via syncStatus right after onboarding, or the requirements
+          // webhook) fills these in for real once Stripe has something to
+          // report; recorded as false/null here rather than reading fields
+          // a brand-new v2 account response doesn't carry.
+          chargesEnabled: false,
+          payoutsEnabled: false,
+          detailsSubmitted: false,
+          country: account.identity?.country ?? null,
+          defaultCurrency: account.defaults?.currency ?? null,
           connectedAt: new Date().toISOString(),
         },
         { status: 'pending' },
       );
     }
 
+    // Account Links (v1 resource) remain the tool for onboarding even for a
+    // v2-created account — account ids are shared across both APIs, and
+    // Stripe has not introduced a v2-specific onboarding-link endpoint.
     const link = await client.accountLinks.create({
       account: accountId,
       refresh_url: urls.refreshUrl,
@@ -252,32 +287,42 @@ export class StripeConnectService {
       };
     }
 
-    const account = await this.platformClient().accounts.retrieve(
+    // include is required to get configuration.merchant and requirements
+    // back at all — a bare retrieve() returns neither, unlike v1 where they
+    // were always present on the Account object.
+    const account = await this.platformClient().v2.core.accounts.retrieve(
       config.accountId,
+      { include: ['configuration.merchant', 'requirements'] },
     );
 
     return this.applyAccount(companyId, storeId, account);
   }
 
   /**
-   * Mirrors a Stripe Account object into local config. Shared by syncStatus
-   * (pull) and the account.updated webhook (push), so both paths produce
-   * identical state.
+   * Mirrors a Stripe v2 Account object into local config. Shared by
+   * syncStatus (pull) and the account-requirements-updated thin-event
+   * webhook (push), so both paths produce identical state.
    */
   async applyAccount(
     companyId: string,
     storeId: string,
-    account: Stripe.Account,
+    account: Stripe.V2.Core.Account,
   ): Promise<StripeConnectStatus> {
-    const requirementsDue = [
-      ...(account.requirements?.currently_due ?? []),
-      ...(account.requirements?.past_due ?? []),
-    ];
-    // Stripe lists a key in both buckets while it's overdue; dedupe so the
-    // UI doesn't show the same outstanding item twice.
+    // v2 requirements are a list of entries (each with its own description/
+    // deadline/errors), not v1's flat currently_due/past_due string arrays —
+    // richer, but requirementsDue's contract (string[] for the UI) only
+    // needs the human-readable description of each still-outstanding one.
+    const requirementsDue = (account.requirements?.entries ?? []).map(
+      (e) => e.description,
+    );
     const uniqueRequirements = [...new Set(requirementsDue)];
+    const detailsSubmitted = uniqueRequirements.length === 0;
 
-    const chargesEnabled = !!account.charges_enabled;
+    const merchantCapabilities = account.configuration?.merchant?.capabilities;
+    const chargesEnabled =
+      merchantCapabilities?.card_payments?.status === 'active';
+    const payoutsEnabled =
+      merchantCapabilities?.stripe_balance?.payouts?.status === 'active';
 
     await this.writeConfig(
       companyId,
@@ -285,11 +330,11 @@ export class StripeConnectService {
       {
         accountId: account.id,
         chargesEnabled,
-        payoutsEnabled: !!account.payouts_enabled,
-        detailsSubmitted: !!account.details_submitted,
+        payoutsEnabled,
+        detailsSubmitted,
         requirementsDue: uniqueRequirements,
-        country: account.country ?? null,
-        defaultCurrency: account.default_currency ?? null,
+        country: account.identity?.country ?? null,
+        defaultCurrency: account.defaults?.currency ?? null,
       },
       { status: chargesEnabled ? 'connected' : 'pending' },
     );
@@ -298,11 +343,11 @@ export class StripeConnectService {
       connected: true,
       accountId: account.id,
       chargesEnabled,
-      payoutsEnabled: !!account.payouts_enabled,
-      detailsSubmitted: !!account.details_submitted,
+      payoutsEnabled,
+      detailsSubmitted,
       requirementsDue: uniqueRequirements,
-      country: account.country ?? null,
-      defaultCurrency: account.default_currency ?? null,
+      country: account.identity?.country ?? null,
+      defaultCurrency: account.defaults?.currency ?? null,
       readyForCheckout: chargesEnabled,
     };
   }

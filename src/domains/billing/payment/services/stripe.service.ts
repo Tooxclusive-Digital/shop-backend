@@ -19,6 +19,7 @@ import { OrderPaidAdminNotificationService } from 'src/domains/notification/emai
 import { StripeConnectService } from './stripe-connect.service';
 import {
   calculateApplicationFeeMinor,
+  getConnectThinEventSecret,
   getConnectWebhookSecret,
   getPlatformPublishableKey,
   getPlatformSecretKey,
@@ -333,6 +334,33 @@ export class StripeService {
       rawBody,
       signature,
       getConnectWebhookSecret(),
+    );
+  }
+
+  /**
+   * Verifies and parses a Connect *thin* event — the only kind Stripe sends
+   * for Accounts v2 (see StripeConnectService.createOnboardingLink for why
+   * this platform is on v2). Distinct from constructConnectWebhookEvent
+   * above: v1's account.updated carries the full Account object inline;
+   * v2's notifications carry only a related_object pointer, verified via a
+   * different method on the client (parseEventNotification, not
+   * webhooks.constructEvent) and a different signing secret — Stripe issues
+   * event destinations their own secret, separate from the classic Connect
+   * webhook endpoint's.
+   *
+   * Same platform-level, single-endpoint-for-every-connected-account model
+   * as the v1 path: verification needs no store context, so the controller
+   * can verify before trusting anything in the payload.
+   */
+  parseConnectThinEvent(
+    rawBody: Buffer | string,
+    signature: string,
+  ): Stripe.V2.Core.EventNotification {
+    const client = new Stripe(getPlatformSecretKey());
+    return client.parseEventNotification(
+      rawBody instanceof Buffer ? rawBody.toString('utf8') : rawBody,
+      signature,
+      getConnectThinEventSecret(),
     );
   }
 }

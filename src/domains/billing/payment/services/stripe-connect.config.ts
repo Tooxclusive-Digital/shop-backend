@@ -36,6 +36,24 @@ export function getConnectWebhookSecret(): string {
   return secret;
 }
 
+/**
+ * Separate from the classic Connect webhook secret above — Accounts v2
+ * "thin" events are delivered through Stripe's newer event-destination
+ * system, which issues its own signing secret when you register an event
+ * destination for "v2.core.account[...]" event types (Stripe Dashboard >
+ * Developers > Webhooks > Add destination). Needs its own env var since
+ * the two secrets are genuinely different values from Stripe.
+ */
+export function getConnectThinEventSecret(): string {
+  const secret = process.env.STRIPE_CONNECT_THIN_EVENT_SECRET;
+  if (!secret) {
+    throw new BadRequestException(
+      'Stripe Connect thin-event secret is not configured (STRIPE_CONNECT_THIN_EVENT_SECRET missing)',
+    );
+  }
+  return secret;
+}
+
 function readIntEnv(name: string, fallback: number) {
   const raw = process.env[name];
   if (raw === undefined || raw === '') return fallback;

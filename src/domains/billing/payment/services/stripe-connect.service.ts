@@ -176,19 +176,38 @@ export class StripeConnectService {
     storeId: string,
     urls: { returnUrl: string; refreshUrl: string },
   ) {
-    const client = this.platformClient();
     const config = await this.getConfig(companyId, storeId);
 
+    const [store] = await this.db
+      .select()
+      .from(stores)
+      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+      .limit(1)
+      .execute();
+
+    // Stripe doesn't support v2 merchant accounts in Nigeria at all yet
+    // ("configuration.merchant is currently unavailable in NG for your
+    // platform") — confirmed by an actual API error, not a guess. Gated on
+    // the store's own default currency rather than a hardcoded country,
+    // per instruction — every merchant on this platform is Nigerian today
+    // (see project_country_assumptions memory), so this reads as "Stripe
+    // isn't available yet" rather than silently failing with Stripe's own
+    // cryptic error, or blocking it for every merchant regardless of market.
+    //
+    // Checked before platformClient() is ever constructed (not just
+    // before the account.create call) — a store that can never use Stripe
+    // shouldn't depend on STRIPE_PLATFORM_SECRET_KEY being configured at
+    // all to get a clear answer.
+    if (store?.defaultCurrency === 'NGN') {
+      throw new BadRequestException(
+        'Stripe Connect is not yet available for stores priced in NGN. Use Paystack for this store instead.',
+      );
+    }
+
+    const client = this.platformClient();
     let accountId = config.accountId ?? null;
 
     if (!accountId) {
-      const [store] = await this.db
-        .select()
-        .from(stores)
-        .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
-        .limit(1)
-        .execute();
-
       // Accounts v2 — the platform's Stripe dashboard is configured for
       // Express Dashboard access with Stripe-managed risk (losses_collector:
       // 'stripe'), which Stripe only allows through v2/core/accounts. The
@@ -200,10 +219,15 @@ export class StripeConnectService {
         contact_email: store?.storeEmail ?? undefined,
         dashboard: 'express',
         identity: {
-          // TODO: derive from the store's real country once that's tracked
-          // — hardcoded pending the wider country-assumptions fix
-          // (see project_country_assumptions memory).
-          country: 'ng',
+          // Only reached for a non-NGN store now (see the currency gate
+          // above). No real per-store country field exists yet (tracked
+          // in project_country_assumptions) — don't be tempted to read
+          // stores.locale instead, it's 'en-NG' on every store in
+          // production regardless of actual country (a setup-client
+          // default that was never fixed, not real signal). 'us' here is
+          // a known, narrow stopgap for the one gap that's actually
+          // unblocked (currency), not a second guess at country.
+          country: 'us',
         },
         defaults: {
           responsibilities: {

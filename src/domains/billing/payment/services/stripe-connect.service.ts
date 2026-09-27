@@ -54,7 +54,20 @@ export class StripeConnectService {
   constructor(@Inject(DRIZZLE) private readonly db: DbType) {}
 
   private platformClient() {
-    return new Stripe(getPlatformSecretKey());
+    return new Stripe(getPlatformSecretKey(), {
+      // Combining Express Dashboard access with Managed Risk
+      // (losses_collector: 'stripe') — this platform's actual Connect
+      // configuration — is in Stripe's public preview and only exists
+      // under this specific preview API version; the SDK's own pinned
+      // default (2026-07-29.dahlia, see node_modules/stripe/cjs/
+      // apiVersion.js) predates it and gets "This account configuration
+      // is not supported" back from every request against this account
+      // type, not just creation. Cast past LatestApiVersion's literal
+      // type — that type only reflects the SDK build's own pinned
+      // version, so it doesn't (and can't) know about a preview string
+      // released after the package was built.
+      apiVersion: '2026-08-26.preview' as Stripe.LatestApiVersion,
+    });
   }
 
   // ── Persistence ────────────────────────────────────────────────────────

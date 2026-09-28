@@ -4,7 +4,9 @@ import { OrdersService } from '../orders.service';
 // behaviour — the rest of OrdersService's constructor deps (cache, stock,
 // ledger, zohoBooks, notifications, loyalty, audit) are untouched by this
 // method, so plain empty objects stand in for them.
-function makeService(invoiceRow: { id: string; currency: string; status: string } | undefined) {
+function makeService(
+  invoiceRow: { id: string; currency: string; status: string } | undefined,
+) {
   const dbSelectChain = {
     select: jest.fn().mockReturnThis(),
     from: jest.fn().mockReturnThis(),
@@ -14,11 +16,15 @@ function makeService(invoiceRow: { id: string; currency: string; status: string 
   };
 
   const invoiceService = {
-    issueInvoice: jest.fn().mockResolvedValue({ id: invoiceRow?.id, status: 'sent' }),
+    issueInvoice: jest
+      .fn()
+      .mockResolvedValue({ id: invoiceRow?.id, status: 'sent' }),
   };
 
   const paymentService = {
-    recordInvoicePayment: jest.fn().mockResolvedValue({ paymentId: 'payment-1' }),
+    recordInvoicePayment: jest
+      .fn()
+      .mockResolvedValue({ paymentId: 'payment-1' }),
     recordOrderPayment: jest.fn().mockResolvedValue({ paymentId: 'payment-2' }),
   };
 
@@ -116,8 +122,11 @@ describe('OrdersService.recordPayment — draft invoice auto-issue', () => {
   });
 
   it('does not call issueInvoice for a void invoice (falls through to the order-payment path instead)', async () => {
-    const { svc, invoiceService, paymentService, dbSelectChain } =
-      makeService({ id: 'invoice-3', currency: 'NGN', status: 'void' });
+    const { svc, invoiceService, paymentService, dbSelectChain } = makeService({
+      id: 'invoice-3',
+      currency: 'NGN',
+      status: 'void',
+    });
     dbSelectChain.execute.mockResolvedValueOnce([
       { id: 'invoice-3', currency: 'NGN', status: 'void' },
     ]);

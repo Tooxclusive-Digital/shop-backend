@@ -16,6 +16,10 @@ import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { ShippingOptionsService } from 'src/domains/fulfillment/shipping/services/shipping-options.service';
+import type {
+  ShippingPricingMode,
+  WeightTierInput,
+} from 'src/domains/fulfillment/shipping/pricing/shipping-option-pricing';
 
 @Controller('shipping')
 @UseGuards(JwtAuthGuard)
@@ -41,6 +45,9 @@ export class ShippingController extends BaseController {
       countryCode?: string | null;
       states?: string[];
       price?: number;
+      pricingMode?: ShippingPricingMode;
+      weightTiers?: WeightTierInput[];
+      freeShippingThreshold?: number | null;
       isActive?: boolean;
       sortOrder?: number;
     },
@@ -59,6 +66,9 @@ export class ShippingController extends BaseController {
       countryCode?: string | null;
       states?: string[];
       price?: number;
+      pricingMode?: ShippingPricingMode;
+      weightTiers?: WeightTierInput[];
+      freeShippingThreshold?: number | null;
       isActive?: boolean;
       sortOrder?: number;
     },

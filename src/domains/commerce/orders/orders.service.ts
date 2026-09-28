@@ -7,6 +7,7 @@ import {
 import { aliasedTable, and, desc, eq, gte, ilike, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
+import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { User } from 'src/domains/iam/types/user.type';
@@ -60,6 +61,7 @@ export class OrdersService {
     private readonly paymentService: PaymentService,
     private readonly loyalty: LoyaltyService,
     private readonly audit: AuditLogService,
+    private readonly invoiceService: InvoiceService,
   ) {}
 
   // -----------------------
@@ -790,6 +792,34 @@ export class OrdersService {
       .execute();
 
     if (inv && inv.status !== 'paid' && inv.status !== 'void') {
+      // This endpoint (POST /orders/:id/record-payment) is the order
+      // page's "Record Payment" action — reachable from any plan, not just
+      // Enterprise. Enterprise's own invoices are always auto-issued right
+      // after creation (see pos.service.ts / manual-orders.service.ts's
+      // submitForPayment), so in practice a still-draft invoice here means
+      // a non-Enterprise company that opted into billing.invoicing_enabled
+      // — the same "customer-facing invoicing without Enterprise" path
+      // isInvoicingEnabled describes — landing on an order whose invoice
+      // was created as a draft and never separately issued (that only
+      // happens today via the dedicated invoice page's own "Issue
+      // invoice" button, which this flow doesn't route through).
+      //
+      // Rather than surface recordInvoicePayment's "Issue invoice before
+      // recording payment" as a dead end, issue it here automatically —
+      // issueInvoice is idempotent on an already-issued invoice (returns
+      // it as-is), so this is safe to call unconditionally rather than
+      // adding a second draft-status branch.
+      if (inv.status === 'draft') {
+        await this.invoiceService.issueInvoice(
+          inv.id,
+          {},
+          companyId,
+          userId,
+          undefined,
+          { autoSyncZoho: false },
+        );
+      }
+
       return this.paymentService.recordInvoicePayment(
         {
           invoiceId: inv.id,

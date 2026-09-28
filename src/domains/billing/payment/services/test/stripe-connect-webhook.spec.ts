@@ -108,9 +108,7 @@ describe('parseConnectThinEvent', () => {
       header,
     );
 
-    expect(notification.type).toBe(
-      'v2.core.account[requirements].updated',
-    );
+    expect(notification.type).toBe('v2.core.account[requirements].updated');
     expect(notification.id).toBe('evt_thin_test');
   });
 

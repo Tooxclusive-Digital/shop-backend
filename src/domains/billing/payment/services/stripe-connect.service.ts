@@ -36,6 +36,18 @@ export type StripeConnectConfig = {
   lastSyncedAt?: string | null;
 };
 
+/**
+ * Whether Stripe can take a charge for this config — the same two checks
+ * requireAccountId makes, as a yes/no for callers that filter rather than
+ * throw. A row left over from the old key model has no accountId, so it
+ * fails here even if it's still switched on.
+ */
+export function stripeCanCharge(
+  config: StripeConnectConfig | null | undefined,
+): boolean {
+  return !!config?.accountId && config.chargesEnabled !== false;
+}
+
 export type StripeConnectStatus = {
   connected: boolean;
   accountId: string | null;
@@ -373,7 +385,15 @@ export class StripeConnectService {
         country: account.identity?.country ?? null,
         defaultCurrency: account.defaults?.currency ?? null,
       },
-      { status: chargesEnabled ? 'connected' : 'pending' },
+      // Connecting is how Stripe gets switched on — the admin card has
+      // no on/off switch, only connect and disconnect (which switches it
+      // off). Without this a freshly connected store never offered Stripe
+      // at checkout. Only ever turned on here: if Stripe later restricts
+      // the account, checkout hides it via stripeCanCharge instead.
+      {
+        status: chargesEnabled ? 'connected' : 'pending',
+        ...(chargesEnabled ? { isEnabled: true } : {}),
+      },
     );
 
     return {

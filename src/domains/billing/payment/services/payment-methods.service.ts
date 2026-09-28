@@ -14,6 +14,7 @@ import {
   stores,
 } from 'src/infrastructure/drizzle/schema';
 import { PaystackSubaccountsService } from './paystack-subaccounts.service';
+import { stripeCanCharge } from './stripe-connect.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import {
   PaymentMethodType,
@@ -100,6 +101,11 @@ export class PaymentMethodsService {
     const gateway = rows
       .filter((r: any) => r.method === 'gateway' && r.isEnabled)
       .filter((r: any) => {
+        // Same rule as the charge path (StripeService.getClient): a row
+        // can be switched on without a connected account — one left over
+        // from the old API-key setup is — and offering it here sent the
+        // customer to a payment that was always going to be refused.
+        if (r.provider === 'stripe') return stripeCanCharge(r.config);
         if (r.provider !== 'paystack' || !usesSubaccount) return true;
         return !!payoutSubaccount;
       })

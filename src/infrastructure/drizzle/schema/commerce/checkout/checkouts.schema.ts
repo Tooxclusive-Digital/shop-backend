@@ -96,6 +96,11 @@ export const checkouts = pgTable(
         name?: string;
         minDeliveryDays?: number | null;
         maxDeliveryDays?: number | null;
+        // The option's flat or weight-band price before any free-shipping
+        // rule, and which rule (if any) made it free — so the order shows
+        // why shipping was ₦0 rather than just that it was.
+        basePrice?: string;
+        freeReason?: 'threshold' | 'discount_code' | null;
       };
     }>(),
 

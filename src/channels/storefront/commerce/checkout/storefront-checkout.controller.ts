@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { CreateCheckoutFromCartDto } from './dto/create-checkout-from-cart.dto';
@@ -59,6 +60,28 @@ export class StorefrontCheckoutController {
     @Param('checkoutId') checkoutId: string,
   ) {
     return this.checkout.getCheckout(companyId, checkoutId);
+  }
+
+  // --------------------------------
+  // Shipping options priced for this checkout
+  // (weight bands + free-shipping rules applied)
+  // --------------------------------
+  @UseGuards(CartTokenGuard)
+  @Get(':checkoutId/shipping-options')
+  shippingOptions(
+    @CurrentCompanyId() companyId: string,
+    @CurrentStoreId() storeId: string,
+    @Param('checkoutId') checkoutId: string,
+    @Query('state') state?: string,
+    @Query('countryCode') countryCode?: string,
+  ) {
+    return this.checkout.quoteShippingOptions(
+      companyId,
+      storeId,
+      checkoutId,
+      state,
+      countryCode,
+    );
   }
 
   // --------------------------------

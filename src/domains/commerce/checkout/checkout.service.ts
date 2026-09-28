@@ -28,9 +28,16 @@ import {
   productVariants,
   bundleItems,
   stores,
+  discountCodes,
 } from 'src/infrastructure/drizzle/schema'; // adjust barrel exports
 import { CartService } from 'src/domains/commerce/cart/cart.service';
 import { ShippingOptionsService } from 'src/domains/fulfillment/shipping/services/shipping-options.service';
+import {
+  resolveShippingOptionPrice,
+  ShippingOptionPricingFields,
+  ShippingWeightTierRow,
+  totalWeightGrams,
+} from 'src/domains/fulfillment/shipping/pricing/shipping-option-pricing';
 import { CreateCheckoutFromCartInput } from './input/create-checkout-from-cart.type';
 import { SetCheckoutShippingInput } from './input/set-checkout-shipping.type';
 import { SetCheckoutPickupInput } from './input/set-checkout-pickup.type';
@@ -164,14 +171,181 @@ export class CheckoutService {
     return (Number(a ?? '0') + Number(b ?? '0')).toFixed(2);
   }
 
-  private computeTotalWeightGrams(
-    items: Array<{ weightKg?: any; quantity: any }>,
+  /**
+   * What a shipping option's price depends on for this checkout: the
+   * order's total weight (from each snapshot line's weightKg), its item
+   * total after discounts, and whether a free-shipping discount code is
+   * applied.
+   */
+  private async shippingPricingContext(
+    tx: any,
+    companyId: string,
+    checkout: Pick<
+      CheckoutRow,
+      'id' | 'subtotal' | 'discountTotal' | 'appliedDiscountCodeId'
+    >,
   ) {
-    return items.reduce((sum, it) => {
-      const kg = it.weightKg == null ? 0 : Number(it.weightKg);
-      const grams = Number.isFinite(kg) ? Math.round(kg * 1000) : 0;
-      return sum + grams * Number(it.quantity ?? 0);
-    }, 0);
+    const lines: Array<{ quantity: number; metadata: any }> = await tx
+      .select({
+        quantity: checkoutItems.quantity,
+        metadata: checkoutItems.metadata,
+      })
+      .from(checkoutItems)
+      .where(
+        and(
+          eq(checkoutItems.companyId, companyId),
+          eq(checkoutItems.checkoutId, checkout.id),
+        ),
+      )
+      .execute();
+
+    const weightGrams = totalWeightGrams(
+      lines.map((l) => ({
+        quantity: l.quantity,
+        weightKg: l.metadata?.weightKg ?? null,
+      })),
+    );
+
+    const orderSubtotal = Math.max(
+      0,
+      Number(checkout.subtotal ?? 0) - Number(checkout.discountTotal ?? 0),
+    );
+
+    // A free_shipping code only zeroes the cart's own shippingTotal, which
+    // is always 0 now that shipping is chosen at checkout — so without this
+    // the code did nothing once the shopper picked an option.
+    let freeShippingCode = false;
+    if (checkout.appliedDiscountCodeId) {
+      const [code] = await tx
+        .select({ type: discountCodes.type })
+        .from(discountCodes)
+        .where(
+          and(
+            eq(discountCodes.companyId, companyId),
+            eq(discountCodes.id, checkout.appliedDiscountCodeId),
+          ),
+        )
+        .limit(1)
+        .execute();
+      freeShippingCode = code?.type === 'free_shipping';
+    }
+
+    return { totalWeightGrams: weightGrams, orderSubtotal, freeShippingCode };
+  }
+
+  private priceShippingOption(
+    option: ShippingOptionPricingFields,
+    tiers: ShippingWeightTierRow[],
+    ctx: {
+      totalWeightGrams: number;
+      orderSubtotal: number;
+      freeShippingCode: boolean;
+    },
+  ) {
+    const resolved = resolveShippingOptionPrice(option, tiers, ctx);
+    if (!resolved.available) return resolved;
+
+    const freeReason: 'threshold' | 'discount_code' | null =
+      resolved.freeByThreshold
+        ? 'threshold'
+        : ctx.freeShippingCode
+          ? 'discount_code'
+          : null;
+
+    return {
+      ...resolved,
+      price: freeReason ? '0.00' : resolved.price,
+      freeReason,
+    };
+  }
+
+  /**
+   * Re-prices the checkout's chosen shipping option against its current
+   * items and totals. The cart-to-checkout resync paths copy the cart's
+   * shippingTotal, which is always 0 now that shipping is picked at
+   * checkout — so without this, changing a quantity or applying a
+   * discount after choosing an option silently dropped the shipping
+   * charge (and with weight bands or a free-shipping threshold, the price
+   * would also go stale).
+   *
+   * If the option has since been deleted, deactivated, or no longer has
+   * a weight band covering the order, the selection is cleared so the
+   * shopper has to choose again rather than check out with a wrong price.
+   */
+  private async repriceSelectedShippingInTx(
+    tx: any,
+    companyId: string,
+    checkoutId: string,
+  ) {
+    const [co] = await tx
+      .select()
+      .from(checkouts)
+      .where(
+        and(eq(checkouts.companyId, companyId), eq(checkouts.id, checkoutId)),
+      )
+      .execute();
+
+    const optionId = co?.shippingQuote?.shippingOptionId;
+    if (!co || co.deliveryMethodType !== 'shipping' || !optionId) return;
+
+    const option = await this.shippingOptions
+      .getById(optionId, companyId)
+      .catch(() => null);
+
+    let shippingTotal: Money = '0';
+    let selection: Record<string, any> = {
+      shippingMethodLabel: null,
+      shippingQuote: null,
+    };
+
+    if (option?.isActive) {
+      const tiers =
+        (
+          await this.shippingOptions.getTiersForOptions(
+            companyId,
+            [optionId],
+            tx,
+          )
+        ).get(optionId) ?? [];
+      const ctx = await this.shippingPricingContext(tx, companyId, co);
+      const priced = this.priceShippingOption(option, tiers, ctx);
+
+      if (priced.available) {
+        shippingTotal = priced.price;
+        selection = {
+          shippingMethodLabel: option.name,
+          shippingQuote: {
+            ...(co.shippingQuote ?? {}),
+            totalWeightGrams: ctx.totalWeightGrams,
+            calc: option.pricingMode,
+            tierId: priced.tierId,
+            computedAt: new Date().toISOString(),
+            rateSnapshot: {
+              ...(co.shippingQuote?.rateSnapshot ?? {}),
+              name: option.name,
+              basePrice: priced.basePrice,
+              freeReason: priced.freeReason,
+            },
+          },
+        };
+      }
+    }
+
+    const total = this.totalWithTax({
+      subtotal: this.toMoney(co.subtotal),
+      shippingTotal,
+      taxTotal: this.toMoney(co.taxTotal),
+      discountTotal: this.toMoney(co.discountTotal),
+      taxIsInclusive: await this.isTaxInclusive(co.companyId, co.storeId),
+    });
+
+    await tx
+      .update(checkouts)
+      .set({ shippingTotal, total, ...selection, updatedAt: new Date() })
+      .where(
+        and(eq(checkouts.companyId, companyId), eq(checkouts.id, checkoutId)),
+      )
+      .execute();
   }
 
   // -----------------------
@@ -600,6 +774,11 @@ export class CheckoutService {
           and(eq(checkouts.companyId, companyId), eq(checkouts.id, checkoutId)),
         )
         .execute();
+
+      // 5) The cart's shippingTotal copied above is always 0 (shipping is
+      //    chosen here, not on the cart) — re-price the shopper's chosen
+      //    option against the new items/discount instead.
+      await this.repriceSelectedShippingInTx(tx, companyId, checkoutId);
     });
 
     await this.cache.bumpCompanyVersion(companyId);
@@ -774,6 +953,70 @@ export class CheckoutService {
   // -----------------------
   // Set delivery method: SHIPPING
   // -----------------------
+  /**
+   * The shipping options a shopper can pick for this checkout, each priced
+   * for it — weight band and free-shipping rules applied — so the list
+   * shows what they will actually pay. Options with no weight band
+   * covering the order are left out rather than shown at a wrong price.
+   */
+  async quoteShippingOptions(
+    companyId: string,
+    storeId: string,
+    checkoutId: string,
+    state?: string,
+    countryCode?: string,
+  ) {
+    // Only what pricing needs — and named columns keep the row typed.
+    const [checkout] = await this.db
+      .select({
+        id: checkouts.id,
+        subtotal: checkouts.subtotal,
+        discountTotal: checkouts.discountTotal,
+        appliedDiscountCodeId: checkouts.appliedDiscountCodeId,
+      })
+      .from(checkouts)
+      .where(
+        and(
+          eq(checkouts.companyId, companyId),
+          eq(checkouts.storeId, storeId),
+          eq(checkouts.id, checkoutId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!checkout) throw new NotFoundException('Checkout not found');
+
+    const options = await this.shippingOptions.listForState(
+      companyId,
+      storeId,
+      state,
+      countryCode,
+    );
+    const tiersByOption = await this.shippingOptions.getTiersForOptions(
+      companyId,
+      options.map((o) => o.id),
+    );
+    const ctx = await this.shippingPricingContext(this.db, companyId, checkout);
+
+    return options.flatMap((option) => {
+      const priced = this.priceShippingOption(
+        option,
+        tiersByOption.get(option.id) ?? [],
+        ctx,
+      );
+      if (!priced.available) return [];
+      return [
+        {
+          ...option,
+          price: priced.price,
+          basePrice: priced.basePrice,
+          isFree: priced.freeReason !== null,
+          freeReason: priced.freeReason,
+        },
+      ];
+    });
+  }
+
   async setShipping(
     companyId: string,
     checkoutId: string,
@@ -806,10 +1049,32 @@ export class CheckoutService {
         );
       }
 
+      if (!option.isActive) {
+        throw new BadRequestException(
+          'Selected shipping option is no longer available',
+        );
+      }
+
+      const tiers =
+        (
+          await this.shippingOptions.getTiersForOptions(companyId, [option.id])
+        ).get(option.id) ?? [];
+      const pricingCtx = await this.shippingPricingContext(
+        this.db,
+        companyId,
+        checkout,
+      );
+      const priced = this.priceShippingOption(option, tiers, pricingCtx);
+      if (!priced.available) {
+        throw new BadRequestException(
+          "This shipping option doesn't cover your order's weight. Please choose another option.",
+        );
+      }
+
       const subtotal = this.toMoney(checkout.subtotal);
       const discountTotal = this.toMoney(checkout.discountTotal);
       const taxTotal = this.toMoney(checkout.taxTotal);
-      const shippingTotal = this.toMoney(option.price);
+      const shippingTotal: Money = priced.price;
       const total = this.totalWithTax({
         subtotal,
         shippingTotal,
@@ -844,10 +1109,16 @@ export class CheckoutService {
             countryCode: dto.countryCode?.toUpperCase?.() ?? dto.countryCode,
             state: dto.state ?? null,
             area: dto.area ?? null,
-            totalWeightGrams: 0,
+            totalWeightGrams: pricingCtx.totalWeightGrams,
+            calc: option.pricingMode,
+            tierId: priced.tierId,
             shippingOptionId: option.id,
             computedAt: new Date().toISOString(),
-            rateSnapshot: { name: option.name },
+            rateSnapshot: {
+              name: option.name,
+              basePrice: priced.basePrice,
+              freeReason: priced.freeReason,
+            },
           },
           updatedAt: new Date(),
         })
@@ -2128,5 +2399,9 @@ export class CheckoutService {
         and(eq(checkouts.companyId, companyId), eq(checkouts.id, checkoutId)),
       )
       .execute();
+
+    // 5) Same as syncFromCart: re-price the chosen shipping option rather
+    //    than keep the cart's always-0 shippingTotal.
+    await this.repriceSelectedShippingInTx(tx, companyId, checkoutId);
   }
 }

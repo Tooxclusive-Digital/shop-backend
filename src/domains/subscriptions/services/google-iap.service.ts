@@ -146,28 +146,31 @@ export class GoogleIapService {
   /**
    * Google auto-refunds a subscription purchase not acknowledged within
    * 3 days — unlike Apple/StoreKit, which needs no equivalent call.
-   * Idempotent to call on an already-acknowledged purchase; Google's API
-   * itself returns an error in that case, which is swallowed here since
-   * "already acknowledged" and "just acknowledged" are the same outcome
-   * from the caller's point of view.
+   *
+   * `subscriptionId` is the Play product ID (one per tier), not the base
+   * plan: base plan IDs like "monthly" repeat across tiers and don't name
+   * a subscription on their own. Passing the base plan here is what made
+   * every server-side acknowledgement fail.
+   *
+   * Never throws: the plan is already active when this runs, and the app
+   * also acknowledges from the device after confirm. Failures are logged
+   * at warn — callers skip purchases Google already reports as
+   * acknowledged, so an error here usually means a real problem, not a
+   * repeat.
    */
   async acknowledgePurchase(
     purchaseToken: string,
-    basePlanId: string,
+    productId: string,
   ): Promise<void> {
     try {
       await this.getClient().purchases.subscriptions.acknowledge({
         packageName: this.packageName,
-        subscriptionId: basePlanId,
+        subscriptionId: productId,
         token: purchaseToken,
       });
     } catch (e: any) {
-      // 400 here almost always means "already acknowledged" — Google
-      // does not give a distinct error code for it, so this is
-      // deliberately permissive rather than trying to pattern-match the
-      // message and risk swallowing a real failure under a version bump.
-      this.logger.debug(
-        `[GoogleIap] acknowledgePurchase no-op or already acknowledged: ${e?.message}`,
+      this.logger.warn(
+        `[GoogleIap] acknowledgePurchase failed for ${productId}: ${e?.message}`,
       );
     }
   }

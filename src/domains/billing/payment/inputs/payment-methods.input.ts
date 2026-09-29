@@ -39,6 +39,8 @@ export interface UpsertBankTransferConfigInput {
   storeId: string;
   enabled: boolean;
   config?: Record<string, any>;
+  /** Stock hold for unpaid transfers, in hours (0 = off). */
+  holdHours?: number;
 }
 
 export interface UpsertWhatsAppConfigInput {

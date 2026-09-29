@@ -361,9 +361,15 @@ export class PaymentMethodsService {
 
     const existing = rows?.[0] ?? null;
 
-    const nextConfig = {
+    // Kept on top of the existing config, so saving the method (or just
+    // toggling it) doesn't wipe the stock-hold setting. holdHours is read
+    // at checkout — see CheckoutService.stockHoldExpiresAt.
+    const prevConfig = (existing?.config ?? {}) as Record<string, any>;
+    const nextConfig: Record<string, any> = {
+      ...prevConfig,
       bankDetails: dto.config,
     };
+    if (dto.holdHours !== undefined) nextConfig.holdHours = dto.holdHours;
 
     let result;
 

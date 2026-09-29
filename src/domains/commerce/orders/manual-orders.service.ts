@@ -25,7 +25,10 @@ import {
   productVariants,
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
-import { InventoryStockService } from '../inventory/services/inventory-stock.service';
+import {
+  InventoryStockService,
+  sumQtyByVariant,
+} from '../inventory/services/inventory-stock.service';
 import { CreateManualOrderInput } from './input/create-manual-order.type';
 import { AddManualOrderItemInput } from './input/add-manual-order-item.type';
 import { AddManualOrderServiceItemInput } from './input/add-manual-order-service-item.type';
@@ -471,15 +474,14 @@ export class ManualOrdersService {
 
         await this.stock.releaseOrderReservationsInTx(tx, companyId, orderId);
 
-        for (const it of items) {
-          if (!it.variantId) continue;
+        for (const [variantId, qty] of sumQtyByVariant(items)) {
           await this.stock.reserveForOrderInTx(
             tx,
             companyId,
             orderId,
             newLocationId,
-            it.variantId,
-            Number(it.quantity),
+            variantId,
+            qty,
             `Reserved stock for order ${ord.orderNumber} (location change)`,
           );
         }
@@ -1016,13 +1018,23 @@ export class ManualOrdersService {
 
           if (ord.fulfillmentModel === 'stock_first') {
             if (delta > 0) {
+              // reserveForOrderInTx takes the order's new TOTAL for the
+              // variant. Passing the increase (+2) as the total made it a
+              // no-op whenever the order already held more than that.
+              const held = await this.stock.reservedQtyForOrderInTx(
+                tx,
+                companyId,
+                ord.id,
+                origin,
+                it.variantId,
+              );
               await this.stock.reserveForOrderInTx(
                 tx,
                 companyId,
                 ord.id,
                 origin,
                 it.variantId,
-                delta,
+                held + delta,
               );
             } else {
               await this.stock.releaseReservationInTx(
@@ -2251,43 +2263,18 @@ export class ManualOrdersService {
         );
       }
 
-      // 4) Load items
-      const items = await tx
-        .select()
-        .from(orderItems)
+      // 4) Release whatever the order holds, from its reservation rows —
+      //    then drop the rows: the order they record is being deleted.
+      await this.stock.releaseOrderReservationsInTx(tx, companyId, order.id);
+      await tx
+        .delete(inventoryReservations)
         .where(
           and(
-            eq(orderItems.companyId, companyId),
-            eq(orderItems.orderId, orderId),
+            eq(inventoryReservations.companyId, companyId),
+            eq(inventoryReservations.orderId, order.id),
           ),
         )
         .execute();
-
-      // 5) Release inventory reservations if needed
-      if (order.status === 'pending_payment') {
-        const origin = (order as any).originInventoryLocationId;
-        if (!origin) {
-          throw new BadRequestException(
-            'Order missing originInventoryLocationId',
-          );
-        }
-
-        for (const it of items) {
-          if (!it.variantId) continue;
-
-          const qty = Number(it.quantity ?? 0);
-          if (qty <= 0) continue;
-
-          await this.stock.releaseReservationInTx(
-            tx,
-            companyId,
-            order.id,
-            origin,
-            it.variantId,
-            qty,
-          );
-        }
-      }
 
       // 6) Insert order event (before delete)
       await tx.insert(orderEvents).values({

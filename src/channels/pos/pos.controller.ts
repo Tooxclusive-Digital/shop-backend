@@ -50,4 +50,27 @@ export class POSController extends BaseController {
   ) {
     return this.posService.getPosTax(user.companyId, storeId);
   }
+
+  // The bank account shown to a customer paying by transfer at the till.
+  // Same plan gate as checkout, not payments.read — a cashier showing the
+  // shop's account number isn't managing bank accounts.
+  @Get('pos-transfer-account')
+  async getPosTransferAccount(
+    @CurrentUser() user: User,
+    @Query('storeId') storeId: string,
+  ) {
+    return this.posService.getPosTransferAccount(user.companyId, storeId);
+  }
+
+  // Close-of-day totals by payment method for the till's Orders screen.
+  // `from` is the till's own local midnight, so "today" is the shop's day.
+  @Get('pos-day-summary')
+  async getPosDaySummary(
+    @CurrentUser() user: User,
+    @Query('storeId') storeId: string,
+    @Query('from') from: string,
+    @Query('to') to?: string,
+  ) {
+    return this.posService.getPosDaySummary(user.companyId, storeId, from, to);
+  }
 }

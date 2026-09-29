@@ -1,9 +1,10 @@
 // src/domains/pos/pos.service.ts
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, or } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  bankAccounts,
   customers,
   orderEvents,
   orders,
@@ -28,6 +29,76 @@ import {
 import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
 import { POSCheckoutInput } from './input/pos-checkout.type';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
+
+type DaySummaryRow = { method: string; amount_minor: unknown; count: unknown };
+
+/** The three ways a till takes money, always listed in this order so the
+ * card doesn't reshuffle as the day goes on. Anything else (e.g. an invoice
+ * for a payment-first sale paid online) is appended after. */
+const POS_SUMMARY_METHODS = ['cash', 'pos', 'bank_transfer'];
+
+export function buildPosDaySummary(
+  taken: DaySummaryRow[],
+  refunded: DaySummaryRow[],
+  from: Date,
+  to: Date,
+) {
+  const byMethod = new Map<
+    string,
+    {
+      takenMinor: number;
+      salesCount: number;
+      refundedMinor: number;
+      refundsCount: number;
+    }
+  >();
+  const entry = (method: string) => {
+    let e = byMethod.get(method);
+    if (!e) {
+      e = { takenMinor: 0, salesCount: 0, refundedMinor: 0, refundsCount: 0 };
+      byMethod.set(method, e);
+    }
+    return e;
+  };
+
+  POS_SUMMARY_METHODS.forEach(entry);
+  // bigint columns arrive as strings from the pg driver.
+  for (const r of taken) {
+    const e = entry(r.method);
+    e.takenMinor += Number(r.amount_minor ?? 0);
+    e.salesCount += Number(r.count ?? 0);
+  }
+  for (const r of refunded) {
+    const e = entry(r.method);
+    e.refundedMinor += Number(r.amount_minor ?? 0);
+    e.refundsCount += Number(r.count ?? 0);
+  }
+
+  const methods = [...byMethod.entries()].map(([method, e]) => ({
+    method,
+    ...e,
+    netMinor: e.takenMinor - e.refundedMinor,
+  }));
+
+  const totals = methods.reduce(
+    (t, m) => ({
+      takenMinor: t.takenMinor + m.takenMinor,
+      salesCount: t.salesCount + m.salesCount,
+      refundedMinor: t.refundedMinor + m.refundedMinor,
+      refundsCount: t.refundsCount + m.refundsCount,
+      netMinor: t.netMinor + m.netMinor,
+    }),
+    {
+      takenMinor: 0,
+      salesCount: 0,
+      refundedMinor: 0,
+      refundsCount: 0,
+      netMinor: 0,
+    },
+  );
+
+  return { from: from.toISOString(), to: to.toISOString(), methods, totals };
+}
 
 @Injectable()
 export class POSService {
@@ -892,6 +963,132 @@ export class POSService {
       rateBps: tax.rateBps,
       isInclusive: tax.isInclusive,
     };
+  }
+
+  /**
+   * The account a customer paying by transfer at the till should send
+   * money to — picked the same way online checkout picks it (marked for
+   * checkout, this store's own before a company-wide one, then sortOrder),
+   * so a customer is never told two different accounts. Only the fields
+   * the customer needs. On the POS channel rather than the bank-accounts
+   * API because that needs payments.read, which cashiers on the staff
+   * role don't have — same reasoning as getPosTax.
+   */
+  async getPosTransferAccount(companyId: string, storeId: string) {
+    const [account] = await this.db
+      .select({
+        bankName: bankAccounts.bankName,
+        accountName: bankAccounts.accountName,
+        accountNumber: bankAccounts.accountNumber,
+        sortCode: bankAccounts.sortCode,
+      })
+      .from(bankAccounts)
+      .where(
+        and(
+          eq(bankAccounts.companyId, companyId),
+          eq(bankAccounts.usableForCheckout, true),
+          or(eq(bankAccounts.storeId, storeId), isNull(bankAccounts.storeId)),
+        ),
+      )
+      // ASC puts NULLs last in Postgres: the store's own account first.
+      .orderBy(asc(bankAccounts.storeId), asc(bankAccounts.sortOrder))
+      .limit(1)
+      .execute();
+
+    return account ?? null;
+  }
+
+  /**
+   * Money in and out at the till over a window (the till sends its own
+   * local midnight as `from`, so "today" is the shop's day, not UTC's),
+   * by payment method — what a cashier needs to check the cash drawer and
+   * the bank app at closing.
+   *
+   * Taken: succeeded payments on POS orders at this store, dated by when
+   * the money arrived. Refunded: set against the method of the sale they
+   * reversed — POS has no split tender, so each sale has one payment
+   * method. Two sources, because the till's whole-sale refund
+   * (OrdersService.refundFulfilledOrder) writes no refunds row, only a
+   * 'refunded' order event; orders that do have refunds rows are counted
+   * from those instead, so nothing is counted twice.
+   */
+  async getPosDaySummary(
+    companyId: string,
+    storeId: string,
+    fromRaw: string,
+    toRaw?: string,
+  ) {
+    if (!storeId) throw new BadRequestException('storeId is required.');
+    const from = new Date(fromRaw);
+    const to = toRaw ? new Date(toRaw) : new Date();
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+      throw new BadRequestException('from and to must be valid dates.');
+    }
+    if (to <= from) {
+      throw new BadRequestException('to must be after from.');
+    }
+    if (to.getTime() - from.getTime() > 31 * 24 * 60 * 60 * 1000) {
+      throw new BadRequestException('The summary covers at most 31 days.');
+    }
+
+    const takenRes = await this.db.execute(sql`
+      SELECT p.method AS method,
+             COALESCE(SUM(p.amount_minor), 0)::bigint AS amount_minor,
+             COUNT(*)::int AS count
+      FROM payments p
+      JOIN orders o ON o.id = p.order_id
+      WHERE p.company_id = ${companyId}
+        AND o.store_id = ${storeId}
+        AND o.channel = 'pos'
+        AND p.status = 'succeeded'
+        AND COALESCE(p.received_at, p.created_at) >= ${from.toISOString()}::timestamptz
+        AND COALESCE(p.received_at, p.created_at) < ${to.toISOString()}::timestamptz
+      GROUP BY p.method
+    `);
+
+    const refundedRes = await this.db.execute(sql`
+      WITH pos_refunds AS (
+        SELECT r.order_id, r.amount_minor
+        FROM refunds r
+        JOIN orders o ON o.id = r.order_id
+        WHERE r.company_id = ${companyId}
+          AND o.store_id = ${storeId}
+          AND o.channel = 'pos'
+          AND r.created_at >= ${from.toISOString()}::timestamptz
+          AND r.created_at < ${to.toISOString()}::timestamptz
+        UNION ALL
+        SELECT e.order_id,
+               (SELECT COALESCE(SUM(p.amount_minor), 0)
+                FROM payments p
+                WHERE p.order_id = e.order_id AND p.status = 'succeeded')
+        FROM order_events e
+        JOIN orders o ON o.id = e.order_id
+        WHERE e.company_id = ${companyId}
+          AND o.store_id = ${storeId}
+          AND o.channel = 'pos'
+          AND e.type = 'refunded'
+          AND e.created_at >= ${from.toISOString()}::timestamptz
+          AND e.created_at < ${to.toISOString()}::timestamptz
+          AND NOT EXISTS (SELECT 1 FROM refunds r2 WHERE r2.order_id = e.order_id)
+      )
+      SELECT COALESCE(
+               (SELECT p.method::text
+                FROM payments p
+                WHERE p.order_id = pr.order_id AND p.status = 'succeeded'
+                ORDER BY p.created_at
+                LIMIT 1),
+               'other'
+             ) AS method,
+             COALESCE(SUM(pr.amount_minor), 0)::bigint AS amount_minor,
+             COUNT(*)::int AS count
+      FROM pos_refunds pr
+      GROUP BY 1
+    `);
+
+    const rowsOf = (res: unknown): any[] =>
+      Array.isArray(res) ? res : ((res as any)?.rows ?? []);
+
+    return buildPosDaySummary(rowsOf(takenRes), rowsOf(refundedRes), from, to);
   }
 
   private async applyStoreTax(

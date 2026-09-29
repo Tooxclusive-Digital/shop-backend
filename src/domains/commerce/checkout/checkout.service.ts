@@ -55,7 +55,13 @@ import {
   buildWhatsAppOrderMessage,
 } from './helpers/whatsapp-message.helper';
 
-const WHATSAPP_RESERVATION_TTL_MS = 48 * 60 * 60 * 1000; // 48 hours
+// How long an unpaid order holds its stock before the reservation sweep
+// releases it and cancels the order (see stockHoldExpiresAt). Card
+// payments are all-or-nothing within minutes; a transfer or a WhatsApp
+// conversation takes longer.
+const CARD_HOLD_MS = 60 * 60 * 1000; // 60 minutes
+const WHATSAPP_HOLD_MS = 48 * 60 * 60 * 1000; // 48 hours
+const DEFAULT_BANK_TRANSFER_HOLD_HOURS = 48;
 
 type Money = string;
 type CheckoutRow = typeof checkouts.$inferSelect;
@@ -1354,6 +1360,43 @@ export class CheckoutService {
   // -----------------------
   // Expire checkout (admin/cron)
   // -----------------------
+  /**
+   * When an unpaid order's stock hold runs out — null for no deadline.
+   * Card: 60 min. Bank transfer: the store's `holdHours` on its bank
+   * transfer method (default 48, 0 = off). WhatsApp: 48h. Cash on
+   * delivery has none: it's paid at the door, like Shopify, so the
+   * merchant cancels it if it falls through.
+   */
+  private async stockHoldExpiresAt(
+    companyId: string,
+    storeId: string,
+    paymentMethodType: string | null | undefined,
+  ): Promise<Date | null> {
+    const now = Date.now();
+    switch (paymentMethodType) {
+      case 'gateway':
+        return new Date(now + CARD_HOLD_MS);
+      case 'whatsapp':
+        return new Date(now + WHATSAPP_HOLD_MS);
+      case 'bank_transfer': {
+        const methods = await this.paymentMethods.listStoreMethods(
+          companyId,
+          storeId,
+        );
+        const row = methods.find((r: any) => r.method === 'bank_transfer');
+        const raw = (row?.config as any)?.holdHours;
+        const hours =
+          raw === undefined || raw === null
+            ? DEFAULT_BANK_TRANSFER_HOLD_HOURS
+            : Number(raw);
+        if (!Number.isFinite(hours) || hours <= 0) return null;
+        return new Date(now + hours * 60 * 60 * 1000);
+      }
+      default:
+        return null;
+    }
+  }
+
   async expire(companyId: string, checkoutId: string) {
     await this.db
       .update(checkouts)
@@ -1831,12 +1874,17 @@ export class CheckoutService {
         }
       }
 
-      const whatsappExpiresAt = isWhatsAppCheckout
-        ? new Date(Date.now() + WHATSAPP_RESERVATION_TTL_MS)
+      const holdsStock = channel === 'online' || isWhatsAppCheckout;
+      const holdExpiresAt = holdsStock
+        ? await this.stockHoldExpiresAt(
+            companyId,
+            co.storeId,
+            paymentMethodType,
+          )
         : null;
 
       for (const effect of stockEffectItems) {
-        if (channel === 'online' || isWhatsAppCheckout) {
+        if (holdsStock) {
           await this.stock.reserveInTx(
             tx,
             companyId,
@@ -1844,7 +1892,7 @@ export class CheckoutService {
             origin,
             effect.variantId,
             effect.quantity,
-            whatsappExpiresAt,
+            holdExpiresAt,
           );
         } else {
           if ((this.stock as any).deductAvailableInTx) {

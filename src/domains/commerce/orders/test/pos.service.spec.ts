@@ -2,7 +2,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException } from '@nestjs/common';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
-import { POSService } from '../pos.service';
+import { POSService, buildPosDaySummary } from '../pos.service';
 import { ManualOrdersService } from '../manual-orders.service';
 import { OrdersService } from '../orders.service';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
@@ -452,6 +452,127 @@ describe('POSService', () => {
         rateBps: storeTax.rateBps,
         isInclusive: storeTax.isInclusive,
       });
+    });
+  });
+
+  // ── Transfer account shown at the till ──────────────────────────────────────
+
+  describe('getPosTransferAccount', () => {
+    it('returns null when no account is marked for checkout', async () => {
+      mockDb.execute.mockResolvedValueOnce([]);
+
+      await expect(
+        service.getPosTransferAccount(COMPANY, STORE),
+      ).resolves.toBeNull();
+    });
+
+    it('returns the first account, store-specific ones ordered first', async () => {
+      const account = {
+        bankName: 'GTBank',
+        accountName: 'LSA Home Ltd',
+        accountNumber: '0123456789',
+        sortCode: null,
+      };
+      mockDb.execute.mockResolvedValueOnce([account]);
+
+      await expect(
+        service.getPosTransferAccount(COMPANY, STORE),
+      ).resolves.toEqual(account);
+      expect(mockDb.limit).toHaveBeenCalledWith(1);
+      expect(mockDb.orderBy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // ── Close-of-day summary ────────────────────────────────────────────────────
+
+  describe('getPosDaySummary', () => {
+    const FROM = '2026-09-29T00:00:00.000Z';
+    const TO = '2026-09-29T18:00:00.000Z';
+
+    it('rejects an invalid or inverted window before querying', async () => {
+      await expect(
+        service.getPosDaySummary(COMPANY, STORE, 'not-a-date'),
+      ).rejects.toThrow('valid dates');
+      await expect(
+        service.getPosDaySummary(COMPANY, STORE, TO, FROM),
+      ).rejects.toThrow('after from');
+      expect(mockDb.execute).not.toHaveBeenCalled();
+    });
+
+    it('runs one query for money taken and one for refunds', async () => {
+      mockDb.execute
+        .mockResolvedValueOnce({
+          rows: [{ method: 'cash', amount_minor: '500000', count: 3 }],
+        })
+        .mockResolvedValueOnce({ rows: [] });
+
+      const result = await service.getPosDaySummary(COMPANY, STORE, FROM, TO);
+
+      expect(mockDb.execute).toHaveBeenCalledTimes(2);
+      expect(result.totals.takenMinor).toBe(500000);
+      expect(result.from).toBe(FROM);
+      expect(result.to).toBe(TO);
+    });
+  });
+
+  describe('buildPosDaySummary', () => {
+    const from = new Date('2026-09-29T00:00:00.000Z');
+    const to = new Date('2026-09-29T18:00:00.000Z');
+
+    it('always lists cash, POS machine and transfer, in that order', () => {
+      const out = buildPosDaySummary([], [], from, to);
+      expect(out.methods.map((m) => m.method)).toEqual([
+        'cash',
+        'pos',
+        'bank_transfer',
+      ]);
+      expect(out.totals).toEqual({
+        takenMinor: 0,
+        salesCount: 0,
+        refundedMinor: 0,
+        refundsCount: 0,
+        netMinor: 0,
+      });
+    });
+
+    it('nets refunds against the method of the sale they reversed', () => {
+      const out = buildPosDaySummary(
+        [
+          // bigint columns come back from pg as strings
+          { method: 'cash', amount_minor: '1250000', count: 4 },
+          { method: 'bank_transfer', amount_minor: '800000', count: 2 },
+        ],
+        [{ method: 'cash', amount_minor: '250000', count: 1 }],
+        from,
+        to,
+      );
+
+      const cash = out.methods.find((m) => m.method === 'cash')!;
+      expect(cash).toEqual({
+        method: 'cash',
+        takenMinor: 1250000,
+        salesCount: 4,
+        refundedMinor: 250000,
+        refundsCount: 1,
+        netMinor: 1000000,
+      });
+      expect(out.totals.netMinor).toBe(1800000);
+      expect(out.totals.refundsCount).toBe(1);
+    });
+
+    it('appends methods outside the till three after them', () => {
+      const out = buildPosDaySummary(
+        [{ method: 'gateway', amount_minor: 100, count: 1 }],
+        [],
+        from,
+        to,
+      );
+      expect(out.methods.map((m) => m.method)).toEqual([
+        'cash',
+        'pos',
+        'bank_transfer',
+        'gateway',
+      ]);
     });
   });
 

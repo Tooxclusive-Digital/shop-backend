@@ -15,6 +15,9 @@ import { PaystackRefundsService } from './services/paystack-refunds.service';
 import { HttpModule } from '@nestjs/axios';
 import { NotificationModule } from 'src/domains/notification/notification.module';
 import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
+import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
+import { InventoryLocationsService } from 'src/domains/commerce/inventory/services/inventory-locations.service';
+import { InventoryLedgerService } from 'src/domains/commerce/inventory/services/inventory-ledger.service';
 
 @Module({
   imports: [HttpModule, LoyaltyModule],
@@ -33,6 +36,11 @@ import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
     PaystackSubaccountsService,
     PaystackRefundsService,
     NotificationModule,
+    // PaymentService reinstates orders whose stock hold expired before a
+    // late payment landed — see InventoryStockService.reinstateExpiredOrderInTx.
+    InventoryStockService,
+    InventoryLocationsService,
+    InventoryLedgerService,
   ],
   exports: [
     PaymentService,

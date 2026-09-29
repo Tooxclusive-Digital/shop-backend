@@ -21,7 +21,10 @@ import { ManualOrdersService } from './manual-orders.service';
 import { OrdersService } from './orders.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { sql } from 'drizzle-orm/sql/sql';
-import { InventoryStockService } from '../inventory/services/inventory-stock.service';
+import {
+  InventoryStockService,
+  sumQtyByVariant,
+} from '../inventory/services/inventory-stock.service';
 import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
 import { POSCheckoutInput } from './input/pos-checkout.type';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
@@ -457,14 +460,16 @@ export class POSService {
       await this.db.transaction(async (tx) => {
         const origin = dto.originInventoryLocationId;
 
-        for (const item of dto.items) {
+        // Summed per variant: reserveForOrderInTx takes the sale's total for
+        // a variant, so the same item rung up twice must be added first.
+        for (const [variantId, qty] of sumQtyByVariant(dto.items)) {
           await this.stock.reserveForOrderInTx(
             tx,
             companyId,
             orderId,
             origin,
-            item.variantId,
-            item.quantity,
+            variantId,
+            qty,
             `POS sale — Order #${order.orderNumber}`,
           );
         }

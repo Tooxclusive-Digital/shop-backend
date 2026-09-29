@@ -51,6 +51,7 @@ import {
   companySubscriptions,
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
+import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
 
 function sanitizeFileName(name: string) {
   return (name || 'upload')
@@ -82,7 +83,50 @@ export class PaymentService {
     private readonly evidenceUploadedEmail: BankTransferEvidenceUploadedNotificationService,
     private readonly auditService: AuditLogService,
     private readonly companySettings: CompanySettingsService,
+    private readonly stock: InventoryStockService,
   ) {}
+
+  /**
+   * Run inside every path that records money against an order, before the
+   * order is marked paid. If the reservation sweep auto-cancelled the
+   * order because its stock hold ran out (a card payment that finished
+   * late, a transfer confirmed after the window), the order is brought
+   * back so the payment lands on a live order. Orders cancelled by a
+   * person are left alone.
+   *
+   * Returns what to run once the transaction has committed: a merchant
+   * alert when some of the stock sold out in the meantime. Sent after
+   * commit so a payment that fails part-way can't raise a false alarm.
+   */
+  private async reinstateIfHoldExpiredInTx(
+    tx: any,
+    companyId: string,
+    orderId: string | null | undefined,
+  ): Promise<() => void> {
+    const noop = () => undefined;
+    if (!orderId) return noop;
+
+    const res = await this.stock.reinstateExpiredOrderInTx(
+      tx,
+      companyId,
+      orderId,
+    );
+    if (!res.reinstated || res.shortfalls.length === 0) return noop;
+
+    return () => {
+      this.notifications
+        .create({
+          companyId,
+          storeId: res.storeId,
+          type: 'stock_oversold',
+          title: 'Paid order is short of stock',
+          body: `Order #${res.orderNumber ?? orderId} was paid after its stock hold expired, and ${res.shortfalls.length} item(s) have sold out since. Restock or refund.`,
+          data: { orderId, shortfalls: res.shortfalls },
+          channel: 'both',
+        })
+        .catch(() => undefined);
+    };
+  }
 
   // ── Email helpers ─────────────────────────────────────────────────────────
 
@@ -399,6 +443,7 @@ export class PaymentService {
     companyId: string,
     userId: string,
   ) {
+    let afterCommit = () => undefined as void;
     const result = await this.db.transaction(async (tx) => {
       // 1) Lock invoice
       const [inv] = await tx
@@ -415,6 +460,12 @@ export class PaymentService {
       if (!inv) throw new NotFoundException('Invoice not found');
       if (inv.status === 'void')
         throw new BadRequestException('Cannot pay a void invoice');
+
+      afterCommit = await this.reinstateIfHoldExpiredInTx(
+        tx,
+        companyId,
+        inv.orderId,
+      );
 
       const currency = dto.currency.toUpperCase();
       if (inv.currency !== currency)
@@ -587,6 +638,8 @@ export class PaymentService {
       };
     });
 
+    afterCommit();
+
     // ✅ After transaction commits — safe to fire notification
     await this.auditService.logAction({
       action: 'create',
@@ -639,7 +692,8 @@ export class PaymentService {
     companyId: string,
     userId: string,
   ) {
-    return this.db.transaction(async (tx) => {
+    let afterCommit = () => undefined as void;
+    const result = await this.db.transaction(async (tx) => {
       const provider = 'paystack';
       const providerRef = dto.providerRef;
 
@@ -681,6 +735,12 @@ export class PaymentService {
       if (!Number.isFinite(amountMinor) || amountMinor <= 0) {
         throw new BadRequestException('Invalid amountMinor');
       }
+
+      afterCommit = await this.reinstateIfHoldExpiredInTx(
+        tx,
+        companyId,
+        dto.orderId,
+      );
 
       // Enterprise always gets real invoicing; every other tier is
       // opt-in via billing.invoicing_enabled (see isInvoicingEnabled) —
@@ -896,6 +956,9 @@ export class PaymentService {
         alreadyProcessed: false,
       };
     });
+
+    afterCommit();
+    return result;
   }
 
   // ----------------------------
@@ -1132,6 +1195,7 @@ export class PaymentService {
     companyId: string,
     userId: string,
   ) {
+    let afterCommit = () => undefined as void;
     const result = await this.db.transaction(async (tx) => {
       // 1) lock payment
       const payRes = await tx.execute(
@@ -1194,6 +1258,13 @@ export class PaymentService {
           'Cannot confirm payment for a void invoice',
         );
       }
+
+      afterCommit = await this.reinstateIfHoldExpiredInTx(
+        tx,
+        companyId,
+        inv.order_id ?? inv.orderId ?? null,
+      );
+
       if (inv.status === 'draft') {
         const issued = await this.invoiceService.issueInvoice(
           inv.id,
@@ -1302,6 +1373,8 @@ export class PaymentService {
       };
     });
 
+    afterCommit();
+
     // ✅ After transaction commits
     if (!result.alreadyConfirmed) {
       this.notifications
@@ -1336,6 +1409,7 @@ export class PaymentService {
     companyId: string,
     userId: string,
   ) {
+    let afterCommit = () => undefined as void;
     const result = await this.db.transaction(async (tx) => {
       // 1) lock payment
       const payRes = await tx.execute(
@@ -1381,6 +1455,12 @@ export class PaymentService {
       if (!p.order_id) {
         throw new BadRequestException('Payment is not linked to an order');
       }
+
+      afterCommit = await this.reinstateIfHoldExpiredInTx(
+        tx,
+        companyId,
+        p.order_id,
+      );
 
       // 2) lock order
       const orderRes = await tx.execute(
@@ -1480,6 +1560,8 @@ export class PaymentService {
       };
     });
 
+    afterCommit();
+
     // ✅ After transaction commits
     if (!result.alreadyConfirmed) {
       await this.auditService.logAction({
@@ -1570,6 +1652,7 @@ export class PaymentService {
       settlementModel = null,
     } = params;
 
+    let afterCommit = () => undefined as void;
     const result = await this.db.transaction(async (tx) => {
       if (!orderId) throw new BadRequestException('orderId is required');
       if (!provider) throw new BadRequestException('provider is required');
@@ -1583,6 +1666,12 @@ export class PaymentService {
       ) {
         throw new BadRequestException('amountMinor must be greater than 0');
       }
+
+      afterCommit = await this.reinstateIfHoldExpiredInTx(
+        tx,
+        companyId,
+        orderId,
+      );
 
       // 1) lock order
       const orderRes = await tx.execute(
@@ -1845,6 +1934,8 @@ export class PaymentService {
         orderFullyPaid: isOrderNowFullyPaid,
       };
     });
+
+    afterCommit();
 
     // ✅ After transaction commits
     if (!result.alreadyProcessed) {
@@ -2194,6 +2285,15 @@ export class PaymentService {
     ctx?: { tx?: any; skipNotification?: boolean },
   ) {
     const run = async (tx: any) => {
+      // Before the status check below, so a payment recorded against an
+      // order whose hold expired is accepted instead of "not awaiting
+      // payment". Sent at the end, alongside this method's own notice.
+      const notifyShortfall = await this.reinstateIfHoldExpiredInTx(
+        tx,
+        companyId,
+        dto.orderId,
+      );
+
       const [order] = await tx
         .select()
         .from(orders)
@@ -2347,6 +2447,8 @@ export class PaymentService {
           })
           .catch(() => null);
       }
+
+      notifyShortfall();
 
       return {
         paymentId: p.id,

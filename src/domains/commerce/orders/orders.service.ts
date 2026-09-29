@@ -40,7 +40,10 @@ import {
   decodeCursor,
   sliceCursorPage,
 } from 'src/infrastructure/pagination/cursor';
-import { InventoryStockService } from '../inventory/services/inventory-stock.service';
+import {
+  InventoryStockService,
+  sumQtyByVariant,
+} from '../inventory/services/inventory-stock.service';
 import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
 import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
@@ -685,7 +688,19 @@ export class OrdersService {
   // POST /orders/:id/pay
   // -----------------------
   async markPaid(companyId: string, orderId: string, user?: User, ip?: string) {
+    let reinstated: Awaited<
+      ReturnType<InventoryStockService['reinstateExpiredOrderInTx']>
+    > | null = null;
+
     const result = await this.db.transaction(async (tx) => {
+      // An order auto-cancelled when its stock hold ran out is brought back
+      // first (stock re-reserved), so it can be marked paid like any other.
+      reinstated = await this.stock.reinstateExpiredOrderInTx(
+        tx,
+        companyId,
+        orderId,
+      );
+
       const [before] = await tx
         .select()
         .from(orders)
@@ -722,6 +737,22 @@ export class OrdersService {
     });
 
     await this.cache.bumpCompanyVersion(companyId);
+
+    const shortfalls = (reinstated as { shortfalls?: unknown[] } | null)
+      ?.shortfalls;
+    if (shortfalls?.length) {
+      this.notifications
+        .create({
+          companyId,
+          storeId: (result as any).storeId,
+          type: 'stock_oversold',
+          title: 'Paid order is short of stock',
+          body: `Order #${(result as any).orderNumber ?? orderId} was paid after its stock hold expired, and ${shortfalls.length} item(s) have sold out since. Restock or refund.`,
+          data: { orderId, shortfalls },
+          channel: 'both',
+        })
+        .catch(console.error);
+    }
 
     // Credit loyalty points for the paying customer (fire-and-forget)
     this.loyalty
@@ -916,34 +947,47 @@ export class OrdersService {
         );
       }
 
-      // Reserve stock for every variant line item, then immediately fulfill.
-      // reserveForOrderInTx is idempotent, so this works for both
-      // payment_first and stock_first fulfillment models.
-      const items = await tx
-        .select()
-        .from(orderItems)
-        .where(
-          and(
-            eq(orderItems.companyId, companyId),
-            eq(orderItems.orderId, orderId),
-          ),
-        )
-        .execute();
+      const note = `Reserved for direct fulfillment of order ${(order as any).orderNumber ?? orderId}`;
 
-      for (const it of items) {
-        if (!it.variantId) continue;
-        const qty = Number(it.quantity ?? 0);
-        if (qty <= 0) continue;
+      // Holds the sweep expired (then reinstated with a shortfall) must be
+      // back in place before shipping — strict, since what isn't in stock
+      // can't be fulfilled.
+      await this.stock.reReserveExpiredInTx(tx, companyId, orderId, {
+        strict: true,
+        note,
+      });
 
-        await this.stock.reserveForOrderInTx(
-          tx,
-          companyId,
-          orderId,
-          origin,
-          it.variantId,
-          qty,
-          `Reserved for direct fulfillment of order ${(order as any).orderNumber ?? orderId}`,
-        );
+      // An order that already holds stock is fulfilled from exactly those
+      // reservation rows — for bundles they are the component variants
+      // checkout reserved, not the order's lines, and re-reserving by line
+      // failed on the bundle product itself. Only an order holding nothing
+      // (payment_first, or older data) reserves from its lines first,
+      // summed per variant.
+      if (
+        !(await this.stock.hasActiveReservationsInTx(tx, companyId, orderId))
+      ) {
+        const items = await tx
+          .select()
+          .from(orderItems)
+          .where(
+            and(
+              eq(orderItems.companyId, companyId),
+              eq(orderItems.orderId, orderId),
+            ),
+          )
+          .execute();
+
+        for (const [variantId, qty] of sumQtyByVariant(items)) {
+          await this.stock.reserveForOrderInTx(
+            tx,
+            companyId,
+            orderId,
+            origin,
+            variantId,
+            qty,
+            note,
+          );
+        }
       }
 
       await this.stock.fulfillOrderReservationsInTx(tx, companyId, orderId);
@@ -1110,34 +1154,12 @@ export class OrdersService {
         }
       }
 
-      const items = await tx
-        .select()
-        .from(orderItems)
-        .where(
-          and(
-            eq(orderItems.companyId, companyId),
-            eq(orderItems.orderId, orderId),
-          ),
-        )
-        .execute();
-
-      const origin = (before as any).originInventoryLocationId;
-
-      if (origin && (before as any).fulfillmentModel === 'stock_first') {
-        for (const it of items) {
-          if (!it.variantId) continue;
-          const qty = Number(it.quantity ?? 0);
-          if (qty <= 0) continue;
-          await this.stock.releaseReservationInTx(
-            tx,
-            companyId,
-            orderId,
-            origin,
-            it.variantId,
-            qty,
-          );
-        }
-      }
+      // Release whatever the order actually holds, from its reservation
+      // rows. Releasing by line item (as this used to, for stock_first
+      // only) missed that checkout reserves a bundle's components rather
+      // than the bundle, so cancelling a bundle order failed with "reserved
+      // too low" — or released another order's stock.
+      await this.stock.releaseOrderReservationsInTx(tx, companyId, orderId);
 
       const [after] = await tx
         .update(orders)

@@ -232,7 +232,7 @@ describe('GoogleSubscriptionPaymentService', () => {
       );
       expect(googleIap.acknowledgePurchase).toHaveBeenCalledWith(
         'token-1',
-        'monthly',
+        'com.app.sub.growth',
       );
     });
 

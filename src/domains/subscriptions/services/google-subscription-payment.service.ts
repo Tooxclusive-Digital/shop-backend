@@ -238,14 +238,13 @@ export class GoogleSubscriptionPaymentService {
    * Google auto-refunds an unacknowledged purchase after 3 days — no
    * Apple equivalent. Called after activation succeeds rather than
    * before, so a Google-side acknowledgement failure never blocks a
-   * merchant from getting the plan they already paid for; worst case
-   * this silently no-ops on an already-acknowledged token (see
-   * GoogleIapService.acknowledgePurchase).
+   * merchant from getting the plan they already paid for; a failure is
+   * logged, not thrown (see GoogleIapService.acknowledgePurchase).
    */
   private async ensureAcknowledged(purchase: {
     acknowledgementState: string;
     purchaseToken: string;
-    basePlanId: string;
+    productId: string;
   }): Promise<void> {
     if (
       purchase.acknowledgementState === 'ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED'
@@ -254,7 +253,7 @@ export class GoogleSubscriptionPaymentService {
     }
     await this.googleIap.acknowledgePurchase(
       purchase.purchaseToken,
-      purchase.basePlanId,
+      purchase.productId,
     );
   }
 }

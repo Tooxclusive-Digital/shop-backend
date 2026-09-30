@@ -123,4 +123,52 @@ describe('applyBundleListingSummaries', () => {
       price_html: '<del>100</del> <ins>90</ins>',
     });
   });
+
+  it('updates the placeholder variant too, since the storefront trusts variations for stock', () => {
+    const withVariant = {
+      ...card('bundle'),
+      variations: [
+        {
+          id: 'placeholder',
+          price: '0',
+          regular_price: '0',
+          sale_price: '',
+          on_sale: false,
+          stock_quantity: 0,
+          stock_status: 'outofstock',
+          in_stock: false,
+        },
+      ],
+    };
+
+    const [out] = applyBundleListingSummaries(
+      [withVariant],
+      summary({
+        regularMin: 100,
+        regularMax: 100,
+        min: 90,
+        max: 90,
+        discountPercent: 10,
+      }),
+    );
+
+    expect(out.variations[0]).toMatchObject({
+      price: '90',
+      regular_price: '100',
+      sale_price: '90',
+      on_sale: true,
+      stock_quantity: 3,
+      stock_status: 'instock',
+      in_stock: true,
+    });
+  });
+
+  it('writes the bare stock number the grouped hub sends', () => {
+    const [out] = applyBundleListingSummaries(
+      [{ id: 'bundle', name: 'Box', stock: 0 }],
+      summary(null, 5),
+    );
+
+    expect(out.stock).toBe(5);
+  });
 });

@@ -3,6 +3,7 @@ import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Throttle, seconds } from '@nestjs/throttler';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { ProductsService } from 'src/domains/catalog/services/products.service';
+import { BundleAvailabilityService } from 'src/domains/catalog/services/bundle-availability.service';
 import { ExternalProductQueryDto } from './dto/external-product-query.dto';
 import { sliceCursorPage } from 'src/infrastructure/pagination/cursor';
 import {
@@ -25,7 +26,10 @@ import {
 @Throttle({ default: { ttl: seconds(60), limit: 60 } })
 @ApiScopes('products:read')
 export class ExternalProductsController extends BaseController {
-  constructor(private readonly productsService: ProductsService) {
+  constructor(
+    private readonly productsService: ProductsService,
+    private readonly bundleAvailabilityService: BundleAvailabilityService,
+  ) {
     super();
   }
 
@@ -53,7 +57,12 @@ export class ExternalProductsController extends BaseController {
       Number(query.limit ?? 50),
     );
     return {
-      data: mapProductsListToStorefront(data as any, currency),
+      // Bundles are priced and stocked from their items, not their own row.
+      data: await this.bundleAvailabilityService.withBundleListingPrices(
+        companyId,
+        mapProductsListToStorefront(data as any, currency),
+        currency,
+      ),
       nextCursor,
     };
   }
@@ -66,12 +75,23 @@ export class ExternalProductsController extends BaseController {
     @Param('slug') slug: string,
     @Query() query: ExternalProductQueryDto,
   ) {
-    return this.productsService.listCollectionProductsByCategorySlug(
-      companyId,
-      storeId,
-      slug,
-      query,
-    );
+    const collection =
+      await this.productsService.listCollectionProductsByCategorySlug(
+        companyId,
+        storeId,
+        slug,
+        query,
+      );
+    if (!collection?.products?.length) return collection;
+
+    return {
+      ...collection,
+      products: await this.bundleAvailabilityService.withBundleListingPrices(
+        companyId,
+        collection.products,
+        () => this.productsService.getStoreCurrency(storeId),
+      ),
+    };
   }
 
   @Get(':slug')
@@ -88,6 +108,15 @@ export class ExternalProductsController extends BaseController {
     const currency = productStoreId
       ? await this.productsService.getStoreCurrency(productStoreId)
       : 'NGN';
-    return mapProductToDetailResponse(product as any, currency);
+    const detail = mapProductToDetailResponse(product as any, currency);
+    if ((product as any)?.productType !== 'bundle') return detail;
+
+    const [withBundlePrice] =
+      await this.bundleAvailabilityService.withBundleListingPrices(
+        companyId,
+        [detail],
+        currency,
+      );
+    return withBundlePrice;
   }
 }

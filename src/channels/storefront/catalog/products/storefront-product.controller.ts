@@ -10,6 +10,7 @@ import {
   mapProductsListToStorefront,
   mapProductToDetailResponse,
 } from 'src/domains/catalog/mappers/product.mapper';
+import { applyBundleListingSummaries } from 'src/domains/catalog/mappers/bundle-listing.mapper';
 
 @Controller('catalog/products')
 @UseGuards(StorefrontGuard)
@@ -34,7 +35,12 @@ export class StorefrontProductsController extends BaseController {
       }),
       this.productsService.getStoreCurrency(storeId),
     ]);
-    return mapProductsListToStorefront(products as any, currency);
+    // Bundles are priced and stocked from their items, not their own row.
+    return this.bundleAvailabilityService.withBundleListingPrices(
+      companyId,
+      mapProductsListToStorefront(products as any, currency),
+      currency,
+    );
   }
 
   @Get('storefront/:slug')
@@ -51,7 +57,16 @@ export class StorefrontProductsController extends BaseController {
     const currency = storeId
       ? await this.productsService.getStoreCurrency(storeId)
       : 'NGN';
-    return mapProductToDetailResponse(product as any, currency);
+    const detail = mapProductToDetailResponse(product as any, currency);
+    if ((product as any)?.productType !== 'bundle') return detail;
+
+    const [withBundlePrice] =
+      await this.bundleAvailabilityService.withBundleListingPrices(
+        companyId,
+        [detail],
+        currency,
+      );
+    return withBundlePrice;
   }
 
   @Get('storefront/:slug/bundle')
@@ -81,7 +96,16 @@ export class StorefrontProductsController extends BaseController {
         slug,
         query,
       );
-    return collection;
+    if (!collection?.products?.length) return collection;
+
+    return {
+      ...collection,
+      products: await this.bundleAvailabilityService.withBundleListingPrices(
+        companyId,
+        collection.products,
+        () => this.productsService.getStoreCurrency(storeId),
+      ),
+    };
   }
 
   @UseGuards(StorefrontGuard)
@@ -108,11 +132,26 @@ export class StorefrontProductsController extends BaseController {
       };
     }
 
+    // One lookup for every group's bundles rather than one per group.
+    const summaries = await this.bundleAvailabilityService.getListingSummaries(
+      companyId,
+      result.groups.flatMap((group) =>
+        group.products.map((p: { id: string }) => String(p.id)),
+      ),
+    );
+    const currency = summaries.size
+      ? await this.productsService.getStoreCurrency(storeId)
+      : 'NGN';
+
     return {
       parent: result.parent,
       groups: result.groups.map((group) => ({
         category: group.category,
-        products: group.products,
+        products: applyBundleListingSummaries(
+          group.products,
+          summaries,
+          currency,
+        ),
       })),
       exploreMore: result.exploreMore,
     };

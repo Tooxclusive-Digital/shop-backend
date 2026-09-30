@@ -14,6 +14,7 @@ Rules:
 - Base all copy only on the information given. Never invent prices, warranties, certifications, or claims not present in the input.
 - No emoji, no ALL CAPS, no "#1" or "guaranteed"-style unverifiable claims.
 - Match the tone of the source content — formal products should not sound casual, and vice versa.
+- If the input lists bundle contents, the product is a set sold together at one price: describe the set as a whole and what each included item brings to it, and list the included items in details. Only mention the items listed; never add others.
 - Respond with ONLY a JSON object of the exact shape: {"description": string, "details": string, "howItFeelsAndLooks": string, "whyYouWillLoveIt": string}`;
 
 const MAX_FIELD_CHARS = 2000;
@@ -25,12 +26,16 @@ function stripHtml(input: string): string {
     .trim();
 }
 
-function buildUserMessage(dto: GenerateProductContentInput): string {
+export function buildUserMessage(dto: GenerateProductContentInput): string {
   const lines = [`Product name: ${dto.name}`];
   if (dto.description)
     lines.push(`Existing description: ${stripHtml(dto.description)}`);
   if (dto.categoryNames?.length)
     lines.push(`Categories: ${dto.categoryNames.join(', ')}`);
+  if (dto.bundleItems?.length)
+    lines.push(
+      `Bundle contents (sold together at one price): ${dto.bundleItems.join('; ')}`,
+    );
   return lines.join('\n');
 }
 

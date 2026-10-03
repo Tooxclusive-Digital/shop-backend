@@ -32,6 +32,7 @@ import { CreateQuoteInput } from './input/create-quote.type';
 import { UpdateQuoteInput } from './input/update-quote.type';
 import { GetQuotesQueryInput } from './input/get-quotes-query.type';
 import {
+  customerAddresses,
   customers,
   inventoryItems,
   productImages,
@@ -45,6 +46,7 @@ import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals
 // Fallback image for default variants that have no image of their own.
 const defaultImages = aliasedTable(productImages, 'default_images');
 import { ManualOrdersService } from '../orders/manual-orders.service';
+import { orderAddressFromSaved } from '../orders/order-address';
 import { QuoteNotificationService } from 'src/domains/notification/email/services/quote-notification.service';
 import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.service';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
@@ -1528,6 +1530,47 @@ export class QuoteService {
     return { success: true };
   }
 
+  // A customer's default shipping and billing addresses in the order shape:
+  // default shipping (else the first saved), default billing (else shipping).
+  private async customerDefaultOrderAddresses(
+    tx: db,
+    companyId: string,
+    customerId: string,
+  ) {
+    const [customer] = await tx
+      .select({ billingEmail: customers.billingEmail, phone: customers.phone })
+      .from(customers)
+      .where(
+        and(eq(customers.companyId, companyId), eq(customers.id, customerId)),
+      )
+      .limit(1)
+      .execute();
+
+    const saved = customer
+      ? await tx
+          .select()
+          .from(customerAddresses)
+          .where(
+            and(
+              eq(customerAddresses.companyId, companyId),
+              eq(customerAddresses.customerId, customerId),
+            ),
+          )
+          .orderBy(asc(customerAddresses.createdAt))
+          .execute()
+      : [];
+
+    const shipping = saved.find((a) => a.isDefaultShipping) ?? saved[0];
+    const billing = saved.find((a) => a.isDefaultBilling) ?? shipping;
+
+    return {
+      shippingAddress: shipping
+        ? orderAddressFromSaved(shipping, customer)
+        : null,
+      billingAddress: billing ? orderAddressFromSaved(billing, customer) : null,
+    };
+  }
+
   private async convertToManualOrderTx(
     tx: db,
     companyId: string,
@@ -1615,17 +1658,30 @@ export class QuoteService {
       }
     }
 
+    // Fall back to the quote's own linked customer when the caller
+    // doesn't explicitly pass/override one at conversion time.
+    const customerId = input.customerId ?? quote.customerId ?? null;
+
+    // With a customer but no addresses, use the customer's saved defaults,
+    // as attaching them on the order page does. The order page shows a
+    // non-POS order's customer only through these addresses.
+    const addresses =
+      customerId && !input.shippingAddress && !input.billingAddress
+        ? await this.customerDefaultOrderAddresses(tx, companyId, customerId)
+        : {
+            shippingAddress: input.shippingAddress ?? null,
+            billingAddress: input.billingAddress ?? null,
+          };
+
     const order = await this.manualOrdersService.createManualOrder(
       companyId,
       {
         storeId: quote.storeId,
         currency: input.currency,
         channel: input.channel ?? 'manual',
-        // Fall back to the quote's own linked customer when the caller
-        // doesn't explicitly pass/override one at conversion time.
-        customerId: input.customerId ?? quote.customerId ?? null,
-        shippingAddress: input.shippingAddress ?? null,
-        billingAddress: input.billingAddress ?? null,
+        customerId,
+        shippingAddress: addresses.shippingAddress,
+        billingAddress: addresses.billingAddress,
         originInventoryLocationId: origin,
         fulfillmentModel,
         skipDraft: input.skipDraft,
@@ -1705,14 +1761,13 @@ export class QuoteService {
     // checked later, at fulfillment. addItem() above already skips
     // reservation for non-stock_first orders.
 
-    // ── skipDraft: now that items exist, create the invoice with lines ──
-    if (input.skipDraft) {
-      await this.manualOrdersService.syncInvoiceAfterItems(
-        companyId,
-        order.id,
-        { tx },
-      );
-    }
+    // Now that items exist, create the invoice with its lines, as adding items
+    // to a manual order does. This used to run only for "Ready to invoice"
+    // (skipDraft), so a quote's draft order had no invoice even with
+    // invoicing on. It does nothing when the company has invoicing off.
+    await this.manualOrdersService.syncInvoiceAfterItems(companyId, order.id, {
+      tx,
+    });
 
     await tx
       .update(quoteRequests)

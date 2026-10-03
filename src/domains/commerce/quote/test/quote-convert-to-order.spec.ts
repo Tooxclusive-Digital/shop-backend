@@ -74,7 +74,11 @@ function convert(answers: unknown[][], input: Record<string, any> = {}) {
       ...input,
     },
   );
-  return { run, created: () => manualOrdersService.createManualOrder.mock };
+  return {
+    run,
+    created: () => manualOrdersService.createManualOrder.mock,
+    synced: manualOrdersService.syncInvoiceAfterItems,
+  };
 }
 
 // The Create Order sheet reset its form on opening, wiping the addresses it
@@ -133,4 +137,21 @@ describe('QuoteService.convertToManualOrderTx addresses', () => {
     expect(input.shippingAddress).toBeNull();
     expect(input.billingAddress).toBeNull();
   });
+});
+
+// The invoice was only made when "Ready to invoice" was ticked, so a quote's
+// draft order had no invoice even with invoicing on. A manual order gets one
+// as soon as it has items; syncInvoiceAfterItems itself checks invoicing is on.
+describe('QuoteService.convertToManualOrderTx invoice', () => {
+  it.each([false, true])(
+    'syncs the invoice after adding the items (skipDraft: %s)',
+    async (skipDraft) => {
+      const { run, synced } = convert([[quote(null)], [item]], { skipDraft });
+      await run;
+
+      expect(synced).toHaveBeenCalledWith('company-1', 'order-1', {
+        tx: expect.anything(),
+      });
+    },
+  );
 });

@@ -1761,14 +1761,13 @@ export class QuoteService {
     // checked later, at fulfillment. addItem() above already skips
     // reservation for non-stock_first orders.
 
-    // ── skipDraft: now that items exist, create the invoice with lines ──
-    if (input.skipDraft) {
-      await this.manualOrdersService.syncInvoiceAfterItems(
-        companyId,
-        order.id,
-        { tx },
-      );
-    }
+    // Now that items exist, create the invoice with its lines, as adding items
+    // to a manual order does. This used to run only for "Ready to invoice"
+    // (skipDraft), so a quote's draft order had no invoice even with
+    // invoicing on. It does nothing when the company has invoicing off.
+    await this.manualOrdersService.syncInvoiceAfterItems(companyId, order.id, {
+      tx,
+    });
 
     await tx
       .update(quoteRequests)

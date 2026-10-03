@@ -51,6 +51,7 @@ import { PaymentService } from 'src/domains/billing/payment/services/payment.ser
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { RecordOrderPaymentInput } from './input/record-order-payment.type';
 import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
+import { orderAddressFromSaved } from './order-address';
 
 @Injectable()
 export class OrdersService {
@@ -1607,34 +1608,12 @@ export class OrdersService {
         subtotalMinor + taxTotalMinor + shippingTotalMinor - discountTotalMinor;
 
       const shippingSnapshot = {
-        customerAddressId: shippingAddress.id,
-        label: shippingAddress.label ?? null,
-        firstName: shippingAddress.firstName ?? null,
-        lastName: shippingAddress.lastName ?? null,
-        email: customer.billingEmail ?? null,
-        phone: shippingAddress.phone ?? customer.phone ?? null,
-        address1: shippingAddress.line1 ?? null,
-        address2: shippingAddress.line2 ?? null,
-        city: shippingAddress.city ?? null,
-        state: shippingAddress.state ?? null,
-        postalCode: shippingAddress.postalCode ?? null,
-        country: shippingAddress.country ?? null,
+        ...orderAddressFromSaved(shippingAddress, customer),
         isDefaultShipping: shippingAddress.isDefaultShipping ?? false,
       };
 
       const billingSnapshot = {
-        customerAddressId: billingAddress.id,
-        label: billingAddress.label ?? null,
-        firstName: billingAddress.firstName ?? null,
-        lastName: billingAddress.lastName ?? null,
-        email: customer.billingEmail ?? null,
-        phone: billingAddress.phone ?? customer.phone ?? null,
-        address1: billingAddress.line1 ?? null,
-        address2: billingAddress.line2 ?? null,
-        city: billingAddress.city ?? null,
-        state: billingAddress.state ?? null,
-        postalCode: billingAddress.postalCode ?? null,
-        country: billingAddress.country ?? null,
+        ...orderAddressFromSaved(billingAddress, customer),
         isDefaultBilling: billingAddress.isDefaultBilling ?? false,
       };
 

@@ -464,13 +464,17 @@ export class InvoicePdfService {
         phone: branding?.supplierPhone ?? '',
         taxId: branding?.supplierTaxId ?? '',
       },
-      customer: inv.customerSnapshot ?? {
-        name: 'Customer',
-        address: '',
-        email: '',
-        phone: '',
-        taxId: '',
-        companyName: '',
+      customer: {
+        // Older snapshots predate the "Attn:" line; templates expect the key.
+        attention: '',
+        ...(inv.customerSnapshot ?? {
+          name: 'Customer',
+          address: '',
+          email: '',
+          phone: '',
+          taxId: '',
+          companyName: '',
+        }),
       },
       branding: {
         logoUrl: branding?.logoUrl,
@@ -552,6 +556,7 @@ export class InvoicePdfService {
       },
       customer: {
         name: 'Sample Customer',
+        attention: 'Accounts Payable',
         address: 'Customer Address',
         taxId: '',
       },

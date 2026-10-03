@@ -88,6 +88,7 @@ describe('CheckoutCardPaymentService', () => {
   let payment: { finalizeGatewayPaymentForOrder: jest.Mock };
   let notifications: { create: jest.Mock };
   let orderPaidAdmin: { sendOrderPaidAdminEmail: jest.Mock };
+  let subaccounts: { usesSubaccount: jest.Mock };
   let service: CheckoutCardPaymentService;
 
   beforeEach(() => {
@@ -119,6 +120,7 @@ describe('CheckoutCardPaymentService', () => {
       }),
     };
     notifications = { create: jest.fn().mockResolvedValue({}) };
+    subaccounts = { usesSubaccount: jest.fn().mockResolvedValue(true) };
     orderPaidAdmin = {
       sendOrderPaidAdminEmail: jest.fn().mockResolvedValue(undefined),
     };
@@ -130,6 +132,7 @@ describe('CheckoutCardPaymentService', () => {
       payment as any,
       notifications as any,
       orderPaidAdmin as any,
+      subaccounts as any,
     );
   });
 
@@ -181,8 +184,15 @@ describe('CheckoutCardPaymentService', () => {
       expect(tx.set).toHaveBeenCalledWith({ accessCode: 'ac_new' });
     });
 
+    const startedAt = new Date('2026-10-03T12:00:00Z');
+    const payoutChanged = (changedAt: Date | null) => [{ changedAt }];
+
     it('reopens the open payment when the total is unchanged, without asking Paystack again', async () => {
-      tx.answers.push([checkoutRow], [attempt()]);
+      tx.answers.push(
+        [checkoutRow],
+        [attempt({ createdAt: startedAt })],
+        payoutChanged(new Date('2026-09-01T00:00:00Z')),
+      );
 
       await expect(
         service.start('company-1', 'store-1', 'checkout-1', {}),
@@ -190,6 +200,38 @@ describe('CheckoutCardPaymentService', () => {
         reference: 'CHK-d7d55cac541b',
         accessCode: 'ac_1',
       });
+      expect(paystack.initializeTransaction).not.toHaveBeenCalled();
+    });
+
+    it('starts afresh when the payout account changed after that payment began, so the money reaches the new bank', async () => {
+      tx.answers.push(
+        [checkoutRow],
+        [attempt({ createdAt: startedAt })],
+        payoutChanged(new Date('2026-10-03T13:00:00Z')),
+      );
+
+      await service.start('company-1', 'store-1', 'checkout-1', {});
+
+      expect(tx.set).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'superseded' }),
+      );
+      expect(paystack.initializeTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    it("doesn't reopen a payment for a store that has stopped payouts", async () => {
+      tx.answers.push([checkoutRow], [attempt({ createdAt: startedAt })], []);
+
+      await service.start('company-1', 'store-1', 'checkout-1', {});
+
+      expect(paystack.initializeTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('reopens for an own-keys merchant, who has no payout account here', async () => {
+      subaccounts.usesSubaccount.mockResolvedValue(false);
+      tx.answers.push([checkoutRow], [attempt({ createdAt: startedAt })], []);
+
+      await service.start('company-1', 'store-1', 'checkout-1', {});
+
       expect(paystack.initializeTransaction).not.toHaveBeenCalled();
     });
 

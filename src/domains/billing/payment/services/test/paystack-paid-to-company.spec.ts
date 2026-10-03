@@ -124,6 +124,34 @@ describe('PaystackService — a charge must be paid to the store it settles', ()
       },
     );
 
+    it('still confirms a payment after the store stopped payouts', async () => {
+      subaccounts.getSubaccountCode.mockResolvedValue(null);
+      http.get.mockReturnValue(of({ data: { status: true, data: charge() } }));
+
+      await expect(
+        service.verifyTransaction('company-1', 'store-1', 'CHK-d7d55cac541b'),
+      ).resolves.toMatchObject({ verified: true });
+      // Asked with our own key, the account the payment was made on.
+      expect(http.get.mock.calls[0][1].headers.Authorization).toBe(
+        'Bearer sk_test_platform',
+      );
+    });
+
+    it("still confirms an own-keys merchant's payment after they switched Paystack off", async () => {
+      subaccounts.usesSubaccount.mockResolvedValue(false);
+      db.execute.mockResolvedValue([
+        { isEnabled: false, config: { secretKey: 'sk_test_merchant' } },
+      ]);
+      http.get.mockReturnValue(of({ data: { status: true, data: charge() } }));
+
+      await expect(
+        service.verifyTransaction('company-1', 'store-1', 'CHK-d7d55cac541b'),
+      ).resolves.toMatchObject({ verified: true });
+      expect(http.get.mock.calls[0][1].headers.Authorization).toBe(
+        'Bearer sk_test_merchant',
+      );
+    });
+
     it('lets any other Paystack failure through', async () => {
       http.get.mockReturnValue(
         throwError(() => ({ isAxiosError: true, response: { status: 502 } })),

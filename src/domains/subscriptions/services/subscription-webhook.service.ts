@@ -5,7 +5,10 @@ import { CompanySubscriptionsService } from './company-subscriptions.service';
 import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { SubscriptionPlansService } from './subscription-plans.service';
 import { BillingPaystackService } from './billing-paystack.service';
-import { SubscriptionPaymentService } from './subscription-payment.service';
+import {
+  billingChargeFrom,
+  SubscriptionPaymentService,
+} from './subscription-payment.service';
 import {
   BillingCycle,
   billingCycleEnum,
@@ -76,6 +79,7 @@ export class SubscriptionWebhookService {
             billingCycle,
             data.reference,
             amountNGN,
+            billingChargeFrom(data),
             paystackCustomerCode, // ← pass through
           );
           break;
@@ -87,68 +91,17 @@ export class SubscriptionWebhookService {
         break;
       }
 
-      // ── New Paystack subscription created ─────────────────
-      // Fires when merchant subscribes via Paystack recurring plan
-      case 'subscription.create': {
-        const companyId = data?.metadata?.companyId;
-        const planId = data?.metadata?.planId;
-        const billingCycle = toBillingCycle(data?.metadata?.billingCycle);
-
-        if (!companyId || !planId) {
-          this.logger.warn(
-            '[SubscriptionWebhook] subscription.create — missing companyId or planId',
-          );
-          break;
-        }
-
-        await this.subscriptions.activate(
-          companyId,
-          planId,
-          billingCycle,
-          'paystack',
-          {
-            paystackSubscriptionCode: data?.subscription_code,
-            paystackCustomerCode: data?.customer?.customer_code,
-            paystackEmailToken: data?.email_token,
-          },
-        );
-
-        await this.topUpPlanCredits(companyId, planId, billingCycle);
-        break;
-      }
-
-      // ── Payment failed → mark past due ────────────────────
-      case 'invoice.payment_failed': {
-        const companyId = data?.metadata?.companyId;
-        if (!companyId) {
-          this.logger.warn(
-            '[SubscriptionWebhook] invoice.payment_failed — missing companyId',
-          );
-          break;
-        }
-        await this.subscriptions.markPastDue(companyId);
-        this.logger.log(`[SubscriptionWebhook] Marked past_due: ${companyId}`);
-        break;
-      }
-
-      // ── Subscription cancelled via Paystack dashboard ─────
-      case 'subscription.disable': {
-        const companyId = data?.metadata?.companyId;
-        if (!companyId) {
-          this.logger.warn(
-            '[SubscriptionWebhook] subscription.disable — missing companyId',
-          );
-          break;
-        }
-        await this.subscriptions.cancel(
-          companyId,
-          'Subscription disabled via Paystack',
-        );
-        this.logger.log(
-          `[SubscriptionWebhook] Cancelled subscription: ${companyId}`,
+      // ── Paystack recurring subscriptions ──────────────────
+      // We never create one (plans are paid per cycle at checkout), so these
+      // can only come from a subscription set up outside our flow, and its
+      // metadata would name whichever company the payer chose.
+      case 'subscription.create':
+      case 'invoice.payment_failed':
+      case 'subscription.disable':
+        this.logger.warn(
+          `[SubscriptionWebhook] Ignoring ${type}: SalesCenta doesn't issue Paystack subscriptions`,
         );
         break;
-      }
 
       default:
         this.logger.debug(`[SubscriptionWebhook] Unhandled event: ${type}`);

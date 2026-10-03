@@ -10,6 +10,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import {
+  bankAccounts,
   carts,
   checkoutPaymentAttempts,
   checkouts,
@@ -20,6 +21,7 @@ import {
   PaystackTransactionNotFoundException,
 } from 'src/domains/billing/payment/services/paystack.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
+import { PaystackSubaccountsService } from 'src/domains/billing/payment/services/paystack-subaccounts.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { OrderPaidAdminNotificationService } from 'src/domains/notification/email/services/order-paid.service';
 import { CheckoutService, StockShortfall } from './checkout.service';
@@ -67,6 +69,7 @@ export class CheckoutCardPaymentService {
     private readonly payment: PaymentService,
     private readonly notifications: NotificationsService,
     private readonly orderPaidAdmin: OrderPaidAdminNotificationService,
+    private readonly subaccounts: PaystackSubaccountsService,
   ) {}
 
   async start(
@@ -123,7 +126,8 @@ export class CheckoutCardPaymentService {
       if (
         open?.accessCode &&
         open.amountMinor === totalMinor &&
-        open.currency === co.currency
+        open.currency === co.currency &&
+        (await this.settlesToCurrentAccount(tx, companyId, open))
       ) {
         return { reference: open.reference, accessCode: open.accessCode };
       }
@@ -190,6 +194,30 @@ export class CheckoutCardPaymentService {
 
       return { reference, accessCode };
     });
+  }
+
+  // A Paystack payment settles to the subaccount it was started with, so one started before the merchant changed payout account would pay the old bank.
+  private async settlesToCurrentAccount(
+    tx: any,
+    companyId: string,
+    open: Attempt,
+  ): Promise<boolean> {
+    const [payout] = await tx
+      .select({ changedAt: bankAccounts.payoutDetailsChangedAt })
+      .from(bankAccounts)
+      .where(
+        and(
+          eq(bankAccounts.companyId, companyId),
+          eq(bankAccounts.isPayoutAccount, true),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    if (payout) return !payout.changedAt || open.createdAt > payout.changedAt;
+
+    // No payout account: fine for an own-keys merchant, but a split merchant has stopped payouts and must not take this payment.
+    return !(await this.subaccounts.usesSubaccount(companyId));
   }
 
   // The storefront's "did it go through?": the attempt must belong to this store's checkout.

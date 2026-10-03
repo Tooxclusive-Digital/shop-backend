@@ -100,6 +100,8 @@ function num(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null;
 }
 
+export class PaystackTransactionNotFoundException extends BadRequestException {}
+
 // Order numbers restart in every store but split merchants share one Paystack account; fixed per order so a second payment is still refused.
 export function orderPaymentReference(
   reference: string,
@@ -319,13 +321,25 @@ export class PaystackService {
 
     const { secretKey } = await this.getSecretKey(companyId, storeId);
 
-    const response = await firstValueFrom(
-      this.http.get(`${this.baseUrl}/transaction/verify/${reference}`, {
-        headers: {
-          Authorization: `Bearer ${secretKey}`,
-        },
-      }),
-    );
+    let response: { data: any };
+    try {
+      response = await firstValueFrom(
+        this.http.get(`${this.baseUrl}/transaction/verify/${reference}`, {
+          headers: {
+            Authorization: `Bearer ${secretKey}`,
+          },
+        }),
+      );
+    } catch (err: any) {
+      const status = err?.response?.status;
+      const message = err?.response?.data?.message ?? err?.message;
+      this.logger.warn(`[Paystack] verify ${reference}: ${status} ${message}`);
+      // Paystack's answer for a reference it has no transaction under; a "not paid", not a server error.
+      if (status === 400 || status === 404) {
+        throw new PaystackTransactionNotFoundException(message);
+      }
+      throw err;
+    }
 
     const body = response.data;
 
@@ -360,7 +374,73 @@ export class PaystackService {
     reference: string,
   ) {
     const result = await this.verifyTransaction(companyId, storeId, reference);
+    const { orderId } = await this.syncVerifiedOrder(
+      companyId,
+      storeId,
+      result,
+    );
+    return { ...result, orderId };
+  }
 
+  // For the webhook and the reconcile sweep: the order comes from our records, then Paystack is asked directly.
+  async syncOrderPayment(
+    orderId: string,
+    reference: string,
+  ): Promise<
+    'synced' | 'already_synced' | 'not_paid' | 'not_found' | 'mismatch'
+  > {
+    // Webhook metadata is whatever the payer sent; Postgres rejects a malformed uuid outright.
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        orderId,
+      )
+    ) {
+      return 'not_found';
+    }
+
+    const [order] = await this.db
+      .select({
+        id: orders.id,
+        companyId: orders.companyId,
+        storeId: orders.storeId,
+      })
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .limit(1)
+      .execute();
+    if (!order?.storeId) return 'not_found';
+
+    let result: Awaited<ReturnType<PaystackService['verifyTransaction']>>;
+    try {
+      // Asked with the order's own store credentials, so an Enterprise order can't be paid by a charge on our account.
+      result = await this.verifyTransaction(
+        order.companyId,
+        order.storeId,
+        reference,
+      );
+    } catch (err) {
+      if (err instanceof PaystackTransactionNotFoundException) {
+        return 'not_found';
+      }
+      throw err;
+    }
+
+    if (result.raw?.metadata?.orderId !== orderId) return 'mismatch';
+    if (!result.verified) return 'not_paid';
+
+    const { firstConfirmation } = await this.syncVerifiedOrder(
+      order.companyId,
+      order.storeId,
+      result,
+    );
+    return firstConfirmation ? 'synced' : 'already_synced';
+  }
+
+  private async syncVerifiedOrder(
+    companyId: string,
+    storeId: string,
+    result: Awaited<ReturnType<PaystackService['verifyTransaction']>>,
+  ) {
     const orderId = result.raw?.metadata?.orderId ?? null;
 
     if (!orderId && !result.reference) {
@@ -376,6 +456,8 @@ export class PaystackService {
     if (!order) {
       throw new NotFoundException('Order not found for this payment');
     }
+
+    let firstConfirmation = false;
 
     if (result.verified) {
       await this.assertPaidToCompany(companyId, result.raw);
@@ -413,8 +495,10 @@ export class PaystackService {
       // Idempotent-replay results don't carry this field; default to true
       // there to preserve existing behavior exactly.
       const orderFullyPaid = (finalizeResult as any).orderFullyPaid !== false;
+      // The browser check, the webhook and the reconcile sweep can all confirm the same payment; email once.
+      firstConfirmation = !(finalizeResult as any).alreadyProcessed;
 
-      if (orderFullyPaid) {
+      if (orderFullyPaid && firstConfirmation) {
         // Fetch store for admin email(s)
         const [store] = await this.db
           .select()
@@ -459,10 +543,7 @@ export class PaystackService {
       }
     }
 
-    return {
-      ...result,
-      orderId: order.id,
-    };
+    return { orderId: order.id, firstConfirmation };
   }
 
   // Every split merchant charges on our Paystack account, so verifying a reference proves it was paid, not who it was paid to.

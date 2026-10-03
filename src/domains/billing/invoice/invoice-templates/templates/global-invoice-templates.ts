@@ -34,6 +34,7 @@ export const globalInvoiceTemplates = [
   <div>
     <div style="font-weight:600; margin-bottom:6px;">Bill To</div>
     <div><strong>{{customer.name}}</strong></div>
+    {{#if customer.attention}}<div>Attn: {{customer.attention}}</div>{{/if}}
     <div style="white-space:pre-line;">{{customer.address}}</div>
     {{#if customer.taxId}}<div>Tax ID: {{customer.taxId}}</div>{{/if}}
   </div>
@@ -130,6 +131,7 @@ table { font-size: 13px; }
   <div>
     <div style="font-size:12px; text-transform:uppercase; color:#777; margin-bottom:6px;">Bill To</div>
     <div style="font-weight:600;">{{customer.name}}</div>
+    {{#if customer.attention}}<div style="color:#555;">Attn: {{customer.attention}}</div>{{/if}}
     <div style="white-space:pre-line; color:#555;">{{customer.address}}</div>
     {{#if customer.taxId}}<div style="color:#555;">Tax ID: {{customer.taxId}}</div>{{/if}}
   </div>

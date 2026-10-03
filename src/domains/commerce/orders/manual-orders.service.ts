@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -1880,7 +1880,15 @@ export class ManualOrdersService {
             { tx },
           );
 
-      return { order: after, invoice };
+      // Same reason as syncInvoiceAfterItems: the total above was read from the invoice before it was synced.
+      await this.recalculateTotalsInTx(tx, companyId, orderId);
+      const [synced] = await tx
+        .select()
+        .from(orders)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .execute();
+
+      return { order: synced ?? after, invoice };
     };
 
     const result = outerTx
@@ -1939,6 +1947,8 @@ export class ManualOrdersService {
       .limit(1)
       .execute();
 
+    let invoice;
+
     // No invoice yet — create draft
     if (!existingInvoice) {
       const [order] = await tx
@@ -1949,7 +1959,7 @@ export class ManualOrdersService {
 
       if (!order) throw new NotFoundException('Order not found');
 
-      return this.invoiceService.createDraftFromOrder(
+      invoice = await this.invoiceService.createDraftFromOrder(
         {
           orderId,
           storeId: (order as any).storeId ?? null,
@@ -1959,16 +1969,26 @@ export class ManualOrdersService {
         companyId,
         { tx },
       );
+    } else if (existingInvoice.status === 'draft') {
+      // Draft — just sync
+      invoice = await this.invoiceService.syncFromOrder(orderId, companyId, {
+        tx,
+      });
+    } else {
+      // Void or issued/paid — always use voidAndRecreateDraft
+      // which handles both cases correctly without idempotency issues
+      invoice = await this.invoiceService.voidAndRecreateDraft(
+        companyId,
+        orderId,
+        { tx },
+      );
     }
 
-    // Draft — just sync
-    if (existingInvoice.status === 'draft') {
-      return this.invoiceService.syncFromOrder(orderId, companyId, { tx });
-    }
+    // The order's total is copied from its invoice, so it was one edit behind until the invoice caught up just now.
+    await this.recalculateTotalsInTx(tx, companyId, orderId);
+    if (!ctx?.tx) await this.cache.bumpCompanyVersion(companyId);
 
-    // Void or issued/paid — always use voidAndRecreateDraft
-    // which handles both cases correctly without idempotency issues
-    return this.invoiceService.voidAndRecreateDraft(companyId, orderId, { tx });
+    return invoice;
   }
   // -------------------------
   // Internal helpers
@@ -2059,12 +2079,18 @@ export class ManualOrdersService {
     // second time. Defaults to the naive subtotal+shipping-discount sum
     // for an order with no invoice yet (a draft, before
     // syncInvoiceAfterItems has run) rather than assuming one exists.
+    // Newest live invoice: editing a paid order voids the old one and creates a new draft.
     const [inv] = await tx
       .select({ taxMinor: invoices.taxMinor, totalMinor: invoices.totalMinor })
       .from(invoices)
       .where(
-        and(eq(invoices.companyId, companyId), eq(invoices.orderId, orderId)),
+        and(
+          eq(invoices.companyId, companyId),
+          eq(invoices.orderId, orderId),
+          ne(invoices.status, 'void'),
+        ),
       )
+      .orderBy(desc(invoices.createdAt))
       .limit(1)
       .execute();
     const taxMinor = Number(inv?.taxMinor ?? 0);

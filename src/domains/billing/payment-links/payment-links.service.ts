@@ -20,6 +20,29 @@ import { UpdatePaymentLinkInput } from './input/update-payment-link.type';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
 
+// Our initiate charges a link's exact amount in its currency and tags it with the link's id; a charge missing any of those wasn't made for this link.
+export function chargePaysLink(
+  link: { id: string; amountMinor: number; currency: string },
+  charge: {
+    reference: string;
+    metadata: any;
+    amountMinor: number;
+    currency: string | null;
+  },
+): boolean {
+  const linkId =
+    charge.metadata?.paymentLinkId ??
+    /^pl_([0-9a-f-]{36})_/.exec(charge.reference)?.[1] ??
+    null;
+
+  return (
+    linkId === link.id &&
+    charge.amountMinor >= Number(link.amountMinor) &&
+    (charge.currency ?? link.currency).toUpperCase() ===
+      link.currency.toUpperCase()
+  );
+}
+
 @Injectable()
 export class PaymentLinksService {
   constructor(

@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
@@ -12,6 +13,7 @@ import * as crypto from 'crypto';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  bankAccounts,
   orders,
   paymentMethods,
   stores,
@@ -112,6 +114,7 @@ export function orderPaymentReference(
 @Injectable()
 export class PaystackService {
   private readonly baseUrl = 'https://api.paystack.co';
+  private readonly logger = new Logger(PaystackService.name);
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DbType,
@@ -375,6 +378,8 @@ export class PaystackService {
     }
 
     if (result.verified) {
+      await this.assertPaidToCompany(companyId, result.raw);
+
       const finalizeResult = await this.payment.finalizeGatewayPaymentForOrder({
         companyId,
         storeId,
@@ -458,6 +463,35 @@ export class PaystackService {
       ...result,
       orderId: order.id,
     };
+  }
+
+  // Every split merchant charges on our Paystack account, so verifying a reference proves it was paid, not who it was paid to.
+  async assertPaidToCompany(companyId: string, charge: any): Promise<void> {
+    // Own-keys merchants were verified against their own account.
+    if (!(await this.subaccounts.usesSubaccount(companyId))) return;
+
+    // Our initialize always names the store's subaccount; a charge without one was made some other way.
+    const code: string | null = charge?.subaccount?.subaccount_code ?? null;
+    const [ours] = code
+      ? await this.db
+          .select({ id: bankAccounts.id })
+          .from(bankAccounts)
+          .where(
+            and(
+              eq(bankAccounts.companyId, companyId),
+              eq(bankAccounts.paystackSubaccountCode, code),
+            ),
+          )
+          .limit(1)
+          .execute()
+      : [];
+
+    if (!ours) {
+      this.logger.error(
+        `[Paystack][ALERT] ${charge?.reference} was paid to ${code ?? 'no subaccount'}, not company ${companyId}; refusing it`,
+      );
+      throw new BadRequestException('This payment was not made to this store.');
+    }
   }
 
   async validateWebhookForStore(

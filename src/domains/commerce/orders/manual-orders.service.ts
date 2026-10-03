@@ -12,6 +12,7 @@ import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import {
   companySubscriptions,
+  customers,
   inventoryItems,
   inventoryLocations,
   inventoryReservations,
@@ -41,6 +42,7 @@ import {
   INVOICING_ENABLED_SETTING_KEY,
 } from 'src/domains/billing/invoice/invoicing-enabled';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
+import { normalizeOrderAddress } from './order-address';
 
 type TxOrDb = DbType | any;
 
@@ -199,6 +201,26 @@ export class ManualOrdersService {
           ? (input.fulfillmentModel ?? 'stock_first')
           : 'stock_first';
 
+      // Store addresses in the shape the order page writes when a customer is
+      // attached there, with the customer's email and phone filled in.
+      const [contact] =
+        input.customerId && (input.shippingAddress || input.billingAddress)
+          ? await tx
+              .select({
+                billingEmail: customers.billingEmail,
+                phone: customers.phone,
+              })
+              .from(customers)
+              .where(
+                and(
+                  eq(customers.companyId, companyId),
+                  eq(customers.id, input.customerId),
+                ),
+              )
+              .limit(1)
+              .execute()
+          : [];
+
       const [created] = await tx
         .insert(orders)
         .values({
@@ -210,8 +232,14 @@ export class ManualOrdersService {
           storeId,
           customerId: input.customerId ?? null,
           deliveryMethodType: 'shipping',
-          shippingAddress: input.shippingAddress ?? null,
-          billingAddress: input.billingAddress ?? null,
+          shippingAddress: normalizeOrderAddress(
+            input.shippingAddress,
+            contact ?? null,
+          ),
+          billingAddress: normalizeOrderAddress(
+            input.billingAddress,
+            contact ?? null,
+          ),
           originInventoryLocationId: input.originInventoryLocationId,
           fulfillmentModel: effectiveFulfillmentModel,
           ...(isFromQuote

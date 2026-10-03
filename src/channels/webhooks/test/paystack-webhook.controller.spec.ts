@@ -6,7 +6,7 @@ import { PaystackWebhookController } from '../paystack-webhook.controller';
 jest.mock('nanoid', () => ({ nanoid: () => 'testref1' }));
 
 const PLATFORM_KEY = 'sk_test_platform';
-const ORDER_ID = '01a100aa-0aba-7744-aaf8-d7d55cac541b';
+const ATTEMPT_ID = '01a100aa-0aba-7744-aaf8-d7d55cac541b';
 const LINK_ID = '01a100aa-0aba-7744-9f31-0c2e6b1a7d40';
 
 // How Paystack signs a delivery: HMAC-SHA512 of the raw body with the account's secret key.
@@ -24,10 +24,8 @@ describe('PaystackWebhookController', () => {
 
   let billingPaystack: { validateWebhookSignature: jest.Mock };
   let billing: { handleEvent: jest.Mock };
-  let paystack: {
-    validateWebhookSignature: jest.Mock;
-    syncOrderPayment: jest.Mock;
-  };
+  let paystack: { validateWebhookSignature: jest.Mock };
+  let cardPayments: { confirmById: jest.Mock };
   let paymentLinks: {
     getByIdRaw: jest.Mock;
     confirmPaystackPayment: jest.Mock;
@@ -44,7 +42,11 @@ describe('PaystackWebhookController', () => {
         (raw: Buffer, signature: string, key: string) =>
           signature === sign(raw.toString('utf8'), key),
       ),
-      syncOrderPayment: jest.fn().mockResolvedValue('synced'),
+    };
+    cardPayments = {
+      confirmById: jest
+        .fn()
+        .mockResolvedValue({ state: 'paid', orderId: 'order-1' }),
     };
     paymentLinks = {
       getByIdRaw: jest.fn().mockResolvedValue({ id: LINK_ID }),
@@ -58,6 +60,7 @@ describe('PaystackWebhookController', () => {
       paystack as any,
       paymentLinks as any,
       refunds as any,
+      cardPayments as any,
     );
   });
 
@@ -78,20 +81,20 @@ describe('PaystackWebhookController', () => {
   const nothingHandled = () => {
     expect(billing.handleEvent).not.toHaveBeenCalled();
     expect(paymentLinks.confirmPaystackPayment).not.toHaveBeenCalled();
-    expect(paystack.syncOrderPayment).not.toHaveBeenCalled();
+    expect(cardPayments.confirmById).not.toHaveBeenCalled();
     expect(refunds.recordRefundEvent).not.toHaveBeenCalled();
   };
 
   describe('signature', () => {
     it('declines a delivery not signed with our key', async () => {
       await expect(
-        deliver(charge({ metadata: { orderId: ORDER_ID } }), 'forged'),
+        deliver(charge({ metadata: { attemptId: ATTEMPT_ID } }), 'forged'),
       ).rejects.toBeInstanceOf(BadRequestException);
       nothingHandled();
     });
 
     it("declines one signed with a merchant's own key", async () => {
-      const event = charge({ metadata: { orderId: ORDER_ID } });
+      const event = charge({ metadata: { attemptId: ATTEMPT_ID } });
       await expect(
         deliver(event, sign(JSON.stringify(event), 'sk_live_merchant')),
       ).rejects.toBeInstanceOf(BadRequestException);
@@ -102,9 +105,12 @@ describe('PaystackWebhookController', () => {
       billingPaystack.validateWebhookSignature.mockReturnValue(true);
 
       await expect(
-        deliver(charge({ metadata: { orderId: ORDER_ID } }), 'billing-signed'),
+        deliver(
+          charge({ metadata: { attemptId: ATTEMPT_ID } }),
+          'billing-signed',
+        ),
       ).resolves.toEqual({ received: true });
-      expect(paystack.syncOrderPayment).toHaveBeenCalledTimes(1);
+      expect(cardPayments.confirmById).toHaveBeenCalledTimes(1);
     });
 
     it('acknowledges an empty body', async () => {
@@ -129,7 +135,7 @@ describe('PaystackWebhookController', () => {
             }),
           }),
         );
-        expect(paystack.syncOrderPayment).not.toHaveBeenCalled();
+        expect(cardPayments.confirmById).not.toHaveBeenCalled();
       },
     );
 
@@ -174,26 +180,35 @@ describe('PaystackWebhookController', () => {
       expect(paymentLinks.confirmPaystackPayment).not.toHaveBeenCalled();
     });
 
-    it('syncs an order charge by asking Paystack about it', async () => {
+    it('confirms a card checkout payment through its attempt', async () => {
       await deliver(
         charge({
-          reference: 'ORD-000169-d7d55cac541b',
-          metadata: { orderId: ORDER_ID },
+          reference: 'CHK-d7d55cac541b',
+          metadata: { checkoutId: 'checkout-1', attemptId: ATTEMPT_ID },
         }),
       );
 
-      expect(paystack.syncOrderPayment).toHaveBeenCalledWith(
-        ORDER_ID,
-        'ORD-000169-d7d55cac541b',
-      );
+      expect(cardPayments.confirmById).toHaveBeenCalledWith(ATTEMPT_ID);
+    });
+
+    it("doesn't look up an attempt id that isn't a uuid", async () => {
+      await deliver(charge({ metadata: { attemptId: 'abc' } }));
+
+      expect(cardPayments.confirmById).not.toHaveBeenCalled();
+    });
+
+    it('no longer acts on order ids in metadata', async () => {
+      await deliver(charge({ metadata: { orderId: ATTEMPT_ID } }));
+
+      nothingHandled();
     });
 
     it('reads metadata Paystack sends as a JSON string', async () => {
       await deliver(
-        charge({ metadata: JSON.stringify({ orderId: ORDER_ID }) }),
+        charge({ metadata: JSON.stringify({ attemptId: ATTEMPT_ID }) }),
       );
 
-      expect(paystack.syncOrderPayment).toHaveBeenCalledWith(ORDER_ID, 'REF-1');
+      expect(cardPayments.confirmById).toHaveBeenCalledWith(ATTEMPT_ID);
     });
 
     it('records a refund update', async () => {
@@ -226,7 +241,7 @@ describe('PaystackWebhookController', () => {
     it.each([
       ['an event we have no use for', { event: 'transfer.success', data: {} }],
       [
-        'a charge that is no order, link or plan',
+        'a charge that is no checkout, link or plan',
         { event: 'charge.success', data: { reference: 'POS-1', metadata: {} } },
       ],
     ])('leaves alone %s', async (_label, event) => {
@@ -236,10 +251,10 @@ describe('PaystackWebhookController', () => {
   });
 
   it('acknowledges even when handling fails, so Paystack stops retrying', async () => {
-    paystack.syncOrderPayment.mockRejectedValue(new Error('database down'));
+    cardPayments.confirmById.mockRejectedValue(new Error('database down'));
 
     await expect(
-      deliver(charge({ metadata: { orderId: ORDER_ID } })),
+      deliver(charge({ metadata: { attemptId: ATTEMPT_ID } })),
     ).resolves.toEqual({ received: true });
   });
 });

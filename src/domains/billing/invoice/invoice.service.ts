@@ -24,6 +24,7 @@ import {
   products,
 } from 'src/infrastructure/drizzle/schema';
 import { InvoiceTotalsService } from './invoice-totals.service';
+import { buildInvoiceCustomerSnapshot } from './invoice-customer-snapshot';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { CreateInvoiceFromOrderInput } from './inputs/create-invoice-from-order.input';
@@ -999,33 +1000,7 @@ export class InvoiceService {
           }
 
           if (customer) {
-            const addressName =
-              (address?.addressee ??
-                [address?.firstName, address?.lastName]
-                  .filter(Boolean)
-                  .join(' ')
-                  .trim()) ||
-              null;
-
-            customerSnapshot = {
-              name: addressName ?? customer.displayName,
-              email: customer.billingEmail ?? '',
-              phone: customer.phone ?? '',
-              taxId: customer.taxId ?? '',
-              companyName: address?.companyName ?? customer.companyName ?? '',
-              address: address
-                ? [
-                    address.line1,
-                    address.line2,
-                    address.city,
-                    address.state,
-                    address.postalCode,
-                    address.country,
-                  ]
-                    .filter(Boolean)
-                    .join(', ')
-                : '',
-            };
+            customerSnapshot = buildInvoiceCustomerSnapshot(customer, address);
           }
         }
       }
@@ -1034,6 +1009,7 @@ export class InvoiceService {
       if (customerSnapshot) {
         customerSnapshot = {
           name: customerSnapshot.name ?? 'Customer',
+          attention: customerSnapshot.attention ?? '',
           email: customerSnapshot.email ?? '',
           phone: customerSnapshot.phone ?? '',
           taxId: customerSnapshot.taxId ?? '',
@@ -1045,6 +1021,7 @@ export class InvoiceService {
       // Final fallback
       customerSnapshot = customerSnapshot ?? {
         name: 'Customer',
+        attention: '',
         email: '',
         phone: '',
         taxId: '',

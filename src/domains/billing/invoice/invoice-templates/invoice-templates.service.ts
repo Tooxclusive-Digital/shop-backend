@@ -418,6 +418,7 @@ export class InvoiceTemplatesService {
       },
       customer: {
         name: 'Sample Customer',
+        attention: 'Accounts Payable',
         companyName: 'Sample Company',
         address: 'Customer Address',
         taxId: '',

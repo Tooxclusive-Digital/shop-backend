@@ -15,7 +15,9 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import {
   BillingCycle,
+  BillingProvider,
   billingCycleEnum,
+  SubscriptionStatus,
 } from 'src/infrastructure/drizzle/schema/enum.schema';
 import { BillingPaystackService } from './billing-paystack.service';
 import { isEnterprisePlan } from '../plan-tier';
@@ -29,6 +31,20 @@ function toBillingCycle(value: unknown): BillingCycle {
   return billingCycleEnum.enumValues.includes(value as BillingCycle)
     ? (value as BillingCycle)
     : 'monthly';
+}
+
+// A live store subscription keeps renewing on Apple's/Google's side, so a Paystack charge on top bills twice.
+function assertNotBilledByAppStore(
+  sub: { billingProvider: BillingProvider; status: SubscriptionStatus } | null,
+): void {
+  if (!sub || sub.billingProvider === 'paystack') return;
+  if (sub.status !== 'active' && sub.status !== 'past_due') return;
+
+  const store =
+    sub.billingProvider === 'apple' ? 'the App Store' : 'Google Play';
+  throw new BadRequestException(
+    `This subscription is billed through ${store}. Change or renew it there instead.`,
+  );
 }
 
 @Injectable()
@@ -53,6 +69,8 @@ export class SubscriptionPaymentService {
     callbackUrl?: string,
     actor?: { id: string; ip?: string },
   ) {
+    assertNotBilledByAppStore(await this.subscriptions.getByCompany(companyId));
+
     const [plan] = await this.db
       .select()
       .from(subscriptionPlans)
@@ -227,6 +245,7 @@ export class SubscriptionPaymentService {
   ): Promise<{ reference: string; authorizationUrl: string }> {
     // ── Get current subscription + plan ──────────────────────
     const sub = await this.subscriptions.getByCompanyOrThrow(companyId);
+    assertNotBilledByAppStore(sub);
     const plan = await this.plans.getById(sub.planId);
 
     if (isEnterprisePlan(plan.name) || plan.name === 'Free') {

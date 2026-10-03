@@ -12,6 +12,7 @@ import { StripeService } from './services/stripe.service';
 import { StripeConnectService } from './services/stripe-connect.service';
 import { PaystackSubaccountsService } from './services/paystack-subaccounts.service';
 import { PaystackRefundsService } from './services/paystack-refunds.service';
+import { PaystackPayoutsService } from './services/paystack-payouts.service';
 import { HttpModule } from '@nestjs/axios';
 import { NotificationModule } from 'src/domains/notification/notification.module';
 import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
@@ -35,6 +36,7 @@ import { InventoryLedgerService } from 'src/domains/commerce/inventory/services/
     StripeConnectService,
     PaystackSubaccountsService,
     PaystackRefundsService,
+    PaystackPayoutsService,
     NotificationModule,
     // PaymentService reinstates orders whose stock hold expired before a
     // late payment landed — see InventoryStockService.reinstateExpiredOrderInTx.
@@ -51,6 +53,7 @@ import { InventoryLedgerService } from 'src/domains/commerce/inventory/services/
     StripeConnectService,
     PaystackSubaccountsService,
     PaystackRefundsService,
+    PaystackPayoutsService,
   ],
 })
 export class PaymentModule {}

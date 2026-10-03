@@ -48,6 +48,7 @@ export function buildWhatsAppOrderMessage(input: {
    *  selling in any other currency saw their customers quoted naira. */
   currency: string;
   customerName: string;
+  customerPhone?: string | null;
   // First item's image URL — WhatsApp auto-unfurls a link preview thumbnail
   // for it once the merchant opens the message (wa.me text links can't
   // attach media directly, this is the closest approximation).
@@ -65,6 +66,7 @@ export function buildWhatsAppOrderMessage(input: {
     ),
     `Total: ${formatMoney(input.total, input.currency)}`,
     `Name: ${input.customerName}`,
+    ...(input.customerPhone ? [`Phone: ${input.customerPhone}`] : []),
     ...(input.imageUrl ? ['', input.imageUrl] : []),
   ];
 

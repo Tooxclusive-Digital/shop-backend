@@ -50,6 +50,8 @@ import { PaymentMethodsService } from 'src/domains/billing/payment/services/paym
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
+import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
+import { normalizeGuestPhone } from 'src/domains/customers/guest-phone';
 import {
   buildWhatsAppCheckoutUrl,
   buildWhatsAppOrderMessage,
@@ -84,6 +86,7 @@ export class CheckoutService {
     private readonly paymentMethods: PaymentMethodsService,
     private readonly subscriptions: CompanySubscriptionsService,
     private readonly companySettings: CompanySettingsService,
+    private readonly adminCustomers: AdminCustomersService,
   ) {}
 
   /**
@@ -1626,6 +1629,34 @@ export class CheckoutService {
         storeName = store?.name ?? storeName;
       }
 
+      // A guest's WhatsApp details used to live only in the merchant's chat; keep them as a customer and as the order's contact.
+      let customerId: string | null = (cart as any).customerId ?? null;
+      let whatsappContact: Record<string, string> | null = null;
+      let whatsappPhone: string | null = null;
+
+      if (isWhatsAppCheckout) {
+        const name = dto.customerName!.trim();
+        whatsappPhone = normalizeGuestPhone(dto.customerPhone!).e164;
+        const [firstName, ...rest] = name.split(/\s+/);
+        whatsappContact = {
+          firstName,
+          ...(rest.length ? { lastName: rest.join(' ') } : {}),
+          phone: whatsappPhone,
+          ...(co.email ? { email: co.email } : {}),
+        };
+
+        if (!customerId) {
+          const customer =
+            await this.adminCustomers.findOrCreateForGuestCheckout(
+              tx,
+              companyId,
+              co.storeId,
+              { name, phone: whatsappPhone, email: co.email ?? null },
+            );
+          customerId = customer.id;
+        }
+      }
+
       // 6) Create order first (so we have orderId for reservations)
       let orderRow: any;
       let didCreateOrder = false;
@@ -1656,7 +1687,7 @@ export class CheckoutService {
             channel: channel as any,
             currency: co.currency,
 
-            customerId: (cart as any).customerId ?? null,
+            customerId,
 
             deliveryMethodType: co.deliveryMethodType as any,
             pickupLocationId: co.pickupLocationId ?? null,
@@ -1666,7 +1697,10 @@ export class CheckoutService {
             shippingQuote: co.shippingQuote ?? null,
 
             shippingAddress: co.shippingAddress ?? null,
-            billingAddress: co.billingAddress ?? null,
+            // The admin order page falls back from billing to shipping, so only fill the gap when neither was collected.
+            billingAddress:
+              co.billingAddress ??
+              (co.shippingAddress ? null : whatsappContact),
 
             originInventoryLocationId: origin,
 
@@ -2167,6 +2201,7 @@ export class CheckoutService {
           total: Number(orderRow.total ?? 0),
           currency: orderRow.currency,
           customerName: dto.customerName,
+          customerPhone: whatsappPhone,
         });
         whatsappUrl = buildWhatsAppCheckoutUrl(whatsappMerchantNumber, message);
       }

@@ -5,7 +5,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
-import { and, eq, ilike, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
+import { normalizeGuestPhone } from './guest-phone';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -640,6 +641,79 @@ export class AdminCustomersService {
 
     await this.cache.bumpCompanyVersion(companyId);
     return created.id;
+  }
+
+  // WhatsApp guest checkout: match by phone, then email, else create. Runs in the caller's transaction, which busts the cache.
+  async findOrCreateForGuestCheckout(
+    tx: db | any,
+    companyId: string,
+    storeId: string,
+    input: { name: string; phone: string; email?: string | null },
+  ): Promise<{ id: string; created: boolean }> {
+    const name = input.name.trim();
+    const email = input.email?.trim().toLowerCase() || null;
+    const { e164: phone, matchDigits } = normalizeGuestPhone(input.phone);
+
+    const findOne = (match: ReturnType<typeof eq>) =>
+      tx
+        .select({ id: customers.id })
+        .from(customers)
+        .where(
+          and(
+            eq(customers.companyId, companyId),
+            eq(customers.storeId, storeId),
+            match,
+          ),
+        )
+        .orderBy(asc(customers.createdAt))
+        .limit(1)
+        .execute()
+        .then((rows: { id: string }[]) => rows[0]);
+
+    const byPhone = await findOne(
+      inArray(
+        sql`regexp_replace(${customers.phone}, '[^0-9]', '', 'g')`,
+        matchDigits,
+      ),
+    );
+    if (byPhone) return { id: byPhone.id, created: false };
+
+    const byEmailMatch = email
+      ? sql`lower(${customers.billingEmail}) = ${email}`
+      : null;
+    if (byEmailMatch) {
+      const byEmail = await findOne(byEmailMatch);
+      if (byEmail) return { id: byEmail.id, created: false };
+    }
+
+    const [firstName, ...rest] = name.split(/\s+/);
+
+    // Only the per-store email index can collide, if the same email was inserted since the lookup above.
+    const [created] = await tx
+      .insert(customers)
+      .values({
+        companyId,
+        storeId,
+        displayName: name,
+        type: 'individual',
+        firstName: firstName || name,
+        lastName: rest.length ? rest.join(' ') : null,
+        billingEmail: email,
+        phone,
+        marketingOptIn: false,
+        isActive: true,
+      } as any)
+      .onConflictDoNothing()
+      .returning({ id: customers.id })
+      .execute();
+
+    if (created) return { id: created.id, created: true };
+
+    const raced = byEmailMatch ? await findOne(byEmailMatch) : undefined;
+    if (!raced) {
+      throw new BadRequestException('Could not save the customer details');
+    }
+    return { id: raced.id, created: false };
   }
 
   async adminCreateCustomer(

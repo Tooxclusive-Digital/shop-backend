@@ -1,6 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
-import { of } from 'rxjs';
-import { PaystackService } from '../paystack.service';
+import { of, throwError } from 'rxjs';
+import {
+  PaystackService,
+  PaystackTransactionNotFoundException,
+} from '../paystack.service';
 
 // Every split merchant charges on our one Paystack account, so verifying a
 // reference only proves it was paid, never that it was paid to this store.
@@ -13,21 +16,20 @@ describe('PaystackService — a charge must be paid to the store it settles', ()
     process.env.PAYSTACK_PLATFORM_SECRET_KEY = originalKey;
   });
 
-  // Paystack's transaction object for an order paid on store-1's checkout.
+  // Paystack's transaction object for a card checkout paid on store-1.
   const charge = (overrides: Record<string, any> = {}) => ({
     status: 'success',
-    reference: 'ORD-000169-d7d55cac541b',
+    reference: 'CHK-d7d55cac541b',
     amount: 25_000 * 100,
     currency: 'NGN',
     fees: 47_500,
     subaccount: { subaccount_code: 'ACCT_mine' },
-    metadata: { orderId: 'order-1', settlementModel: 'subaccount' },
+    metadata: { checkoutId: 'checkout-1', settlementModel: 'subaccount' },
     ...overrides,
   });
 
   let db: any;
   let subaccounts: { usesSubaccount: jest.Mock; getSubaccountCode: jest.Mock };
-  let payment: { finalizeGatewayPaymentForOrder: jest.Mock };
   let http: { get: jest.Mock };
   let service: PaystackService;
 
@@ -43,22 +45,9 @@ describe('PaystackService — a charge must be paid to the store it settles', ()
       usesSubaccount: jest.fn().mockResolvedValue(true),
       getSubaccountCode: jest.fn().mockResolvedValue('ACCT_mine'),
     };
-    payment = {
-      // Not fully paid, so the admin email (not under test) stays out of it.
-      finalizeGatewayPaymentForOrder: jest
-        .fn()
-        .mockResolvedValue({ orderFullyPaid: false }),
-    };
     http = { get: jest.fn() };
 
-    service = new PaystackService(
-      db,
-      http as any,
-      {} as any,
-      payment as any,
-      { sendOrderPaidAdminEmail: jest.fn() } as any,
-      subaccounts as any,
-    );
+    service = new PaystackService(db, http as any, subaccounts as any);
   });
 
   describe('assertPaidToCompany', () => {
@@ -98,39 +87,51 @@ describe('PaystackService — a charge must be paid to the store it settles', ()
     });
   });
 
-  describe('verifyAndSyncOrder', () => {
-    const verify = (data: ReturnType<typeof charge>, bankRows: unknown[]) => {
-      http.get.mockReturnValue(of({ data: { status: true, data } }));
-      db.execute
-        .mockResolvedValueOnce([{ isEnabled: true, config: {} }]) // store's Paystack method
-        .mockResolvedValueOnce([{ id: 'order-1' }]) // the order named in metadata
-        .mockResolvedValueOnce(bankRows); // company's subaccounts
-      return service.verifyAndSyncOrder('company-1', 'store-1', data.reference);
-    };
-
-    it("marks the order paid when the money went to this store's subaccount", async () => {
-      await verify(charge(), [{ id: 'bank-1' }]);
-
-      expect(payment.finalizeGatewayPaymentForOrder).toHaveBeenCalledWith(
-        expect.objectContaining({
-          companyId: 'company-1',
-          orderId: 'order-1',
-          providerRef: 'ORD-000169-d7d55cac541b',
-          amountMinor: 2_500_000,
-        }),
-      );
+  describe('verifyTransaction', () => {
+    beforeEach(() => {
+      db.execute.mockResolvedValue([{ isEnabled: true, config: {} }]); // the store's Paystack method
     });
 
-    it('leaves the order unpaid when the charge settled to another merchant', async () => {
-      const attempt = verify(
-        charge({ subaccount: { subaccount_code: 'ACCT_someone_else' } }),
-        [],
+    it('maps a paid charge', async () => {
+      http.get.mockReturnValue(of({ data: { status: true, data: charge() } }));
+
+      await expect(
+        service.verifyTransaction('company-1', 'store-1', 'CHK-d7d55cac541b'),
+      ).resolves.toMatchObject({
+        verified: true,
+        reference: 'CHK-d7d55cac541b',
+        amount: 25_000,
+        currency: 'NGN',
+      });
+    });
+
+    it.each([400, 404])(
+      "answers a reference Paystack doesn't know (%s) as not found, not a server error",
+      async (status) => {
+        http.get.mockReturnValue(
+          throwError(() => ({
+            isAxiosError: true,
+            response: {
+              status,
+              data: { message: 'Transaction reference not found' },
+            },
+          })),
+        );
+
+        await expect(
+          service.verifyTransaction('company-1', 'store-1', 'nope'),
+        ).rejects.toBeInstanceOf(PaystackTransactionNotFoundException);
+      },
+    );
+
+    it('lets any other Paystack failure through', async () => {
+      http.get.mockReturnValue(
+        throwError(() => ({ isAxiosError: true, response: { status: 502 } })),
       );
 
-      await expect(attempt).rejects.toThrow(
-        'This payment was not made to this store.',
-      );
-      expect(payment.finalizeGatewayPaymentForOrder).not.toHaveBeenCalled();
+      await expect(
+        service.verifyTransaction('company-1', 'store-1', 'ref'),
+      ).rejects.toMatchObject({ response: { status: 502 } });
     });
   });
 });

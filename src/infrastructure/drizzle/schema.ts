@@ -95,6 +95,7 @@ export * from './schema/commerce/cart/cart-items.schema';
 export * from './schema/commerce/checkout/checkouts.schema';
 export * from './schema/commerce/checkout/checkout-items.schema';
 export * from './schema/commerce/checkout/pickup-locations.schema';
+export * from './schema/commerce/checkout/checkout-payment-attempts.schema';
 
 //  ---------------------------------------------------------
 //  DISCOUNT CODES

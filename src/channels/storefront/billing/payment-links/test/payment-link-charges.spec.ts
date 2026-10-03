@@ -1,5 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
-import { chargePaysLink } from 'src/domains/billing/payment-links/payment-links.service';
+import {
+  chargePaysLink,
+  PaymentLinksService,
+} from 'src/domains/billing/payment-links/payment-links.service';
 import { StorefrontPaymentLinksController } from '../payment-links.controller';
 import { PaymentLinksWebhookController } from '../payment-links-webhook.controller';
 
@@ -83,8 +86,25 @@ describe('Paystack payment-link confirmation', () => {
     };
   });
 
-  describe('verify page', () => {
-    const verify = (data: ReturnType<typeof charge>) => {
+  // Shared by the verify page and the Paystack webhook router.
+  describe('confirmPaystackPayment', () => {
+    let service: PaymentLinksService;
+    let recordPayment: jest.SpyInstance;
+
+    beforeEach(() => {
+      service = new PaymentLinksService(
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        paystack as any,
+      );
+      recordPayment = jest
+        .spyOn(service, 'recordPayment')
+        .mockResolvedValue(undefined);
+    });
+
+    const confirm = (data: ReturnType<typeof charge>) => {
       // Same mapping as PaystackService.verifyTransaction.
       paystack.verifyTransaction.mockResolvedValue({
         verified: data.status === 'success',
@@ -94,22 +114,31 @@ describe('Paystack payment-link confirmation', () => {
         paidAt: data.paid_at,
         raw: data,
       });
-      const controller = new StorefrontPaymentLinksController(
-        paymentLinks as any,
-        paystack as any,
-        {} as any,
+      return service.confirmPaystackPayment(
+        link as any,
+        data.reference,
+        'verify',
       );
-      return controller.verifyPayment(link.token, data.reference);
     };
 
+    it("asks Paystack with the link's own store credentials", async () => {
+      await confirm(charge());
+
+      expect(paystack.verifyTransaction).toHaveBeenCalledWith(
+        'company-1',
+        'store-1',
+        charge().reference,
+      );
+    });
+
     it('records the payment our initiate made', async () => {
-      await verify(charge());
+      await confirm(charge());
 
       expect(paystack.assertPaidToCompany).toHaveBeenCalledWith(
         'company-1',
         expect.objectContaining({ reference: charge().reference }),
       );
-      expect(paymentLinks.recordPayment).toHaveBeenCalledWith(
+      expect(recordPayment).toHaveBeenCalledWith(
         expect.objectContaining({
           linkId: link.id,
           providerRef: charge().reference,
@@ -118,23 +147,46 @@ describe('Paystack payment-link confirmation', () => {
       );
     });
 
+    it('records nothing while the charge is unpaid', async () => {
+      await confirm(charge({ status: 'abandoned' }));
+
+      expect(recordPayment).not.toHaveBeenCalled();
+    });
+
     it("refuses another store's charge", async () => {
       paystack.assertPaidToCompany.mockRejectedValue(
         new BadRequestException('This payment was not made to this store.'),
       );
 
-      await expect(verify(charge())).rejects.toThrow(
+      await expect(confirm(charge())).rejects.toThrow(
         'This payment was not made to this store.',
       );
-      expect(paymentLinks.recordPayment).not.toHaveBeenCalled();
+      expect(recordPayment).not.toHaveBeenCalled();
     });
 
     it("refuses a charge that wasn't made for this link", async () => {
       await expect(
-        verify(charge({ metadata: { paymentLinkId: otherLinkId } })),
+        confirm(charge({ metadata: { paymentLinkId: otherLinkId } })),
       ).rejects.toThrow('This payment is not for this link.');
-      expect(paymentLinks.recordPayment).not.toHaveBeenCalled();
+      expect(recordPayment).not.toHaveBeenCalled();
     });
+  });
+
+  it('the verify page confirms through the shared check', async () => {
+    const confirmPaystackPayment = jest.fn().mockResolvedValue({});
+    const controller = new StorefrontPaymentLinksController(
+      { ...paymentLinks, confirmPaystackPayment } as any,
+      paystack as any,
+      {} as any,
+    );
+
+    await controller.verifyPayment(link.token, charge().reference);
+
+    expect(confirmPaystackPayment).toHaveBeenCalledWith(
+      link,
+      charge().reference,
+      'verify',
+    );
   });
 
   describe('webhook', () => {

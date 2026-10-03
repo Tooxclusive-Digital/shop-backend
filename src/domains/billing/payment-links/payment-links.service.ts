@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { and, asc, eq, desc, isNull, or, sql } from 'drizzle-orm';
@@ -19,6 +20,7 @@ import { CreatePaymentLinkInput } from './input/create-payment-link.type';
 import { UpdatePaymentLinkInput } from './input/update-payment-link.type';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
+import { PaystackService } from 'src/domains/billing/payment/services/paystack.service';
 
 // Our initiate charges a link's exact amount in its currency and tags it with the link's id; a charge missing any of those wasn't made for this link.
 export function chargePaysLink(
@@ -45,12 +47,76 @@ export function chargePaysLink(
 
 @Injectable()
 export class PaymentLinksService {
+  private readonly logger = new Logger(PaymentLinksService.name);
+
   constructor(
     @Inject(DRIZZLE) private readonly db: DbType,
     private readonly stores: StoresService,
     private readonly paymentMethods: PaymentMethodsService,
     private readonly audit: AuditLogService,
+    private readonly paystack: PaystackService,
   ) {}
+
+  /**
+   * Records a Paystack charge as payment for this link, once Paystack itself
+   * confirms it using the link's store credentials. The reference comes from
+   * whoever holds the link (verify page) or from a webhook, and every split
+   * merchant's charges live on our one Paystack account.
+   */
+  async confirmPaystackPayment(
+    link: typeof paymentLinks.$inferSelect,
+    reference: string,
+    source: 'verify' | 'webhook',
+    providerEventId: string | null = null,
+  ) {
+    const result = await this.paystack.verifyTransaction(
+      link.companyId,
+      link.storeId,
+      reference,
+    );
+    if (!result.verified) return result;
+
+    const amountMinor =
+      typeof result.amount === 'number' ? Math.round(result.amount * 100) : 0;
+
+    if (
+      !chargePaysLink(link, {
+        reference: result.reference,
+        metadata: result.raw?.metadata,
+        amountMinor,
+        currency: result.currency,
+      })
+    ) {
+      this.logger.error(
+        `[PaymentLinks][ALERT] ${result.reference} (${result.currency} ${amountMinor}) was offered as payment for link ${link.id}; refusing it`,
+      );
+      throw new BadRequestException('This payment is not for this link.');
+    }
+    await this.paystack.assertPaidToCompany(link.companyId, result.raw);
+
+    // Idempotent on providerRef, so the verify page and the webhook can both land.
+    await this.recordPayment({
+      linkId: link.id,
+      companyId: link.companyId,
+      storeId: link.storeId,
+      provider: 'paystack',
+      providerRef: result.reference,
+      providerEventId,
+      amountMinor,
+      currency: result.currency ?? link.currency,
+      paidAt: result.paidAt,
+      email: result.customer?.email ?? null,
+      meta: {
+        channel: result.channel ?? null,
+        gatewayResponse: result.gatewayResponse ?? null,
+        authorization: result.authorization ?? null,
+        customer: result.customer ?? null,
+        source,
+      },
+    });
+
+    return result;
+  }
 
   // Every merchant has their own storefront domain — a payment link must
   // resolve against *that* store's domain, never a single hardcoded/env

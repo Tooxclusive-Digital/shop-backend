@@ -8,7 +8,10 @@ import {
   Req,
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
-import { PaymentLinksService } from 'src/domains/billing/payment-links/payment-links.service';
+import {
+  chargePaysLink,
+  PaymentLinksService,
+} from 'src/domains/billing/payment-links/payment-links.service';
 import { PaystackService } from 'src/domains/billing/payment/services/paystack.service';
 import { PaystackRefundsService } from 'src/domains/billing/payment/services/paystack-refunds.service';
 
@@ -118,11 +121,27 @@ export class PaymentLinksWebhookController extends BaseController {
         ? data.amount
         : Math.round(Number(data.amount ?? 0));
 
+    // On the shared platform account the signature only proves Paystack sent this, not that it was paid for this link.
+    if (
+      !chargePaysLink(link, {
+        reference,
+        metadata,
+        amountMinor,
+        currency: data.currency ?? null,
+      })
+    ) {
+      this.logger.error(
+        `[PaymentLinksWebhook][ALERT] ${reference} (${data.currency} ${amountMinor}) doesn't match link ${link.id}; not recording it`,
+      );
+      return { received: true };
+    }
+
     // Acknowledged even if recording fails. The charge is real and already
     // settled at Paystack; a retry would replay the same event into the same
     // failure. The log is where a missed payment belongs, not a 72-hour
     // retry loop against a merchant's store.
     try {
+      await this.paystack.assertPaidToCompany(link.companyId, data);
       await this.paymentLinks.recordPayment({
         linkId: link.id,
         companyId: link.companyId,

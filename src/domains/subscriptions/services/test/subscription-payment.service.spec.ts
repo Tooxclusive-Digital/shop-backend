@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { SubscriptionPaymentService } from '../subscription-payment.service';
+import { SubscriptionWebhookService } from '../subscription-webhook.service';
 
 // nanoid ships ESM only, which Jest's CommonJS transform can't load.
 jest.mock('nanoid', () => ({ nanoid: () => 'testref00001' }));
@@ -129,6 +130,179 @@ describe('SubscriptionPaymentService — app store double-billing guard', () => 
       await renew();
 
       expect(billingPaystack.initializeTransaction).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+// Billing and every split storefront share one Paystack account, so any
+// shopper's charge verifies here too, carrying whatever metadata it was given.
+describe('SubscriptionPaymentService — which charges can buy a plan', () => {
+  const planMeta = {
+    type: 'subscription_payment',
+    companyId: 'company-1',
+    planId: plan.id,
+    planName: plan.name,
+    billingCycle: 'monthly',
+  };
+
+  // Paystack's transaction object, as /transaction/verify and charge.success carry it.
+  const charge = (overrides: Record<string, any> = {}) => ({
+    status: 'success',
+    reference: 'SUB-TESTREF00001',
+    amount: 15000 * 100,
+    currency: 'NGN',
+    subaccount: {},
+    customer: { customer_code: 'CUS_1' },
+    metadata: planMeta,
+    ...overrides,
+  });
+
+  // Same mapping as BillingPaystackService.verifyTransaction.
+  const verified = (data: ReturnType<typeof charge>) => ({
+    verified: data.status === 'success',
+    reference: data.reference,
+    status: data.status,
+    amountNGN: data.amount / 100,
+    currency: data.currency,
+    customer: data.customer,
+    metadata: data.metadata,
+    raw: data,
+  });
+
+  let db: any;
+  let plans: { getById: jest.Mock };
+  let subscriptions: { activate: jest.Mock };
+  let credits: { topUp: jest.Mock };
+  let verifyTransaction: jest.Mock;
+  let service: SubscriptionPaymentService;
+
+  beforeEach(() => {
+    db = {
+      insert: jest.fn(() => db),
+      values: jest.fn(() => db),
+      onConflictDoNothing: jest.fn(() => db),
+      returning: jest.fn(() => db),
+      execute: jest.fn().mockResolvedValue([{ id: 'invoice-1' }]),
+    };
+    plans = { getById: jest.fn().mockResolvedValue(plan) };
+    subscriptions = { activate: jest.fn() };
+    credits = { topUp: jest.fn() };
+    verifyTransaction = jest.fn();
+
+    service = new SubscriptionPaymentService(
+      db,
+      { verifyTransaction } as any,
+      subscriptions as any,
+      plans as any,
+      credits as any,
+      { logAction: jest.fn() } as any,
+    );
+  });
+
+  const confirmByVerify = (data: ReturnType<typeof charge>) => {
+    verifyTransaction.mockResolvedValue(verified(data));
+    return service.verifyAndConfirm('company-1', data.reference);
+  };
+
+  const expectRefused = async (attempt: Promise<unknown>) => {
+    await expect(attempt).rejects.toBeInstanceOf(BadRequestException);
+    await expect(attempt).rejects.toThrow(
+      'This payment cannot be used for a subscription.',
+    );
+    expect(db.insert).not.toHaveBeenCalled();
+    expect(subscriptions.activate).not.toHaveBeenCalled();
+    expect(credits.topUp).not.toHaveBeenCalled();
+  };
+
+  it('activates the plan for a full-price naira charge paid to SalesCenta', async () => {
+    await confirmByVerify(charge());
+
+    expect(subscriptions.activate).toHaveBeenCalledWith(
+      'company-1',
+      plan.id,
+      'monthly',
+      'paystack',
+      { paystackCustomerCode: 'CUS_1' },
+    );
+    expect(credits.topUp).toHaveBeenCalledWith(
+      'company-1',
+      500,
+      'email',
+      'Plan credits — Growth',
+    );
+  });
+
+  it.each([
+    [
+      'a storefront sale paid to a merchant subaccount',
+      { subaccount: { subaccount_code: 'ACCT_merchant' } },
+    ],
+    ['₦100 against the Growth price', { amount: 100 * 100 }],
+    [
+      'the monthly price claiming the annual cycle',
+      { metadata: { ...planMeta, billingCycle: 'annual' } },
+    ],
+    ['a charge in another currency', { currency: 'USD' }],
+    [
+      'a charge another company started',
+      { metadata: { ...planMeta, companyId: 'company-2' } },
+    ],
+  ])('refuses %s', async (_label, overrides) => {
+    await expectRefused(confirmByVerify(charge(overrides)));
+  });
+
+  it.each(['Enterprise', 'Free'])(
+    'refuses %s whatever was paid',
+    async (name) => {
+      plans.getById.mockResolvedValue({ ...plan, name });
+
+      await expectRefused(
+        confirmByVerify(charge({ amount: 10_000_000 * 100 })),
+      );
+    },
+  );
+
+  describe('by webhook', () => {
+    const webhook = () =>
+      new SubscriptionWebhookService(
+        { confirm: jest.fn() } as any,
+        subscriptions as any,
+        credits as any,
+        plans as any,
+        {} as any,
+        service,
+      );
+
+    it('refuses a storefront sale dressed up as a plan payment', async () => {
+      await expectRefused(
+        webhook().handleEvent({
+          event: 'charge.success',
+          data: charge({ subaccount: { subaccount_code: 'ACCT_merchant' } }),
+        }),
+      );
+    });
+
+    it('activates a genuine plan payment', async () => {
+      await webhook().handleEvent({
+        event: 'charge.success',
+        data: charge(),
+      });
+
+      expect(subscriptions.activate).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      'subscription.create',
+      'invoice.payment_failed',
+      'subscription.disable',
+    ])('ignores %s, which our flow never starts', async (event) => {
+      await webhook().handleEvent({
+        event,
+        data: { metadata: planMeta, subscription_code: 'SUB_x' },
+      });
+
+      expect(subscriptions.activate).not.toHaveBeenCalled();
+      expect(credits.topUp).not.toHaveBeenCalled();
     });
   });
 });

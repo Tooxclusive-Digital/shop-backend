@@ -10,6 +10,8 @@ import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals
 import { StoresService } from '../stores/stores.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { CheckoutPaymentsService } from './checkout-payment.service';
+import { CheckoutCardPaymentService } from './checkout-card-payment.service';
+import { CheckoutPaymentReconcileCronService } from './checkout-payment-reconcile.cron.service';
 import { CartModule } from '../cart/cart.module';
 import { PaymentModule } from 'src/domains/billing/payment/payment.module';
 import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
@@ -29,7 +31,13 @@ import { CustomersModule } from 'src/domains/customers/customers.module';
     StoresService,
     AwsService,
     CheckoutPaymentsService,
+    CheckoutCardPaymentService,
+    CheckoutPaymentReconcileCronService,
   ],
-  exports: [CheckoutService, CheckoutPaymentsService],
+  exports: [
+    CheckoutService,
+    CheckoutPaymentsService,
+    CheckoutCardPaymentService,
+  ],
 })
 export class CheckoutModule {}

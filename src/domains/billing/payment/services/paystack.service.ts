@@ -100,6 +100,8 @@ function num(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null;
 }
 
+export class PaystackTransactionNotFoundException extends BadRequestException {}
+
 // Order numbers restart in every store but split merchants share one Paystack account; fixed per order so a second payment is still refused.
 export function orderPaymentReference(
   reference: string,
@@ -319,13 +321,25 @@ export class PaystackService {
 
     const { secretKey } = await this.getSecretKey(companyId, storeId);
 
-    const response = await firstValueFrom(
-      this.http.get(`${this.baseUrl}/transaction/verify/${reference}`, {
-        headers: {
-          Authorization: `Bearer ${secretKey}`,
-        },
-      }),
-    );
+    let response: { data: any };
+    try {
+      response = await firstValueFrom(
+        this.http.get(`${this.baseUrl}/transaction/verify/${reference}`, {
+          headers: {
+            Authorization: `Bearer ${secretKey}`,
+          },
+        }),
+      );
+    } catch (err: any) {
+      const status = err?.response?.status;
+      const message = err?.response?.data?.message ?? err?.message;
+      this.logger.warn(`[Paystack] verify ${reference}: ${status} ${message}`);
+      // Paystack's answer for a reference it has no transaction under; a "not paid", not a server error.
+      if (status === 400 || status === 404) {
+        throw new PaystackTransactionNotFoundException(message);
+      }
+      throw err;
+    }
 
     const body = response.data;
 
@@ -404,10 +418,10 @@ export class PaystackService {
         order.storeId,
         reference,
       );
-    } catch (err: any) {
-      // Paystack answers a reference it has never seen with a 400 or 404.
-      const status = err?.isAxiosError ? err.response?.status : undefined;
-      if (status === 400 || status === 404) return 'not_found';
+    } catch (err) {
+      if (err instanceof PaystackTransactionNotFoundException) {
+        return 'not_found';
+      }
       throw err;
     }
 

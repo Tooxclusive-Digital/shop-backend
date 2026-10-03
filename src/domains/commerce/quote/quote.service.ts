@@ -32,6 +32,7 @@ import { CreateQuoteInput } from './input/create-quote.type';
 import { UpdateQuoteInput } from './input/update-quote.type';
 import { GetQuotesQueryInput } from './input/get-quotes-query.type';
 import {
+  customers,
   inventoryItems,
   productImages,
   products,
@@ -309,6 +310,37 @@ export class QuoteService {
       .execute();
   }
 
+  // The customer id comes from the client: it must be one of this store's own customers, or a company-wide one.
+  private async findLinkableCustomer(
+    companyId: string,
+    storeId: string,
+    customerId: string,
+  ) {
+    const [customer] = await this.db
+      .select({
+        id: customers.id,
+        displayName: customers.displayName,
+        firstName: customers.firstName,
+        lastName: customers.lastName,
+        billingEmail: customers.billingEmail,
+      })
+      .from(customers)
+      .where(
+        and(
+          eq(customers.companyId, companyId),
+          eq(customers.id, customerId),
+          or(eq(customers.storeId, storeId), isNull(customers.storeId)),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    if (!customer) {
+      throw new BadRequestException("That customer isn't in this store.");
+    }
+    return customer;
+  }
+
   // --------------------------------------------------------------------------
   // CRUD
   // --------------------------------------------------------------------------
@@ -333,6 +365,10 @@ export class QuoteService {
 
     if (!items.length && !meta?.isAdmin) {
       throw new BadRequestException('At least one quote item is required.');
+    }
+
+    if (customerId) {
+      await this.findLinkableCustomer(companyId, storeId, customerId);
     }
 
     const currency = await this.getStoreCurrency(storeId);
@@ -1271,6 +1307,8 @@ export class QuoteService {
       query.search
         ? or(
             ilike(sql`${quoteRequests.id}::text`, `%${query.search}%`),
+            ilike(quoteRequests.quoteNumber, `%${query.search}%`),
+            ilike(quoteRequests.customerName, `%${query.search}%`),
             ilike(quoteRequests.customerEmail, `%${query.search}%`),
             ilike(quoteRequests.customerNote, `%${query.search}%`),
           )
@@ -1344,14 +1382,39 @@ export class QuoteService {
 
     const nextStatus = dto.status ?? existing.status;
 
+    const changingCustomer =
+      dto.customerId !== undefined && dto.customerId !== existing.customerId;
+    if (changingCustomer && existing.status === 'converted') {
+      throw new BadRequestException(
+        "A converted quote's customer can't be changed. Change it on the order instead.",
+      );
+    }
+
+    // Linking a customer brings their name and email onto the quote, unless the caller set those itself.
+    const customer =
+      changingCustomer && dto.customerId
+        ? await this.findLinkableCustomer(
+            companyId,
+            existing.storeId,
+            dto.customerId,
+          )
+        : null;
+    const customerFullName = customer
+      ? customer.displayName ||
+        [customer.firstName, customer.lastName].filter(Boolean).join(' ') ||
+        null
+      : null;
+
     const [updated] = await this.db
       .update(quoteRequests)
       .set({
         status: nextStatus,
         customerId:
           dto.customerId === undefined ? existing.customerId : dto.customerId,
-        customerEmail: dto.customerEmail ?? existing.customerEmail,
-        customerName: dto.customerName ?? existing.customerName,
+        customerEmail:
+          dto.customerEmail ?? customer?.billingEmail ?? existing.customerEmail,
+        customerName:
+          dto.customerName ?? customerFullName ?? existing.customerName,
         customerNote:
           dto.customerNote === undefined
             ? existing.customerNote
@@ -1394,6 +1457,8 @@ export class QuoteService {
           quoteId,
           before: {
             status: existing.status,
+            customerId: existing.customerId ?? null,
+            customerName: existing.customerName ?? null,
             customerEmail: existing.customerEmail,
             customerNote: existing.customerNote ?? null,
             meta: existing.meta ?? null,
@@ -1401,6 +1466,8 @@ export class QuoteService {
           },
           after: {
             status: updated.status,
+            customerId: updated.customerId ?? null,
+            customerName: updated.customerName ?? null,
             customerEmail: updated.customerEmail,
             customerNote: updated.customerNote ?? null,
             meta: updated.meta ?? null,

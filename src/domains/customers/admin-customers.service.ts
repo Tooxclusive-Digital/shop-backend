@@ -942,7 +942,10 @@ export class AdminCustomersService {
     return this.db
       .select({
         id: customers.id,
-        displayName: customers.firstName,
+        // Was customers.firstName, so a business customer with no first name
+        // had no name in the admin customer picker.
+        displayName: customers.displayName,
+        companyName: customers.companyName,
         firstName: customers.firstName,
         lastName: customers.lastName,
         billingEmail: customers.billingEmail,

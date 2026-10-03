@@ -1,4 +1,9 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { and, eq } from 'drizzle-orm';
 import { chromium } from 'playwright-chromium';
@@ -230,6 +235,8 @@ export class SubscriptionInvoicePdfService {
         status: subscriptionInvoices.status,
         amountNGN: subscriptionInvoices.amountNGN,
         reference: subscriptionInvoices.paystackReference,
+        appleTransactionId: subscriptionInvoices.appleTransactionId,
+        googleOrderId: subscriptionInvoices.googleOrderId,
         number: subscriptionInvoices.number,
         paidAt: subscriptionInvoices.paidAt,
         periodStart: subscriptionInvoices.periodStart,
@@ -255,6 +262,14 @@ export class SubscriptionInvoicePdfService {
       .limit(1);
 
     if (!invoice) throw new NotFoundException('Invoice not found');
+
+    // Apple and Google sell these subscriptions and issue the receipt; our row stores no real amount.
+    if (invoice.appleTransactionId || invoice.googleOrderId) {
+      const seller = invoice.appleTransactionId ? 'Apple' : 'Google';
+      throw new BadRequestException(
+        `This payment was made through ${seller}, which issues the receipt for it.`,
+      );
+    }
 
     const paid = invoice.status === 'paid';
 

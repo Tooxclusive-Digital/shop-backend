@@ -108,7 +108,11 @@ export class PaystackService {
     private readonly subaccounts: PaystackSubaccountsService,
   ) {}
 
-  private async getStorePaystackMethod(companyId: string, storeId: string) {
+  private async getStorePaystackMethod(
+    companyId: string,
+    storeId: string,
+    { requireEnabled = true } = {},
+  ) {
     const rows = await this.db
       .select()
       .from(paymentMethods)
@@ -128,7 +132,7 @@ export class PaystackService {
       throw new NotFoundException('Paystack is not configured for this store');
     }
 
-    if (!row.isEnabled) {
+    if (requireEnabled && !row.isEnabled) {
       throw new BadRequestException('Paystack is disabled for this store');
     }
     return row;
@@ -187,6 +191,29 @@ export class PaystackService {
       secretKey: config.secretKey,
       subaccountCode: null as string | null,
     };
+  }
+
+  /**
+   * The key to ask Paystack about a payment that was already made. Unlike
+   * starting one, it doesn't need a current payout account or Paystack
+   * still switched on: a store that stopped payouts or turned card off
+   * still has to see through the payments shoppers already made.
+   */
+  private async getVerifyKey(companyId: string, storeId: string) {
+    if (await this.subaccounts.usesSubaccount(companyId)) {
+      return getPlatformSecretKey();
+    }
+
+    const method = await this.getStorePaystackMethod(companyId, storeId, {
+      requireEnabled: false,
+    });
+    const secretKey = (method.config as PaystackConfig | null)?.secretKey;
+    if (!secretKey) {
+      throw new BadRequestException(
+        'Paystack secret key is missing for this store',
+      );
+    }
+    return secretKey;
   }
 
   private toSubunit(amount: number) {
@@ -300,7 +327,7 @@ export class PaystackService {
       throw new BadRequestException('reference is required');
     }
 
-    const { secretKey } = await this.getSecretKey(companyId, storeId);
+    const secretKey = await this.getVerifyKey(companyId, storeId);
 
     let response: { data: any };
     try {
@@ -385,7 +412,7 @@ export class PaystackService {
     storeId: string,
   ): Promise<boolean> {
     try {
-      const { secretKey } = await this.getSecretKey(companyId, storeId);
+      const secretKey = await this.getVerifyKey(companyId, storeId);
       return this.validateWebhookSignature(rawBody, signature, secretKey);
     } catch {
       return false;

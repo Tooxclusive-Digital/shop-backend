@@ -417,6 +417,13 @@ export class CompanyBankAccountsService {
       );
     }
 
+    // Its subaccount is how payouts already made to it, and payments still settling to it, are recognised as this company's.
+    if (account.paystackSubaccountCode) {
+      throw new BadRequestException(
+        "This account has been used for card payouts, so it's kept for your payout history.",
+      );
+    }
+
     await this.db
       .delete(bankAccounts)
       .where(

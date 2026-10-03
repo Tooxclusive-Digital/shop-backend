@@ -15,7 +15,10 @@ import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { StorefrontGuard } from 'src/channels/storefront/common/guard/storefront.guard';
 import { CurrentCompanyId } from 'src/channels/storefront/common/decorators/current-company-id.decorator';
 import { CurrentStoreId } from 'src/channels/storefront/common/decorators/current-store.decorator';
-import { PaystackService } from 'src/domains/billing/payment/services/paystack.service';
+import {
+  orderPaymentReference,
+  PaystackService,
+} from 'src/domains/billing/payment/services/paystack.service';
 
 @Controller('payments/paystack')
 @UseGuards(StorefrontGuard)
@@ -78,7 +81,7 @@ export class PaystackStorefrontController extends BaseController {
       email: dto.email,
       amount: Number(dto.amount),
       currency: dto.currency ?? 'NGN',
-      reference: dto.reference,
+      reference: orderPaymentReference(dto.reference, dto.metadata?.orderId),
       callbackUrl: dto.callbackUrl,
       metadata: dto.metadata,
       channels: dto.channels,

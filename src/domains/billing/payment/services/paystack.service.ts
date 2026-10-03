@@ -98,6 +98,17 @@ function num(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null;
 }
 
+// Order numbers restart in every store but split merchants share one Paystack account; fixed per order so a second payment is still refused.
+export function orderPaymentReference(
+  reference: string,
+  orderId: unknown,
+): string {
+  if (typeof orderId !== 'string') return reference;
+  const suffix = orderId.replace(/[^a-zA-Z0-9]/g, '').slice(-12);
+  if (!suffix || reference.endsWith(`-${suffix}`)) return reference;
+  return `${reference}-${suffix}`;
+}
+
 @Injectable()
 export class PaystackService {
   private readonly baseUrl = 'https://api.paystack.co';

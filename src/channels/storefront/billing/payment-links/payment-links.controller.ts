@@ -1,19 +1,7 @@
-import {
-  BadRequestException,
-  Body,
-  Controller,
-  Get,
-  Logger,
-  Param,
-  Post,
-  Query,
-} from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { IsEmail, IsOptional, IsString } from 'class-validator';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
-import {
-  chargePaysLink,
-  PaymentLinksService,
-} from 'src/domains/billing/payment-links/payment-links.service';
+import { PaymentLinksService } from 'src/domains/billing/payment-links/payment-links.service';
 import { PaystackService } from 'src/domains/billing/payment/services/paystack.service';
 import { StripeService } from 'src/domains/billing/payment/services/stripe.service';
 import { nanoid } from 'nanoid';
@@ -29,8 +17,6 @@ class InitiatePaymentLinkDto {
 
 @Controller('/storefront/payment-links')
 export class StorefrontPaymentLinksController extends BaseController {
-  private readonly logger = new Logger(StorefrontPaymentLinksController.name);
-
   constructor(
     private readonly paymentLinks: PaymentLinksService,
     private readonly paystack: PaystackService,
@@ -91,11 +77,6 @@ export class StorefrontPaymentLinksController extends BaseController {
     // but the payment that just succeeded is exactly what pushes usedCount
     // to that limit, so this must tolerate a link that's now "used up".
     const link = await this.paymentLinks.getByIdFromToken(token);
-    const result = await this.paystack.verifyTransaction(
-      link.companyId,
-      link.storeId,
-      reference,
-    );
 
     // The webhook is the primary path for this (works in production), but
     // it can't reach localhost in dev and isn't guaranteed to arrive
@@ -104,47 +85,7 @@ export class StorefrontPaymentLinksController extends BaseController {
     // side effect directly, same pattern as verifyAndSyncOrder() for
     // regular checkout. recordPayment is idempotent on providerRef, so a
     // webhook arriving later (or this being called twice) is harmless.
-    if (result.verified) {
-      const amountMinor =
-        typeof result.amount === 'number' ? Math.round(result.amount * 100) : 0;
-
-      // Anyone holding the link can call this, and every split merchant's charges verify on our shared Paystack account.
-      if (
-        !chargePaysLink(link, {
-          reference: result.reference,
-          metadata: result.raw?.metadata,
-          amountMinor,
-          currency: result.currency,
-        })
-      ) {
-        this.logger.error(
-          `[PaymentLinks][ALERT] ${result.reference} (${result.currency} ${amountMinor}) was offered as payment for link ${link.id}; refusing it`,
-        );
-        throw new BadRequestException('This payment is not for this link.');
-      }
-      await this.paystack.assertPaidToCompany(link.companyId, result.raw);
-
-      await this.paymentLinks.recordPayment({
-        linkId: link.id,
-        companyId: link.companyId,
-        storeId: link.storeId,
-        provider: 'paystack',
-        providerRef: result.reference,
-        amountMinor,
-        currency: result.currency ?? link.currency,
-        paidAt: result.paidAt,
-        email: result.customer?.email ?? null,
-        meta: {
-          channel: result.channel ?? null,
-          gatewayResponse: result.gatewayResponse ?? null,
-          authorization: result.authorization ?? null,
-          customer: result.customer ?? null,
-          source: 'verify',
-        },
-      });
-    }
-
-    return result;
+    return this.paymentLinks.confirmPaystackPayment(link, reference, 'verify');
   }
 
   // --------------------------------------------------------

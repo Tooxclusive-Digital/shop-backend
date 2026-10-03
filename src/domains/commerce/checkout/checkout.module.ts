@@ -13,9 +13,10 @@ import { CheckoutPaymentsService } from './checkout-payment.service';
 import { CartModule } from '../cart/cart.module';
 import { PaymentModule } from 'src/domains/billing/payment/payment.module';
 import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
+import { CustomersModule } from 'src/domains/customers/customers.module';
 
 @Module({
-  imports: [CartModule, PaymentModule, SubscriptionsModule],
+  imports: [CartModule, PaymentModule, SubscriptionsModule, CustomersModule],
   providers: [
     CheckoutService,
     InventoryStockService,

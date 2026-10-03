@@ -22,6 +22,7 @@ import { DiscountsModule } from '../discounts/discounts.module';
 import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
 import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
 import { CompanySettingsModule } from 'src/domains/company-settings/company-settings.module';
+import { CustomersModule } from 'src/domains/customers/customers.module';
 
 @Module({
   imports: [
@@ -33,6 +34,8 @@ import { CompanySettingsModule } from 'src/domains/company-settings/company-sett
     // CartModule provides its own CheckoutService instance (not imported
     // from CheckoutModule), so it needs the subscription dependency too.
     SubscriptionsModule,
+    // Same reason: CheckoutService links WhatsApp guests to a customer record.
+    CustomersModule,
     // The abandoned-cart sweep checks each company's recovery plugin
     // before mailing their customers.
     CompanySettingsModule,

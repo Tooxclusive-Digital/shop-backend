@@ -15,6 +15,7 @@ import { PaystackRefundsService } from 'src/domains/billing/payment/services/pay
 import { getPlatformSecretKey } from 'src/domains/billing/payment/services/paystack-platform.config';
 import { BillingPaystackService } from 'src/domains/subscriptions/services/billing-paystack.service';
 import { SubscriptionWebhookService } from 'src/domains/subscriptions/services/subscription-webhook.service';
+import { CheckoutCardPaymentService } from 'src/domains/commerce/checkout/checkout-card-payment.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -60,6 +61,7 @@ export class PaystackWebhookController extends BaseController {
     private readonly paystack: PaystackService,
     private readonly paymentLinks: PaymentLinksService,
     private readonly refunds: PaystackRefundsService,
+    private readonly cardPayments: CheckoutCardPaymentService,
   ) {
     super();
   }
@@ -88,7 +90,7 @@ export class PaystackWebhookController extends BaseController {
     const event = JSON.parse(rawBody.toString('utf8'));
 
     // Acknowledged even when handling fails. A retry replays the same
-    // failure, and an order payment missed here is picked up by the
+    // failure, and a card payment missed here is picked up by the
     // reconcile sweep within the hour.
     try {
       await this.route(event);
@@ -180,19 +182,19 @@ export class PaystackWebhookController extends BaseController {
       return;
     }
 
-    if (metadata.orderId) {
-      const outcome = await this.paystack.syncOrderPayment(
-        String(metadata.orderId),
-        reference,
-      );
+    // A storefront card payment: its order is created from the checkout once confirmed.
+    if (metadata.attemptId) {
+      const outcome = UUID.test(String(metadata.attemptId))
+        ? await this.cardPayments.confirmById(String(metadata.attemptId))
+        : null;
       this.logger.log(
-        `[PaystackWebhook] ${reference} for order ${metadata.orderId}: ${outcome}`,
+        `[PaystackWebhook] ${reference} for checkout payment ${metadata.attemptId}: ${outcome?.state ?? 'no such payment'}`,
       );
       return;
     }
 
     this.logger.debug(
-      `[PaystackWebhook] charge.success ${reference} isn't an order, link or plan payment`,
+      `[PaystackWebhook] charge.success ${reference} isn't a checkout, link or plan payment`,
     );
   }
 }

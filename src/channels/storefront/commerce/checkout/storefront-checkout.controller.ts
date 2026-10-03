@@ -13,6 +13,8 @@ import { CreateCheckoutFromCartDto } from './dto/create-checkout-from-cart.dto';
 import { SetCheckoutShippingDto } from './dto/set-checkout-shipping.dto';
 import { SetCheckoutPickupDto } from './dto/set-checkout-pickup.dto';
 import { CompleteCheckoutDto } from './dto/complete-checkout.dto';
+import { StartCardPaymentDto } from './dto/start-card-payment.dto';
+import { CheckoutCardPaymentService } from 'src/domains/commerce/checkout/checkout-card-payment.service';
 import { StorefrontGuard } from '../../common/guard/storefront.guard';
 import { CheckoutService } from 'src/domains/commerce/checkout/checkout.service';
 import { CheckoutPaymentsService } from 'src/domains/commerce/checkout/checkout-payment.service';
@@ -26,6 +28,7 @@ export class StorefrontCheckoutController {
   constructor(
     private readonly checkout: CheckoutService,
     private readonly checkoutPayments: CheckoutPaymentsService,
+    private readonly cardPayments: CheckoutCardPaymentService,
   ) {}
 
   // --------------------------------
@@ -145,6 +148,35 @@ export class StorefrontCheckoutController {
     @Ip() ip: string,
   ) {
     return this.checkout.complete(companyId, checkoutId, dto, undefined, ip);
+  }
+
+  // --------------------------------
+  // Card payment (Paystack): no order until it's paid
+  // --------------------------------
+  @Post(':checkoutId/paystack/start')
+  startCardPayment(
+    @CurrentCompanyId() companyId: string,
+    @CurrentStoreId() storeId: string,
+    @Param('checkoutId') checkoutId: string,
+    @Body() dto: StartCardPaymentDto,
+  ) {
+    return this.cardPayments.start(companyId, storeId, checkoutId, dto);
+  }
+
+  // Confirms with Paystack on the way, so it doubles as the shopper's "did it go through?"
+  @Get(':checkoutId/paystack/status')
+  cardPaymentStatus(
+    @CurrentCompanyId() companyId: string,
+    @CurrentStoreId() storeId: string,
+    @Param('checkoutId') checkoutId: string,
+    @Query('reference') reference: string,
+  ) {
+    return this.cardPayments.status(
+      companyId,
+      storeId,
+      checkoutId,
+      reference ?? '',
+    );
   }
 
   // --------------------------------

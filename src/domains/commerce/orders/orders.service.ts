@@ -31,6 +31,7 @@ import {
   services,
   media,
   appointments,
+  pickupLocations,
 } from 'src/infrastructure/drizzle/schema';
 
 // Fallback image for default variants that have no image of their own.
@@ -52,6 +53,7 @@ import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { RecordOrderPaymentInput } from './input/record-order-payment.type';
 import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
 import { orderAddressFromSaved } from './order-address';
+import { toStorefrontOrderView } from './storefront-order-view';
 
 @Injectable()
 export class OrdersService {
@@ -304,28 +306,50 @@ export class OrdersService {
 
     const customItems = customRows.map((c) => ({
       id: c.id,
-      variantId: null,
       name: c.name,
-      sku: null,
       quantity: c.quantity,
       unitPrice: c.unitPrice,
       lineTotal: c.lineTotal,
-      note: c.note ?? null,
       imageUrl: null,
-      isCustom: true,
     }));
 
-    const events = await this.db
-      .select()
-      .from(orderEvents)
-      .where(
-        and(
-          eq(orderEvents.companyId, companyId),
-          eq(orderEvents.orderId, orderId),
-        ),
-      )
-      .orderBy(desc(orderEvents.createdAt))
-      .execute();
+    const [pickupLocation] = order.pickupLocationId
+      ? await this.db
+          .select({
+            name: pickupLocations.name,
+            address: pickupLocations.address,
+            state: pickupLocations.state,
+            instructions: pickupLocations.instructions,
+          })
+          .from(pickupLocations)
+          .where(
+            and(
+              eq(pickupLocations.companyId, companyId),
+              eq(pickupLocations.id, order.pickupLocationId),
+            ),
+          )
+          .limit(1)
+          .execute()
+      : [];
+
+    // Only for the greeting and the "confirmation sent to" line, when the
+    // checkout didn't capture a name or email of its own (pickup orders).
+    const [customer] = order.customerId
+      ? await this.db
+          .select({
+            firstName: customers.firstName,
+            billingEmail: customers.billingEmail,
+          })
+          .from(customers)
+          .where(
+            and(
+              eq(customers.companyId, companyId),
+              eq(customers.id, order.customerId),
+            ),
+          )
+          .limit(1)
+          .execute()
+      : [];
 
     // ✅ Payment (storefront-safe)
     const payRows = await this.db
@@ -389,15 +413,10 @@ export class OrdersService {
         : remainingMinor;
 
     let evidenceCount = 0;
-    let lastEvidenceUrl: string | null = null;
 
     if (payment?.id) {
-      const evidenceRows = await this.db
-        .select({
-          id: paymentFiles.id,
-          url: paymentFiles.url,
-          createdAt: paymentFiles.createdAt,
-        })
+      const [row] = await this.db
+        .select({ count: sql<number>`count(*)` })
         .from(paymentFiles)
         .where(
           and(
@@ -405,22 +424,22 @@ export class OrdersService {
             eq(paymentFiles.paymentId, payment.id),
           ),
         )
-        .orderBy(desc(paymentFiles.createdAt))
         .execute();
 
-      evidenceCount = evidenceRows.length;
-      lastEvidenceUrl = evidenceRows?.[0]?.url ?? null;
+      evidenceCount = Number(row?.count ?? 0);
     }
 
-    return {
-      ...order,
+    return toStorefrontOrderView({
+      order,
       items: [...items, ...customItems],
-      events,
-      payment: payment ? { ...payment, evidenceCount, lastEvidenceUrl } : null,
+      pickupLocation: pickupLocation ?? null,
+      customer: customer ?? null,
+      payment,
+      evidenceCount,
       alreadyPaidMinor,
       remainingMinor,
       amountDueNowMinor,
-    };
+    });
   }
 
   // -----------------------

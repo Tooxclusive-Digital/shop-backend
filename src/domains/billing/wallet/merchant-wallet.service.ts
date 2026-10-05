@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, lt, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -14,6 +14,12 @@ import {
   releaseCutoff,
   summarize,
 } from './wallet-ledger';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+const addDays = (day: string, n: number) =>
+  isoDay(new Date(new Date(`${day}T00:00:00.000Z`).getTime() + n * DAY_MS));
+const startOf = (day: string) => new Date(`${day}T00:00:00.000Z`);
 
 /**
  * The ledger of what SalesCenta owes merchants for sales it made as the
@@ -93,8 +99,18 @@ export class MerchantWalletService {
     return released;
   }
 
-  /** The merchant's Wallet page: balances, recent entries and payouts. */
-  async overview(companyId: string) {
+  /**
+   * The merchant's Wallet page. Balances are all-time (what's held or owed
+   * right now); entries and payouts are those in the date range, which
+   * defaults to the last 90 days, by UTC day like Paystack's payouts list.
+   */
+  async overview(
+    companyId: string,
+    filter: { from?: string; to?: string } = {},
+  ) {
+    const to = filter.to ?? isoDay(new Date());
+    const from = filter.from ?? addDays(to, -90);
+
     const balanceRows = await this.db
       .select({
         status: merchantWalletEntries.status,
@@ -121,9 +137,16 @@ export class MerchantWalletService {
       })
       .from(merchantWalletEntries)
       .leftJoin(orders, eq(orders.id, merchantWalletEntries.orderId))
-      .where(eq(merchantWalletEntries.companyId, companyId))
+      .where(
+        and(
+          eq(merchantWalletEntries.companyId, companyId),
+          gte(merchantWalletEntries.createdAt, startOf(from)),
+          lt(merchantWalletEntries.createdAt, startOf(addDays(to, 1))),
+        ),
+      )
       .orderBy(desc(merchantWalletEntries.createdAt))
-      .limit(50)
+      // A year of a busy store's sales; the page lists them, it isn't an export.
+      .limit(1000)
       .execute();
 
     const walletPayouts = await this.db
@@ -142,10 +165,16 @@ export class MerchantWalletService {
       })
       .from(payouts)
       .where(
-        and(eq(payouts.companyId, companyId), eq(payouts.provider, 'wallet')),
+        and(
+          eq(payouts.companyId, companyId),
+          eq(payouts.provider, 'wallet'),
+          gte(payouts.createdAt, startOf(from)),
+          lt(payouts.createdAt, startOf(addDays(to, 1))),
+        ),
       )
       .orderBy(desc(payouts.createdAt))
-      .limit(20)
+      // Weekly runs: a year is at most 53.
+      .limit(60)
       .execute();
 
     // Where payouts go: the same payout account Paystack settles to, so
@@ -169,6 +198,8 @@ export class MerchantWalletService {
       .execute();
 
     return {
+      from,
+      to,
       currency: entries[0]?.currency ?? 'NGN',
       balances: summarize(balanceRows),
       entries,

@@ -15,9 +15,44 @@ import {
 import { wrapInHtml } from 'src/infrastructure/utils/renderOfferLetter';
 import { buildSalesCentaPoweredByFooter } from 'src/infrastructure/utils/salescenta-footer';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
+import { loadCustomerBillTo } from 'src/domains/billing/invoice/load-customer-bill-to';
+import { InvoiceCustomerSnapshot } from 'src/domains/billing/invoice/invoice-customer-snapshot';
 
 // Locale follows the currency so the symbol resolves — Intl with no
 // locale prints the bare ISO code for many currencies.
+// Shopper-typed text (a storefront quote's name and note) goes into HTML that
+// a headless browser renders on our server, so it is escaped first.
+export function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Who a quote is addressed to: a quote linked to a customer prints that
+ * customer's Bill To (name, company, Attn, address, tax ID), the same block
+ * an invoice prints; one with only typed details prints what was typed.
+ */
+export function quoteBillTo(
+  quote: { customerName: string | null; customerEmail: string | null },
+  customer: InvoiceCustomerSnapshot | null,
+): InvoiceCustomerSnapshot {
+  const typed = {
+    name: quote.customerName?.trim() || 'Customer',
+    attention: '',
+    email: quote.customerEmail ?? '',
+    phone: '',
+    taxId: '',
+    companyName: '',
+    address: '',
+  };
+  if (!customer) return typed;
+  return { ...customer, email: customer.email || typed.email };
+}
+
 const CURRENCY_LOCALES: Record<string, string> = {
   NGN: 'en-NG',
   GHS: 'en-GH',
@@ -192,10 +227,12 @@ export class QuotePdfService {
         phone: normalizedBranding.supplierPhone ?? '',
         taxId: normalizedBranding.supplierTaxId ?? '',
       },
-      customer: {
-        name: quote.customerName ?? 'Customer',
-        email: quote.customerEmail ?? '',
-      },
+      customer: quoteBillTo(
+        quote,
+        quote.customerId
+          ? await loadCustomerBillTo(this.db, companyId, quote.customerId)
+          : null,
+      ),
       branding: {
         // Wide hero banner takes priority over the small corner logo.
         bannerUrl: quoteOnlyBranding?.bannerUrl ?? null,
@@ -262,8 +299,12 @@ ${
 <div style="display:flex; justify-content:space-between; gap:24px; margin-bottom:32px;">
   <div style="flex:1;">
     <div style="font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; margin-bottom:8px;">Bill To</div>
-    <div style="font-weight:600; font-size:12px; margin-bottom:4px;">${data.customer.name}</div>
-    <div style="color:#666;">${data.customer.email}</div>
+    <div style="font-weight:600; font-size:12px; margin-bottom:4px;">${escapeHtml(data.customer.name)}</div>
+    ${data.customer.companyName ? `<div style="color:#444;">${escapeHtml(data.customer.companyName)}</div>` : ''}
+    ${data.customer.attention ? `<div style="color:#444;">Attn: ${escapeHtml(data.customer.attention)}</div>` : ''}
+    ${data.customer.address ? `<div style="color:#666;">${escapeHtml(data.customer.address)}</div>` : ''}
+    ${data.customer.email ? `<div style="color:#666;">${escapeHtml(data.customer.email)}</div>` : ''}
+    ${data.customer.taxId ? `<div style="color:#666;">Tax ID: ${escapeHtml(data.customer.taxId)}</div>` : ''}
   </div>
 
   <div style="flex:1; text-align:right;">
@@ -354,7 +395,7 @@ ${
   data.note
     ? `<div style="margin-bottom:32px;">
         <div style="font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; margin-bottom:8px;">Notes</div>
-        <div style="color:#555; line-height:1.6;">${data.note}</div>
+        <div style="color:#555; line-height:1.6;">${escapeHtml(data.note)}</div>
        </div>`
     : ''
 }

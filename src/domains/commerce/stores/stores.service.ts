@@ -22,6 +22,7 @@ import { User } from 'src/domains/iam/types/user.type';
 import { CreateStoreInput } from './input/create-store.type';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { UpdateStoreInput } from './input/update-store.type';
+import { assertStoreCurrencyUnchanged } from './store-currency';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { assertWithinQuota } from 'src/domains/subscriptions/quota-limit';
 
@@ -320,6 +321,11 @@ export class StoresService {
   ) {
     const existing = await this.findStoreByIdOrThrow(companyId, storeId);
 
+    assertStoreCurrencyUnchanged(
+      existing.defaultCurrency,
+      payload.defaultCurrency,
+    );
+
     if (payload.slug && payload.slug !== existing.slug) {
       await this.ensureSlugUniqueForCompany(companyId, payload.slug, storeId);
     }
@@ -359,7 +365,6 @@ export class StoresService {
           name: payload.name ?? existing.name,
           slug: payload.slug ?? existing.slug,
           storeEmail: payload.storeEmail ?? existing.storeEmail,
-          defaultCurrency: payload.defaultCurrency ?? existing.defaultCurrency,
           defaultLocale: payload.defaultLocale ?? existing.defaultLocale,
           isActive:
             payload.isActive === undefined

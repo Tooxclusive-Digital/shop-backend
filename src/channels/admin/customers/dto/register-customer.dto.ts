@@ -8,6 +8,7 @@ import {
   Length,
   MinLength,
   ValidateNested,
+  MaxLength,
 } from 'class-validator';
 
 /**
@@ -110,6 +111,23 @@ export class CreateCustomerDto {
 
   @IsEmail()
   email: string;
+
+  /** The name printed on invoices and quotes; defaults to the contact's name, else the email. */
+  @IsString()
+  @IsOptional()
+  @MaxLength(255)
+  displayName?: string;
+
+  /** The legal / trading name, printed under the name when it differs. */
+  @IsString()
+  @IsOptional()
+  @MaxLength(255)
+  companyName?: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(100)
+  taxId?: string;
 
   @IsString()
   @IsOptional()

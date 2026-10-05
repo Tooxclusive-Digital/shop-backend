@@ -19,15 +19,12 @@ import {
   orderCustomItems,
   invoiceSeries,
   customers,
-  customerAddresses,
   productVariants,
   products,
 } from 'src/infrastructure/drizzle/schema';
 import { InvoiceTotalsService } from './invoice-totals.service';
-import {
-  buildInvoiceCustomerSnapshot,
-  InvoiceCustomerSnapshot,
-} from './invoice-customer-snapshot';
+import { InvoiceCustomerSnapshot } from './invoice-customer-snapshot';
+import { loadCustomerBillTo } from './load-customer-bill-to';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { CreateInvoiceFromOrderInput } from './inputs/create-invoice-from-order.input';
@@ -340,57 +337,13 @@ export class InvoiceService {
     return this.existingCustomerIdTx(tx, companyId, customerId);
   }
 
-  // The Bill To block for a customer: their details plus their default billing
-  // address (else default shipping, else any address).
-  private async buildCustomerSnapshotTx(
+  // The Bill To block for a customer (see loadCustomerBillTo).
+  private buildCustomerSnapshotTx(
     tx: TxOrDb,
     companyId: string,
     customerId: string,
   ): Promise<InvoiceCustomerSnapshot | null> {
-    const [customer] = await tx
-      .select({
-        displayName: customers.displayName,
-        billingEmail: customers.billingEmail,
-        phone: customers.phone,
-        taxId: customers.taxId,
-        companyName: customers.companyName,
-      })
-      .from(customers)
-      .where(
-        and(eq(customers.id, customerId), eq(customers.companyId, companyId)),
-      )
-      .limit(1)
-      .execute();
-
-    if (!customer) return null;
-
-    const [address] = await tx
-      .select({
-        line1: customerAddresses.line1,
-        line2: customerAddresses.line2,
-        city: customerAddresses.city,
-        state: customerAddresses.state,
-        postalCode: customerAddresses.postalCode,
-        country: customerAddresses.country,
-        addressee: customerAddresses.addressee,
-        companyName: customerAddresses.companyName,
-        firstName: customerAddresses.firstName,
-        lastName: customerAddresses.lastName,
-      })
-      .from(customerAddresses)
-      .where(
-        and(
-          eq(customerAddresses.customerId, customerId),
-          eq(customerAddresses.companyId, companyId),
-        ),
-      )
-      .orderBy(
-        sql`is_default_billing DESC, is_default_shipping DESC, created_at ASC`,
-      )
-      .limit(1)
-      .execute();
-
-    return buildInvoiceCustomerSnapshot(customer, address);
+    return loadCustomerBillTo(tx, companyId, customerId);
   }
 
   async syncFromOrder(

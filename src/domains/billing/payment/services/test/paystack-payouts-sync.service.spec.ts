@@ -1,7 +1,9 @@
 import { of } from 'rxjs';
 import {
   buildPayout,
+  matchByAmount,
   PaystackPayoutsSyncService,
+  UnpaidPayment,
 } from '../paystack-payouts-sync.service';
 
 process.env.PAYSTACK_PLATFORM_SECRET_KEY = 'sk_test_platform';
@@ -149,6 +151,52 @@ describe('buildPayout', () => {
   });
 });
 
+describe('matchByAmount', () => {
+  const unpaid = (
+    reference: string,
+    merchantSettledMinor: number | null,
+  ): UnpaidPayment => ({
+    id: `payment-${reference}`,
+    reference,
+    amountMinor: 0,
+    gatewayFeeMinor: null,
+    platformFeeMinor: null,
+    merchantSettledMinor,
+    receivedAt: null,
+    channel: null,
+  });
+
+  it('takes the shortest run of the oldest payments that adds up exactly', () => {
+    const oldestFirst = [
+      unpaid('ORD-169', 146250),
+      unpaid('ORD-172', 2915000),
+      unpaid('ORD-173', 731250),
+    ];
+
+    expect(matchByAmount(146250, oldestFirst)?.map((p) => p.reference)).toEqual(
+      ['ORD-169'],
+    );
+    expect(
+      matchByAmount(146250 + 2915000, oldestFirst)?.map((p) => p.reference),
+    ).toEqual(['ORD-169', 'ORD-172']);
+  });
+
+  it("links nothing when the oldest payments don't add up exactly", () => {
+    const oldestFirst = [unpaid('ORD-169', 146250), unpaid('ORD-172', 2915000)];
+
+    // Paid less than the oldest payment, or between two running totals.
+    expect(matchByAmount(100000, oldestFirst)).toBeNull();
+    expect(matchByAmount(1000000, oldestFirst)).toBeNull();
+    // More than everything waiting.
+    expect(matchByAmount(9999999, oldestFirst)).toBeNull();
+  });
+
+  it("won't guess past a payment with no recorded share, or match a zero payout", () => {
+    expect(matchByAmount(146250, [unpaid('ORD-x', null)])).toBeNull();
+    expect(matchByAmount(0, [])).toBeNull();
+  });
+});
+
 describe('PaystackPayoutsSyncService.sync', () => {
   let results: unknown[][];
   let inserted: Record<string, unknown>[][];
@@ -166,6 +214,8 @@ describe('PaystackPayoutsSyncService.sync', () => {
       'from',
       'where',
       'limit',
+      'innerJoin',
+      'orderBy',
       'insert',
       'onConflictDoUpdate',
       'onConflictDoNothing',
@@ -271,6 +321,72 @@ describe('PaystackPayoutsSyncService.sync', () => {
 
     expect(result).toEqual({ settlements: 1, stored: 0 });
     expect(paths()).toEqual(['/settlement']);
+  });
+
+  // What the first live run met on 5 Oct 2026: Paystack listed no
+  // transactions for the merchant's settlement at all.
+  it('matches a payout by amount when Paystack lists none of its transactions', async () => {
+    results = [
+      [{ companyId: 'company-1', code: 'ACCT_mine' }],
+      [{ count: 1 }],
+      [{ status: 'success', unmatchedMinor: 146250 }], // stored, didn't add up
+      [
+        // Unpaid split payments up to the payout, oldest first.
+        {
+          ...ownPayment('payment-169'),
+          reference: 'CHK-0123456789ab',
+          amountMinor: 150000,
+          receivedAt: new Date('2026-10-03T07:31:00.000Z'),
+          meta: {
+            channel: 'bank_transfer',
+            raw: { subaccount: { subaccount_code: 'ACCT_mine' } },
+          },
+        },
+        {
+          ...ownPayment('payment-other-account', {
+            merchantSettledMinor: 50000,
+          }),
+          reference: 'CHK-old-account',
+          amountMinor: 52000,
+          receivedAt: new Date('2026-10-03T07:40:00.000Z'),
+          // Paid to the merchant's previous subaccount: not this payout's.
+          meta: { raw: { subaccount: { subaccount_code: 'ACCT_old' } } },
+        },
+      ],
+      [{ id: 'payout-1' }],
+    ];
+    routes['/settlement'] = () => ({
+      data: [merchantSettlement],
+      meta: { pageCount: 1 },
+    });
+    routes['/settlement/11967279/transactions'] = () => ({
+      data: [],
+      meta: { pageCount: 1 },
+    });
+
+    const result = await service.sync(new Date('2026-10-05T09:14:00.000Z'));
+
+    expect(result).toEqual({ settlements: 1, stored: 1 });
+    expect(inserted[0][0]).toMatchObject({
+      providerPayoutId: 11967279,
+      paidOutMinor: 146250,
+      salesMinor: 150000,
+      paystackFeeMinor: 2250,
+      platformFeeMinor: 1500,
+      itemCount: 1,
+      unmatchedMinor: 0,
+      raw: expect.objectContaining({
+        _sync: { matchedBy: 'amount', transactionsListed: 0 },
+      }),
+    });
+    expect(inserted[1]).toEqual([
+      expect.objectContaining({
+        reference: 'CHK-0123456789ab',
+        paymentId: 'payment-169',
+        channel: 'bank_transfer',
+        merchantMinor: 146250,
+      }),
+    ]);
   });
 
   it("re-reads a paid payout that didn't add up", async () => {

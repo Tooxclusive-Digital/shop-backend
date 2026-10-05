@@ -8,7 +8,18 @@ import {
 import { Cron } from '@nestjs/schedule';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
-import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  lt,
+  ne,
+  notExists,
+  sql,
+} from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -27,6 +38,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** The first sync reaches back this far; later ones re-read recent settlements only. */
 const BACKFILL_DAYS = 90;
 const LOOKBACK_DAYS = 14;
+/** How far before a payout's date its payments can be, when matched by amount. */
+const MATCH_WINDOW_DAYS = 10;
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 const addDays = (day: string, n: number) =>
@@ -119,6 +132,14 @@ export function buildPayout(
       };
     });
 
+  return { payout: payoutFromItems(settlement, items), items };
+}
+
+/** A payout's figures: Paystack's paid-out amount, and the rest added up from its items. */
+export function payoutFromItems(
+  settlement: any,
+  items: BuiltPayoutItem[],
+): BuiltPayout {
   const sum = (pick: (i: BuiltPayoutItem) => number | null) =>
     items.reduce((total, i) => total + (pick(i) ?? 0), 0);
 
@@ -126,22 +147,48 @@ export function buildPayout(
     num(settlement?.effective_amount) ?? num(settlement?.total_amount) ?? 0;
 
   return {
-    payout: {
-      status: String(settlement?.status ?? 'unknown'),
-      currency: String(settlement?.currency ?? 'NGN'),
-      settlementDate: date(
-        settlement?.settlement_date ?? settlement?.createdAt,
-      ),
-      paidOutMinor,
-      salesMinor: sum((i) => i.amountMinor),
-      paystackFeeMinor: sum((i) => i.paystackFeeMinor),
-      platformFeeMinor: sum((i) => i.platformFeeMinor),
-      deductionsMinor: num(settlement?.deductions),
-      itemCount: items.length,
-      unmatchedMinor: paidOutMinor - sum((i) => i.merchantMinor),
-    },
-    items,
+    status: String(settlement?.status ?? 'unknown'),
+    currency: String(settlement?.currency ?? 'NGN'),
+    settlementDate: date(settlement?.settlement_date ?? settlement?.createdAt),
+    paidOutMinor,
+    salesMinor: sum((i) => i.amountMinor),
+    paystackFeeMinor: sum((i) => i.paystackFeeMinor),
+    platformFeeMinor: sum((i) => i.platformFeeMinor),
+    deductionsMinor: num(settlement?.deductions),
+    itemCount: items.length,
+    unmatchedMinor: paidOutMinor - sum((i) => i.merchantMinor),
   };
+}
+
+/** A merchant payment not yet claimed by another payout. */
+export type UnpaidPayment = OwnPayment & {
+  reference: string;
+  amountMinor: number;
+  receivedAt: Date | null;
+  channel: string | null;
+};
+
+/**
+ * When Paystack's list for a settlement is empty (as it was for 11967279),
+ * the payout is matched from our side: Paystack pays out everything up to a
+ * cut-off, oldest first, so the payout is the shortest run of the oldest
+ * unpaid payments whose recorded shares add up exactly to what it paid.
+ * Exactly: anything else links nothing, and the payout stays unmatched.
+ */
+export function matchByAmount(
+  paidOutMinor: number,
+  oldestFirst: UnpaidPayment[],
+): UnpaidPayment[] | null {
+  if (paidOutMinor <= 0) return null;
+  let total = 0;
+  for (let i = 0; i < oldestFirst.length; i++) {
+    const share = oldestFirst[i].merchantSettledMinor;
+    if (share === null) return null;
+    total += share;
+    if (total === paidOutMinor) return oldestFirst.slice(0, i + 1);
+    if (total > paidOutMinor) return null;
+  }
+  return null;
 }
 
 /**
@@ -238,6 +285,14 @@ export class PaystackPayoutsSyncService implements OnApplicationBootstrap {
       to: addDays(today, 1),
     });
 
+    // Oldest first, so an earlier payout claims its payments before a later
+    // one is matched by amount.
+    settlements.sort((a, b) =>
+      String(a?.settlement_date ?? '').localeCompare(
+        String(b?.settlement_date ?? ''),
+      ),
+    );
+
     let stored = 0;
     for (const settlement of settlements) {
       const code = settlement?.subaccount?.subaccount_code;
@@ -316,11 +371,32 @@ export class PaystackPayoutsSyncService implements OnApplicationBootstrap {
       if (reference) ownPayments.set(reference, payment);
     }
 
-    const { payout, items } = buildPayout(
-      settlement,
-      transactions,
-      ownPayments,
-    );
+    let { payout, items } = buildPayout(settlement, transactions, ownPayments);
+    let matchedBy: 'paystack' | 'amount' = 'paystack';
+
+    if (payout.unmatchedMinor !== 0) {
+      const matched = matchByAmount(
+        payout.paidOutMinor,
+        await this.unpaidPayments(companyId, code, settlement, payout),
+      );
+      if (matched) {
+        items = matched.map((p) => ({
+          reference: p.reference,
+          channel: p.channel,
+          paidAt: p.receivedAt,
+          amountMinor: p.amountMinor,
+          paystackFeeMinor: p.gatewayFeeMinor,
+          platformFeeMinor: p.platformFeeMinor,
+          merchantMinor: p.merchantSettledMinor,
+          paymentId: p.id,
+        }));
+        payout = payoutFromItems(settlement, items);
+        matchedBy = 'amount';
+        this.logger.log(
+          `[PaystackPayoutsSync] Settlement ${settlement.id} (${code}) matched by amount to ${items.length} payment(s)`,
+        );
+      }
+    }
 
     if (payout.unmatchedMinor !== 0) {
       this.logger.warn(
@@ -328,8 +404,13 @@ export class PaystackPayoutsSyncService implements OnApplicationBootstrap {
       );
     }
 
-    // The merchant's bank details stay out of the stored copy.
-    const raw = { ...settlement, subaccount: { subaccount_code: code } };
+    // The merchant's bank details stay out of the stored copy; _sync records
+    // how the items were found, for investigating a payout later.
+    const raw = {
+      ...settlement,
+      subaccount: { subaccount_code: code },
+      _sync: { matchedBy, transactionsListed: transactions.length },
+    };
     const syncedAt = new Date();
 
     await this.db.transaction(async (tx) => {
@@ -364,6 +445,74 @@ export class PaystackPayoutsSyncService implements OnApplicationBootstrap {
           .execute();
       }
     });
+  }
+
+  // The merchant's split payments in the days up to the payout, oldest first,
+  // that no other payout has claimed. A payment whose recorded Paystack data
+  // names a different subaccount (a merchant who switched banks) is left out.
+  private async unpaidPayments(
+    companyId: string,
+    code: string,
+    settlement: any,
+    payout: BuiltPayout,
+  ): Promise<UnpaidPayment[]> {
+    if (!payout.settlementDate) return [];
+    const day = payout.settlementDate.getTime();
+
+    const claimedElsewhere = this.db
+      .select({ id: payoutItems.id })
+      .from(payoutItems)
+      .innerJoin(payouts, eq(payouts.id, payoutItems.payoutId))
+      .where(
+        and(
+          eq(payoutItems.paymentId, payments.id),
+          ne(payouts.providerPayoutId, Number(settlement.id)),
+        ),
+      );
+
+    const rows = await this.db
+      .select({
+        id: payments.id,
+        reference: payments.providerRef,
+        amountMinor: payments.amountMinor,
+        gatewayFeeMinor: payments.gatewayFeeMinor,
+        platformFeeMinor: payments.platformFeeMinor,
+        merchantSettledMinor: payments.merchantSettledMinor,
+        receivedAt: payments.receivedAt,
+        meta: payments.meta,
+      })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.companyId, companyId),
+          eq(payments.provider, 'paystack'),
+          eq(payments.settlementModel, 'subaccount'),
+          eq(payments.status, 'succeeded'),
+          isNotNull(payments.providerRef),
+          gte(payments.receivedAt, new Date(day - MATCH_WINDOW_DAYS * DAY_MS)),
+          // Paid by the end of the payout's day at the latest.
+          lt(payments.receivedAt, new Date(day + DAY_MS)),
+          notExists(claimedElsewhere),
+        ),
+      )
+      .orderBy(asc(payments.receivedAt))
+      .execute();
+
+    return rows
+      .filter((p) => {
+        const paidTo = (p.meta as any)?.raw?.subaccount?.subaccount_code;
+        return !paidTo || paidTo === code;
+      })
+      .map((p) => ({
+        id: p.id,
+        reference: p.reference as string,
+        amountMinor: p.amountMinor,
+        gatewayFeeMinor: p.gatewayFeeMinor,
+        platformFeeMinor: p.platformFeeMinor,
+        merchantSettledMinor: p.merchantSettledMinor,
+        receivedAt: p.receivedAt,
+        channel: (p.meta as any)?.channel ?? null,
+      }));
   }
 
   private async paged(

@@ -107,3 +107,22 @@ export function displayCurrencyCodes(
   }
   return [...codes];
 }
+
+/**
+ * Margin added to every display rate: converted prices show 3% above the
+ * plain conversion. A shopper's real cost in their currency is the card
+ * network's rate (close to, not exactly, the official one, and moving
+ * through the day while ours is fetched once) plus their bank's foreign-
+ * transaction fee, often around 3% on UK cards. With the margin, "≈ £97"
+ * lands at or a little above what they're actually charged, rather than
+ * under it.
+ *
+ * Display only — the charge stays in the store's currency — and the same
+ * for every store, so there is nothing for a merchant to configure.
+ */
+export const DISPLAY_RATE_BUFFER = 0.03;
+
+/** A rate with the display margin applied. */
+export function withDisplayBuffer(rate: number): number {
+  return rate * (1 + DISPLAY_RATE_BUFFER);
+}

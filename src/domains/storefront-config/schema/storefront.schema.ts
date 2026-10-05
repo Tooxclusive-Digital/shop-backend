@@ -15,7 +15,8 @@ export const StorefrontConfigV1Schema = z.object({
       })
       .optional(),
     // Other currencies the store shows prices in, each with today's rate
-    // from `currency`. Display only; checkout charges in `currency`.
+    // from `currency`, already including the 3% display margin. Display
+    // only; checkout charges in `currency`.
     displayCurrencies: z
       .array(z.object({ code: z.string(), rate: z.number().positive() }))
       .optional(),

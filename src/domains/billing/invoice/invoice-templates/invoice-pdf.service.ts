@@ -12,6 +12,7 @@ import {
   invoiceTemplates,
 } from 'src/infrastructure/drizzle/schema';
 import { extractHandlebarsVariables } from 'src/infrastructure/utils/extractHandlebarsVariables';
+import { billToCompany } from '../invoice-customer-snapshot';
 import { hasPath } from 'src/infrastructure/utils/hasPath';
 import {
   renderOfferLetter,
@@ -58,6 +59,26 @@ function normalizeRequiredVars(vars: string[]) {
     .map((v) => v.trim())
     .filter((v) => v.length > 0 && !ignore.has(v))
     .filter((v) => v.includes('.') || allowedRoots.has(v));
+}
+
+// The Bill To a template renders. Older snapshots predate the "Attn:" line,
+// and templates expect every key; the company is dropped when it only
+// repeats the name, which corrects invoices issued before that rule.
+export function billToForRender(snapshot: any) {
+  const customer = {
+    name: 'Customer',
+    attention: '',
+    address: '',
+    email: '',
+    phone: '',
+    taxId: '',
+    companyName: '',
+    ...(snapshot ?? {}),
+  };
+  return {
+    ...customer,
+    companyName: billToCompany(customer.name, customer.companyName),
+  };
 }
 
 @Injectable()
@@ -464,18 +485,7 @@ export class InvoicePdfService {
         phone: branding?.supplierPhone ?? '',
         taxId: branding?.supplierTaxId ?? '',
       },
-      customer: {
-        // Older snapshots predate the "Attn:" line; templates expect the key.
-        attention: '',
-        ...(inv.customerSnapshot ?? {
-          name: 'Customer',
-          address: '',
-          email: '',
-          phone: '',
-          taxId: '',
-          companyName: '',
-        }),
-      },
+      customer: billToForRender(inv.customerSnapshot),
       branding: {
         logoUrl: branding?.logoUrl,
         primaryColor: branding?.primaryColor,

@@ -38,6 +38,7 @@ import { DiscountsModule } from './commerce/discounts/discounts.module';
 import { BookingModule } from './booking/booking.module';
 import { ReportsModule } from './reports/reports.module';
 import { FxModule } from './fx/fx.module';
+import { WalletModule } from './billing/wallet/wallet.module';
 
 @Global()
 @Module({
@@ -81,6 +82,7 @@ import { FxModule } from './fx/fx.module';
     DiscountsModule,
     BookingModule,
     FxModule,
+    WalletModule,
   ],
   exports: [
     AuditModule,
@@ -120,6 +122,7 @@ import { FxModule } from './fx/fx.module';
     DiscountsModule,
     BookingModule,
     FxModule,
+    WalletModule,
   ],
 })
 export class DomainsModule {}

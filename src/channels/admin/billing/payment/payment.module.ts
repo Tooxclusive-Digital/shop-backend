@@ -5,6 +5,7 @@ import { PaymentMethodsController } from './controllers/payment-methods.controll
 import { StripeConnectController } from './controllers/stripe-connect.controller';
 import { PaystackSubaccountsController } from './controllers/paystack-subaccounts.controller';
 import { PayoutsController } from './controllers/payouts.controller';
+import { WalletController } from './controllers/wallet.controller';
 
 @Module({
   controllers: [
@@ -14,6 +15,7 @@ import { PayoutsController } from './controllers/payouts.controller';
     StripeConnectController,
     PaystackSubaccountsController,
     PayoutsController,
+    WalletController,
   ],
 })
 export class PaymentModule {}

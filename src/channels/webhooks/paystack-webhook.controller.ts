@@ -16,6 +16,7 @@ import { getPlatformSecretKey } from 'src/domains/billing/payment/services/payst
 import { BillingPaystackService } from 'src/domains/subscriptions/services/billing-paystack.service';
 import { SubscriptionWebhookService } from 'src/domains/subscriptions/services/subscription-webhook.service';
 import { CheckoutCardPaymentService } from 'src/domains/commerce/checkout/checkout-card-payment.service';
+import { WalletPayoutsService } from 'src/domains/billing/wallet/wallet-payouts.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -24,6 +25,11 @@ const REFUND_EVENTS = new Set([
   'refund.processing',
   'refund.processed',
   'refund.failed',
+]);
+const TRANSFER_EVENTS = new Set([
+  'transfer.success',
+  'transfer.failed',
+  'transfer.reversed',
 ]);
 
 // Paystack sends metadata as an object, or as a JSON string when it was set as one.
@@ -62,6 +68,7 @@ export class PaystackWebhookController extends BaseController {
     private readonly paymentLinks: PaymentLinksService,
     private readonly refunds: PaystackRefundsService,
     private readonly cardPayments: CheckoutCardPaymentService,
+    private readonly walletPayouts: WalletPayoutsService,
   ) {
     super();
   }
@@ -134,6 +141,13 @@ export class PaystackWebhookController extends BaseController {
         currency: data.currency ?? null,
         refundReference: data.reference ?? null,
       });
+      return;
+    }
+
+    // Transfers from SalesCenta's balance: wallet payouts to merchants. The
+    // service checks each one with Paystack before acting on it.
+    if (TRANSFER_EVENTS.has(type)) {
+      await this.walletPayouts.handleTransferEvent(type, data);
       return;
     }
 

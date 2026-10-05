@@ -30,6 +30,7 @@ import {
   StripeSalescentaService,
 } from 'src/domains/billing/payment/services/stripe-salescenta.service';
 import { ExchangeRatesService } from 'src/domains/fx/exchange-rates.service';
+import { MerchantWalletService } from 'src/domains/billing/wallet/merchant-wallet.service';
 import { CheckoutService, StockShortfall } from './checkout.service';
 import { CompleteCheckoutInput } from './input/complete-checkout.type';
 import {
@@ -120,6 +121,7 @@ export class CheckoutCardPaymentService {
     private readonly subaccounts: PaystackSubaccountsService,
     private readonly stripe: StripeSalescentaService,
     private readonly rates: ExchangeRatesService,
+    private readonly wallet: MerchantWalletService,
   ) {}
 
   /**
@@ -796,6 +798,26 @@ export class CheckoutCardPaymentService {
         );
       }
       throw err;
+    }
+
+    // SalesCenta took this payment as the seller, so it now owes the
+    // merchant their share. Held in their wallet until the order has been
+    // fulfilled for the hold period; idempotent per payment.
+    if (charge.stripe && finalized?.paymentId) {
+      await this.wallet
+        .creditSale({
+          companyId: attempt.companyId,
+          storeId: attempt.storeId,
+          orderId: order.id,
+          paymentId: finalized.paymentId,
+          ...storeAmount(attempt),
+        })
+        .catch((err) =>
+          this.logger.error(
+            `[CardPayment][ALERT] ${attempt.reference} paid but not credited to the merchant's wallet`,
+            err instanceof Error ? err.stack : String(err),
+          ),
+        );
     }
 
     await this.db

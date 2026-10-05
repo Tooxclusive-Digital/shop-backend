@@ -45,8 +45,8 @@ export const payments = pgTable(
     reference: text('reference'), // bank narration / POS slip / internal ref
 
     /**
-     * Split accounting, for gateway payments that settle via a subaccount
-     * (Paystack) or connected account (Stripe).
+     * Split accounting, for gateway payments that settle via a Paystack
+     * subaccount.
      *
      * amountMinor is what the customer paid. These record where it went:
      * our cut, the gateway's cut, and what actually reached the merchant.

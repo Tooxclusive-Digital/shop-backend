@@ -1009,6 +1009,20 @@
       "when": 1791200139438,
       "tag": "0143_add_exchange_rates",
       "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "7",
+      "when": 1791218080144,
+      "tag": "0144_add_attempt_store_amount",
+      "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "7",
+      "when": 1791222159127,
+      "tag": "0145_add_merchant_wallet",
+      "breakpoints": true
     }
   ]
 }

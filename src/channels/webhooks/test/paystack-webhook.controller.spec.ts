@@ -31,6 +31,7 @@ describe('PaystackWebhookController', () => {
     confirmPaystackPayment: jest.Mock;
   };
   let refunds: { recordRefundEvent: jest.Mock };
+  let walletPayouts: { handleTransferEvent: jest.Mock };
   let controller: PaystackWebhookController;
 
   beforeEach(() => {
@@ -53,6 +54,7 @@ describe('PaystackWebhookController', () => {
       confirmPaystackPayment: jest.fn(),
     };
     refunds = { recordRefundEvent: jest.fn() };
+    walletPayouts = { handleTransferEvent: jest.fn() };
 
     controller = new PaystackWebhookController(
       billingPaystack as any,
@@ -61,6 +63,7 @@ describe('PaystackWebhookController', () => {
       paymentLinks as any,
       refunds as any,
       cardPayments as any,
+      walletPayouts as any,
     );
   });
 
@@ -83,6 +86,7 @@ describe('PaystackWebhookController', () => {
     expect(paymentLinks.confirmPaystackPayment).not.toHaveBeenCalled();
     expect(cardPayments.confirmById).not.toHaveBeenCalled();
     expect(refunds.recordRefundEvent).not.toHaveBeenCalled();
+    expect(walletPayouts.handleTransferEvent).not.toHaveBeenCalled();
   };
 
   describe('signature', () => {
@@ -231,6 +235,16 @@ describe('PaystackWebhookController', () => {
       });
     });
 
+    it('passes transfer events to wallet payouts', async () => {
+      const data = { reference: 'wallet-payout-abc', status: 'success' };
+      await deliver({ event: 'transfer.success', data });
+
+      expect(walletPayouts.handleTransferEvent).toHaveBeenCalledWith(
+        'transfer.success',
+        data,
+      );
+    });
+
     it('passes Paystack subscription events to billing, which ignores them', async () => {
       const event = { event: 'subscription.disable', data: {} };
       await deliver(event);
@@ -239,7 +253,10 @@ describe('PaystackWebhookController', () => {
     });
 
     it.each([
-      ['an event we have no use for', { event: 'transfer.success', data: {} }],
+      [
+        'an event we have no use for',
+        { event: 'customeridentification.success', data: {} },
+      ],
       [
         'a charge that is no checkout, link or plan',
         { event: 'charge.success', data: { reference: 'POS-1', metadata: {} } },

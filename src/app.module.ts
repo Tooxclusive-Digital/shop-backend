@@ -13,12 +13,14 @@ import { APP_INTERCEPTOR } from '@nestjs/core';
 import { AuditModule } from './domains/audit/audit.module';
 import { AuditLogModule } from './infrastructure/audit/audit-log.module';
 import { AuditInterceptor } from './channels/admin/audit/audit.interceptor';
+import { scheduledJobsEnabled } from './infrastructure/schedule/scheduled-jobs';
 
 @Module({
   imports: [
     ChannelsModule,
     DomainsModule,
-    ScheduleModule.forRoot(),
+    // Without the scheduler, every @Cron stays inert: crons run in production only.
+    ...(scheduledJobsEnabled() ? [ScheduleModule.forRoot()] : []),
     DrizzleModule,
     LoggerModule,
     CacheModule,

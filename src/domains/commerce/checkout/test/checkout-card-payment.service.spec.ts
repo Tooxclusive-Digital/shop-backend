@@ -89,6 +89,12 @@ describe('CheckoutCardPaymentService', () => {
   let notifications: { create: jest.Mock };
   let orderPaidAdmin: { sendOrderPaidAdminEmail: jest.Mock };
   let subaccounts: { usesSubaccount: jest.Mock };
+  let stripe: {
+    createCheckoutSession: jest.Mock;
+    retrieveCheckoutSession: jest.Mock;
+  };
+  let rates: { getChargeRate: jest.Mock };
+  let wallet: { creditSale: jest.Mock };
   let service: CheckoutCardPaymentService;
 
   beforeEach(() => {
@@ -115,12 +121,27 @@ describe('CheckoutCardPaymentService', () => {
     };
     payment = {
       finalizeGatewayPaymentForOrder: jest.fn().mockResolvedValue({
+        paymentId: 'payment-1',
         alreadyProcessed: false,
         orderFullyPaid: true,
       }),
     };
     notifications = { create: jest.fn().mockResolvedValue({}) };
     subaccounts = { usesSubaccount: jest.fn().mockResolvedValue(true) };
+    stripe = {
+      createCheckoutSession: jest.fn().mockResolvedValue({
+        id: 'cs_new',
+        url: 'https://checkout.stripe.com/c/cs_new',
+        state: 'open',
+      }),
+      retrieveCheckoutSession: jest.fn(),
+    };
+    wallet = { creditSale: jest.fn().mockResolvedValue(undefined) };
+    rates = {
+      getChargeRate: jest
+        .fn()
+        .mockResolvedValue({ rate: 0.0006, updatedAt: new Date() }),
+    };
     orderPaidAdmin = {
       sendOrderPaidAdminEmail: jest.fn().mockResolvedValue(undefined),
     };
@@ -133,6 +154,9 @@ describe('CheckoutCardPaymentService', () => {
       notifications as any,
       orderPaidAdmin as any,
       subaccounts as any,
+      stripe as any,
+      rates as any,
+      wallet as any,
     );
   });
 
@@ -317,6 +341,8 @@ describe('CheckoutCardPaymentService', () => {
         expect.objectContaining({ status: 'paid', orderId: 'order-1' }),
       );
       expect(orderPaidAdmin.sendOrderPaidAdminEmail).toHaveBeenCalledTimes(1);
+      // The merchant was paid by Paystack directly; nothing is owed.
+      expect(wallet.creditSale).not.toHaveBeenCalled();
     });
 
     it("doesn't email the merchant again for a payment already recorded", async () => {
@@ -531,6 +557,227 @@ describe('CheckoutCardPaymentService', () => {
           'CHK-d7d55cac541b',
         ),
       ).resolves.toEqual({ state: 'paid', orderId: 'order-1' });
+    });
+  });
+
+  describe('Stripe (paying SalesCenta in another currency)', () => {
+    const checkoutRow = {
+      id: 'checkout-1',
+      storeId: 'store-1',
+      currency: 'NGN',
+      email: 'shopper@example.com',
+      subtotal: '25000.00',
+      shippingTotal: '0',
+      discountTotal: '0',
+      taxTotal: '0',
+      total: '25000.00',
+    };
+    const returnUrl = 'https://shop.example/checkout/checkout-1';
+
+    it('charges the converted total, set by the server, and locks the naira total and rate', async () => {
+      tx.answers.push(
+        [checkoutRow],
+        [{ supportedCurrencies: ['GBP'] }], // the store's currencies
+        [{ unitPrice: '25000.00', quantity: 1 }], // the checkout's lines
+        [], // no open attempt
+        [], // supersede
+        [], // insert
+        [{ name: 'Shop' }],
+      );
+
+      const started = await service.startStripe(
+        'company-1',
+        'store-1',
+        'checkout-1',
+        { currency: 'gbp', returnUrl },
+      );
+
+      expect(rates.getChargeRate).toHaveBeenCalledWith('NGN', ['GBP'], 'GBP');
+      const session = stripe.createCheckoutSession.mock.calls[0][0];
+      // ₦25,000 × 0.0006 = £15.00, +30p, ending in .99: £15.99
+      expect(session).toMatchObject({
+        amountMinor: 1599,
+        currency: 'GBP',
+        customerEmail: 'shopper@example.com',
+        productName: 'Order from Shop',
+        cancelUrl: returnUrl,
+        metadata: { checkoutId: 'checkout-1', storeId: 'store-1' },
+      });
+      expect(session.successUrl).toMatch(
+        /^https:\/\/shop\.example\/checkout\/checkout-1\?reference=CHK-[0-9a-f]{12}$/,
+      );
+      expect(tx.values).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'stripe',
+          amountMinor: 1599,
+          currency: 'GBP',
+          storeAmountMinor: 2_500_000,
+          storeCurrency: 'NGN',
+          fxRate: '0.0006',
+        }),
+      );
+      expect(tx.set).toHaveBeenCalledWith({ accessCode: 'cs_new' });
+      expect(started.url).toBe('https://checkout.stripe.com/c/cs_new');
+      expect(started.reference).toMatch(/^CHK-[0-9a-f]{12}$/);
+    });
+
+    it("refuses the store's own currency", async () => {
+      tx.answers.push([checkoutRow]);
+      await expect(
+        service.startStripe('company-1', 'store-1', 'checkout-1', {
+          currency: 'NGN',
+          returnUrl,
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(stripe.createCheckoutSession).not.toHaveBeenCalled();
+    });
+
+    it("refuses a currency the store doesn't offer, or has no usable rate for", async () => {
+      rates.getChargeRate.mockResolvedValue(null);
+      tx.answers.push([checkoutRow], [{ supportedCurrencies: [] }]);
+      await expect(
+        service.startStripe('company-1', 'store-1', 'checkout-1', {
+          currency: 'USD',
+          returnUrl,
+        }),
+      ).rejects.toThrow("Paying in USD isn't available for this store");
+      expect(stripe.createCheckoutSession).not.toHaveBeenCalled();
+    });
+
+    it('sends the shopper back to the Stripe page they already have', async () => {
+      stripe.retrieveCheckoutSession.mockResolvedValue({
+        state: 'open',
+        url: 'https://checkout.stripe.com/c/cs_old',
+      });
+      tx.answers.push(
+        [checkoutRow],
+        [{ supportedCurrencies: ['GBP'] }],
+        [{ unitPrice: '25000.00', quantity: 1 }],
+        [
+          attempt({
+            provider: 'stripe',
+            reference: 'CHK-old',
+            accessCode: 'cs_old',
+            currency: 'GBP',
+            amountMinor: 1599,
+            storeAmountMinor: 2_500_000,
+          }),
+        ],
+      );
+
+      await expect(
+        service.startStripe('company-1', 'store-1', 'checkout-1', {
+          currency: 'GBP',
+          returnUrl,
+        }),
+      ).resolves.toEqual({
+        reference: 'CHK-old',
+        url: 'https://checkout.stripe.com/c/cs_old',
+      });
+      expect(stripe.createCheckoutSession).not.toHaveBeenCalled();
+    });
+
+    const stripeAttempt = () =>
+      attempt({
+        provider: 'stripe',
+        accessCode: 'cs_1',
+        amountMinor: 1500,
+        currency: 'GBP',
+        storeAmountMinor: 2_500_000,
+        storeCurrency: 'NGN',
+        fxRate: '0.0006',
+      });
+    const paidSession = (overrides: Record<string, any> = {}) => ({
+      id: 'cs_1',
+      url: null,
+      state: 'paid',
+      amountMinor: 1500,
+      currency: 'GBP',
+      paymentIntentId: 'pi_1',
+      paidAt: '2026-10-05T19:00:00.000Z',
+      metadata: { checkoutId: 'checkout-1', attemptId: ATTEMPT_ID },
+      raw: {},
+      ...overrides,
+    });
+
+    it('creates the order once Stripe has the money, recorded in naira', async () => {
+      stripe.retrieveCheckoutSession.mockResolvedValue(paidSession());
+      db.answers.push(
+        [{ total: '25000.00', convertedOrderId: null }],
+        [],
+        [{ storeEmail: 'owner@shop.ng', name: 'Shop' }],
+      );
+
+      await expect(service.confirm(stripeAttempt() as any)).resolves.toEqual({
+        state: 'paid',
+        orderId: 'order-1',
+      });
+
+      expect(paystack.verifyTransaction).not.toHaveBeenCalled();
+      expect(stripe.retrieveCheckoutSession).toHaveBeenCalledWith('cs_1');
+      expect(checkout.complete).toHaveBeenCalledWith(
+        'company-1',
+        'checkout-1',
+        expect.objectContaining({ paymentProvider: 'stripe' }),
+        undefined,
+        undefined,
+        expect.objectContaining({ paid: expect.any(Object) }),
+      );
+      expect(payment.finalizeGatewayPaymentForOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'stripe',
+          amountMinor: 2_500_000,
+          currency: 'NGN',
+          settlementModel: 'platform_seller',
+          platformFeeMinor: null,
+          meta: expect.objectContaining({
+            charged: { currency: 'GBP', amountMinor: 1500, fxRate: '0.0006' },
+            stripe: { sessionId: 'cs_1', paymentIntentId: 'pi_1' },
+          }),
+        }),
+      );
+      expect(orderPaidAdmin.sendOrderPaidAdminEmail).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: 25_000, currency: 'NGN' }),
+      );
+      // SalesCenta now owes the merchant their naira sale.
+      expect(wallet.creditSale).toHaveBeenCalledWith({
+        companyId: 'company-1',
+        storeId: 'store-1',
+        orderId: 'order-1',
+        paymentId: 'payment-1',
+        amountMinor: 2_500_000,
+        currency: 'NGN',
+      });
+    });
+
+    it('waits while the Stripe page is still open', async () => {
+      stripe.retrieveCheckoutSession.mockResolvedValue(
+        paidSession({ state: 'open' }),
+      );
+      await expect(service.confirm(stripeAttempt() as any)).resolves.toEqual({
+        state: 'pending',
+      });
+      expect(checkout.complete).not.toHaveBeenCalled();
+    });
+
+    it('reports a Stripe page that expired unpaid', async () => {
+      stripe.retrieveCheckoutSession.mockResolvedValue(
+        paidSession({ state: 'expired' }),
+      );
+      await expect(service.confirm(stripeAttempt() as any)).resolves.toEqual({
+        state: 'failed',
+        message: 'The payment page expired before it was paid',
+      });
+    });
+
+    it('refuses a Stripe charge for a different amount', async () => {
+      stripe.retrieveCheckoutSession.mockResolvedValue(
+        paidSession({ amountMinor: 1400 }),
+      );
+      await expect(service.confirm(stripeAttempt() as any)).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(checkout.complete).not.toHaveBeenCalled();
     });
   });
 });

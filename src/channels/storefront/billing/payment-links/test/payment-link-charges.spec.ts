@@ -177,7 +177,6 @@ describe('Paystack payment-link confirmation', () => {
     const controller = new StorefrontPaymentLinksController(
       { ...paymentLinks, confirmPaystackPayment } as any,
       paystack as any,
-      {} as any,
     );
 
     await controller.verifyPayment(link.token, charge().reference);

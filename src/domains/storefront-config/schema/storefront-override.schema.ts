@@ -183,6 +183,8 @@ export const StorefrontOverridesV1Schema = z
                 wishlist: z.boolean().optional(),
                 cart: z.boolean().optional(),
                 quote: z.boolean().optional(),
+                // The display-currency selector; on unless false.
+                currency: z.boolean().optional(),
               })
               .strict()
               .optional(),

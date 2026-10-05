@@ -1,4 +1,5 @@
 import {
+  numeric,
   pgTable,
   uuid,
   varchar,
@@ -48,8 +49,19 @@ export const checkoutPaymentAttempts = pgTable(
     reference: varchar('reference', { length: 64 }).notNull(),
     accessCode: text('access_code'),
 
+    /** What the shopper is charged, in `currency`. */
     amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
     currency: varchar('currency', { length: 8 }).notNull(),
+    /**
+     * Set when the shopper pays in another currency than the store's (a
+     * Stripe payment to SalesCenta): the checkout total in the store's
+     * currency and the rate it was converted at, locked when the payment
+     * started. The order and its payment are recorded in the store's
+     * currency, so this is what they must match. Null when they're equal.
+     */
+    storeAmountMinor: bigint('store_amount_minor', { mode: 'number' }),
+    storeCurrency: varchar('store_currency', { length: 8 }),
+    fxRate: numeric('fx_rate', { precision: 24, scale: 12 }),
 
     status: varchar('status', { length: 16 })
       .notNull()

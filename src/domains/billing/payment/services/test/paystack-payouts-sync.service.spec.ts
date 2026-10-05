@@ -1,0 +1,284 @@
+import { of } from 'rxjs';
+import {
+  buildPayout,
+  PaystackPayoutsSyncService,
+} from '../paystack-payouts-sync.service';
+
+process.env.PAYSTACK_PLATFORM_SECRET_KEY = 'sk_test_platform';
+
+// The real pair Paystack returned for 4 Oct 2026: SalesCenta's own settlement
+// (no subaccount) and the merchant's, both carrying the whole batch's
+// total_processed.
+const platformSettlement = {
+  id: 11967278,
+  status: 'success',
+  currency: 'NGN',
+  settlement_date: '2026-10-04T00:00:00.000Z',
+  total_processed: 864000,
+  total_fees: 22960,
+  total_amount: 694790,
+  effective_amount: 694790,
+  subaccount: null,
+};
+const merchantSettlement = {
+  id: 11967279,
+  status: 'success',
+  currency: 'NGN',
+  settlement_date: '2026-10-04T00:00:00.000Z',
+  total_processed: 864000,
+  total_fees: 0,
+  total_amount: 146250,
+  effective_amount: 146250,
+  deductions: null,
+  subaccount: { subaccount_code: 'ACCT_mine', account_number: '0123456789' },
+};
+
+const txn = (over: Record<string, unknown> = {}) => ({
+  reference: 'CHK-0123456789ab',
+  amount: 150000,
+  fees: 2250,
+  fees_split: { integration: 1500, subaccount: 146250 },
+  channel: 'bank_transfer',
+  paid_at: '2026-10-03T07:31:00.000Z',
+  subaccount: { subaccount_code: 'ACCT_mine' },
+  ...over,
+});
+
+describe('buildPayout', () => {
+  it("adds up the merchant's own sales and fees, and checks them against what Paystack paid", () => {
+    const { payout, items } = buildPayout(
+      merchantSettlement,
+      [txn()],
+      new Map([['CHK-0123456789ab', 'payment-169']]),
+    );
+
+    expect(payout).toEqual({
+      status: 'success',
+      currency: 'NGN',
+      settlementDate: new Date('2026-10-04T00:00:00.000Z'),
+      paidOutMinor: 146250,
+      salesMinor: 150000,
+      paystackFeeMinor: 2250,
+      platformFeeMinor: 1500,
+      deductionsMinor: null,
+      itemCount: 1,
+      unmatchedMinor: 0,
+    });
+    expect(items).toEqual([
+      {
+        reference: 'CHK-0123456789ab',
+        channel: 'bank_transfer',
+        paidAt: new Date('2026-10-03T07:31:00.000Z'),
+        amountMinor: 150000,
+        paystackFeeMinor: 2250,
+        platformFeeMinor: 1500,
+        merchantMinor: 146250,
+        paymentId: 'payment-169',
+      },
+    ]);
+  });
+
+  it("keeps only the merchant's transactions: their code, or no code but one of their payments", () => {
+    const { items } = buildPayout(
+      merchantSettlement,
+      [
+        txn(),
+        txn({
+          reference: 'CHK-other',
+          subaccount: { subaccount_code: 'ACCT_someone_else' },
+        }),
+        // SalesCenta's own charge: no subaccount, not a merchant payment.
+        txn({ reference: 'SUB-123', subaccount: null }),
+        // No code on the row, but it is the merchant's payment.
+        txn({ reference: 'CHK-no-code', subaccount: {} }),
+      ],
+      new Map([
+        ['CHK-0123456789ab', 'payment-169'],
+        ['CHK-no-code', 'payment-170'],
+      ]),
+    );
+
+    expect(items.map((i) => i.reference)).toEqual([
+      'CHK-0123456789ab',
+      'CHK-no-code',
+    ]);
+  });
+
+  it('flags a payout that pays less than its transactions add up to', () => {
+    const { payout } = buildPayout(
+      { ...merchantSettlement, total_amount: 100000, effective_amount: 100000 },
+      [txn()],
+      new Map(),
+    );
+
+    expect(payout.unmatchedMinor).toBe(100000 - 146250);
+  });
+});
+
+describe('PaystackPayoutsSyncService.sync', () => {
+  let results: unknown[][];
+  let inserted: Record<string, unknown>[][];
+  let routes: Record<string, (params: any) => any>;
+  let http: { get: jest.Mock };
+  let service: PaystackPayoutsSyncService;
+
+  beforeEach(() => {
+    results = [];
+    inserted = [];
+    routes = {};
+    const db: any = {};
+    for (const m of [
+      'select',
+      'from',
+      'where',
+      'limit',
+      'insert',
+      'onConflictDoUpdate',
+      'onConflictDoNothing',
+      'returning',
+      'delete',
+    ]) {
+      db[m] = jest.fn(() => db);
+    }
+    db.values = jest.fn((rows: any) => {
+      inserted.push(Array.isArray(rows) ? rows : [rows]);
+      return db;
+    });
+    db.execute = jest.fn(() => Promise.resolve(results.shift() ?? []));
+    db.transaction = jest.fn((fn: (tx: any) => unknown) => fn(db));
+
+    http = {
+      get: jest.fn((url: string, opts: { params: any }) => {
+        const path = url.replace('https://api.paystack.co', '');
+        const handler = routes[path];
+        if (!handler) throw new Error(`unexpected Paystack call ${path}`);
+        return of({ data: handler(opts.params) });
+      }),
+    };
+
+    service = new PaystackPayoutsSyncService(db, http as any);
+  });
+
+  const paths = () =>
+    http.get.mock.calls.map(([url]) =>
+      url.replace('https://api.paystack.co', ''),
+    );
+
+  it("stores the merchant's settlement and skips SalesCenta's own", async () => {
+    results = [
+      [{ companyId: 'company-1', code: 'ACCT_mine' }], // merchants' subaccounts
+      [{ count: 0 }], // nothing synced yet
+      [], // this settlement isn't stored yet
+      [{ id: 'payment-169', reference: 'CHK-0123456789ab' }], // our payments
+      [{ id: 'payout-1' }], // the stored payout
+    ];
+    routes['/settlement'] = () => ({
+      data: [platformSettlement, merchantSettlement],
+      meta: { pageCount: 1 },
+    });
+    routes['/settlement/11967279/transactions'] = () => ({
+      data: [txn()],
+      meta: { pageCount: 1 },
+    });
+
+    const result = await service.sync(new Date('2026-10-05T08:00:00.000Z'));
+
+    expect(result).toEqual({ settlements: 2, stored: 1 });
+    expect(paths()).not.toContain('/settlement/11967278/transactions');
+    expect(inserted[0][0]).toMatchObject({
+      companyId: 'company-1',
+      provider: 'paystack',
+      providerPayoutId: 11967279,
+      subaccountCode: 'ACCT_mine',
+      paidOutMinor: 146250,
+      salesMinor: 150000,
+      unmatchedMinor: 0,
+      // The merchant's bank details stay out of the stored copy.
+      raw: expect.objectContaining({
+        subaccount: { subaccount_code: 'ACCT_mine' },
+      }),
+    });
+    expect(inserted[1]).toEqual([
+      expect.objectContaining({
+        companyId: 'company-1',
+        payoutId: 'payout-1',
+        reference: 'CHK-0123456789ab',
+        paymentId: 'payment-169',
+      }),
+    ]);
+  });
+
+  it('backfills 90 days on the first run and re-reads 14 after that', async () => {
+    routes['/settlement'] = () => ({ data: [], meta: { pageCount: 1 } });
+
+    results = [[{ companyId: 'company-1', code: 'ACCT_mine' }], [{ count: 0 }]];
+    await service.sync(new Date('2026-10-05T08:00:00.000Z'));
+    results = [[{ companyId: 'company-1', code: 'ACCT_mine' }], [{ count: 3 }]];
+    await service.sync(new Date('2026-10-05T20:00:00.000Z'));
+
+    expect(http.get.mock.calls.map(([, opts]) => opts.params)).toEqual([
+      expect.objectContaining({ from: '2026-07-07', to: '2026-10-06' }),
+      expect.objectContaining({ from: '2026-09-21', to: '2026-10-06' }),
+    ]);
+  });
+
+  it("doesn't re-read a payout already stored as paid", async () => {
+    results = [
+      [{ companyId: 'company-1', code: 'ACCT_mine' }],
+      [{ count: 1 }],
+      [{ status: 'success' }], // already stored, paid
+    ];
+    routes['/settlement'] = () => ({
+      data: [merchantSettlement],
+      meta: { pageCount: 1 },
+    });
+
+    const result = await service.sync(new Date('2026-10-05T20:00:00.000Z'));
+
+    expect(result).toEqual({ settlements: 1, stored: 0 });
+    expect(paths()).toEqual(['/settlement']);
+  });
+
+  it('updates a payout that was still processing', async () => {
+    results = [
+      [{ companyId: 'company-1', code: 'ACCT_mine' }],
+      [{ count: 1 }],
+      [{ status: 'processing' }],
+      [],
+      [{ id: 'payout-1' }],
+    ];
+    routes['/settlement'] = () => ({
+      data: [merchantSettlement],
+      meta: { pageCount: 1 },
+    });
+    routes['/settlement/11967279/transactions'] = () => ({
+      data: [txn()],
+      meta: { pageCount: 1 },
+    });
+
+    const result = await service.sync(new Date('2026-10-05T20:00:00.000Z'));
+
+    expect(result).toEqual({ settlements: 1, stored: 1 });
+    expect(inserted[0][0]).toMatchObject({ status: 'success' });
+  });
+
+  it('fills an empty table on start, and leaves a filled one to the schedule', async () => {
+    const run = jest.spyOn(service, 'runSync').mockResolvedValue(undefined);
+
+    results = [[{ count: 0 }]];
+    await service.syncIfEmpty();
+    results = [[{ count: 4 }]];
+    await service.syncIfEmpty();
+
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing without any merchant on a subaccount', async () => {
+    results = [[]];
+
+    await expect(
+      service.sync(new Date('2026-10-05T08:00:00.000Z')),
+    ).resolves.toEqual({ settlements: 0, stored: 0 });
+    expect(http.get).not.toHaveBeenCalled();
+  });
+});

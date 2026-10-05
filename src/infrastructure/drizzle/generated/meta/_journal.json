@@ -995,6 +995,13 @@
       "when": 1791050977406,
       "tag": "0141_add_checkout_payment_attempts",
       "breakpoints": true
+    },
+    {
+      "idx": 142,
+      "version": "7",
+      "when": 1791190648779,
+      "tag": "0142_add_payouts",
+      "breakpoints": true
     }
   ]
 }

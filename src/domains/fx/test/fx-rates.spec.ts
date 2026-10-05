@@ -84,6 +84,12 @@ describe('displayCurrencyCodes', () => {
       displayCurrencyCodes('NGN', ['gbp', 'GBP', 'ngn', ' usd ', 'pounds']),
     ).toEqual(['GBP', 'USD']);
   });
+
+  it('offers only USD, GBP, EUR and CAD', () => {
+    expect(
+      displayCurrencyCodes('NGN', ['AUD', 'GBP', 'KES', 'ZAR', 'CAD', 'GHS']),
+    ).toEqual(['GBP', 'CAD']);
+  });
 });
 
 describe('withDisplayBuffer', () => {

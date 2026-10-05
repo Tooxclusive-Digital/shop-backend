@@ -88,10 +88,24 @@ export function crossRates(
 }
 
 /**
+ * The only currencies shoppers can view prices in. Kept to ones Stripe can
+ * charge for us, so the same list works once SalesCenta sells abroad on a
+ * merchant's behalf and the shown price becomes the charged price.
+ */
+export const DISPLAY_CURRENCIES: readonly string[] = [
+  'USD',
+  'GBP',
+  'EUR',
+  'CAD',
+];
+
+/**
  * The currencies a store offers shoppers besides its own, from
- * `stores.supported_currencies`: upper-cased, de-duplicated, and without
- * the store's own currency. Empty means the feature is off — the default
- * for every store, since the column is null or just the store currency.
+ * `stores.supported_currencies`: upper-cased, de-duplicated, limited to
+ * DISPLAY_CURRENCIES, and without the store's own currency. Empty means the
+ * feature is off — the default for every store, since the column is null or
+ * just the store currency. Codes saved before the list was narrowed (AUD,
+ * KES...) are ignored here rather than migrated away.
  */
 export function displayCurrencyCodes(
   storeCurrency: string | null | undefined,
@@ -103,7 +117,7 @@ export function displayCurrencyCodes(
     const code = String(value ?? '')
       .trim()
       .toUpperCase();
-    if (isCurrencyCode(code) && code !== own) codes.add(code);
+    if (DISPLAY_CURRENCIES.includes(code) && code !== own) codes.add(code);
   }
   return [...codes];
 }

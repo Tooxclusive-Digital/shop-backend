@@ -1,5 +1,6 @@
 import {
   pgTable,
+  text,
   uuid,
   varchar,
   bigint,
@@ -14,9 +15,15 @@ import { payments } from './payments.schema';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 
 /**
- * One row per Paystack settlement paid to a merchant's subaccount, copied
- * in by the payouts sync (PaystackPayoutsSyncService) twice a day. The
- * payouts pages read only this; they never call Paystack.
+ * Money paid out to a merchant. Two kinds, told apart by `provider`:
+ *
+ * - `paystack`: a Paystack settlement paid to the merchant's subaccount,
+ *   copied in by the payouts sync (PaystackPayoutsSyncService) twice a day.
+ *   The payouts pages read only these; they never call Paystack.
+ * - `wallet`: SalesCenta paying the merchant what it owes them for sales it
+ *   made as the seller (merchant_wallet_entries), sent as a Paystack
+ *   Transfer from SalesCenta's balance once approved (WalletPayoutsService).
+ *   The Paystack-settlement columns are null for these.
  *
  * Paystack's own total_processed / total_fees cover the whole settlement
  * batch (every merchant and SalesCenta), so sales and fees here are added up
@@ -33,13 +40,17 @@ export const payouts = pgTable(
       .references(() => companies.id, { onDelete: 'cascade' }),
 
     provider: varchar('provider', { length: 16 }).notNull(),
-    /** Paystack's settlement id; the payouts pages use it as the payout's id. */
-    providerPayoutId: bigint('provider_payout_id', {
-      mode: 'number',
-    }).notNull(),
-    subaccountCode: varchar('subaccount_code', { length: 64 }).notNull(),
+    /** Paystack's settlement id; the payouts pages use it as the payout's id.
+     *  Null for a wallet payout. */
+    providerPayoutId: bigint('provider_payout_id', { mode: 'number' }),
+    /** Null for a wallet payout. */
+    subaccountCode: varchar('subaccount_code', { length: 64 }),
 
-    /** Paystack's settlement status: success, processing, pending, failed. */
+    /**
+     * Paystack's settlement status: success, processing, pending, failed.
+     * A wallet payout: pending_approval, then processing once its transfer
+     * is sent, then success or failed.
+     */
     status: varchar('status', { length: 16 }).notNull(),
     currency: varchar('currency', { length: 8 }).notNull(),
     settlementDate: timestamp('settlement_date', { withTimezone: true }),
@@ -64,6 +75,17 @@ export const payouts = pgTable(
     /** Paystack's settlement object as last fetched, for investigating a payout. */
     raw: jsonb('raw'),
 
+    // --- Wallet payouts only --------------------------------------------
+    /** Our transfer reference (unique per Paystack account), set when the run is created. */
+    transferReference: varchar('transfer_reference', { length: 64 }),
+    /** Paystack's transfer and recipient codes, once sent. */
+    transferCode: varchar('transfer_code', { length: 64 }),
+    recipientCode: varchar('recipient_code', { length: 64 }),
+    /** Who approved it in the support app, and when. */
+    approvedBy: text('approved_by'),
+    approvedAt: timestamp('approved_at', { withTimezone: true }),
+    failureReason: text('failure_reason'),
+
     syncedAt: timestamp('synced_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -80,6 +102,7 @@ export const payouts = pgTable(
       t.providerPayoutId,
     ),
     index('payouts_company_date_idx').on(t.companyId, t.settlementDate),
+    uniqueIndex('payouts_transfer_reference_uq').on(t.transferReference),
   ],
 );
 

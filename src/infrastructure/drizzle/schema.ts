@@ -146,6 +146,7 @@ export * from './schema/billing/bank-accounts.schema';
 export * from './schema/billing/payment/payment-provider-connections.schema';
 export * from './schema/billing/payment/payment-links.schema';
 export * from './schema/billing/payment/payouts.schema';
+export * from './schema/billing/payment/merchant-wallet-entries.schema';
 // TAXES
 export * from './schema/billing/tax/taxes.schema';
 

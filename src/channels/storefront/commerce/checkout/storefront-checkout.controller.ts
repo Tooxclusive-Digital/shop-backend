@@ -14,6 +14,7 @@ import { SetCheckoutShippingDto } from './dto/set-checkout-shipping.dto';
 import { SetCheckoutPickupDto } from './dto/set-checkout-pickup.dto';
 import { CompleteCheckoutDto } from './dto/complete-checkout.dto';
 import { StartCardPaymentDto } from './dto/start-card-payment.dto';
+import { StartStripePaymentDto } from './dto/start-stripe-payment.dto';
 import { CheckoutCardPaymentService } from 'src/domains/commerce/checkout/checkout-card-payment.service';
 import { StorefrontGuard } from '../../common/guard/storefront.guard';
 import { CheckoutService } from 'src/domains/commerce/checkout/checkout.service';
@@ -166,6 +167,53 @@ export class StorefrontCheckoutController {
   // Confirms with Paystack on the way, so it doubles as the shopper's "did it go through?"
   @Get(':checkoutId/paystack/status')
   cardPaymentStatus(
+    @CurrentCompanyId() companyId: string,
+    @CurrentStoreId() storeId: string,
+    @Param('checkoutId') checkoutId: string,
+    @Query('reference') reference: string,
+  ) {
+    return this.cardPayments.status(
+      companyId,
+      storeId,
+      checkoutId,
+      reference ?? '',
+    );
+  }
+
+  // --------------------------------
+  // Card payment (Stripe, to SalesCenta): a shopper paying in another
+  // currency than the store's. Same flow as Paystack: no order until paid.
+  // --------------------------------
+
+  // The checkout converted into the shopper's currency, for the checkout page.
+  @Get(':checkoutId/stripe/quote')
+  stripeQuote(
+    @CurrentCompanyId() companyId: string,
+    @CurrentStoreId() storeId: string,
+    @Param('checkoutId') checkoutId: string,
+    @Query('currency') currency: string,
+  ) {
+    return this.cardPayments.quote(
+      companyId,
+      storeId,
+      checkoutId,
+      currency ?? '',
+    );
+  }
+
+  @Post(':checkoutId/stripe/start')
+  startStripePayment(
+    @CurrentCompanyId() companyId: string,
+    @CurrentStoreId() storeId: string,
+    @Param('checkoutId') checkoutId: string,
+    @Body() dto: StartStripePaymentDto,
+  ) {
+    return this.cardPayments.startStripe(companyId, storeId, checkoutId, dto);
+  }
+
+  // Same as the Paystack status: confirm() asks whichever provider the attempt used.
+  @Get(':checkoutId/stripe/status')
+  stripePaymentStatus(
     @CurrentCompanyId() companyId: string,
     @CurrentStoreId() storeId: string,
     @Param('checkoutId') checkoutId: string,

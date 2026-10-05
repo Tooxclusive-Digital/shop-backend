@@ -88,10 +88,12 @@ export type CompleteCheckoutOptions = {
   };
 };
 
-// Card checkouts create their order once Paystack confirms the money, not up front.
-function isPaystackCard(dto: CompleteCheckoutInput | undefined) {
+// Card checkouts create their order once the provider confirms the money,
+// not up front: Paystack, and Stripe (paying SalesCenta in another currency).
+function isCardCheckout(dto: CompleteCheckoutInput | undefined) {
   return (
-    dto?.paymentMethodType === 'gateway' && dto?.paymentProvider === 'paystack'
+    dto?.paymentMethodType === 'gateway' &&
+    (dto?.paymentProvider === 'paystack' || dto?.paymentProvider === 'stripe')
   );
 }
 
@@ -1744,7 +1746,7 @@ export class CheckoutService {
     ip?: string,
     options: CompleteCheckoutOptions = {},
   ) {
-    if (!options.paid && isPaystackCard(dto)) {
+    if (!options.paid && isCardCheckout(dto)) {
       throw new BadRequestException(
         'Card payments start from the checkout; the order is created once the payment is confirmed.',
       );

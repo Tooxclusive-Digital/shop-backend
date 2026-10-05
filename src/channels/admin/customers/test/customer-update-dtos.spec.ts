@@ -3,6 +3,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { UpdateCustomerAdminDto } from '../dto/update-customer-admin.dto';
 import { UpdateCustomerAddressAdminDto } from '../dto/update-customer-address-admin.dto';
+import { CreateCustomerDto } from '../dto/register-customer.dto';
 import { clearable } from 'src/domains/customers/admin-customers.service';
 
 // The admin forms send a cleared field as "". It used to fail validation (a
@@ -60,6 +61,27 @@ describe('customer update DTOs', () => {
       line2: null,
       postalCode: null,
       line1: '4 Onitolo Road',
+    });
+  });
+});
+
+describe('CreateCustomerDto', () => {
+  // A business added from the admin gets its own name and company, not a
+  // contact's name or its email as the name on its invoices.
+  it('accepts a customer name, company and tax ID', async () => {
+    const dto = plainToInstance(CreateCustomerDto, {
+      storeId: 'store-1',
+      email: 'accounts@wheatbaker.test',
+      displayName: 'The Wheatbaker Hotel',
+      companyName: 'Wheatbaker Hospitality Ltd',
+      taxId: 'TIN-9',
+    });
+
+    expect(await validate(dto, { whitelist: true })).toEqual([]);
+    expect(dto).toMatchObject({
+      displayName: 'The Wheatbaker Hotel',
+      companyName: 'Wheatbaker Hospitality Ltd',
+      taxId: 'TIN-9',
     });
   });
 });

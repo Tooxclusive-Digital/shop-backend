@@ -762,7 +762,7 @@ export class AdminCustomersService {
     const inviteExpiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24); // 24 hours
 
     // 3) create customer (canonical)
-    const displayName = this.buildDisplayName(dto);
+    const displayName = dto.displayName?.trim() || this.buildDisplayName(dto);
 
     // Customer, credentials and any address go in together: a customer
     // with no credentials cannot log in and a half-written record is
@@ -777,6 +777,8 @@ export class AdminCustomersService {
           storeId: dto.storeId ?? null,
           firstName: dto.firstName,
           lastName: dto.lastName,
+          companyName: dto.companyName?.trim() || null,
+          taxId: dto.taxId?.trim() || null,
           billingEmail: loginEmail, // optional convenience, not auth
           phone: dto.phone,
           marketingOptIn: dto.marketingOptIn ?? false,

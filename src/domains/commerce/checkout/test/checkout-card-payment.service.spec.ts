@@ -94,6 +94,7 @@ describe('CheckoutCardPaymentService', () => {
     retrieveCheckoutSession: jest.Mock;
   };
   let rates: { getChargeRate: jest.Mock };
+  let wallet: { creditSale: jest.Mock };
   let service: CheckoutCardPaymentService;
 
   beforeEach(() => {
@@ -120,6 +121,7 @@ describe('CheckoutCardPaymentService', () => {
     };
     payment = {
       finalizeGatewayPaymentForOrder: jest.fn().mockResolvedValue({
+        paymentId: 'payment-1',
         alreadyProcessed: false,
         orderFullyPaid: true,
       }),
@@ -134,6 +136,7 @@ describe('CheckoutCardPaymentService', () => {
       }),
       retrieveCheckoutSession: jest.fn(),
     };
+    wallet = { creditSale: jest.fn().mockResolvedValue(undefined) };
     rates = {
       getChargeRate: jest
         .fn()
@@ -153,6 +156,7 @@ describe('CheckoutCardPaymentService', () => {
       subaccounts as any,
       stripe as any,
       rates as any,
+      wallet as any,
     );
   });
 
@@ -337,6 +341,8 @@ describe('CheckoutCardPaymentService', () => {
         expect.objectContaining({ status: 'paid', orderId: 'order-1' }),
       );
       expect(orderPaidAdmin.sendOrderPaidAdminEmail).toHaveBeenCalledTimes(1);
+      // The merchant was paid by Paystack directly; nothing is owed.
+      expect(wallet.creditSale).not.toHaveBeenCalled();
     });
 
     it("doesn't email the merchant again for a payment already recorded", async () => {
@@ -733,6 +739,15 @@ describe('CheckoutCardPaymentService', () => {
       expect(orderPaidAdmin.sendOrderPaidAdminEmail).toHaveBeenCalledWith(
         expect.objectContaining({ amount: 25_000, currency: 'NGN' }),
       );
+      // SalesCenta now owes the merchant their naira sale.
+      expect(wallet.creditSale).toHaveBeenCalledWith({
+        companyId: 'company-1',
+        storeId: 'store-1',
+        orderId: 'order-1',
+        paymentId: 'payment-1',
+        amountMinor: 2_500_000,
+        currency: 'NGN',
+      });
     });
 
     it('waits while the Stripe page is still open', async () => {

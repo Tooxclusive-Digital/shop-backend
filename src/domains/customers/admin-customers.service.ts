@@ -41,6 +41,13 @@ type Derived = {
   rawEmail: string | null; // real email only (billing)
 };
 
+// An update's optional text field: undefined leaves the column alone, null or
+// blank clears it, anything else is saved trimmed.
+export function clearable(value: string | null | undefined) {
+  if (value === undefined) return undefined;
+  return value?.trim() || null;
+}
+
 @Injectable()
 export class AdminCustomersService {
   constructor(
@@ -942,7 +949,10 @@ export class AdminCustomersService {
     return this.db
       .select({
         id: customers.id,
-        displayName: customers.firstName,
+        // Was customers.firstName, so a business customer with no first name
+        // showed in the customer picker by their email.
+        displayName: customers.displayName,
+        companyName: customers.companyName,
         firstName: customers.firstName,
         lastName: customers.lastName,
         billingEmail: customers.billingEmail,
@@ -1304,6 +1314,8 @@ export class AdminCustomersService {
             id: customers.id,
             companyId: customers.companyId,
             displayName: customers.displayName,
+            companyName: customers.companyName,
+            taxId: customers.taxId,
             billingEmail: customers.billingEmail,
             firstName: customers.firstName,
             lastName: customers.lastName,
@@ -1397,14 +1409,18 @@ export class AdminCustomersService {
     const [row] = await this.db
       .update(customers)
       .set({
-        displayName: dto.displayName ?? undefined,
+        // The name printed on invoices and quotes: never cleared.
+        displayName: dto.displayName?.trim() || undefined,
+        // undefined leaves a field alone; null (a cleared field) clears it.
+        companyName: clearable(dto.companyName),
         billingEmail:
           dto.billingEmail !== undefined
             ? (dto.billingEmail?.trim().toLowerCase() ?? null)
             : undefined,
-        firstName: dto.firstName ?? undefined,
-        lastName: dto.lastName ?? undefined,
-        phone: dto.phone ?? undefined,
+        firstName: clearable(dto.firstName),
+        lastName: clearable(dto.lastName),
+        phone: clearable(dto.phone),
+        taxId: clearable(dto.taxId),
         marketingOptIn: dto.marketingOptIn ?? undefined,
         isActive: dto.isActive ?? undefined,
         updatedAt: new Date(),
@@ -1415,14 +1431,25 @@ export class AdminCustomersService {
       .returning({
         id: customers.id,
         displayName: customers.displayName,
+        companyName: customers.companyName,
         billingEmail: customers.billingEmail,
         firstName: customers.firstName,
         lastName: customers.lastName,
         phone: customers.phone,
+        taxId: customers.taxId,
         marketingOptIn: customers.marketingOptIn,
         isActive: customers.isActive,
       })
-      .execute();
+      .execute()
+      .catch((err: any) => {
+        // uq_customers_company_store_billing_email
+        if (err?.code === '23505' || err?.cause?.code === '23505') {
+          throw new BadRequestException(
+            'Another customer in this store already uses that email.',
+          );
+        }
+        throw err;
+      });
 
     if (!row)
       throw new NotFoundException('Customer not found or update failed');
@@ -1434,6 +1461,8 @@ export class AdminCustomersService {
       changes: {
         before: {
           displayName: before.displayName ?? null,
+          companyName: before.companyName ?? null,
+          taxId: before.taxId ?? null,
           billingEmail: before.billingEmail ?? null,
           firstName: before.firstName ?? null,
           lastName: before.lastName ?? null,
@@ -1443,6 +1472,8 @@ export class AdminCustomersService {
         },
         after: {
           displayName: row.displayName ?? null,
+          companyName: row.companyName ?? null,
+          taxId: row.taxId ?? null,
           billingEmail: row.billingEmail ?? null,
           firstName: row.firstName ?? null,
           lastName: row.lastName ?? null,
@@ -1510,18 +1541,20 @@ export class AdminCustomersService {
     const [updated] = await this.db
       .update(customerAddresses)
       .set({
-        label: dto.label ?? undefined,
-        addressee: dto.addressee ?? undefined,
-        companyName: dto.companyName ?? undefined,
-        firstName: dto.firstName ?? undefined,
-        lastName: dto.lastName ?? undefined,
+        // undefined leaves a field alone; null (a cleared field) clears it.
+        // line1, city and country can't be empty, so null leaves them alone.
+        label: clearable(dto.label),
+        addressee: clearable(dto.addressee),
+        companyName: clearable(dto.companyName),
+        firstName: clearable(dto.firstName),
+        lastName: clearable(dto.lastName),
         line1: dto.line1 ?? undefined,
-        line2: dto.line2 ?? undefined,
+        line2: clearable(dto.line2),
         city: dto.city ?? undefined,
-        state: dto.state ?? undefined,
-        postalCode: dto.postalCode ?? undefined,
+        state: clearable(dto.state),
+        postalCode: clearable(dto.postalCode),
         country: dto.country ?? undefined,
-        phone: dto.phone ?? undefined,
+        phone: clearable(dto.phone),
         isDefaultBilling: dto.isDefaultBilling ?? undefined,
         isDefaultShipping: dto.isDefaultShipping ?? undefined,
         updatedAt: new Date(),

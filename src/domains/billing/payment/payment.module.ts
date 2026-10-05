@@ -10,6 +10,7 @@ import { PaymentMethodsService } from './services/payment-methods.service';
 import { PaystackService } from './services/paystack.service';
 import { StripeService } from './services/stripe.service';
 import { StripeConnectService } from './services/stripe-connect.service';
+import { StripeSalescentaService } from './services/stripe-salescenta.service';
 import { PaystackSubaccountsService } from './services/paystack-subaccounts.service';
 import { PaystackRefundsService } from './services/paystack-refunds.service';
 import { PaystackPayoutsService } from './services/paystack-payouts.service';
@@ -35,6 +36,7 @@ import { InventoryLedgerService } from 'src/domains/commerce/inventory/services/
     PaystackService,
     StripeService,
     StripeConnectService,
+    StripeSalescentaService,
     PaystackSubaccountsService,
     PaystackRefundsService,
     PaystackPayoutsService,
@@ -53,6 +55,7 @@ import { InventoryLedgerService } from 'src/domains/commerce/inventory/services/
     PaystackService,
     StripeService,
     StripeConnectService,
+    StripeSalescentaService,
     PaystackSubaccountsService,
     PaystackRefundsService,
     PaystackPayoutsService,

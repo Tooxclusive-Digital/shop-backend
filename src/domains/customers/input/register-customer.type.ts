@@ -12,6 +12,10 @@ export type RegisterCustomerInput = {
 export type CreateCustomerInput = {
   storeId: string;
   email: string;
+  /** Printed on invoices and quotes; defaults to the contact's name, else the email. */
+  displayName?: string;
+  companyName?: string;
+  taxId?: string;
   firstName?: string;
   lastName?: string;
   phone?: string;

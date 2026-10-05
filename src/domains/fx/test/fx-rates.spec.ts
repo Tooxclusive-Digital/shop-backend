@@ -2,6 +2,7 @@ import {
   crossRates,
   displayCurrencyCodes,
   parseExchangeRateApi,
+  withDisplayBuffer,
 } from '../fx-rates';
 
 describe('parseExchangeRateApi', () => {
@@ -82,5 +83,15 @@ describe('displayCurrencyCodes', () => {
     expect(
       displayCurrencyCodes('NGN', ['gbp', 'GBP', 'ngn', ' usd ', 'pounds']),
     ).toEqual(['GBP', 'USD']);
+  });
+});
+
+describe('withDisplayBuffer', () => {
+  it('shows converted prices 3% above the plain conversion', () => {
+    // ₦165,000 at today's NGN→GBP rate is about £93.66; with the margin,
+    // about £96.47, which the storefront rounds up to £97.
+    const ngnToGbp = 0.7557 / 1331.2792;
+    expect(165_000 * ngnToGbp).toBeCloseTo(93.66, 2);
+    expect(165_000 * withDisplayBuffer(ngnToGbp)).toBeCloseTo(96.47, 2);
   });
 });

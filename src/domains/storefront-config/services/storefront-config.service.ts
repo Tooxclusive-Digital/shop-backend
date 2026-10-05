@@ -12,7 +12,10 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { ExchangeRatesService } from 'src/domains/fx/exchange-rates.service';
-import { displayCurrencyCodes } from 'src/domains/fx/fx-rates';
+import {
+  displayCurrencyCodes,
+  withDisplayBuffer,
+} from 'src/domains/fx/fx-rates';
 import {
   stores,
   storeDomains, // <-- add this import; rename if your table is named differently
@@ -286,7 +289,9 @@ export class StorefrontConfigService {
       );
       const options = codes
         .filter((code) => rates[code] > 0)
-        .map((code) => ({ code, rate: rates[code] }));
+        // The 3% display margin is baked into the rate, so the storefront
+        // multiplies and rounds without applying anything of its own.
+        .map((code) => ({ code, rate: withDisplayBuffer(rates[code]) }));
       if (!options.length) return undefined;
 
       return {

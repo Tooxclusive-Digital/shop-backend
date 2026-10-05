@@ -178,8 +178,8 @@ export class MerchantWalletService {
             id: account.id,
             bankName: account.bankName,
             accountName: account.accountName,
-            // Their own account, but the last four is enough to recognise it.
-            accountNumberLast4: account.accountNumber.slice(-4),
+            // In full: it's their own account, and they need to check it's right.
+            accountNumber: account.accountNumber,
             // A transfer needs the bank code; without it payouts can't go out.
             canReceivePayouts: !!account.bankCode,
           }

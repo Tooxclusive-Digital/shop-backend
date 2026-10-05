@@ -75,7 +75,9 @@ const startOf = (day: string) => new Date(`${day}T00:00:00.000Z`);
 function toPayout(row: typeof payouts.$inferSelect): Payout {
   return {
     // Paystack's settlement id: the admin's payout links already use it.
-    id: row.providerPayoutId,
+    // Only Paystack settlements reach here (queries filter provider), and
+    // every one has an id; wallet payouts are listed by WalletPayoutsService.
+    id: Number(row.providerPayoutId),
     status: row.status,
     currency: row.currency,
     settlementDate: row.settlementDate
@@ -117,6 +119,7 @@ export class PaystackPayoutsService {
       .where(
         and(
           eq(payouts.companyId, companyId),
+          eq(payouts.provider, 'paystack'),
           gte(payouts.settlementDate, startOf(from)),
           lt(payouts.settlementDate, startOf(addDays(to, 1))),
           filter.status ? eq(payouts.status, filter.status) : undefined,
@@ -201,6 +204,7 @@ export class PaystackPayoutsService {
       .where(
         and(
           eq(payoutItems.companyId, payments.companyId),
+          eq(payouts.provider, 'paystack'),
           eq(payouts.status, 'success'),
           or(
             eq(payoutItems.paymentId, payments.id),

@@ -210,3 +210,6 @@ export * from './schema/subscriptions/subscription-addons.schema';
 export * from './schema/subscriptions/subscription-invoice-counters.schema';
 export * from './schema/booking/booking-locations.schema';
 export * from './schema/expenses/expenses.schema';
+
+// Exchange rates (display-only currency conversion)
+export * from './schema/fx/exchange-rates.schema';

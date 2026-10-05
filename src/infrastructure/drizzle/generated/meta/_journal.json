@@ -1002,6 +1002,13 @@
       "when": 1791190648779,
       "tag": "0142_add_payouts",
       "breakpoints": true
+    },
+    {
+      "idx": 143,
+      "version": "7",
+      "when": 1791200139438,
+      "tag": "0143_add_exchange_rates",
+      "breakpoints": true
     }
   ]
 }

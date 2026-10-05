@@ -14,6 +14,12 @@ export const StorefrontConfigV1Schema = z.object({
         fractionDigits: z.number(),
       })
       .optional(),
+    // Other currencies the store shows prices in, each with today's rate
+    // from `currency`. Display only; checkout charges in `currency`.
+    displayCurrencies: z
+      .array(z.object({ code: z.string(), rate: z.number().positive() }))
+      .optional(),
+    ratesUpdatedAt: z.string().optional(),
   }),
 
   theme: z.unknown().optional(),

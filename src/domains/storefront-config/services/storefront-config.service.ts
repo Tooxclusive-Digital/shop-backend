@@ -11,6 +11,8 @@ import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { ExchangeRatesService } from 'src/domains/fx/exchange-rates.service';
+import { displayCurrencyCodes } from 'src/domains/fx/fx-rates';
 import {
   stores,
   storeDomains, // <-- add this import; rename if your table is named differently
@@ -58,6 +60,7 @@ export class StorefrontConfigService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
+    private readonly exchangeRates: ExchangeRatesService,
   ) {}
 
   private normalizeHost(host?: string | null): string {
@@ -259,6 +262,47 @@ export class StorefrontConfigService {
   /* ------------------------------------------------------------------ */
   /* Shared resolver: used by runtime + publish validation              */
   /* ------------------------------------------------------------------ */
+  /**
+   * The other currencies a store shows prices in, with today's rate from
+   * its own currency into each — for "≈ £24" on the storefront. Display
+   * only: shoppers still pay in the store's currency.
+   *
+   * Undefined when the store hasn't chosen any, or no rates are stored
+   * yet; a currency without a rate is left out rather than guessed. The
+   * config is cached for five minutes, so a daily rate refresh reaches
+   * storefronts without any revalidation.
+   */
+  private async resolveDisplayCurrencies(
+    storeCurrency: string | null,
+    supported: string[] | null,
+  ) {
+    const codes = displayCurrencyCodes(storeCurrency, supported);
+    if (!storeCurrency || codes.length === 0) return undefined;
+
+    try {
+      const { rates, updatedAt } = await this.exchangeRates.getDisplayRates(
+        storeCurrency.toUpperCase(),
+        codes,
+      );
+      const options = codes
+        .filter((code) => rates[code] > 0)
+        .map((code) => ({ code, rate: rates[code] }));
+      if (!options.length) return undefined;
+
+      return {
+        displayCurrencies: options,
+        ratesUpdatedAt: updatedAt?.toISOString(),
+      };
+    } catch (err: any) {
+      // Prices in the store's own currency are always right; a rates
+      // problem must never break the storefront config.
+      this.logger.warn(
+        `Display currencies unavailable for ${storeCurrency}: ${err?.message ?? err}`,
+      );
+      return undefined;
+    }
+  }
+
   async resolveForStore(
     storeId: string,
     candidateOverride?: OverrideCandidate,
@@ -401,6 +445,11 @@ export class StorefrontConfigService {
     if (effectiveOverride?.pages)
       resolvedPages = deepMerge(resolvedPages, effectiveOverride.pages);
 
+    const displayCurrencies = await this.resolveDisplayCurrencies(
+      store.defaultCurrency,
+      store.supportedCurrencies,
+    );
+
     const resolved = {
       version: 1,
       store: {
@@ -414,6 +463,7 @@ export class StorefrontConfigService {
               fractionDigits: 2,
             }
           : undefined,
+        ...(displayCurrencies ?? {}),
       },
       theme: resolvedTheme,
       ui: resolvedUi,

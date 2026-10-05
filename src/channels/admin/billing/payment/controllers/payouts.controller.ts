@@ -34,13 +34,15 @@ export class PayoutsController extends BaseController {
     return this.payouts.pending(user.companyId);
   }
 
+  // `date` is still accepted from older admin links; payouts are now looked
+  // up by id alone.
   @Get(':settlementId')
   @SetMetadata('permissions', ['billing.payments.read'])
   get(
     @CurrentUser() user: User,
     @Param('settlementId', ParseIntPipe) settlementId: number,
-    @Query() query: GetPayoutQueryDto,
+    @Query() _query: GetPayoutQueryDto,
   ) {
-    return this.payouts.get(user.companyId, settlementId, query.date);
+    return this.payouts.get(user.companyId, settlementId);
   }
 }

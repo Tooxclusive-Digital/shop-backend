@@ -33,6 +33,14 @@ const merchantSettlement = {
   subaccount: { subaccount_code: 'ACCT_mine', account_number: '0123456789' },
 };
 
+const ownPayment = (id: string, over: Record<string, unknown> = {}) => ({
+  id,
+  gatewayFeeMinor: 2250,
+  platformFeeMinor: 1500,
+  merchantSettledMinor: 146250,
+  ...over,
+});
+
 const txn = (over: Record<string, unknown> = {}) => ({
   reference: 'CHK-0123456789ab',
   amount: 150000,
@@ -49,7 +57,7 @@ describe('buildPayout', () => {
     const { payout, items } = buildPayout(
       merchantSettlement,
       [txn()],
-      new Map([['CHK-0123456789ab', 'payment-169']]),
+      new Map([['CHK-0123456789ab', ownPayment('payment-169')]]),
     );
 
     expect(payout).toEqual({
@@ -93,8 +101,8 @@ describe('buildPayout', () => {
         txn({ reference: 'CHK-no-code', subaccount: {} }),
       ],
       new Map([
-        ['CHK-0123456789ab', 'payment-169'],
-        ['CHK-no-code', 'payment-170'],
+        ['CHK-0123456789ab', ownPayment('payment-169')],
+        ['CHK-no-code', ownPayment('payment-170')],
       ]),
     );
 
@@ -102,6 +110,32 @@ describe('buildPayout', () => {
       'CHK-0123456789ab',
       'CHK-no-code',
     ]);
+  });
+
+  // What the sync met on 5 Oct 2026: the settlement's transaction list
+  // carries no split, so the merchant's share has to come from our payment.
+  it("takes fees and the merchant's share from our payment when Paystack's list has no split", () => {
+    const { payout, items } = buildPayout(
+      merchantSettlement,
+      [txn({ fees: undefined, fees_split: undefined, split: undefined })],
+      new Map([['CHK-0123456789ab', ownPayment('payment-169')]]),
+    );
+
+    expect(items[0]).toMatchObject({
+      paystackFeeMinor: 2250,
+      platformFeeMinor: 1500,
+      merchantMinor: 146250,
+    });
+    expect(payout.unmatchedMinor).toBe(0);
+  });
+
+  it("falls back to Paystack's split when we have no record of the payment", () => {
+    const { items } = buildPayout(merchantSettlement, [txn()], new Map());
+
+    expect(items[0]).toMatchObject({
+      merchantMinor: 146250,
+      paymentId: null,
+    });
   });
 
   it('flags a payout that pays less than its transactions add up to', () => {
@@ -169,7 +203,7 @@ describe('PaystackPayoutsSyncService.sync', () => {
       [{ companyId: 'company-1', code: 'ACCT_mine' }], // merchants' subaccounts
       [{ count: 0 }], // nothing synced yet
       [], // this settlement isn't stored yet
-      [{ id: 'payment-169', reference: 'CHK-0123456789ab' }], // our payments
+      [{ ...ownPayment('payment-169'), reference: 'CHK-0123456789ab' }], // our payments
       [{ id: 'payout-1' }], // the stored payout
     ];
     routes['/settlement'] = () => ({
@@ -226,7 +260,7 @@ describe('PaystackPayoutsSyncService.sync', () => {
     results = [
       [{ companyId: 'company-1', code: 'ACCT_mine' }],
       [{ count: 1 }],
-      [{ status: 'success' }], // already stored, paid
+      [{ status: 'success', unmatchedMinor: 0 }], // stored, paid and adds up
     ];
     routes['/settlement'] = () => ({
       data: [merchantSettlement],
@@ -237,6 +271,29 @@ describe('PaystackPayoutsSyncService.sync', () => {
 
     expect(result).toEqual({ settlements: 1, stored: 0 });
     expect(paths()).toEqual(['/settlement']);
+  });
+
+  it("re-reads a paid payout that didn't add up", async () => {
+    results = [
+      [{ companyId: 'company-1', code: 'ACCT_mine' }],
+      [{ count: 1 }],
+      [{ status: 'success', unmatchedMinor: 146250 }],
+      [{ ...ownPayment('payment-169'), reference: 'CHK-0123456789ab' }],
+      [{ id: 'payout-1' }],
+    ];
+    routes['/settlement'] = () => ({
+      data: [merchantSettlement],
+      meta: { pageCount: 1 },
+    });
+    routes['/settlement/11967279/transactions'] = () => ({
+      data: [txn({ fees_split: undefined })],
+      meta: { pageCount: 1 },
+    });
+
+    const result = await service.sync(new Date('2026-10-05T20:00:00.000Z'));
+
+    expect(result).toEqual({ settlements: 1, stored: 1 });
+    expect(inserted[0][0]).toMatchObject({ unmatchedMinor: 0 });
   });
 
   it('updates a payout that was still processing', async () => {
@@ -262,15 +319,17 @@ describe('PaystackPayoutsSyncService.sync', () => {
     expect(inserted[0][0]).toMatchObject({ status: 'success' });
   });
 
-  it('fills an empty table on start, and leaves a filled one to the schedule', async () => {
+  it("syncs on start when the table is empty or a payout doesn't add up, and otherwise leaves it to the schedule", async () => {
     const run = jest.spyOn(service, 'runSync').mockResolvedValue(undefined);
 
-    results = [[{ count: 0 }]];
-    await service.syncIfEmpty();
-    results = [[{ count: 4 }]];
-    await service.syncIfEmpty();
+    results = [[{ stored: 0, unmatched: 0 }]];
+    await service.syncOnStart();
+    results = [[{ stored: 4, unmatched: 1 }]];
+    await service.syncOnStart();
+    results = [[{ stored: 4, unmatched: 0 }]];
+    await service.syncOnStart();
 
-    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledTimes(2);
   });
 
   it('does nothing without any merchant on a subaccount', async () => {

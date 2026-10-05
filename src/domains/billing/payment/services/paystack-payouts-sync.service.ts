@@ -66,23 +66,34 @@ export type BuiltPayout = {
   unmatchedMinor: number;
 };
 
+/** One of the merchant's own payments, with the split recorded when it was confirmed. */
+export type OwnPayment = {
+  id: string;
+  gatewayFeeMinor: number | null;
+  platformFeeMinor: number | null;
+  merchantSettledMinor: number | null;
+};
+
 /**
  * A settlement to a merchant's subaccount, as a payout and its items.
  *
  * Paystack lists a settlement's transactions without promising they are all
  * the merchant's, so a transaction counts only when it carries this
  * settlement's subaccount code, or carries no code and its reference is one
- * of the merchant's own payments (`ownPayments`, reference → payment id).
+ * of the merchant's own payments (`ownPayments`, keyed by reference).
  * SalesCenta's own charges (subscriptions) carry no code and match no
  * merchant payment, so they never count.
  *
  * Paystack's total_processed / total_fees are for the whole batch, so sales
- * and fees are added up from the items; paid out is Paystack's amount.
+ * and fees are added up from the items; paid out is Paystack's amount. A
+ * settlement's transaction list carries no fee split, so each item's fees and
+ * share come from our payment, recorded from Paystack's verify response when
+ * it was confirmed; Paystack's own split is only the fallback.
  */
 export function buildPayout(
   settlement: any,
   transactions: any[],
-  ownPayments: Map<string, string>,
+  ownPayments: Map<string, OwnPayment>,
 ): { payout: BuiltPayout; items: BuiltPayoutItem[] } {
   const code = settlement?.subaccount?.subaccount_code;
 
@@ -95,15 +106,16 @@ export function buildPayout(
     })
     .map((t) => {
       const split = extractSplit(t);
+      const own = ownPayments.get(t.reference);
       return {
         reference: t.reference,
         channel: typeof t?.channel === 'string' ? t.channel : null,
         paidAt: date(t?.paid_at ?? t?.paidAt),
         amountMinor: num(t?.amount) ?? 0,
-        paystackFeeMinor: split.gatewayFeeMinor,
-        platformFeeMinor: split.platformFeeMinor,
-        merchantMinor: split.merchantSettledMinor,
-        paymentId: ownPayments.get(t.reference) ?? null,
+        paystackFeeMinor: own?.gatewayFeeMinor ?? split.gatewayFeeMinor,
+        platformFeeMinor: own?.platformFeeMinor ?? split.platformFeeMinor,
+        merchantMinor: own?.merchantSettledMinor ?? split.merchantSettledMinor,
+        paymentId: own?.id ?? null,
       };
     });
 
@@ -148,20 +160,24 @@ export class PaystackPayoutsSyncService implements OnApplicationBootstrap {
   ) {}
 
   // Until a first sync, merchants would see no payouts and every recent
-  // payment as awaiting; fill an empty table on start rather than wait for
-  // the next 9am or 9pm run.
+  // payment as awaiting, and a payout that didn't add up would wait for the
+  // next run to be corrected; so start-up syncs in either case rather than
+  // waiting for 9am or 9pm.
   onApplicationBootstrap(): void {
-    void this.syncIfEmpty();
+    void this.syncOnStart();
   }
 
-  async syncIfEmpty(): Promise<void> {
+  async syncOnStart(): Promise<void> {
     try {
-      const [{ count }] = await this.db
-        .select({ count: sql<number>`cast(count(*) as int)` })
+      const [{ stored, unmatched }] = await this.db
+        .select({
+          stored: sql<number>`cast(count(*) as int)`,
+          unmatched: sql<number>`cast(count(*) filter (where ${payouts.unmatchedMinor} <> 0) as int)`,
+        })
         .from(payouts)
         .where(eq(payouts.provider, 'paystack'))
         .execute();
-      if (count === 0) await this.runSync();
+      if (stored === 0 || unmatched > 0) await this.runSync();
     } catch (err: any) {
       this.logger.warn(
         `[PaystackPayoutsSync] Start-up sync skipped: ${err?.message}`,
@@ -245,11 +261,16 @@ export class PaystackPayoutsSyncService implements OnApplicationBootstrap {
     return { settlements: settlements.length, stored };
   }
 
-  // A paid settlement's transactions don't change, so it is read once.
+  // A paid settlement's transactions don't change, so one that added up is
+  // read once. One that didn't is read again every run, so it corrects itself
+  // once whatever was missing (e.g. our payment record) is there.
   private async alreadyPaid(settlement: any): Promise<boolean> {
     if (settlement?.status !== 'success') return false;
     const [existing] = await this.db
-      .select({ status: payouts.status })
+      .select({
+        status: payouts.status,
+        unmatchedMinor: payouts.unmatchedMinor,
+      })
       .from(payouts)
       .where(
         and(
@@ -259,7 +280,7 @@ export class PaystackPayoutsSyncService implements OnApplicationBootstrap {
       )
       .limit(1)
       .execute();
-    return existing?.status === 'success';
+    return existing?.status === 'success' && existing.unmatchedMinor === 0;
   }
 
   private async store(companyId: string, code: string, settlement: any) {
@@ -273,7 +294,13 @@ export class PaystackPayoutsSyncService implements OnApplicationBootstrap {
       .filter((r): r is string => typeof r === 'string' && !!r);
     const own = references.length
       ? await this.db
-          .select({ id: payments.id, reference: payments.providerRef })
+          .select({
+            id: payments.id,
+            reference: payments.providerRef,
+            gatewayFeeMinor: payments.gatewayFeeMinor,
+            platformFeeMinor: payments.platformFeeMinor,
+            merchantSettledMinor: payments.merchantSettledMinor,
+          })
           .from(payments)
           .where(
             and(
@@ -284,11 +311,10 @@ export class PaystackPayoutsSyncService implements OnApplicationBootstrap {
           )
           .execute()
       : [];
-    const ownPayments = new Map(
-      own
-        .filter((p): p is { id: string; reference: string } => !!p.reference)
-        .map((p) => [p.reference, p.id]),
-    );
+    const ownPayments = new Map<string, OwnPayment>();
+    for (const { reference, ...payment } of own) {
+      if (reference) ownPayments.set(reference, payment);
+    }
 
     const { payout, items } = buildPayout(
       settlement,
@@ -298,7 +324,7 @@ export class PaystackPayoutsSyncService implements OnApplicationBootstrap {
 
     if (payout.unmatchedMinor !== 0) {
       this.logger.warn(
-        `[PaystackPayoutsSync] Settlement ${settlement.id} (${code}) paid ${payout.paidOutMinor} but its matched transactions add up to ${payout.paidOutMinor - payout.unmatchedMinor}`,
+        `[PaystackPayoutsSync] Settlement ${settlement.id} (${code}) paid ${payout.paidOutMinor} but its ${payout.itemCount} matched of ${transactions.length} transactions add up to ${payout.paidOutMinor - payout.unmatchedMinor}`,
       );
     }
 

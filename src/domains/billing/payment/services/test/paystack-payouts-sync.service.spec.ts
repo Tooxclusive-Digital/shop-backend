@@ -448,6 +448,19 @@ describe('PaystackPayoutsSyncService.sync', () => {
     expect(run).toHaveBeenCalledTimes(2);
   });
 
+  it("doesn't sync on start outside production", () => {
+    const start = jest.spyOn(service, 'syncOnStart');
+    const env = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'development';
+    try {
+      service.onApplicationBootstrap();
+    } finally {
+      process.env.NODE_ENV = env;
+    }
+
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it('does nothing without any merchant on a subaccount', async () => {
     results = [[]];
 

@@ -30,6 +30,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { getPlatformSecretKey } from './paystack-platform.config';
 import { extractSplit } from './paystack.service';
+import { scheduledJobsEnabled } from 'src/infrastructure/schedule/scheduled-jobs';
 
 const BASE_URL = 'https://api.paystack.co';
 const PAGE_SIZE = 100;
@@ -211,6 +212,7 @@ export class PaystackPayoutsSyncService implements OnApplicationBootstrap {
   // next run to be corrected; so start-up syncs in either case rather than
   // waiting for 9am or 9pm.
   onApplicationBootstrap(): void {
+    if (!scheduledJobsEnabled()) return;
     void this.syncOnStart();
   }
 

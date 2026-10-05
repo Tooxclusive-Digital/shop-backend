@@ -24,11 +24,41 @@ import { PaymentService } from 'src/domains/billing/payment/services/payment.ser
 import { PaystackSubaccountsService } from 'src/domains/billing/payment/services/paystack-subaccounts.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { OrderPaidAdminNotificationService } from 'src/domains/notification/email/services/order-paid.service';
+import {
+  SalescentaSession,
+  StripeSalescentaService,
+} from 'src/domains/billing/payment/services/stripe-salescenta.service';
+import { ExchangeRatesService } from 'src/domains/fx/exchange-rates.service';
 import { CheckoutService, StockShortfall } from './checkout.service';
 import { CompleteCheckoutInput } from './input/complete-checkout.type';
+import { PresentmentQuote, quoteCheckout } from './helpers/presentment.helper';
 
 type Attempt = typeof checkoutPaymentAttempts.$inferSelect;
+type CheckoutRow = typeof checkouts.$inferSelect;
 type VerifiedCharge = Awaited<ReturnType<PaystackService['verifyTransaction']>>;
+
+/** A paid charge, from either provider, in the attempt's currency. */
+type ProviderCharge = {
+  amountMinor: number;
+  currency: string;
+  paidAt: string | null;
+  metadata: Record<string, any>;
+  channel: string | null;
+  gatewayResponse: string | null;
+  raw: unknown;
+  paystack?: VerifiedCharge;
+  stripe?: SalescentaSession;
+};
+
+type FetchedCharge =
+  | { state: 'pending' }
+  | { state: 'failed'; message: string | null }
+  | { state: 'paid'; charge: ProviderCharge };
+
+const PROVIDER_LABEL: Record<string, string> = {
+  paystack: 'Paystack',
+  stripe: 'Stripe',
+};
 
 export type CardPaymentState =
   | { state: 'paid'; orderId: string }
@@ -52,11 +82,24 @@ const CARD_PAYMENT: CompleteCheckoutInput = {
 const money = (currency: string, minor: number) =>
   `${currency} ${(minor / 100).toLocaleString('en-NG')}`;
 
+// The amount the order and its payment are recorded in: the store's
+// currency. Equal to what was charged unless the shopper paid in another.
+const storeAmount = (attempt: Attempt) => ({
+  amountMinor: attempt.storeAmountMinor ?? attempt.amountMinor,
+  currency: attempt.storeCurrency ?? attempt.currency,
+});
+
 /**
  * Card checkout without an order up front. The shopper pays against a
- * checkout payment attempt; the order exists only once Paystack confirms
+ * checkout payment attempt; the order exists only once the provider confirms
  * that attempt was paid, through whichever arrives first of the shopper's
  * browser, the webhook or the reconcile sweep. All three call confirm().
+ *
+ * Two providers: Paystack in the store's own currency, with the merchant as
+ * the seller; and Stripe on SalesCenta's account when the shopper pays in
+ * another currency, with SalesCenta as the seller (docs/sell-abroad/plan.md).
+ * A Stripe attempt locks the store-currency total and rate it was converted
+ * at; the order and its payment are recorded in the store's currency.
  */
 @Injectable()
 export class CheckoutCardPaymentService {
@@ -70,7 +113,230 @@ export class CheckoutCardPaymentService {
     private readonly notifications: NotificationsService,
     private readonly orderPaidAdmin: OrderPaidAdminNotificationService,
     private readonly subaccounts: PaystackSubaccountsService,
+    private readonly stripe: StripeSalescentaService,
+    private readonly rates: ExchangeRatesService,
   ) {}
+
+  /**
+   * The checkout converted into `currency`, at the rate a Stripe payment
+   * would charge — what the storefront shows on its checkout page.
+   */
+  async quote(
+    companyId: string,
+    storeId: string,
+    checkoutId: string,
+    currency: string,
+  ): Promise<PresentmentQuote & { ratesUpdatedAt: string }> {
+    const [co] = (await this.db
+      .select()
+      .from(checkouts)
+      .where(
+        and(
+          eq(checkouts.companyId, companyId),
+          eq(checkouts.storeId, storeId),
+          eq(checkouts.id, checkoutId),
+        ),
+      )
+      .limit(1)
+      .execute()) as CheckoutRow[];
+    if (!co) throw new NotFoundException('Checkout not found');
+
+    const { rate, updatedAt } = await this.chargeRate(this.db, co, currency);
+    return {
+      ...quoteCheckout(co, co.currency, currency.toUpperCase(), rate),
+      ratesUpdatedAt: updatedAt.toISOString(),
+    };
+  }
+
+  /**
+   * Starts a Stripe payment to SalesCenta in the shopper's currency and
+   * returns the Stripe Checkout page to send them to. Like start(), the
+   * amount is the server's, and an unpaid payment for the same amount is
+   * reopened rather than duplicated.
+   */
+  async startStripe(
+    companyId: string,
+    storeId: string,
+    checkoutId: string,
+    input: { email?: string | null; currency: string; returnUrl: string },
+  ): Promise<{ reference: string; url: string }> {
+    const currency = input.currency?.trim().toUpperCase();
+    if (!currency) throw new BadRequestException('currency is required');
+    if (!/^https?:\/\//i.test(input.returnUrl ?? '')) {
+      throw new BadRequestException('returnUrl must be an http(s) URL');
+    }
+
+    return this.db.transaction(async (tx) => {
+      // Locked so a double-tapped Pay can't start two payments.
+      const [co] = (await tx
+        .select()
+        .from(checkouts)
+        .where(
+          and(
+            eq(checkouts.companyId, companyId),
+            eq(checkouts.storeId, storeId),
+            eq(checkouts.id, checkoutId),
+          ),
+        )
+        .for('update')
+        .execute()) as CheckoutRow[];
+      if (!co) throw new NotFoundException('Checkout not found');
+      if (currency === co.currency) {
+        throw new BadRequestException(
+          `This store's checkout is already in ${currency}`,
+        );
+      }
+
+      const email = input.email?.trim() || co.email;
+      if (!email) {
+        throw new BadRequestException(
+          'An email address is needed to pay by card',
+        );
+      }
+
+      const { totalMinor } = await this.checkout.assertCardPayableInTx(
+        tx,
+        companyId,
+        co,
+      );
+      if (!(totalMinor > 0)) throw new BadRequestException('Nothing to pay');
+
+      const { rate } = await this.chargeRate(tx, co, currency);
+      const quote = quoteCheckout(co, co.currency, currency, rate);
+      if (quote.storeTotalMinor !== totalMinor || !(quote.totalMinor > 0)) {
+        throw new BadRequestException(
+          'The checkout total changed. Please try again.',
+        );
+      }
+
+      const [open] = await tx
+        .select()
+        .from(checkoutPaymentAttempts)
+        .where(
+          and(
+            eq(checkoutPaymentAttempts.companyId, companyId),
+            eq(checkoutPaymentAttempts.checkoutId, checkoutId),
+            eq(checkoutPaymentAttempts.status, 'open'),
+          ),
+        )
+        .orderBy(desc(checkoutPaymentAttempts.createdAt))
+        .limit(1)
+        .execute();
+
+      // The same checkout at the same price in the same currency: send the
+      // shopper back to the Stripe page they already have, while it's open.
+      if (
+        open?.provider === 'stripe' &&
+        open.accessCode &&
+        open.currency === currency &&
+        open.amountMinor === quote.totalMinor &&
+        open.storeAmountMinor === quote.storeTotalMinor
+      ) {
+        const session = await this.stripe.retrieveCheckoutSession(
+          open.accessCode,
+        );
+        if (session.state === 'open' && session.url) {
+          return { reference: open.reference, url: session.url };
+        }
+      }
+
+      await tx
+        .update(checkoutPaymentAttempts)
+        .set({ status: 'superseded', updatedAt: new Date() })
+        .where(
+          and(
+            eq(checkoutPaymentAttempts.companyId, companyId),
+            eq(checkoutPaymentAttempts.checkoutId, checkoutId),
+            eq(checkoutPaymentAttempts.status, 'open'),
+          ),
+        )
+        .execute();
+
+      // Recorded before Stripe hears of it, as with Paystack.
+      const id = defaultId();
+      const reference = attemptReference(id);
+      await tx
+        .insert(checkoutPaymentAttempts)
+        .values({
+          id,
+          companyId,
+          storeId,
+          checkoutId,
+          provider: 'stripe',
+          reference,
+          amountMinor: quote.totalMinor,
+          currency,
+          storeAmountMinor: quote.storeTotalMinor,
+          storeCurrency: co.currency,
+          fxRate: String(rate),
+        })
+        .execute();
+
+      const [store] = await tx
+        .select({ name: stores.name })
+        .from(stores)
+        .where(eq(stores.id, storeId))
+        .limit(1)
+        .execute();
+
+      const separator = input.returnUrl.includes('?') ? '&' : '?';
+      const session = await this.stripe.createCheckoutSession({
+        amountMinor: quote.totalMinor,
+        currency,
+        customerEmail: email,
+        productName: store?.name ? `Order from ${store.name}` : 'Your order',
+        successUrl: `${input.returnUrl}${separator}reference=${reference}`,
+        cancelUrl: input.returnUrl,
+        metadata: { companyId, storeId, checkoutId, attemptId: id },
+      });
+      if (!session.url) {
+        throw new BadRequestException('Stripe did not start the payment');
+      }
+
+      await tx
+        .update(checkoutPaymentAttempts)
+        .set({ accessCode: session.id })
+        .where(eq(checkoutPaymentAttempts.id, id))
+        .execute();
+
+      // The "payment confirmed" email goes to the checkout's address.
+      if (email !== co.email) {
+        await tx
+          .update(checkouts)
+          .set({ email, updatedAt: new Date() })
+          .where(eq(checkouts.id, checkoutId))
+          .execute();
+      }
+
+      return { reference, url: session.url };
+    });
+  }
+
+  // The rate this store charges at in `currency`, or why it can't.
+  private async chargeRate(
+    db: any,
+    co: { storeId: string; currency: string },
+    currency: string,
+  ) {
+    const [store] = await db
+      .select({ supportedCurrencies: stores.supportedCurrencies })
+      .from(stores)
+      .where(eq(stores.id, co.storeId))
+      .limit(1)
+      .execute();
+
+    const found = await this.rates.getChargeRate(
+      co.currency,
+      store?.supportedCurrencies,
+      currency,
+    );
+    if (!found) {
+      throw new BadRequestException(
+        `Paying in ${currency.toUpperCase()} isn't available for this store right now`,
+      );
+    }
+    return found;
+  }
 
   async start(
     companyId: string,
@@ -264,29 +530,17 @@ export class CheckoutCardPaymentService {
     }
     if (attempt.status === 'needs_review') return { state: 'received' };
 
-    let charge: VerifiedCharge;
-    try {
-      // With the store's own credentials: an Enterprise store's checkout can't be paid by a charge on our account.
-      charge = await this.paystack.verifyTransaction(
-        attempt.companyId,
-        attempt.storeId,
-        attempt.reference,
-      );
-    } catch (err) {
-      if (err instanceof PaystackTransactionNotFoundException) {
-        return { state: 'pending' };
-      }
-      throw err;
-    }
-
-    if (!charge.verified) {
-      return charge.status === 'failed'
-        ? { state: 'failed', message: charge.gatewayResponse ?? null }
-        : { state: 'pending' };
-    }
+    const fetched = await this.fetchCharge(attempt);
+    if (fetched.state !== 'paid') return fetched;
+    const charge = fetched.charge;
 
     this.assertChargeIsAttempt(attempt, charge);
-    await this.paystack.assertPaidToCompany(attempt.companyId, charge.raw);
+    if (charge.paystack) {
+      await this.paystack.assertPaidToCompany(
+        attempt.companyId,
+        charge.paystack.raw,
+      );
+    }
 
     const [co] = await this.db
       .select({
@@ -310,7 +564,7 @@ export class CheckoutCardPaymentService {
       // The shopper changed the cart after starting this payment, then paid it anyway.
       if (
         attempt.status === 'superseded' ||
-        Math.round(Number(co.total) * 100) !== attempt.amountMinor
+        Math.round(Number(co.total) * 100) !== storeAmount(attempt).amountMinor
       ) {
         return this.holdForReview(
           attempt,
@@ -326,7 +580,7 @@ export class CheckoutCardPaymentService {
       order = await this.checkout.complete(
         attempt.companyId,
         attempt.checkoutId,
-        CARD_PAYMENT,
+        { ...CARD_PAYMENT, paymentProvider: attempt.provider },
         undefined,
         undefined,
         {
@@ -369,10 +623,73 @@ export class CheckoutCardPaymentService {
     return this.recordPayment(attempt, charge, order, order.shortfalls ?? []);
   }
 
-  private assertChargeIsAttempt(attempt: Attempt, charge: VerifiedCharge) {
-    const metadata = charge.raw?.metadata ?? {};
-    const amountMinor = Math.round(Number(charge.amount ?? 0) * 100);
-    const currency = charge.currency ?? attempt.currency;
+  // Asks the attempt's provider whether it was paid.
+  private async fetchCharge(attempt: Attempt): Promise<FetchedCharge> {
+    if (attempt.provider === 'stripe') {
+      if (!attempt.accessCode) return { state: 'pending' };
+      const session = await this.stripe.retrieveCheckoutSession(
+        attempt.accessCode,
+      );
+      if (session.state === 'expired') {
+        return {
+          state: 'failed',
+          message: 'The payment page expired before it was paid',
+        };
+      }
+      if (session.state !== 'paid') return { state: 'pending' };
+      return {
+        state: 'paid',
+        charge: {
+          amountMinor: session.amountMinor,
+          currency: session.currency,
+          paidAt: session.paidAt,
+          metadata: session.metadata,
+          channel: 'card',
+          gatewayResponse: null,
+          raw: session.raw,
+          stripe: session,
+        },
+      };
+    }
+
+    let charge: VerifiedCharge;
+    try {
+      // With the store's own credentials: an Enterprise store's checkout can't be paid by a charge on our account.
+      charge = await this.paystack.verifyTransaction(
+        attempt.companyId,
+        attempt.storeId,
+        attempt.reference,
+      );
+    } catch (err) {
+      if (err instanceof PaystackTransactionNotFoundException) {
+        return { state: 'pending' };
+      }
+      throw err;
+    }
+
+    if (!charge.verified) {
+      return charge.status === 'failed'
+        ? { state: 'failed', message: charge.gatewayResponse ?? null }
+        : { state: 'pending' };
+    }
+
+    return {
+      state: 'paid',
+      charge: {
+        amountMinor: Math.round(Number(charge.amount ?? 0) * 100),
+        currency: charge.currency ?? attempt.currency,
+        paidAt: charge.paidAt ?? null,
+        metadata: charge.raw?.metadata ?? {},
+        channel: charge.channel ?? null,
+        gatewayResponse: charge.gatewayResponse ?? null,
+        raw: charge.raw ?? null,
+        paystack: charge,
+      },
+    };
+  }
+
+  private assertChargeIsAttempt(attempt: Attempt, charge: ProviderCharge) {
+    const { metadata, amountMinor, currency } = charge;
 
     if (
       metadata.attemptId !== attempt.id ||
@@ -391,7 +708,7 @@ export class CheckoutCardPaymentService {
 
   private async recordPayment(
     attempt: Attempt,
-    charge: VerifiedCharge,
+    charge: ProviderCharge,
     order: { id: string },
     shortfalls: StockShortfall[],
   ): Promise<CardPaymentState> {
@@ -401,25 +718,43 @@ export class CheckoutCardPaymentService {
         companyId: attempt.companyId,
         storeId: attempt.storeId,
         orderId: order.id,
-        provider: 'paystack',
+        provider: attempt.provider,
         providerRef: attempt.reference,
         providerEventId: null,
-        amountMinor: attempt.amountMinor,
-        currency: attempt.currency,
+        // In the store's currency, as the order is. A Stripe payment's actual
+        // charge (another currency, to SalesCenta) is kept in meta.charged.
+        ...storeAmount(attempt),
         paidAt: charge.paidAt ?? null,
         // Where the money actually went. Captured now because Paystack is
-        // the only other record of it.
-        platformFeeMinor: charge.split.platformFeeMinor,
-        gatewayFeeMinor: charge.split.gatewayFeeMinor,
-        merchantSettledMinor: charge.split.merchantSettledMinor,
-        settlementModel: charge.split.settlementModel,
+        // the only other record of it. A Stripe payment went to SalesCenta,
+        // who owes the merchant their share separately.
+        platformFeeMinor: charge.paystack?.split.platformFeeMinor ?? null,
+        gatewayFeeMinor: charge.paystack?.split.gatewayFeeMinor ?? null,
+        merchantSettledMinor:
+          charge.paystack?.split.merchantSettledMinor ?? null,
+        settlementModel: charge.paystack
+          ? charge.paystack.split.settlementModel
+          : 'platform_seller',
         meta: {
           checkoutId: attempt.checkoutId,
           attemptId: attempt.id,
           gatewayResponse: charge.gatewayResponse ?? null,
           channel: charge.channel ?? null,
-          authorization: charge.authorization ?? null,
-          customer: charge.customer ?? null,
+          authorization: charge.paystack?.authorization ?? null,
+          customer: charge.paystack?.customer ?? null,
+          ...(charge.stripe
+            ? {
+                charged: {
+                  currency: attempt.currency,
+                  amountMinor: attempt.amountMinor,
+                  fxRate: attempt.fxRate,
+                },
+                stripe: {
+                  sessionId: charge.stripe.id,
+                  paymentIntentId: charge.stripe.paymentIntentId,
+                },
+              }
+            : {}),
           raw: charge.raw ?? null,
         },
         confirmedByUserId: null,
@@ -465,7 +800,7 @@ export class CheckoutCardPaymentService {
 
   private async markDuplicate(
     attempt: Attempt,
-    charge: VerifiedCharge,
+    charge: ProviderCharge,
     orderId: string,
   ): Promise<CardPaymentState> {
     await this.db
@@ -486,7 +821,7 @@ export class CheckoutCardPaymentService {
       await this.notify(attempt, {
         type: 'payment_received',
         title: 'Duplicate card payment — refund needed',
-        body: `This order was already paid. A second payment of ${money(attempt.currency, attempt.amountMinor)} (Paystack ${attempt.reference}) came in for the same checkout; refund it in Paystack.`,
+        body: `This order was already paid. A second payment of ${money(attempt.currency, attempt.amountMinor)} (${PROVIDER_LABEL[attempt.provider] ?? attempt.provider} ${attempt.reference}) came in for the same checkout; ${attempt.provider === 'stripe' ? 'SalesCenta will refund it' : 'refund it in Paystack'}.`,
         data: { orderId, reference: attempt.reference },
       });
     }
@@ -496,7 +831,7 @@ export class CheckoutCardPaymentService {
 
   private async holdForReview(
     attempt: Attempt,
-    charge: VerifiedCharge,
+    charge: ProviderCharge,
     reason: string,
   ): Promise<CardPaymentState> {
     await this.db
@@ -515,7 +850,7 @@ export class CheckoutCardPaymentService {
     await this.notify(attempt, {
       type: 'payment_received',
       title: 'Card payment needs your attention',
-      body: `A shopper paid ${money(attempt.currency, attempt.amountMinor)} (Paystack ${attempt.reference}), but ${reason}. Create the order by hand or refund the payment.`,
+      body: `A shopper paid ${money(attempt.currency, attempt.amountMinor)} (${PROVIDER_LABEL[attempt.provider] ?? attempt.provider} ${attempt.reference}), but ${reason}. ${attempt.provider === 'stripe' ? 'Create the order by hand, or ask SalesCenta to refund the payment.' : 'Create the order by hand or refund the payment.'}`,
       data: { checkoutId: attempt.checkoutId, reference: attempt.reference },
     });
 
@@ -548,7 +883,7 @@ export class CheckoutCardPaymentService {
 
   private async emailMerchant(
     attempt: Attempt,
-    charge: VerifiedCharge,
+    charge: ProviderCharge,
     orderId: string,
   ) {
     const [store] = await this.db
@@ -570,8 +905,9 @@ export class CheckoutCardPaymentService {
         toEmail: store.storeEmail,
         orderId,
         reference: attempt.reference,
-        amount: attempt.amountMinor / 100,
-        currency: attempt.currency,
+        // What the merchant sold it for, in their own currency.
+        amount: storeAmount(attempt).amountMinor / 100,
+        currency: storeAmount(attempt).currency,
         channel: charge.channel ?? null,
         paidAt: charge.paidAt ?? null,
         storeName: store.name ?? undefined,

@@ -5,10 +5,23 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import { exchangeRates } from 'src/infrastructure/drizzle/schema';
-import { crossRates, isCurrencyCode, parseExchangeRateApi } from './fx-rates';
+import {
+  crossRates,
+  displayCurrencyCodes,
+  isCurrencyCode,
+  parseExchangeRateApi,
+  withDisplayMargin,
+} from './fx-rates';
 
 /** The currency every stored rate is quoted against. */
 const STORED_BASE = 'USD';
+
+/**
+ * How old a rate can be and still be charged at. Rates refresh daily; a
+ * failed refresh keeps yesterday's, which the margin absorbs, but a week-old
+ * rate in a moving market could undercharge.
+ */
+const CHARGE_RATE_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 const SOURCE = 'exchangerate-api';
 
 export type DisplayRates = {
@@ -150,5 +163,38 @@ export class ExchangeRatesService {
       rates,
       updatedAt: Object.keys(rates).length ? oldest : null,
     };
+  }
+
+  /**
+   * The rate a shopper is charged at when paying in `currency` for a store
+   * priced in `storeCurrency`, margin included — the same rate the
+   * storefront shows prices at. Null when the store doesn't offer that
+   * currency, there's no rate for it, or the rate is too old to charge with.
+   */
+  async getChargeRate(
+    storeCurrency: string,
+    supportedCurrencies: readonly string[] | null | undefined,
+    currency: string,
+  ): Promise<{ rate: number; updatedAt: Date } | null> {
+    const code = currency.trim().toUpperCase();
+    if (
+      !displayCurrencyCodes(storeCurrency, supportedCurrencies).includes(code)
+    ) {
+      return null;
+    }
+
+    const { rates, updatedAt } = await this.getDisplayRates(storeCurrency, [
+      code,
+    ]);
+    const base = rates[code];
+    if (!base || !updatedAt) return null;
+    if (Date.now() - updatedAt.getTime() > CHARGE_RATE_MAX_AGE_MS) {
+      this.logger.warn(
+        `Refusing to charge in ${code}: rates last fetched ${updatedAt.toISOString()}`,
+      );
+      return null;
+    }
+
+    return { rate: withDisplayMargin(base, code), updatedAt };
   }
 }

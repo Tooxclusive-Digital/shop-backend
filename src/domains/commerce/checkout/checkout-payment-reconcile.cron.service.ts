@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { and, desc, eq, gte, lte } from 'drizzle-orm';
+import { and, desc, eq, gte, lte, inArray } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import { checkoutPaymentAttempts } from 'src/infrastructure/drizzle/schema';
@@ -57,7 +57,7 @@ export class CheckoutPaymentReconcileCronService {
       .from(checkoutPaymentAttempts)
       .where(
         and(
-          eq(checkoutPaymentAttempts.provider, 'paystack'),
+          inArray(checkoutPaymentAttempts.provider, ['paystack', 'stripe']),
           eq(checkoutPaymentAttempts.status, 'open'),
           gte(checkoutPaymentAttempts.createdAt, oldest),
           lte(checkoutPaymentAttempts.createdAt, newest),

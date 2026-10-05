@@ -1,12 +1,14 @@
+// A null clears the field; undefined leaves it as it is.
 export type UpdateCustomerAdminInput = {
   displayName?: string;
-  firstName?: string;
-  lastName?: string;
-  phone?: string;
+  companyName?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  phone?: string | null;
   /** Billing email used for invoices/receipts (NOT used for login). */
-  billingEmail?: string;
+  billingEmail?: string | null;
   /** Optional: tax identity (VAT/TIN/etc) */
-  taxId?: string;
+  taxId?: string | null;
   marketingOptIn?: boolean;
   isActive: boolean;
 };

@@ -1,5 +1,6 @@
 /// <reference types="jest" />
 import {
+  billToCompany,
   buildInvoiceCustomerSnapshot,
   InvoiceSnapshotAddress,
   InvoiceSnapshotCustomer,
@@ -63,22 +64,37 @@ describe('buildInvoiceCustomerSnapshot', () => {
     ).toBe('');
   });
 
-  it('falls back to the contact name, then "Customer", when the display name is blank', () => {
+  it('falls back to the customer\'s contact, the address\'s recipient, the email, then "Customer"', () => {
     const blank = { ...customer, displayName: '  ' };
 
+    expect(
+      buildInvoiceCustomerSnapshot(
+        { ...blank, firstName: 'Bola', lastName: 'Ade' },
+        address({ firstName: 'Ada', lastName: 'Obi' }),
+      ).name,
+    ).toBe('Bola Ade');
     expect(
       buildInvoiceCustomerSnapshot(
         blank,
         address({ firstName: 'Ada', lastName: 'Obi' }),
       ).name,
     ).toBe('Ada Obi');
-    expect(buildInvoiceCustomerSnapshot(blank, null).name).toBe('Customer');
+    expect(buildInvoiceCustomerSnapshot(blank, null).name).toBe('ap@acme.test');
+    expect(
+      buildInvoiceCustomerSnapshot({ ...blank, billingEmail: null }, null).name,
+    ).toBe('Customer');
   });
 
-  it('prefers the address company name and fills blanks without an address', () => {
+  it("prints the customer's own company, the address's only as a fallback", () => {
     expect(
       buildInvoiceCustomerSnapshot(
         { ...customer, companyName: 'Acme Holdings' },
+        address({ companyName: 'Acme Lagos' }),
+      ).companyName,
+    ).toBe('Acme Holdings');
+    expect(
+      buildInvoiceCustomerSnapshot(
+        customer,
         address({ companyName: 'Acme Lagos' }),
       ).companyName,
     ).toBe('Acme Lagos');
@@ -92,5 +108,35 @@ describe('buildInvoiceCustomerSnapshot', () => {
       companyName: '',
       address: '',
     });
+  });
+
+  // The Wheatbaker Hotel printed twice: the customer's name and its address's
+  // company were the same.
+  it('drops a company that only repeats the name', () => {
+    const hotel = { ...customer, displayName: 'The Wheatbaker Hotel' };
+
+    expect(
+      buildInvoiceCustomerSnapshot(
+        hotel,
+        address({ companyName: 'the wheatbaker hotel ' }),
+      ).companyName,
+    ).toBe('');
+    expect(
+      buildInvoiceCustomerSnapshot(
+        { ...hotel, companyName: 'Wheatbaker Hospitality Ltd' },
+        address({ companyName: 'The Wheatbaker Hotel' }),
+      ).companyName,
+    ).toBe('Wheatbaker Hospitality Ltd');
+  });
+});
+
+describe('billToCompany', () => {
+  it('keeps a company only when it says something the name does not', () => {
+    expect(billToCompany('The Wheatbaker Hotel', 'The Wheatbaker Hotel')).toBe(
+      '',
+    );
+    expect(billToCompany('Ada Obi', '  ')).toBe('');
+    expect(billToCompany('Ada Obi', null)).toBe('');
+    expect(billToCompany('Ada Obi', ' Obi Trading ')).toBe('Obi Trading');
   });
 });

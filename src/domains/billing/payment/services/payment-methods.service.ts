@@ -14,7 +14,6 @@ import {
   stores,
 } from 'src/infrastructure/drizzle/schema';
 import { PaystackSubaccountsService } from './paystack-subaccounts.service';
-import { stripeCanCharge } from './stripe-connect.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import {
   PaymentMethodType,
@@ -101,11 +100,10 @@ export class PaymentMethodsService {
     const gateway = rows
       .filter((r: any) => r.method === 'gateway' && r.isEnabled)
       .filter((r: any) => {
-        // Same rule as the charge path (StripeService.getClient): a row
-        // can be switched on without a connected account — one left over
-        // from the old API-key setup is — and offering it here sent the
-        // customer to a payment that was always going to be refused.
-        if (r.provider === 'stripe') return stripeCanCharge(r.config);
+        // Merchants' own Stripe (Connect) is gone: a shopper paying in
+        // another currency pays SalesCenta's Stripe from the checkout
+        // instead. Rows saved back then are left alone, never offered.
+        if (r.provider === 'stripe') return false;
         if (r.provider !== 'paystack' || !usesSubaccount) return true;
         return !!payoutSubaccount;
       })
@@ -177,11 +175,6 @@ export class PaymentMethodsService {
       return {
         publicKey: config.publicKey ?? null,
         channels: config.channels ?? null,
-      };
-    }
-    if (provider === 'stripe') {
-      return {
-        publishableKey: config.publishableKey ?? null,
       };
     }
     return null;

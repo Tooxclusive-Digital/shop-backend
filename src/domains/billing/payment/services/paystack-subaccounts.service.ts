@@ -330,8 +330,7 @@ export class PaystackSubaccountsService {
    * written back onto that row.
    *
    * Nigeria-only by necessity: a subaccount needs a Paystack bank code, which
-   * only exists for accounts Paystack could verify. A UK merchant settles via
-   * Stripe Connect instead.
+   * only exists for accounts Paystack could verify.
    */
   async setPayoutAccount(
     companyId: string,

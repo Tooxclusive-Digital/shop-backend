@@ -14,7 +14,7 @@ import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { ExchangeRatesService } from 'src/domains/fx/exchange-rates.service';
 import {
   displayCurrencyCodes,
-  withDisplayBuffer,
+  withDisplayMargin,
 } from 'src/domains/fx/fx-rates';
 import {
   stores,
@@ -291,7 +291,7 @@ export class StorefrontConfigService {
         .filter((code) => rates[code] > 0)
         // The 3% display margin is baked into the rate, so the storefront
         // multiplies and rounds without applying anything of its own.
-        .map((code) => ({ code, rate: withDisplayBuffer(rates[code]) }));
+        .map((code) => ({ code, rate: withDisplayMargin(rates[code], code) }));
       if (!options.length) return undefined;
 
       return {

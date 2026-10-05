@@ -2,7 +2,9 @@ import {
   crossRates,
   displayCurrencyCodes,
   parseExchangeRateApi,
-  withDisplayBuffer,
+  DISPLAY_CURRENCIES,
+  DISPLAY_RATE_MARGINS,
+  withDisplayMargin,
 } from '../fx-rates';
 
 describe('parseExchangeRateApi', () => {
@@ -92,12 +94,22 @@ describe('displayCurrencyCodes', () => {
   });
 });
 
-describe('withDisplayBuffer', () => {
-  it('shows converted prices 3% above the plain conversion', () => {
-    // ₦165,000 at today's NGN→GBP rate is about £93.66; with the margin,
-    // about £96.47, which the storefront rounds up to £97.
+describe('withDisplayMargin', () => {
+  it('adds each currency its own margin', () => {
+    // ₦170,000 at the official NGN→GBP rate on 2026-10-05 is about £96.50;
+    // with GBP's 4% it's about £100.36.
     const ngnToGbp = 0.7557 / 1331.2792;
-    expect(165_000 * ngnToGbp).toBeCloseTo(93.66, 2);
-    expect(165_000 * withDisplayBuffer(ngnToGbp)).toBeCloseTo(96.47, 2);
+    expect(170_000 * ngnToGbp).toBeCloseTo(96.5, 1);
+    expect(170_000 * withDisplayMargin(ngnToGbp, 'GBP')).toBeCloseTo(100.36, 2);
+  });
+
+  it('covers every currency shoppers can pick', () => {
+    expect(Object.keys(DISPLAY_RATE_MARGINS).sort()).toEqual(
+      [...DISPLAY_CURRENCIES].sort(),
+    );
+  });
+
+  it('adds nothing for a currency without a margin', () => {
+    expect(withDisplayMargin(2, 'JPY')).toBe(2);
   });
 });

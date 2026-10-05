@@ -123,20 +123,27 @@ export function displayCurrencyCodes(
 }
 
 /**
- * Margin added to every display rate: converted prices show 3% above the
- * plain conversion. A shopper's real cost in their currency is the card
- * network's rate (close to, not exactly, the official one, and moving
- * through the day while ours is fetched once) plus their bank's foreign-
- * transaction fee, often around 3% on UK cards. With the margin, "≈ £97"
- * lands at or a little above what they're actually charged, rather than
- * under it.
+ * Margin added to each currency's rate, so converted prices sit this far
+ * above the plain official conversion. Decided 2026-10-05: a shopper who
+ * picks one of these currencies will pay in it, with SalesCenta as the
+ * seller (docs/sell-abroad/plan.md), and the margin covers Stripe's card
+ * fee, converting the merchant's share to naira and the payout transfer,
+ * while the merchant's 1% commission stays intact.
  *
- * Display only — the charge stays in the store's currency — and the same
- * for every store, so there is nothing for a merchant to configure.
+ * Break-even, keeping that 1% (2026-10-05, assuming 1.5% lost converting to
+ * naira and Stripe settling each currency without its 2% conversion fee):
+ * GBP ~3.3% on standard UK cards, EUR ~4.4%, USD and CAD ~5.1%. Each margin
+ * leaves a little room for premium and foreign cards. The same for every
+ * store, so there is nothing for a merchant to configure.
  */
-export const DISPLAY_RATE_BUFFER = 0.03;
+export const DISPLAY_RATE_MARGINS: Readonly<Record<string, number>> = {
+  GBP: 0.04,
+  EUR: 0.05,
+  USD: 0.055,
+  CAD: 0.055,
+};
 
-/** A rate with the display margin applied. */
-export function withDisplayBuffer(rate: number): number {
-  return rate * (1 + DISPLAY_RATE_BUFFER);
+/** A rate into `code` with that currency's margin applied. */
+export function withDisplayMargin(rate: number, code: string): number {
+  return rate * (1 + (DISPLAY_RATE_MARGINS[code] ?? 0));
 }

@@ -13,6 +13,7 @@ import {
   bankAccounts,
   carts,
   checkoutPaymentAttempts,
+  checkoutItems,
   checkouts,
   stores,
 } from 'src/infrastructure/drizzle/schema';
@@ -31,7 +32,11 @@ import {
 import { ExchangeRatesService } from 'src/domains/fx/exchange-rates.service';
 import { CheckoutService, StockShortfall } from './checkout.service';
 import { CompleteCheckoutInput } from './input/complete-checkout.type';
-import { PresentmentQuote, quoteCheckout } from './helpers/presentment.helper';
+import {
+  PresentmentQuote,
+  QuoteLine,
+  quoteCheckout,
+} from './helpers/presentment.helper';
 
 type Attempt = typeof checkoutPaymentAttempts.$inferSelect;
 type CheckoutRow = typeof checkouts.$inferSelect;
@@ -142,8 +147,9 @@ export class CheckoutCardPaymentService {
     if (!co) throw new NotFoundException('Checkout not found');
 
     const { rate, updatedAt } = await this.chargeRate(this.db, co, currency);
+    const lines = await this.quoteLines(this.db, companyId, co.id);
     return {
-      ...quoteCheckout(co, co.currency, currency.toUpperCase(), rate),
+      ...quoteCheckout(co, lines, co.currency, currency.toUpperCase(), rate),
       ratesUpdatedAt: updatedAt.toISOString(),
     };
   }
@@ -202,7 +208,8 @@ export class CheckoutCardPaymentService {
       if (!(totalMinor > 0)) throw new BadRequestException('Nothing to pay');
 
       const { rate } = await this.chargeRate(tx, co, currency);
-      const quote = quoteCheckout(co, co.currency, currency, rate);
+      const lines = await this.quoteLines(tx, companyId, co.id);
+      const quote = quoteCheckout(co, lines, co.currency, currency, rate);
       if (quote.storeTotalMinor !== totalMinor || !(quote.totalMinor > 0)) {
         throw new BadRequestException(
           'The checkout total changed. Please try again.',
@@ -313,6 +320,27 @@ export class CheckoutCardPaymentService {
   }
 
   // The rate this store charges at in `currency`, or why it can't.
+  /** The checkout's lines, which the quote prices one by one. */
+  private async quoteLines(
+    db: any,
+    companyId: string,
+    checkoutId: string,
+  ): Promise<QuoteLine[]> {
+    return db
+      .select({
+        unitPrice: checkoutItems.unitPrice,
+        quantity: checkoutItems.quantity,
+      })
+      .from(checkoutItems)
+      .where(
+        and(
+          eq(checkoutItems.companyId, companyId),
+          eq(checkoutItems.checkoutId, checkoutId),
+        ),
+      )
+      .execute();
+  }
+
   private async chargeRate(
     db: any,
     co: { storeId: string; currency: string },

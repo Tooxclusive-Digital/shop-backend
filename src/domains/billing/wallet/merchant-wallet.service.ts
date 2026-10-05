@@ -3,6 +3,7 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  bankAccounts,
   merchantWalletEntries,
   orders,
   payouts,
@@ -147,11 +148,42 @@ export class MerchantWalletService {
       .limit(20)
       .execute();
 
+    // Where payouts go: the same payout account Paystack settles to, so
+    // the merchant can see it and change it in one place (Bank Accounts).
+    const [account] = await this.db
+      .select({
+        id: bankAccounts.id,
+        bankName: bankAccounts.bankName,
+        accountName: bankAccounts.accountName,
+        accountNumber: bankAccounts.accountNumber,
+        bankCode: bankAccounts.bankCode,
+      })
+      .from(bankAccounts)
+      .where(
+        and(
+          eq(bankAccounts.companyId, companyId),
+          eq(bankAccounts.isPayoutAccount, true),
+        ),
+      )
+      .limit(1)
+      .execute();
+
     return {
       currency: entries[0]?.currency ?? 'NGN',
       balances: summarize(balanceRows),
       entries,
       payouts: walletPayouts,
+      payoutAccount: account
+        ? {
+            id: account.id,
+            bankName: account.bankName,
+            accountName: account.accountName,
+            // Their own account, but the last four is enough to recognise it.
+            accountNumberLast4: account.accountNumber.slice(-4),
+            // A transfer needs the bank code; without it payouts can't go out.
+            canReceivePayouts: !!account.bankCode,
+          }
+        : null,
     };
   }
 }

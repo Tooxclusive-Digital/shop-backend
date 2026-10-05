@@ -104,6 +104,29 @@ function toPayout(s: any): Payout {
   };
 }
 
+// Paystack's total_processed and total_fees are for the whole settlement
+// batch (every merchant and SalesCenta), and a subaccount's total_fees is 0,
+// so sales and fees come from the merchant's own transactions. Paid out stays
+// Paystack's: it is the amount that reached their bank.
+function withOwnTotals(
+  payout: Payout,
+  transactions: PayoutTransaction[],
+): Payout {
+  const salesMinor = transactions.reduce(
+    (sum, t) => sum + (t.amountMinor ?? 0),
+    0,
+  );
+  const feesMinor = transactions.reduce(
+    (sum, t) =>
+      sum +
+      (t.amountMinor !== null && t.merchantMinor !== null
+        ? t.amountMinor - t.merchantMinor
+        : (t.paystackFeeMinor ?? 0) + (t.platformFeeMinor ?? 0)),
+    0,
+  );
+  return { ...payout, salesMinor, feesMinor };
+}
+
 // Only subaccount merchants' payouts are visible to us; own-key merchants see theirs in Paystack.
 @Injectable()
 export class PaystackPayoutsService {
@@ -129,7 +152,27 @@ export class PaystackPayoutsService {
     const key = `paystack:payouts:${companyId}:${from}:${to}:${filter.status ?? 'all'}`;
     const payouts = await this.cache.getOrSetCache(
       key,
-      () => this.fetchPayouts(access.subaccountIds, from, to, filter.status),
+      async () => {
+        const settlements = await this.fetchPayouts(
+          access,
+          from,
+          to,
+          filter.status,
+        );
+        // Paystack's own totals cover the whole settlement batch, every
+        // merchant and SalesCenta included; add up this merchant's share.
+        return Promise.all(
+          settlements.map(async (payout) =>
+            withOwnTotals(
+              payout,
+              await this.toTransactions(
+                companyId,
+                await this.ownTransactions(payout.id, access.subaccountCodes),
+              ),
+            ),
+          ),
+        );
+      },
       { ttlSeconds: CACHE_TTL_SECONDS },
     );
 
@@ -150,26 +193,22 @@ export class PaystackPayoutsService {
       key,
       async () => {
         const window = await this.fetchPayouts(
-          access.subaccountIds,
+          access,
           addDays(settlementDay, -1),
           addDays(settlementDay, 1),
         );
         const payout = window.find((p) => p.id === settlementId);
         if (!payout) throw new NotFoundException('Payout not found');
 
-        const raw = await this.paged(
-          `/settlement/${settlementId}/transactions`,
-          {},
+        const transactions = await this.toTransactions(
+          companyId,
+          await this.ownTransactions(settlementId, access.subaccountCodes),
         );
-        const owned = raw.filter((t) => {
-          const code = t?.subaccount?.subaccount_code;
-          return !code || access.subaccountCodes.includes(code);
-        });
 
         return {
           available: true as const,
-          payout,
-          transactions: await this.toTransactions(companyId, owned),
+          payout: withOwnTotals(payout, transactions),
+          transactions,
         };
       },
       { ttlSeconds: CACHE_TTL_SECONDS },
@@ -187,7 +226,7 @@ export class PaystackPayoutsService {
         const today = isoDay(new Date());
         const lookbackStart = addDays(today, -PENDING_LOOKBACK_DAYS);
         const settlements = await this.fetchPayouts(
-          access.subaccountIds,
+          access,
           lookbackStart,
           today,
         );
@@ -338,14 +377,17 @@ export class PaystackPayoutsService {
     );
   }
 
+  // Paystack's `subaccount` filter still returns the platform's own
+  // settlement (subaccount null) for the same day, and may return other
+  // merchants', so only settlements to this company's own subaccounts count.
   private async fetchPayouts(
-    subaccountIds: number[],
+    access: { subaccountCodes: string[]; subaccountIds: number[] },
     from: string,
     to: string,
     status?: PayoutStatus,
   ): Promise<Payout[]> {
     const lists = await Promise.all(
-      subaccountIds.map((subaccount) =>
+      access.subaccountIds.map((subaccount) =>
         this.paged('/settlement', {
           subaccount,
           from,
@@ -358,12 +400,30 @@ export class PaystackPayoutsService {
 
     const byId = new Map<number, Payout>();
     for (const s of lists.flat()) {
+      if (!access.subaccountCodes.includes(s?.subaccount?.subaccount_code)) {
+        continue;
+      }
       const payout = toPayout(s);
       byId.set(payout.id, payout);
     }
 
     return [...byId.values()].sort((a, b) =>
       (b.settlementDate ?? '').localeCompare(a.settlementDate ?? ''),
+    );
+  }
+
+  // A settlement's transactions on this company's subaccounts. A row with no
+  // subaccount is SalesCenta's own (e.g. a subscription charge), never theirs.
+  private async ownTransactions(
+    settlementId: number,
+    subaccountCodes: string[],
+  ): Promise<any[]> {
+    const raw = await this.paged(
+      `/settlement/${settlementId}/transactions`,
+      {},
+    );
+    return raw.filter((t) =>
+      subaccountCodes.includes(t?.subaccount?.subaccount_code),
     );
   }
 

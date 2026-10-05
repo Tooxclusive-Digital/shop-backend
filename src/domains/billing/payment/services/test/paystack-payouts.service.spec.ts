@@ -14,6 +14,7 @@ const settlement = (over: Record<string, unknown> = {}) => ({
   effective_amount: 146250,
   deductions: null,
   settlement_date: '2026-10-05T00:00:00.000Z',
+  subaccount: { subaccount_code: 'ACCT_mine' },
   ...over,
 });
 
@@ -69,6 +70,8 @@ describe('PaystackPayoutsService', () => {
     );
   });
 
+  const noTransactions = () => ({ data: [], meta: { pageCount: 1 } });
+
   const settlementCalls = () =>
     http.get.mock.calls
       .filter(([url]) => url.endsWith('/settlement'))
@@ -100,6 +103,10 @@ describe('PaystackPayoutsService', () => {
       routes['/subaccount/ACCT_mine'] = () => ({ data: { id: 2239157 } });
       routes['/settlement'] = () => ({
         data: [settlement()],
+        meta: { pageCount: 1 },
+      });
+      routes['/settlement/9001/transactions'] = () => ({
+        data: [txn()],
         meta: { pageCount: 1 },
       });
 
@@ -148,16 +155,20 @@ describe('PaystackPayoutsService', () => {
                 settlement({
                   id: 1,
                   settlement_date: '2026-09-01T00:00:00.000Z',
+                  subaccount: { subaccount_code: 'ACCT_old' },
                 }),
               ]
             : [
                 settlement({
                   id: 2,
                   settlement_date: '2026-10-01T00:00:00.000Z',
+                  subaccount: { subaccount_code: 'ACCT_new' },
                 }),
               ],
         meta: { pageCount: 1 },
       });
+      routes['/settlement/1/transactions'] = noTransactions;
+      routes['/settlement/2/transactions'] = noTransactions;
 
       const result = await service.list('company-1', {});
 
@@ -173,11 +184,65 @@ describe('PaystackPayoutsService', () => {
         data: [settlement({ id: p.page })],
         meta: { pageCount: 2 },
       });
+      routes['/settlement/1/transactions'] = noTransactions;
+      routes['/settlement/2/transactions'] = noTransactions;
 
       const result = await service.list('company-1', {});
 
       expect(settlementCalls().map((p) => p.page)).toEqual([1, 2]);
       expect(result.available && result.payouts).toHaveLength(2);
+    });
+
+    // The real settlement pair from 4 Oct 2026: asked for the merchant's
+    // subaccount, Paystack also returned SalesCenta's own settlement, and
+    // both carry the whole batch's total_processed.
+    it("drops SalesCenta's own and other merchants' settlements, and counts sales and fees from the merchant's own payments", async () => {
+      dbResults = [[{ code: 'ACCT_mine' }], []];
+      routes['/subaccount/ACCT_mine'] = () => ({ data: { id: 7 } });
+      routes['/settlement'] = () => ({
+        data: [
+          settlement({
+            id: 11967278,
+            total_processed: 864000,
+            total_fees: 22960,
+            total_amount: 694790,
+            effective_amount: 694790,
+            settlement_date: '2026-10-04T00:00:00.000Z',
+            subaccount: null,
+          }),
+          settlement({
+            id: 11967279,
+            total_processed: 864000,
+            total_fees: 0,
+            total_amount: 146250,
+            effective_amount: 146250,
+            settlement_date: '2026-10-04T00:00:00.000Z',
+          }),
+          settlement({
+            id: 555,
+            subaccount: { subaccount_code: 'ACCT_someone_else' },
+          }),
+        ],
+        meta: { pageCount: 1 },
+      });
+      routes['/settlement/11967279/transactions'] = () => ({
+        data: [txn()],
+        meta: { pageCount: 1 },
+      });
+
+      const result = await service.list('company-1', {});
+
+      expect(result.available && result.payouts).toEqual([
+        expect.objectContaining({
+          id: 11967279,
+          salesMinor: 150000,
+          feesMinor: 3750,
+          paidOutMinor: 146250,
+        }),
+      ]);
+      expect(http.get.mock.calls.map(([url]) => url)).not.toContainEqual(
+        expect.stringContaining('/settlement/11967278/transactions'),
+      );
     });
 
     it('reports a Paystack failure as a gateway error', async () => {
@@ -229,7 +294,7 @@ describe('PaystackPayoutsService', () => {
       );
     });
 
-    it("prefers our recorded split, falls back to Paystack's, and drops another merchant's rows", async () => {
+    it("prefers our recorded split, falls back to Paystack's, and drops rows that aren't the merchant's", async () => {
       dbResults = [
         [{ code: 'ACCT_mine' }],
         [
@@ -260,6 +325,8 @@ describe('PaystackPayoutsService', () => {
             reference: 'ORD-999',
             subaccount: { subaccount_code: 'ACCT_someone_else' },
           }),
+          // SalesCenta's own charge in the same batch: no subaccount.
+          txn({ reference: 'SUB-123', subaccount: null }),
         ],
         meta: { pageCount: 1 },
       });

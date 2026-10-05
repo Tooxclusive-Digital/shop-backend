@@ -83,7 +83,7 @@ export class UpsertGatewayConfigDto {
 
   @IsOptional()
   @IsObject()
-  config?: Record<string, any>; // e.g. { publicKey, secretKey } or { connectedAccountId }
+  config?: Record<string, any>; // e.g. { publicKey, secretKey }
 }
 
 /**

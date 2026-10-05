@@ -8,8 +8,6 @@ import { ApiKeysService } from 'src/domains/iam/api-keys/api-keys.service';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { PaymentMethodsService } from './services/payment-methods.service';
 import { PaystackService } from './services/paystack.service';
-import { StripeService } from './services/stripe.service';
-import { StripeConnectService } from './services/stripe-connect.service';
 import { StripeSalescentaService } from './services/stripe-salescenta.service';
 import { PaystackTransfersService } from './services/paystack-transfers.service';
 import { PaystackSubaccountsService } from './services/paystack-subaccounts.service';
@@ -35,8 +33,6 @@ import { InventoryLedgerService } from 'src/domains/commerce/inventory/services/
     StoresService,
     PaymentMethodsService,
     PaystackService,
-    StripeService,
-    StripeConnectService,
     StripeSalescentaService,
     PaystackTransfersService,
     PaystackSubaccountsService,
@@ -55,8 +51,6 @@ import { InventoryLedgerService } from 'src/domains/commerce/inventory/services/
     PaymentMethodsService,
     PaymentReceiptService,
     PaystackService,
-    StripeService,
-    StripeConnectService,
     StripeSalescentaService,
     PaystackTransfersService,
     PaystackSubaccountsService,

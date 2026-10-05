@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import Stripe = require('stripe');
-import { getPlatformSecretKey } from './stripe-connect.config';
+import { getPlatformSecretKey } from './stripe-platform.config';
 
 export type SalescentaSession = {
   id: string;

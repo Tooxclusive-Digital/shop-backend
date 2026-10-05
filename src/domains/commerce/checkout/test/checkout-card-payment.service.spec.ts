@@ -578,6 +578,7 @@ describe('CheckoutCardPaymentService', () => {
       tx.answers.push(
         [checkoutRow],
         [{ supportedCurrencies: ['GBP'] }], // the store's currencies
+        [{ unitPrice: '25000.00', quantity: 1 }], // the checkout's lines
         [], // no open attempt
         [], // supersede
         [], // insert
@@ -593,9 +594,9 @@ describe('CheckoutCardPaymentService', () => {
 
       expect(rates.getChargeRate).toHaveBeenCalledWith('NGN', ['GBP'], 'GBP');
       const session = stripe.createCheckoutSession.mock.calls[0][0];
-      // ₦25,000 × 0.0006 = £15.00
+      // ₦25,000 × 0.0006 = £15.00, +30p, ending in .99: £15.99
       expect(session).toMatchObject({
-        amountMinor: 1500,
+        amountMinor: 1599,
         currency: 'GBP',
         customerEmail: 'shopper@example.com',
         productName: 'Order from Shop',
@@ -608,7 +609,7 @@ describe('CheckoutCardPaymentService', () => {
       expect(tx.values).toHaveBeenCalledWith(
         expect.objectContaining({
           provider: 'stripe',
-          amountMinor: 1500,
+          amountMinor: 1599,
           currency: 'GBP',
           storeAmountMinor: 2_500_000,
           storeCurrency: 'NGN',
@@ -651,13 +652,14 @@ describe('CheckoutCardPaymentService', () => {
       tx.answers.push(
         [checkoutRow],
         [{ supportedCurrencies: ['GBP'] }],
+        [{ unitPrice: '25000.00', quantity: 1 }],
         [
           attempt({
             provider: 'stripe',
             reference: 'CHK-old',
             accessCode: 'cs_old',
             currency: 'GBP',
-            amountMinor: 1500,
+            amountMinor: 1599,
             storeAmountMinor: 2_500_000,
           }),
         ],

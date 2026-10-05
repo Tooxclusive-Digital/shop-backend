@@ -143,6 +143,22 @@ export const DISPLAY_RATE_MARGINS: Readonly<Record<string, number>> = {
   CAD: 0.055,
 };
 
+/**
+ * The least a shown price sits above its converted amount, in the currency's
+ * minor units, before it's rounded up to end in .99 (see priceEnding99 in
+ * the checkout presentment helper). Decided 2026-10-05, after a €9.82 test
+ * order on a US card lost money: the percentage margin can't cover Stripe's
+ * fixed 20p per payment on small orders, so every item carries at least
+ * this much. Roughly 20p plus room for the card fee on a small order.
+ * The storefront keeps the same table (features/display-currency).
+ */
+export const DISPLAY_MIN_MARKUP_MINOR: Readonly<Record<string, number>> = {
+  GBP: 30,
+  EUR: 35,
+  USD: 40,
+  CAD: 55,
+};
+
 /** A rate into `code` with that currency's margin applied. */
 export function withDisplayMargin(rate: number, code: string): number {
   return rate * (1 + (DISPLAY_RATE_MARGINS[code] ?? 0));

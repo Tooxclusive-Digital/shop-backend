@@ -1023,6 +1023,13 @@
       "when": 1791222159127,
       "tag": "0145_add_merchant_wallet",
       "breakpoints": true
+    },
+    {
+      "idx": 146,
+      "version": "7",
+      "when": 1791295127302,
+      "tag": "0146_add_company_is_demo",
+      "breakpoints": true
     }
   ]
 }

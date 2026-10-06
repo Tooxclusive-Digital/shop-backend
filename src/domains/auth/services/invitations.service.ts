@@ -24,6 +24,7 @@ import { User } from 'src/domains/iam/types/user.type';
 import { UserStoreAccessService } from './user-store-access.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { assertWithinQuota } from 'src/domains/subscriptions/quota-limit';
+import { isDemoCompany } from 'src/domains/companies/utils/demo-company';
 
 @Injectable()
 export class InvitationsService {
@@ -235,9 +236,10 @@ export class InvitationsService {
       // features are unlocked, so a trial doesn't inflate it to Pro's
       // numbers. A trialing company sits on the Free plan row underneath
       // (see CompanySubscriptionsService.startTrial), so this naturally
-      // caps at Free's maxTeamMembers during trial too.
+      // caps at Free's maxTeamMembers during trial too. The demo company
+      // has no limit: a prospect can get a login to their demo store.
       const sub = await this.subscriptions.getWithPlan(companyId);
-      if (sub?.plan) {
+      if (sub?.plan && !(await isDemoCompany(this.db, companyId))) {
         const [{ count: currentCount }] = await this.db
           .select({ count: sql<number>`count(*)::int` })
           .from(users)

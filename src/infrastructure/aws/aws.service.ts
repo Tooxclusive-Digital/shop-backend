@@ -4,6 +4,8 @@ import {
   S3Client,
   GetObjectCommand,
   DeleteObjectCommand,
+  DeleteObjectsCommand,
+  ListObjectsV2Command,
   HeadObjectCommand,
   CopyObjectCommand,
 } from '@aws-sdk/client-s3';
@@ -183,6 +185,60 @@ export class AwsService {
     );
 
     return { ok: true };
+  }
+
+  /**
+   * Deletes every object whose key starts with `prefix`, 1,000 at a time
+   * (S3's batch limit). Returns how many were deleted. The prefix must end
+   * in "/" so "companies/abc" can't also catch "companies/abcd…".
+   */
+  async deletePrefix(prefix: string): Promise<number> {
+    if (!prefix.endsWith('/') || prefix.length < 3) {
+      throw new Error(`Refusing to delete an unscoped S3 prefix: "${prefix}"`);
+    }
+    let deleted = 0;
+    let token: string | undefined;
+    do {
+      const page = await this.s3Client.send(
+        new ListObjectsV2Command({
+          Bucket: this.bucket(),
+          Prefix: prefix,
+          ContinuationToken: token,
+          MaxKeys: 1000,
+        }),
+      );
+      const keys = (page.Contents ?? [])
+        .map((o) => o.Key)
+        .filter((k): k is string => !!k);
+      if (keys.length) {
+        await this.s3Client.send(
+          new DeleteObjectsCommand({
+            Bucket: this.bucket(),
+            Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+          }),
+        );
+        deleted += keys.length;
+      }
+      token = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (token);
+    return deleted;
+  }
+
+  /** Deletes exact keys, up to 1000 a request. Returns how many were sent. */
+  async deleteKeys(keys: string[]): Promise<number> {
+    const unique = [...new Set(keys.filter(Boolean))];
+    for (let i = 0; i < unique.length; i += 1000) {
+      await this.s3Client.send(
+        new DeleteObjectsCommand({
+          Bucket: this.bucket(),
+          Delete: {
+            Objects: unique.slice(i, i + 1000).map((Key) => ({ Key })),
+            Quiet: true,
+          },
+        }),
+      );
+    }
+    return unique.length;
   }
 
   extractKeyFromUrl(url: string) {

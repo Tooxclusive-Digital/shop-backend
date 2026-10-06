@@ -46,6 +46,11 @@ export const companies = pgTable(
 
     isActive: boolean('is_active').notNull().default(true),
 
+    // SalesCenta's demo company: support opens a store in it for each
+    // prospect. Only stores in a demo company can be wiped from the
+    // support app; a real merchant's never.
+    isDemo: boolean('is_demo').notNull().default(false),
+
     // Meta
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
 

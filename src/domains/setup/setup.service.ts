@@ -26,6 +26,10 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { User } from 'src/domains/iam/types/user.type';
 import { SetupCreateStoreAndDomainInput } from './input/setup-store.type';
+import {
+  isReservedDomain,
+  reservedDomainMessage,
+} from 'src/domains/commerce/stores/reserved-subdomains';
 
 @Injectable()
 export class SetupService {
@@ -76,6 +80,13 @@ export class SetupService {
 
     if (normalized.length === 0) {
       throw new BadRequestException('At least one domain is required.');
+    }
+
+    const reserved = normalized
+      .map((d) => d.domain)
+      .filter((d) => isReservedDomain(d));
+    if (reserved.length) {
+      throw new BadRequestException(reservedDomainMessage(reserved));
     }
 
     const primaryCount = normalized.filter((d) => d.isPrimary).length;

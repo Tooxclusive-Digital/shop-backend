@@ -6,27 +6,75 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { companies, stores } from 'src/infrastructure/drizzle/schema';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { wipeStore, type StoreWipeResult } from './store-wipe';
+import { storeOnlyLogins, wipeStore, type StoreWipeResult } from './store-wipe';
+
+export type DemoStore = {
+  id: string;
+  name: string;
+  slug: string;
+  companyName: string;
+  /** Its primary address, or the first one it has. */
+  domain: string | null;
+  products: number;
+  orders: number;
+  /** Logins that only reach this store; a wipe deletes them too. */
+  logins: string[];
+  createdAt: string;
+  /** Set when it was deleted in admin; its data stays until it's wiped. */
+  deletedAt: string | null;
+};
 
 /**
- * Wiping demo stores from the support app. Only a store in SalesCenta's
- * demo company can be wiped this way; a real merchant's store never.
+ * The demo stores, for the support app: listing the stores in SalesCenta's
+ * demo company and wiping them. Only a store in a demo company can be
+ * wiped; a real merchant's store never.
  */
 @Injectable()
-export class DemoStoreWipeService {
-  private readonly logger = new Logger(DemoStoreWipeService.name);
+export class DemoStoresService {
+  private readonly logger = new Logger(DemoStoresService.name);
 
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly aws: AwsService,
     private readonly cache: CacheService,
   ) {}
+
+  /** Every store in a demo company, newest first. */
+  async listDemoStores(): Promise<DemoStore[]> {
+    const res = await this.db.execute(sql`
+      SELECT s.id, s.name, s.slug, s.company_id AS "companyId",
+        c.name AS "companyName",
+        s.created_at AS "createdAt", s.deleted_at AS "deletedAt",
+        (SELECT d.domain FROM store_domains d
+          WHERE d.store_id = s.id AND d.deleted_at IS NULL
+          ORDER BY d.is_primary DESC, d.created_at
+          LIMIT 1) AS domain,
+        (SELECT count(*)::int FROM products p
+          WHERE p.store_id = s.id AND p.deleted_at IS NULL) AS products,
+        (SELECT count(*)::int FROM orders o WHERE o.store_id = s.id) AS orders
+      FROM stores s
+      JOIN companies c ON c.id = s.company_id
+      WHERE c.is_demo = true
+      ORDER BY s.created_at DESC
+    `);
+    const rows = res.rows as (Omit<DemoStore, 'logins'> & {
+      companyId: string;
+    })[];
+    return Promise.all(
+      rows.map(async ({ companyId, ...store }) => ({
+        ...store,
+        logins: (await storeOnlyLogins(this.db, companyId, store.id)).map(
+          (l) => l.email,
+        ),
+      })),
+    );
+  }
 
   /**
    * `confirmSlug` must match the store's slug: the support app asks for

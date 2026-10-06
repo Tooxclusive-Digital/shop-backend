@@ -1,25 +1,33 @@
 import {
   Body,
   Controller,
+  Get,
   Param,
   ParseUUIDPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
-import { DemoStoreWipeService } from 'src/domains/companies/wipe/demo-store-wipe.service';
+import { DemoStoresService } from 'src/domains/companies/wipe/demo-stores.service';
 import { PlatformAdminGuard } from './platform-admin.guard';
 import { WipeStoreDto } from './dto/wipe-store.dto';
 
 /**
- * Stores from the support app's side: for now, wiping demo stores once
- * they've done their job. Platform-only, behind the shared internal key.
+ * Stores from the support app's side: for now, the demo stores, and
+ * wiping them once they've done their job. Platform-only, behind the
+ * shared internal key.
  */
 @Controller('platform/stores')
 @UseGuards(PlatformAdminGuard)
 export class PlatformStoresController extends BaseController {
-  constructor(private readonly wipe: DemoStoreWipeService) {
+  constructor(private readonly demoStores: DemoStoresService) {
     super();
+  }
+
+  /** The stores in SalesCenta's demo company. */
+  @Get('demo')
+  listDemoStores() {
+    return this.demoStores.listDemoStores();
   }
 
   /**
@@ -31,6 +39,6 @@ export class PlatformStoresController extends BaseController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: WipeStoreDto,
   ) {
-    return this.wipe.wipeDemoStore(id, dto.confirmSlug, dto.wipedBy);
+    return this.demoStores.wipeDemoStore(id, dto.confirmSlug, dto.wipedBy);
   }
 }

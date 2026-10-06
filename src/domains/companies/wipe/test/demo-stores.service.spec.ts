@@ -5,16 +5,19 @@ jest.mock('../store-wipe', () => ({
     files: 40,
     logins: ['laura@example.com'],
   })),
+  storeOnlyLogins: jest.fn(async () => [
+    { id: 'u9', email: 'laura@example.com' },
+  ]),
 }));
 import {
   BadRequestException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { wipeStore } from '../store-wipe';
-import { DemoStoreWipeService } from '../demo-store-wipe.service';
+import { storeOnlyLogins, wipeStore } from '../store-wipe';
+import { DemoStoresService } from '../demo-stores.service';
 
-describe('DemoStoreWipeService.wipeDemoStore', () => {
+describe('DemoStoresService.wipeDemoStore', () => {
   function serviceWith(store: unknown) {
     const db: any = {
       select: () => ({
@@ -25,7 +28,7 @@ describe('DemoStoreWipeService.wipeDemoStore', () => {
         }),
       }),
     };
-    return new DemoStoreWipeService(db, {} as any, {} as any);
+    return new DemoStoresService(db, {} as any, {} as any);
   }
   const demo = {
     id: 's1',
@@ -79,5 +82,40 @@ describe('DemoStoreWipeService.wipeDemoStore', () => {
     await expect(
       serviceWith(null).wipeDemoStore('s1', 'x', 'support@salescenta.com'),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
+describe('DemoStoresService.listDemoStores', () => {
+  it("lists the demo company's stores with the logins a wipe would delete", async () => {
+    const row = {
+      id: 's1',
+      name: 'Laura Beauty',
+      slug: 'laura-beauty',
+      companyId: 'c1',
+      companyName: 'SalesCenta Demo',
+      domain: 'laura.salescenta.com',
+      products: 24,
+      orders: 3,
+      createdAt: '2026-10-06T10:00:00.000Z',
+      deletedAt: null,
+    };
+    const db: any = { execute: jest.fn(async () => ({ rows: [row] })) };
+    const service = new DemoStoresService(db, {} as any, {} as any);
+
+    const [store] = await service.listDemoStores();
+
+    expect(store).toEqual({
+      id: 's1',
+      name: 'Laura Beauty',
+      slug: 'laura-beauty',
+      companyName: 'SalesCenta Demo',
+      domain: 'laura.salescenta.com',
+      products: 24,
+      orders: 3,
+      createdAt: '2026-10-06T10:00:00.000Z',
+      deletedAt: null,
+      logins: ['laura@example.com'],
+    });
+    expect(storeOnlyLogins).toHaveBeenCalledWith(db, 'c1', 's1');
   });
 });

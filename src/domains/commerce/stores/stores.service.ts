@@ -25,6 +25,8 @@ import { UpdateStoreInput } from './input/update-store.type';
 import { assertStoreCurrencyUnchanged } from './store-currency';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { assertWithinQuota } from 'src/domains/subscriptions/quota-limit';
+import { isReservedDomain, reservedDomainMessage } from './reserved-subdomains';
+import { isDemoCompany } from 'src/domains/companies/utils/demo-company';
 
 @Injectable()
 export class StoresService {
@@ -88,9 +90,10 @@ export class StoresService {
     // Same policy as team-member quota (see InvitationsService.verifyInvite):
     // reads the real underlying plan's numbers even while trialing —
     // quota is about actual resource usage, not which features are
-    // unlocked, so a trial doesn't inflate it to Pro's store count.
+    // unlocked, so a trial doesn't inflate it to Pro's store count. The
+    // demo company has no limit: it opens a store per prospect.
     const sub = await this.subscriptions.getWithPlan(companyId);
-    if (sub?.plan) {
+    if (sub?.plan && !(await isDemoCompany(this.db, companyId))) {
       const [{ count: currentCount }] = await this.db
         .select({ count: sql<number>`count(*)::int` })
         .from(stores)
@@ -577,6 +580,23 @@ export class StoresService {
     }
 
     const domainList = deduped.map((d) => d.domain);
+
+    // Reserved SalesCenta addresses can't be added. Ones a store already
+    // has (from before the list existed) stay put.
+    const current = await this.db
+      .select({ domain: storeDomains.domain })
+      .from(storeDomains)
+      .where(
+        and(eq(storeDomains.storeId, storeId), isNull(storeDomains.deletedAt)),
+      )
+      .execute();
+    const currentSet = new Set(current.map((d) => d.domain));
+    const reserved = domainList.filter(
+      (d) => !currentSet.has(d) && isReservedDomain(d),
+    );
+    if (reserved.length) {
+      throw new BadRequestException(reservedDomainMessage(reserved));
+    }
 
     // 6) Check conflicts with OTHER stores in same company
     const conflicts = await this.db

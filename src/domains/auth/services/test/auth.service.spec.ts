@@ -17,6 +17,8 @@ import { LoginVerificationService } from 'src/domains/auth/services/login-verifi
 import { PermissionsService } from 'src/domains/iam/permissions/permissions.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { SessionsService } from 'src/domains/auth/services/sessions.service';
+import { AwsService } from 'src/infrastructure/aws/aws.service';
+import { CacheService } from 'src/infrastructure/cache/cache.service';
 
 const mockDb = {
   select: jest.fn().mockReturnThis(),
@@ -158,6 +160,14 @@ describe('AuthService', () => {
             debug: jest.fn(),
             setContext: jest.fn(),
           },
+        },
+        {
+          provide: AwsService,
+          useValue: { deletePrefix: jest.fn().mockResolvedValue(0) },
+        },
+        {
+          provide: CacheService,
+          useValue: { bumpCompanyVersion: jest.fn().mockResolvedValue(1) },
         },
       ],
     }).compile();

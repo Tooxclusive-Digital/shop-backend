@@ -232,7 +232,7 @@ export class ImagesService {
         throw new BadRequestException('Uploaded object not found in S3');
       }
 
-      if (isVideo) await assertVideoObjectWithinLimit(this.aws, key);
+      if (isVideo) size = await assertVideoObjectWithinLimit(this.aws, key);
 
       // use url from dto if provided, else build from key
       url =

@@ -47,7 +47,7 @@ export function assertVideoMimeAllowed(mimeType?: string | null) {
 /**
  * Checks an uploaded video's size in storage (the presigned upload can't
  * cap it) and removes it when it's too big, so a rejected file doesn't
- * linger in the bucket.
+ * linger in the bucket. Returns the size, for the image row.
  */
 export async function assertVideoObjectWithinLimit(
   aws: {
@@ -67,6 +67,7 @@ export async function assertVideoObjectWithinLimit(
       `Videos can be up to ${MAX_VIDEO_BYTES / 1024 / 1024} MB`,
     );
   }
+  return contentLength;
 }
 
 /**

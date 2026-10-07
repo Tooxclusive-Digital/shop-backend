@@ -283,9 +283,10 @@ export class ProductsService {
     // ensure object exists
     await this.aws.assertObjectExists(image.key);
 
+    let size: number | null = null;
     if (isVideoMime(image.mimeType)) {
       assertVideoMimeAllowed(image.mimeType);
-      await assertVideoObjectWithinLimit(this.aws, image.key);
+      size = await assertVideoObjectWithinLimit(this.aws, image.key);
     }
 
     // move from tmp -> final (optional but recommended)
@@ -314,7 +315,9 @@ export class ProductsService {
         variantId: null,
         fileName: image.fileName ?? null,
         mimeType: image.mimeType ?? null,
-        // size/width/height can be filled later if you want
+        // size/width/height can be filled later if you want (a video's
+        // size is known from its upload check)
+        size,
         url: moved.url,
         altText: image.altText ?? null,
         position: image.position ?? 1,
@@ -1880,7 +1883,7 @@ export class ProductsService {
   async getProductForEdit(companyId: string, productId: string) {
     return this.cache.getOrSetVersioned(
       companyId,
-      ['catalog', 'product', productId, 'edit', 'v3'],
+      ['catalog', 'product', productId, 'edit', 'v4'],
       async () => {
         // 1) product base fields (+ defaultImageId so we can compute defaultImageIndex)
         const product = await this.db
@@ -2084,9 +2087,14 @@ export class ProductsService {
           productType: product.productType,
           moq: product.moq,
           bundleItems: bundleComponents,
+          // The type tells the form the video from the photos; the name
+          // and size label it.
           images: images.map((img) => ({
             id: img.id,
             url: img.url,
+            mimeType: img.mimeType,
+            fileName: img.fileName,
+            size: img.size,
           })),
           defaultImageIndex,
           seoTitle: product.seoTitle ?? null,
@@ -2311,9 +2319,10 @@ export class ProductsService {
             );
           }
 
+          let size: number | null = null;
           if (media[i].isVideo) {
             assertVideoMimeAllowed(img.mimeType);
-            await assertVideoObjectWithinLimit(this.aws, key);
+            size = await assertVideoObjectWithinLimit(this.aws, key);
           }
 
           const isTmp = key.includes('/tmp/');
@@ -2354,7 +2363,7 @@ export class ProductsService {
               altText: img.altText ?? `${p.name} product image`,
               fileName: img.fileName ?? finalFileName ?? null,
               mimeType,
-              size: null,
+              size,
               width: null,
               height: null,
               position,

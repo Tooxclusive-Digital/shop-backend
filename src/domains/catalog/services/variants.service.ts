@@ -20,6 +20,7 @@ import {
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
+import { isVideoMime } from '../utils/product-media';
 import { CreateVariantInput } from '../input/variants/create-variant.type';
 import { UpdateVariantInput } from '../input/variants/update-variant.type';
 import { VariantQueryInput } from '../input/variants/variant-query.type';
@@ -857,6 +858,9 @@ export class VariantsService {
             'Image not found on this product’s gallery',
           );
         }
+        if (isVideoMime(existingImage.mimeType)) {
+          throw new BadRequestException('A video can’t be a variant’s image');
+        }
 
         await tx
           .update(productVariants)
@@ -977,6 +981,9 @@ export class VariantsService {
 
     if (!image) {
       throw new NotFoundException('Image not found on this product’s gallery');
+    }
+    if (isVideoMime(image.mimeType)) {
+      throw new BadRequestException('A video can’t be a variant’s image');
     }
 
     const value = optionValue.trim();

@@ -31,6 +31,7 @@ import {
   discountCodes,
   inventoryItems,
 } from 'src/infrastructure/drizzle/schema'; // adjust barrel exports
+import { photosOnly } from 'src/domains/catalog/utils/product-media';
 import { CartService } from 'src/domains/commerce/cart/cart.service';
 import { ShippingOptionsService } from 'src/domains/fulfillment/shipping/services/shipping-options.service';
 import {
@@ -861,7 +862,12 @@ export class CheckoutService {
         url: productImages.url,
       })
       .from(productImages)
-      .where(eq(productImages.companyId, companyId))
+      .where(
+        and(
+          eq(productImages.companyId, companyId),
+          photosOnly(productImages.mimeType),
+        ),
+      )
       .orderBy(productImages.productId, productImages.position)
       .as('primary_images');
 
@@ -2343,6 +2349,7 @@ export class CheckoutService {
                 and(
                   eq(productImages.companyId, companyId),
                   eq(productImages.productId, firstItem.productId),
+                  photosOnly(productImages.mimeType),
                 ),
               )
               .orderBy(productImages.position)

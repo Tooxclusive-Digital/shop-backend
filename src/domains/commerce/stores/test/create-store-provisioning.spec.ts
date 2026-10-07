@@ -1,0 +1,138 @@
+import { BadRequestException } from '@nestjs/common';
+import { StoresService } from '../stores.service';
+import {
+  inventoryLocations,
+  storeDomains,
+  storefrontOverrides,
+} from 'src/infrastructure/drizzle/schema';
+
+/**
+ * A store made from Settings → Stores has to come out as usable as the
+ * one setup makes: somewhere to hold stock, a draft site to build, and
+ * its address. It used to get none of the three.
+ *
+ * The query builder is stubbed: what's tested is what gets written, not
+ * that Drizzle composes SQL.
+ */
+describe('StoresService.createStore provisioning', () => {
+  const chain = (rows: unknown[]) => {
+    const c: Record<string, unknown> = {};
+    for (const m of ['from', 'where', 'limit', 'innerJoin', 'orderBy']) {
+      c[m] = () => c;
+    }
+    c.execute = async () => rows;
+    return c;
+  };
+
+  const make = (opts: { domainTaken?: boolean } = {}) => {
+    const inserted: Array<{ table: unknown; values: any }> = [];
+
+    const tx = {
+      // default base and theme lookups
+      select: () => chain([{ id: 'default-id' }]),
+      insert: (table: unknown) => {
+        const c: Record<string, any> = {};
+        c.values = (values: any) => {
+          inserted.push({ table, values });
+          return c;
+        };
+        c.onConflictDoNothing = () => c;
+        c.returning = () => c;
+        c.execute = async () => [
+          { id: 'store-1', name: 'Shop 2', slug: 'shop-2' },
+        ];
+        return c;
+      },
+    };
+
+    const selects = [
+      [], // slug is free
+      opts.domainTaken ? [{ id: 'dom-9' }] : [], // address check
+    ];
+    const db = {
+      select: () => chain(selects.shift() ?? []),
+      transaction: async (cb: (t: typeof tx) => unknown) => cb(tx),
+    };
+
+    const svc = Object.create(StoresService.prototype) as StoresService;
+    Object.assign(svc, {
+      db,
+      cache: { bumpCompanyVersion: jest.fn() },
+      auditService: { logAction: jest.fn() },
+      aws: {},
+      subscriptions: { getWithPlan: async () => null },
+    });
+    return { svc, inserted };
+  };
+
+  const payload = {
+    name: 'Shop 2',
+    slug: 'shop-2',
+    storeEmail: 'shop@example.com',
+  };
+
+  it('creates a warehouse, a draft site and the primary domain', async () => {
+    const { svc, inserted } = make();
+
+    await svc.createStore('co-1', {
+      ...payload,
+      domain: 'https://www.Shop-Two.salescenta.com/',
+    });
+
+    const of = (table: unknown) =>
+      inserted.filter((i) => i.table === table).map((i) => i.values);
+
+    expect(of(inventoryLocations)).toEqual([
+      expect.objectContaining({
+        companyId: 'co-1',
+        storeId: 'store-1',
+        type: 'warehouse',
+        isDefault: true,
+      }),
+    ]);
+    expect(of(storefrontOverrides)).toEqual([
+      expect.objectContaining({
+        storeId: 'store-1',
+        status: 'draft',
+        baseId: 'default-id',
+        themeId: 'default-id',
+      }),
+    ]);
+    expect(of(storeDomains)).toEqual([
+      {
+        storeId: 'store-1',
+        domain: 'shop-two.salescenta.com',
+        isPrimary: true,
+      },
+    ]);
+  });
+
+  it('still provisions a store created without an address', async () => {
+    const { svc, inserted } = make();
+
+    await svc.createStore('co-1', payload);
+
+    const tables = inserted.map((i) => i.table);
+    expect(tables).toContain(inventoryLocations);
+    expect(tables).toContain(storefrontOverrides);
+    expect(tables).not.toContain(storeDomains);
+  });
+
+  it('refuses one of SalesCenta’s own addresses before writing', async () => {
+    const { svc, inserted } = make();
+
+    await expect(
+      svc.createStore('co-1', { ...payload, domain: 'admin.salescenta.com' }),
+    ).rejects.toThrow(BadRequestException);
+    expect(inserted).toHaveLength(0);
+  });
+
+  it('refuses an address another store already has', async () => {
+    const { svc, inserted } = make({ domainTaken: true });
+
+    await expect(
+      svc.createStore('co-1', { ...payload, domain: 'taken.salescenta.com' }),
+    ).rejects.toThrow('taken.salescenta.com is already taken');
+    expect(inserted).toHaveLength(0);
+  });
+});

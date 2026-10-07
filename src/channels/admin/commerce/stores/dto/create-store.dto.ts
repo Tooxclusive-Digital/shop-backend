@@ -51,4 +51,11 @@ export class CreateStoreDto {
   @IsOptional()
   @IsString({ each: true })
   supportedCurrencies?: string[];
+
+  /** The store's address, e.g. "mystore.salescenta.com". Becomes its
+   * primary domain. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(253)
+  domain?: string;
 }

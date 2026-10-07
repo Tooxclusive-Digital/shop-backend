@@ -20,6 +20,12 @@ import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import pngToIco from 'png-to-ico';
 import { PresignFileInput } from './input/presign-file.type';
+import {
+  assertVideoMimeAllowed,
+  isVideoMime,
+  mediaExtension,
+  photosOnly,
+} from 'src/domains/catalog/utils/product-media';
 
 @Injectable()
 export class MediaService {
@@ -326,6 +332,8 @@ export class MediaService {
           eq(productImages.companyId, companyId),
           eq(products.storeId, storeId),
           isNull(productImages.deletedAt),
+          // A product's video isn't a photo to reuse elsewhere.
+          photosOnly(productImages.mimeType),
           search ? ilike(productImages.fileName, `%${search}%`) : undefined,
         ),
       );
@@ -520,9 +528,11 @@ export class MediaService {
         const mimeType = (f.mimeType || 'image/jpeg').trim() || 'image/jpeg';
         const cleanName = this.sanitizeFileName(f.fileName);
 
-        const extFromMime = mimeType.startsWith('image/')
-          ? `.${mimeType.split('/')[1] || 'jpg'}`
-          : '.bin';
+        // A product video: refuse a format browsers can't play before
+        // anything is uploaded (its size is checked once it's saved).
+        if (isVideoMime(mimeType)) assertVideoMimeAllowed(mimeType);
+
+        const extFromMime = mediaExtension(mimeType, '.bin');
 
         const finalName = cleanName.includes('.')
           ? cleanName

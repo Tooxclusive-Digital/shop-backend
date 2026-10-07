@@ -53,6 +53,15 @@ import { BarcodeService } from './barcode.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { BundleAvailabilityService } from './bundle-availability.service';
 import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
+import {
+  assertVideoMimeAllowed,
+  assertVideoObjectWithinLimit,
+  galleryPositions,
+  isVideoMime,
+  mediaExtension,
+  photosOnly,
+  pickDefaultPhoto,
+} from '../utils/product-media';
 
 type CollectionCategory = {
   id: string;
@@ -274,6 +283,11 @@ export class ProductsService {
     // ensure object exists
     await this.aws.assertObjectExists(image.key);
 
+    if (isVideoMime(image.mimeType)) {
+      assertVideoMimeAllowed(image.mimeType);
+      await assertVideoObjectWithinLimit(this.aws, image.key);
+    }
+
     // move from tmp -> final (optional but recommended)
     // if you don't use tmp, you can skip moveObject and just keep image.key
     const isTmp = image.key.includes('/tmp/');
@@ -337,7 +351,11 @@ export class ProductsService {
     const productType = dto.productType ?? 'simple';
     const maxImages = productType === 'variable' ? 25 : 9;
 
-    if (dto.images?.length && dto.images.length > maxImages) {
+    // The one video a product may have doesn't count towards its photos.
+    const photoCount = (dto.images ?? []).filter(
+      (img) => !isVideoMime(img.mimeType),
+    ).length;
+    if (photoCount > maxImages) {
       throw new BadRequestException(`Too many images. Max is ${maxImages}.`);
     }
 
@@ -401,11 +419,16 @@ export class ProductsService {
 
       // 2) Images (product-level images from S3 key)
       if (dto.images?.length) {
-        const inserted: Array<{ id: string }> = [];
+        const inserted: Array<{ id: string; isVideo: boolean }> = [];
+        const media = dto.images.map((image) => ({
+          isVideo: isVideoMime(image.mimeType),
+          position: image.position,
+        }));
+        const positions = galleryPositions(media);
 
         for (let i = 0; i < dto.images.length; i++) {
           const image = dto.images[i];
-          const position = image.position ?? i;
+          const position = positions[i];
 
           const resolvedKey =
             image.key ??
@@ -427,10 +450,10 @@ export class ProductsService {
             },
           });
 
-          inserted.push(img);
+          inserted.push({ id: img.id, isVideo: media[i].isVideo });
         }
 
-        const chosen = inserted[safeDefaultIndex] ?? inserted[0];
+        const chosen = pickDefaultPhoto(inserted, safeDefaultIndex);
         defaultImageId = chosen?.id ?? null;
 
         if (chosen) {
@@ -1296,6 +1319,7 @@ export class ProductsService {
                 page.map((p) => p.id),
               ),
               isNull(productImages.deletedAt),
+              photosOnly(productImages.mimeType),
             ),
           )
           .orderBy(productImages.position)
@@ -2177,13 +2201,6 @@ export class ProductsService {
         // Same headroom as createProduct — one photo per colour/variant.
         const maxImages = nextProductType === 'variable' ? 25 : 9;
 
-        // ✅ match createProduct behavior: throw instead of silently truncating
-        if (Array.isArray(dto.images) && dto.images.length > maxImages) {
-          throw new BadRequestException(
-            `Too many images. Max is ${maxImages}.`,
-          );
-        }
-
         const incoming = Array.isArray(dto.images) ? dto.images : [];
 
         // Load current (non-deleted) images
@@ -2192,6 +2209,7 @@ export class ProductsService {
             id: productImages.id,
             url: productImages.url,
             position: productImages.position,
+            mimeType: productImages.mimeType,
           })
           .from(productImages)
           .where(
@@ -2204,8 +2222,12 @@ export class ProductsService {
           .orderBy(productImages.position)
           .execute();
 
-        const inserted: Array<{ id: string; url: string; position: number }> =
-          [];
+        const inserted: Array<{
+          id: string;
+          url: string;
+          position: number;
+          isVideo: boolean;
+        }> = [];
         // Keys re-submitted in this update (e.g. kept existing images) must
         // survive the cleanup below — only truly dropped objects get deleted.
         const insertedKeys = new Set<string>();
@@ -2217,6 +2239,26 @@ export class ProductsService {
         const matchedExistingIds = new Set<string>();
         const currentByUrl = new Map(currentImages.map((r) => [r.url, r]));
 
+        // A kept image is a video if its saved row is, whatever the client
+        // re-sends; a new upload by the type it was uploaded as.
+        const media = incoming.map((img) => {
+          const saved = img?.url ? currentByUrl.get(img.url) : undefined;
+          return {
+            isVideo: isVideoMime(saved ? saved.mimeType : img?.mimeType),
+            position: img?.position,
+          };
+        });
+
+        // ✅ match createProduct behavior: throw instead of silently truncating
+        // (the one video doesn't count towards the photos)
+        if (media.filter((m) => !m.isVideo).length > maxImages) {
+          throw new BadRequestException(
+            `Too many images. Max is ${maxImages}.`,
+          );
+        }
+
+        const positions = galleryPositions(media);
+
         for (let i = 0; i < incoming.length; i++) {
           const img = incoming[i];
 
@@ -2224,7 +2266,7 @@ export class ProductsService {
             throw new BadRequestException('Image must include key or url');
           }
 
-          const position = typeof img.position === 'number' ? img.position : i;
+          const position = positions[i];
 
           const existing = img.url ? currentByUrl.get(img.url) : undefined;
 
@@ -2242,7 +2284,12 @@ export class ProductsService {
             const existingKey = this.aws.extractKeyFromUrl(existing.url);
             if (existingKey) insertedKeys.add(existingKey);
 
-            inserted.push({ id: existing.id, url: existing.url, position });
+            inserted.push({
+              id: existing.id,
+              url: existing.url,
+              position,
+              isVideo: media[i].isVideo,
+            });
             continue;
           }
 
@@ -2264,12 +2311,15 @@ export class ProductsService {
             );
           }
 
+          if (media[i].isVideo) {
+            assertVideoMimeAllowed(img.mimeType);
+            await assertVideoObjectWithinLimit(this.aws, key);
+          }
+
           const isTmp = key.includes('/tmp/');
           const safeProvidedName = this.sanitizeFileName(img.fileName);
 
-          const inferredExt = img.mimeType?.startsWith('image/')
-            ? `.${img.mimeType.split('/')[1] || 'jpg'}`
-            : '.jpg';
+          const inferredExt = mediaExtension(img.mimeType);
 
           const finalFileName =
             safeProvidedName && safeProvidedName.includes('.')
@@ -2312,13 +2362,18 @@ export class ProductsService {
             .returning()
             .execute();
 
-          inserted.push({ id: row.id, url: row.url, position });
+          inserted.push({
+            id: row.id,
+            url: row.url,
+            position,
+            isVideo: media[i].isVideo,
+          });
           insertedKeys.add(finalKey);
         }
 
         const safeDefaultIndex = dto.defaultImageIndex ?? 0;
 
-        const chosen = inserted[safeDefaultIndex] ?? inserted[0] ?? null;
+        const chosen = pickDefaultPhoto(inserted, safeDefaultIndex);
 
         await tx
           .update(products)
@@ -2410,7 +2465,11 @@ export class ProductsService {
       // ---------------------------------------------------------------------
       if (dto.defaultImageIndex !== undefined && !dto.images) {
         const existingImages = await tx
-          .select({ id: productImages.id, position: productImages.position })
+          .select({
+            id: productImages.id,
+            position: productImages.position,
+            mimeType: productImages.mimeType,
+          })
           .from(productImages)
           .where(
             and(
@@ -2422,8 +2481,13 @@ export class ProductsService {
           .orderBy(productImages.position)
           .execute();
 
-        const chosen =
-          existingImages[dto.defaultImageIndex] ?? existingImages[0] ?? null;
+        const chosen = pickDefaultPhoto(
+          existingImages.map((img) => ({
+            ...img,
+            isVideo: isVideoMime(img.mimeType),
+          })),
+          dto.defaultImageIndex,
+        );
 
         if (chosen) {
           await tx
@@ -3624,6 +3688,7 @@ export class ProductsService {
             eq(productImages.companyId, companyId),
             inArray(productImages.productId, productIds),
             isNull(productImages.deletedAt),
+            photosOnly(productImages.mimeType),
           ),
         )
         .orderBy(productImages.position)

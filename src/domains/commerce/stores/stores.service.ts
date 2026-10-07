@@ -27,6 +27,10 @@ import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/
 import { assertWithinQuota } from 'src/domains/subscriptions/quota-limit';
 import { isReservedDomain, reservedDomainMessage } from './reserved-subdomains';
 import { isDemoCompany } from 'src/domains/companies/utils/demo-company';
+import {
+  insertDefaultWarehouse,
+  insertDraftStorefrontOverride,
+} from './store-provisioning';
 
 @Injectable()
 export class StoresService {
@@ -86,6 +90,27 @@ export class StoresService {
     ip?: string,
   ) {
     await this.ensureSlugUniqueForCompany(companyId, payload.slug);
+
+    // The store's address, checked before anything is written: not one of
+    // SalesCenta's own names, and not already any store's (domains are
+    // unique across every company, so the database would refuse it).
+    const domain = this.normalizeHost(payload.domain ?? '');
+    if (domain) {
+      if (isReservedDomain(domain)) {
+        throw new BadRequestException(reservedDomainMessage([domain]));
+      }
+      const [taken] = await this.db
+        .select({ id: storeDomains.id })
+        .from(storeDomains)
+        .where(eq(storeDomains.domain, domain))
+        .limit(1)
+        .execute();
+      if (taken) {
+        throw new BadRequestException(
+          `${domain} is already taken. Try another address.`,
+        );
+      }
+    }
 
     // Same policy as team-member quota (see InvitationsService.verifyInvite):
     // reads the real underlying plan's numbers even while trialing —
@@ -147,6 +172,21 @@ export class StoresService {
             grantedBy: user.id,
           })
           .onConflictDoNothing()
+          .execute();
+      }
+
+      // A warehouse to hold stock and a draft site to build, as setup
+      // makes for the first store (see store-provisioning.ts).
+      await insertDefaultWarehouse(tx, { companyId, storeId: store.id });
+      await insertDraftStorefrontOverride(tx, {
+        companyId,
+        storeId: store.id,
+      });
+
+      if (domain) {
+        await tx
+          .insert(storeDomains)
+          .values({ storeId: store.id, domain, isPrimary: true })
           .execute();
       }
 
@@ -240,6 +280,7 @@ export class StoresService {
           name: created.name,
           slug: created.slug,
           imageUrl: created.imageUrl ?? null,
+          domain: domain || null,
         },
       });
     }

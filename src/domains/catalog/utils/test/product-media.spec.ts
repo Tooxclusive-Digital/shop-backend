@@ -92,11 +92,11 @@ describe('product media', () => {
       deleteFromS3: jest.fn().mockResolvedValue(undefined),
     });
 
-    it('passes a video within the limit and keeps it', async () => {
+    it('passes a video within the limit, keeps it and gives its size', async () => {
       const s3 = aws(MAX_VIDEO_BYTES);
-      await expect(
-        assertVideoObjectWithinLimit(s3, 'k'),
-      ).resolves.toBeUndefined();
+      await expect(assertVideoObjectWithinLimit(s3, 'k')).resolves.toBe(
+        MAX_VIDEO_BYTES,
+      );
       expect(s3.deleteFromS3).not.toHaveBeenCalled();
     });
 

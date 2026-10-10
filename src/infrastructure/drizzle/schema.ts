@@ -69,6 +69,7 @@ export * from './schema/booking/service-addons.schema';
 export * from './schema/booking/booking-resources.schema';
 export * from './schema/booking/booking-availability.schema';
 export * from './schema/booking/appointments.schema';
+export * from './schema/booking/booking-payment-attempts.schema';
 export * from './schema/booking/booking.relations';
 
 // ---------------------------------------------------------

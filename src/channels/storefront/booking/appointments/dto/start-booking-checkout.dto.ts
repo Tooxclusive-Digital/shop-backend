@@ -56,3 +56,10 @@ export class StartBookingCheckoutDto {
   @IsObject()
   addonResponses?: Record<string, string>;
 }
+
+export class StartBookingPaymentDto extends StartBookingCheckoutDto {
+  /** Where Paystack sends the guest back to, when it redirects. */
+  @IsOptional()
+  @IsString()
+  callbackUrl?: string;
+}

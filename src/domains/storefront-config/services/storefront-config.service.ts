@@ -56,6 +56,22 @@ type OverrideCandidate = Partial<{
   theme: any;
 }>;
 
+const PLACEHOLDER_SITE_NAME = 'Storefront';
+
+/** Fills a missing (or placeholder) SEO title and site name with the store's name. */
+export function withStoreNameSeo<T extends Record<string, any>>(
+  seo: T,
+  storeName: string,
+): T {
+  const unset = (v: unknown) =>
+    typeof v !== 'string' || !v.trim() || v.trim() === PLACEHOLDER_SITE_NAME;
+  return {
+    ...seo,
+    title: unset(seo.title) ? storeName : seo.title,
+    siteName: unset(seo.siteName) ? storeName : seo.siteName,
+  };
+}
+
 @Injectable()
 export class StorefrontConfigService {
   private readonly logger = new Logger(StorefrontConfigService.name);
@@ -431,6 +447,13 @@ export class StorefrontConfigService {
     if (themePreset?.seo) resolvedSeo = deepMerge(resolvedSeo, themePreset.seo);
     if (effectiveOverride?.seo)
       resolvedSeo = deepMerge(resolvedSeo, effectiveOverride.seo);
+
+    // A store that hasn't set its own title or site name is called by its
+    // name, not the base config's "Storefront" placeholder.
+    resolvedSeo = withStoreNameSeo(
+      resolvedSeo as Record<string, any>,
+      store.name,
+    );
 
     let resolvedHeader = base.header ?? {};
     if (themePreset?.header)

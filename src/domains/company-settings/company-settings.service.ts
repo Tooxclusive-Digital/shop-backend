@@ -6,12 +6,13 @@ import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  appointments,
   companies,
   companySettings,
   companySubscriptions,
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
-import { eq, sql, and } from 'drizzle-orm';
+import { eq, sql, and, gt, inArray } from 'drizzle-orm';
 import {
   PLUGIN_KEYS,
   PLUGIN_REGISTRY,
@@ -456,4 +457,78 @@ export class CompanySettingsService {
 
     await this.setSetting(companyId, pluginSettingKey(key), enabled);
   }
+
+  // ── Bookings ───────────────────────────────────────────────────────
+  // Not a plugin: the entitlement lives on the subscription
+  // (bookings_enabled), where signup and setup grant it, and the admin
+  // nav and mobile app already read it there. Shaped like a plugin row
+  // so the Plugins screen can show it beside them, but kept off
+  // /plugins: the shipped app looks up an icon for every key it gets
+  // there and would break on one it doesn't know.
+
+  /** Appointments still to come, which turning bookings off would hide. */
+  private async countUpcomingAppointments(companyId: string) {
+    const [row] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(appointments)
+      .where(
+        and(
+          eq(appointments.companyId, companyId),
+          inArray(appointments.status, ['pending', 'confirmed']),
+          gt(appointments.startAt, new Date()),
+        ),
+      )
+      .execute();
+    return row?.count ?? 0;
+  }
+
+  async getBookingsSwitch(companyId: string) {
+    const sub = await this.db.query.companySubscriptions.findFirst({
+      columns: { bookingsEnabled: true },
+      where: eq(companySubscriptions.companyId, companyId),
+    });
+    const enabled = sub?.bookingsEnabled === true;
+    const inUseCount = enabled
+      ? await this.countUpcomingAppointments(companyId)
+      : 0;
+
+    return {
+      key: 'bookings' as const,
+      label: 'Bookings',
+      description:
+        'Services, staff and availability, with online booking on your storefront.',
+      enabled,
+      inUseCount,
+      canDisable: inUseCount === 0,
+      inUseReason: inUseCount > 0 ? bookingsInUseReason(inUseCount) : null,
+    };
+  }
+
+  /**
+   * Turn bookings on or off for the company. Turning off is refused
+   * while customers have appointments still to come: the merchant would
+   * lose sight of them. Services and past appointments are kept either
+   * way, so turning it back on picks up where it left off.
+   */
+  async setBookingsEnabled(companyId: string, enabled: boolean) {
+    if (!enabled) {
+      const upcoming = await this.countUpcomingAppointments(companyId);
+      if (upcoming > 0) {
+        throw new ConflictException(bookingsInUseReason(upcoming));
+      }
+    }
+
+    await this.db
+      .update(companySubscriptions)
+      .set({ bookingsEnabled: enabled, updatedAt: new Date() })
+      .where(eq(companySubscriptions.companyId, companyId))
+      .execute();
+
+    // The nav reads this through the cached subscription.
+    await this.cache.bumpCompanyVersion(companyId);
+  }
+}
+
+function bookingsInUseReason(count: number) {
+  return `${count} upcoming appointment${count === 1 ? '' : 's'}. Cancel or complete ${count === 1 ? 'it' : 'them'} before turning bookings off.`;
 }

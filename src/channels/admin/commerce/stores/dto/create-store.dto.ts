@@ -58,4 +58,10 @@ export class CreateStoreDto {
   @IsString()
   @MaxLength(253)
   domain?: string;
+
+  /** "Will this store take bookings?" Yes turns bookings on for the
+   * company, so its sidebar shows them. Never turns them off. */
+  @IsOptional()
+  @IsBoolean()
+  takesBookings?: boolean;
 }

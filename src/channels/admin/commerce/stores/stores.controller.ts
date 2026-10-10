@@ -15,6 +15,7 @@ import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { CreateStoreDto } from './dto/create-store.dto';
 import { UpdateStoreDto } from './dto/update-store.dto';
 import { UpdateStoreDomainsDto } from './dto/update-store-domains.dto';
+import { SetStoreBookingsDto } from './dto/set-store-bookings.dto';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -74,6 +75,31 @@ export class StoresController extends BaseController {
     @Ip() ip: string,
   ) {
     return this.storesService.createStore(user.companyId, dto, user, ip);
+  }
+
+  // Whether this store takes bookings, and whether it can be turned off.
+  @Get(':storeId/bookings')
+  @SetMetadata('permissions', ['stores.read'])
+  getStoreBookings(
+    @CurrentUser() user: User,
+    @Param('storeId') storeId: string,
+  ) {
+    return this.storesService.getBookingsSwitch(user.companyId, storeId);
+  }
+
+  // Off is refused (409) while customers have upcoming appointments here.
+  @Patch(':storeId/bookings')
+  @SetMetadata('permissions', ['stores.update'])
+  setStoreBookings(
+    @CurrentUser() user: User,
+    @Param('storeId') storeId: string,
+    @Body() dto: SetStoreBookingsDto,
+  ) {
+    return this.storesService.setBookingsEnabled(
+      user.companyId,
+      storeId,
+      dto.enabled,
+    );
   }
 
   @Get(':storeId')

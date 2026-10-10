@@ -257,6 +257,8 @@ export class SetupService {
             input.defaultLocale ?? updatedCompany.defaultLocale ?? 'en-NG',
           isActive: input.isActive ?? true,
           supportedCurrencies: input.supportedCurrencies ?? null,
+          // A bookings business's first store takes bookings.
+          bookingsEnabled: updatedCompany.useCase === 'booking',
           createdAt: new Date(),
           updatedAt: new Date(),
         } as any)
@@ -340,10 +342,12 @@ export class SetupService {
         .execute();
 
       // 5) draft storefront override on the default base and theme
-      const draftOverride = await insertDraftStorefrontOverride(tx, {
-        companyId,
-        storeId: store.id,
-      });
+      const draftOverride = await insertDraftStorefrontOverride(
+        tx,
+        { companyId, storeId: store.id },
+        // A bookings business starts on the booking theme.
+        { takesBookings: updatedCompany.useCase === 'booking' },
+      );
 
       return {
         company: updatedCompany,

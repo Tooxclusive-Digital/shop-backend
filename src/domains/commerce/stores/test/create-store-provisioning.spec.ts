@@ -1,7 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
 import { StoresService } from '../stores.service';
 import {
+  companySubscriptions,
   inventoryLocations,
+  stores,
   storeDomains,
   storefrontOverrides,
 } from 'src/infrastructure/drizzle/schema';
@@ -24,12 +26,24 @@ describe('StoresService.createStore provisioning', () => {
     return c;
   };
 
-  const make = (opts: { domainTaken?: boolean } = {}) => {
+  const make = (
+    opts: {
+      domainTaken?: boolean;
+      /** Answers for the transaction's lookups, in order (base, theme...). */
+      txSelects?: unknown[][];
+    } = {},
+  ) => {
     const inserted: Array<{ table: unknown; values: any }> = [];
+    const updated: Array<{ table: unknown; values: any }> = [];
 
     const tx = {
       // default base and theme lookups
-      select: () => chain([{ id: 'default-id' }]),
+      select: () =>
+        chain(
+          opts.txSelects
+            ? (opts.txSelects.shift() ?? [])
+            : [{ id: 'default-id' }],
+        ),
       insert: (table: unknown) => {
         const c: Record<string, any> = {};
         c.values = (values: any) => {
@@ -43,6 +57,12 @@ describe('StoresService.createStore provisioning', () => {
         ];
         return c;
       },
+      update: (table: unknown) => ({
+        set: (values: any) => {
+          updated.push({ table, values });
+          return { where: () => ({ execute: async () => [] }) };
+        },
+      }),
     };
 
     const selects = [
@@ -62,7 +82,7 @@ describe('StoresService.createStore provisioning', () => {
       aws: {},
       subscriptions: { getWithPlan: async () => null },
     });
-    return { svc, inserted };
+    return { svc, inserted, updated };
   };
 
   const payload = {
@@ -134,5 +154,56 @@ describe('StoresService.createStore provisioning', () => {
       svc.createStore('co-1', { ...payload, domain: 'taken.salescenta.com' }),
     ).rejects.toThrow('taken.salescenta.com is already taken');
     expect(inserted).toHaveLength(0);
+  });
+
+  it('marks a store that takes bookings, and the company flag follows', async () => {
+    const { svc, inserted, updated } = make();
+
+    await svc.createStore('co-1', { ...payload, takesBookings: true });
+
+    expect(inserted.find((i) => i.table === stores)?.values).toMatchObject({
+      bookingsEnabled: true,
+    });
+    expect(updated).toEqual([
+      {
+        table: companySubscriptions,
+        values: expect.objectContaining({ bookingsEnabled: true }),
+      },
+    ]);
+  });
+
+  it('leaves bookings off for a store that does not take them', async () => {
+    const { svc, inserted, updated } = make();
+
+    await svc.createStore('co-1', payload);
+
+    expect(inserted.find((i) => i.table === stores)?.values).toMatchObject({
+      bookingsEnabled: false,
+    });
+    expect(updated).toEqual([]);
+  });
+
+  it('starts a store that takes bookings on Calla once it is released', async () => {
+    const { svc, inserted } = make({
+      txSelects: [[{ id: 'base-id' }], [{ id: 'calla-id' }]],
+    });
+
+    await svc.createStore('co-1', { ...payload, takesBookings: true });
+
+    expect(
+      inserted.find((i) => i.table === storefrontOverrides)?.values,
+    ).toMatchObject({ baseId: 'base-id', themeId: 'calla-id' });
+  });
+
+  it('falls back to the default theme while Calla is not released', async () => {
+    const { svc, inserted } = make({
+      txSelects: [[{ id: 'base-id' }], [], [{ id: 'modave-id' }]],
+    });
+
+    await svc.createStore('co-1', { ...payload, takesBookings: true });
+
+    expect(
+      inserted.find((i) => i.table === storefrontOverrides)?.values,
+    ).toMatchObject({ themeId: 'modave-id' });
   });
 });

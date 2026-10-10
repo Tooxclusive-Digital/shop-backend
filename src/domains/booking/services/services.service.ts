@@ -30,6 +30,20 @@ export class ServicesService {
     private readonly companySettings: CompanySettingsService,
   ) {}
 
+  /**
+   * Whether a store takes bookings. Read fresh, not cached: the storefront
+   * shows services and takes bookings only for a store that does.
+   */
+  async storeTakesBookings(companyId: string, storeId: string) {
+    const [row] = await this.db
+      .select({ bookingsEnabled: stores.bookingsEnabled })
+      .from(stores)
+      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+      .limit(1)
+      .execute();
+    return row?.bookingsEnabled === true;
+  }
+
   // ----------------- Helpers -----------------
 
   async getStoreCurrency(storeId: string) {

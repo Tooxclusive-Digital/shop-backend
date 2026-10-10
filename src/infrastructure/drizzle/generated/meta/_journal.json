@@ -1037,6 +1037,13 @@
       "when": 1791622930100,
       "tag": "0147_add_notification_preferences",
       "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1791650798378,
+      "tag": "0148_add_store_bookings_enabled",
+      "breakpoints": true
     }
   ]
 }

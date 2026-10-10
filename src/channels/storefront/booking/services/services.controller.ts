@@ -24,11 +24,16 @@ export class StorefrontServicesController extends BaseController {
     super();
   }
 
+  // A store that doesn't take bookings shows no services, so a booking
+  // theme's menu and service pages stay empty and hidden there.
   @Get()
   async list(
     @CurrentCompanyId() companyId: string,
     @CurrentStoreId() storeId: string,
   ) {
+    if (!(await this.servicesService.storeTakesBookings(companyId, storeId))) {
+      return [];
+    }
     return this.servicesService.list(companyId, storeId, { activeOnly: true });
   }
 
@@ -61,6 +66,9 @@ export class StorefrontServicesController extends BaseController {
     @CurrentStoreId() storeId: string,
     @Param('slug') slug: string,
   ) {
+    if (!(await this.servicesService.storeTakesBookings(companyId, storeId))) {
+      throw new NotFoundException('Service not found');
+    }
     const service = await this.servicesService.getBySlug(
       companyId,
       storeId,

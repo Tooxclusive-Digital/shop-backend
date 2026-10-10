@@ -194,6 +194,9 @@ export class AppointmentsService {
     // requiresApproval so the admin UI knows to show Confirm/Decline
     // rather than nothing, and the sweep/guest copy differ accordingly.
     checkApprovalSetting?: boolean,
+    // A booking request the merchant accepts or declines, whatever the
+    // store's approval setting: the booking themes' "book by WhatsApp".
+    forceApproval?: boolean,
   ) {
     const service = await this.db.query.services.findFirst({
       where: and(
@@ -261,12 +264,13 @@ export class AppointmentsService {
     // requiresPayment already forces a hold, so an approval check would be
     // redundant — payment must clear before there's anything to approve.
     const requiresApproval =
-      !!checkApprovalSetting &&
-      !requiresPayment &&
-      !!(await this.companySettings.getSetting(
-        companyId,
-        REQUIRE_MERCHANT_APPROVAL_SETTING_KEY,
-      ));
+      (!!forceApproval && !requiresPayment) ||
+      (!!checkApprovalSetting &&
+        !requiresPayment &&
+        !!(await this.companySettings.getSetting(
+          companyId,
+          REQUIRE_MERCHANT_APPROVAL_SETTING_KEY,
+        )));
 
     // A guest booking still deserves a real customer record — otherwise a
     // repeat guest never accumulates history and never shows up in the

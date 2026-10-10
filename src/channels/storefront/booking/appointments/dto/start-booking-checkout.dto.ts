@@ -2,6 +2,7 @@ import {
   IsArray,
   IsDateString,
   IsEmail,
+  IsIn,
   IsInt,
   IsObject,
   IsOptional,
@@ -62,4 +63,10 @@ export class StartBookingPaymentDto extends StartBookingCheckoutDto {
   @IsOptional()
   @IsString()
   callbackUrl?: string;
+}
+
+export class StartBookingRequestDto extends StartBookingCheckoutDto {
+  /** Book by paying into the store's account, or by asking on WhatsApp. */
+  @IsIn(['bank_transfer', 'whatsapp'])
+  method: 'bank_transfer' | 'whatsapp';
 }

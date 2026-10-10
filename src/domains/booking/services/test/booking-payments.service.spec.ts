@@ -15,6 +15,12 @@ const COMPANY = 'co-1';
 const STORE = 'store-1';
 const APPT = 'appt-1';
 const ATTEMPT = '019a0000-0000-7000-8000-00000000abcd';
+const BANK = {
+  accountName: 'Ivory Lane Studio',
+  accountNumber: '0123456789',
+  bankName: 'GTBank',
+  requireProof: true,
+};
 
 /**
  * Paying to book: the slot is held while the guest pays, and a confirmed
@@ -41,7 +47,10 @@ function makeDb(selects: unknown[][]) {
     insert: (table: unknown) => ({
       values: (values: any) => {
         writes.push({ op: 'insert', table, values });
-        return { execute: async () => [] };
+        return {
+          execute: async () => [],
+          returning: () => ({ execute: async () => [{ id: 'pay-new' }] }),
+        };
       },
     }),
     update: (table: unknown) => ({
@@ -66,6 +75,11 @@ function make(selects: unknown[][] = []) {
   const deps = {
     bookingCheckout: {
       takesPaymentToBook: jest.fn().mockResolvedValue(true),
+      bookingMethods: jest.fn().mockResolvedValue({
+        paystack: true,
+        bankTransfer: BANK,
+        whatsapp: true,
+      }),
       start: jest.fn().mockResolvedValue({
         appointmentId: APPT,
         appointment: {
@@ -225,13 +239,27 @@ describe('BookingPaymentsService.start', () => {
     });
   });
 
-  it("refuses a store that doesn't take payment online", async () => {
+  it("refuses a store that doesn't take payment to book", async () => {
     const t = make();
     t.bookingCheckout.takesPaymentToBook.mockResolvedValue(false);
 
     await expect(
       t.svc.start(COMPANY, booking as any, {}),
     ).rejects.toBeInstanceOf(BadRequestException);
+    expect(t.bookingCheckout.start).not.toHaveBeenCalled();
+  });
+
+  it('refuses a store that takes transfers but not Paystack', async () => {
+    const t = make();
+    t.bookingCheckout.bookingMethods.mockResolvedValue({
+      paystack: false,
+      bankTransfer: BANK,
+      whatsapp: false,
+    });
+
+    await expect(t.svc.start(COMPANY, booking as any, {})).rejects.toThrow(
+      'This store does not take payment online',
+    );
     expect(t.bookingCheckout.start).not.toHaveBeenCalled();
   });
 
@@ -265,6 +293,197 @@ describe('BookingPaymentsService.start', () => {
       t.writes.find((w) => w.op === 'update' && w.table === appointments)
         ?.values,
     ).toMatchObject({ status: 'cancelled' });
+  });
+});
+
+describe('BookingPaymentsService.request', () => {
+  const priced = (t: ReturnType<typeof make>) =>
+    t.db.query.services.findFirst.mockResolvedValue({
+      priceMinor: 2_500_000,
+      pricingType: 'flat',
+    });
+
+  it('holds the slot a day for a transfer, with a pending payment to send proof against', async () => {
+    const t = make();
+    priced(t);
+    t.db.query.appointments.findFirst.mockResolvedValue({
+      id: APPT,
+      serviceId: 'svc-1',
+      guestName: 'Ada',
+      guestEmail: 'ada@example.com',
+      startAt: new Date('2026-10-13T10:00:00Z'),
+      priceMinor: 2_500_000,
+      currency: 'NGN',
+    });
+
+    const res = await t.svc.request(COMPANY, booking as any, 'bank_transfer');
+
+    expect(t.bookingCheckout.start).toHaveBeenCalledWith(
+      COMPANY,
+      booking,
+      undefined,
+      { holdMinutes: 24 * 60 },
+    );
+    expect(t.appointmentOrders.ensureOrderForAppointment).toHaveBeenCalledWith(
+      t.db,
+      COMPANY,
+      APPT,
+    );
+    const payment = t.writes.find(
+      (w) => w.op === 'insert' && w.table === payments,
+    )?.values;
+    expect(payment).toMatchObject({
+      orderId: 'order-1',
+      method: 'bank_transfer',
+      status: 'pending',
+      amountMinor: 750_000,
+      currency: 'NGN',
+    });
+    expect(payment.reference).toMatch(/^BKG-[A-Z0-9]+$/);
+    expect(res).toMatchObject({
+      method: 'bank_transfer',
+      appointmentId: APPT,
+      paymentId: 'pay-new',
+      kind: 'deposit',
+      amountMinor: 750_000,
+      reference: payment.reference,
+      bankDetails: { accountNumber: '0123456789', bankName: 'GTBank' },
+      requireProof: true,
+    });
+    expect(t.notifications.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'New booking awaiting a transfer',
+        body: expect.stringContaining(`ref ${payment.reference}`),
+      }),
+    );
+  });
+
+  it('refuses a transfer when the store has no account to pay into', async () => {
+    const t = make();
+    priced(t);
+    t.bookingCheckout.bookingMethods.mockResolvedValue({
+      paystack: true,
+      bankTransfer: null,
+      whatsapp: true,
+    });
+
+    await expect(
+      t.svc.request(COMPANY, booking as any, 'bank_transfer'),
+    ).rejects.toThrow('This store does not take bank transfers');
+    expect(t.bookingCheckout.start).not.toHaveBeenCalled();
+  });
+
+  it('refuses a transfer for a service booked by enquiry', async () => {
+    const t = make();
+    t.db.query.services.findFirst.mockResolvedValue({
+      priceMinor: null,
+      pricingType: 'custom',
+    });
+
+    await expect(
+      t.svc.request(COMPANY, booking as any, 'bank_transfer'),
+    ).rejects.toThrow('This service is booked by enquiry, not online');
+    expect(t.bookingCheckout.start).not.toHaveBeenCalled();
+  });
+
+  it('sends a WhatsApp booking as a request for the merchant to accept', async () => {
+    const t = make();
+    t.bookingCheckout.start.mockResolvedValue({
+      appointmentId: APPT,
+      whatsappUrl: 'https://wa.me/2348000000000?text=hi',
+      appointment: { id: APPT },
+      addonsTotalMinor: 0,
+    });
+
+    const res = await t.svc.request(COMPANY, booking as any, 'whatsapp');
+
+    expect(t.bookingCheckout.start).toHaveBeenCalledWith(
+      COMPANY,
+      booking,
+      undefined,
+      { approval: true },
+    );
+    expect(res).toEqual({
+      method: 'whatsapp',
+      appointmentId: APPT,
+      whatsappUrl: 'https://wa.me/2348000000000?text=hi',
+    });
+    expect(t.writes).toHaveLength(0);
+  });
+
+  it("refuses WhatsApp when the store doesn't offer it", async () => {
+    const t = make();
+    t.bookingCheckout.bookingMethods.mockResolvedValue({
+      paystack: true,
+      bankTransfer: BANK,
+      whatsapp: false,
+    });
+
+    await expect(
+      t.svc.request(COMPANY, booking as any, 'whatsapp'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(t.bookingCheckout.start).not.toHaveBeenCalled();
+  });
+
+  it('refuses either on a store not on a booking theme', async () => {
+    const t = make();
+    t.bookingCheckout.takesPaymentToBook.mockResolvedValue(false);
+
+    await expect(
+      t.svc.request(COMPANY, booking as any, 'whatsapp'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      t.svc.request(COMPANY, booking as any, 'bank_transfer'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('BookingPaymentsService: transfer hooks', () => {
+  it('keeps the slot held once the guest sends proof', async () => {
+    const t = make([[{ orderId: 'order-1' }]]);
+
+    await t.svc.onEvidenceUploaded(COMPANY, 'pay-new');
+
+    expect(t.writes).toEqual([
+      expect.objectContaining({
+        op: 'update',
+        table: appointments,
+        values: expect.objectContaining({ holdExpiresAt: null }),
+      }),
+    ]);
+  });
+
+  it('leaves proof for an order with no booking alone', async () => {
+    const t = make([[{ orderId: null }]]);
+
+    await t.svc.onEvidenceUploaded(COMPANY, 'pay-other');
+
+    expect(t.writes).toHaveLength(0);
+  });
+
+  it('confirms a held booking when the merchant confirms its transfer', async () => {
+    const t = make([[{ id: APPT, status: 'pending' }]]);
+
+    await t.svc.onOrderPaymentConfirmed(COMPANY, 'order-1');
+
+    expect(t.writes).toEqual([
+      expect.objectContaining({
+        table: appointments,
+        values: expect.objectContaining({ paymentStatus: 'succeeded' }),
+      }),
+    ]);
+    expect(t.appointments.updateStatus).toHaveBeenCalledWith(COMPANY, APPT, {
+      status: 'confirmed',
+    });
+  });
+
+  it('does nothing for an order that is not a booking', async () => {
+    const t = make([[]]);
+
+    await t.svc.onOrderPaymentConfirmed(COMPANY, 'order-9');
+
+    expect(t.writes).toHaveLength(0);
+    expect(t.appointments.updateStatus).not.toHaveBeenCalled();
   });
 });
 

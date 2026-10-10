@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
-import { and, eq, inArray, isNull, lt } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -25,6 +25,7 @@ import { buildWhatsAppCheckoutUrl } from 'src/domains/commerce/checkout/helpers/
 import { BookingRequestAdminNotificationService } from 'src/domains/notification/email/services/booking-request-admin.service';
 import { StartBookingCheckoutInput } from '../input/start-booking-checkout.type';
 import { storeUsesPayToBookTheme } from './booking-payment-mode';
+import { AppointmentOrdersService } from 'src/domains/commerce/orders/appointment-orders.service';
 
 // Emergency kill switch, independent of the plan-feature gate — a plan
 // gate can't be flipped off without downgrading a customer's plan, so
@@ -53,6 +54,7 @@ export class BookingCheckoutService {
     private readonly paymentMethods: PaymentMethodsService,
     private readonly bookingRequestAdminEmail: BookingRequestAdminNotificationService,
     private readonly notificationPrefs: NotificationPreferencesService,
+    private readonly appointmentOrders: AppointmentOrdersService,
   ) {}
 
   private async assertEnabled(companyId: string, storeId: string) {
@@ -94,22 +96,46 @@ export class BookingCheckoutService {
   }
 
   /**
-   * Whether this store takes payment to book: it's on a pay-to-book theme
-   * and can take Paystack payments. Until bank transfer and WhatsApp
-   * requests arrive, a store on such a theme without Paystack keeps
-   * instant booking rather than being unable to take any.
+   * How a booking theme's guest can secure a booking at this store: the
+   * methods it has turned on for product checkout, minus cash (pay-later).
+   */
+  async bookingMethods(companyId: string, storeId: string) {
+    const { methods } = await this.paymentMethods.getCheckoutMethods(
+      companyId,
+      storeId,
+    );
+    const bank = methods.find((m: any) => m.method === 'bank_transfer') as any;
+    return {
+      paystack: methods.some(
+        (m: any) => m.method === 'gateway' && m.provider === 'paystack',
+      ),
+      // Offered only with an account to pay into.
+      bankTransfer: bank?.bankDetails?.accountNumber
+        ? (bank.bankDetails as {
+            accountName?: string | null;
+            accountNumber: string;
+            bankName?: string | null;
+            sortCode?: string | null;
+            instructions?: string | null;
+            requireProof?: boolean | null;
+          })
+        : null,
+      whatsapp: methods.some((m: any) => m.method === 'whatsapp'),
+    };
+  }
+
+  /**
+   * Whether this store takes payment to book: it's on a booking theme and
+   * offers a way to secure a booking (Paystack, bank transfer or WhatsApp).
+   * A booking-theme store with none of them keeps instant booking rather
+   * than being unable to take any.
    */
   async takesPaymentToBook(companyId: string, storeId: string) {
     if (!(await storeUsesPayToBookTheme(this.db, companyId, storeId))) {
       return false;
     }
-    const { methods } = await this.paymentMethods.getCheckoutMethods(
-      companyId,
-      storeId,
-    );
-    return methods.some(
-      (m: any) => m.method === 'gateway' && m.provider === 'paystack',
-    );
+    const m = await this.bookingMethods(companyId, storeId);
+    return m.paystack || !!m.bankTransfer || m.whatsapp;
   }
 
   /** Refuses instant (unpaid) booking for a store that takes payment. */
@@ -136,15 +162,18 @@ export class BookingCheckoutService {
     companyId: string,
     dto: StartBookingCheckoutInput,
     ip?: string,
-    // Set by BookingPaymentsService: hold the slot as 'pending' for this
-    // long while the guest pays, instead of confirming it now. The
-    // merchant hears about it once it's paid, not before.
-    opts: { holdMinutes?: number } = {},
+    // Set by BookingPaymentsService. holdMinutes: hold the slot as
+    // 'pending' for this long while the guest pays, instead of confirming
+    // it now (the merchant hears once it's paid). approval: a booking
+    // request the merchant accepts or declines (book by WhatsApp).
+    opts: { holdMinutes?: number; approval?: boolean } = {},
   ) {
     await this.assertEnabled(companyId, dto.storeId);
     const holding = !!opts.holdMinutes;
-    if (!holding)
+    const requesting = !!opts.approval;
+    if (!holding && !requesting) {
       await this.assertInstantBookingAllowed(companyId, dto.storeId);
+    }
 
     const service = await this.db.query.services.findFirst({
       where: and(
@@ -292,6 +321,7 @@ export class BookingCheckoutService {
       holding, // requiresPayment: a hold while the guest pays
       opts.holdMinutes ?? HOLD_TTL_MINUTES,
       !holding, // checkApprovalSetting: payment stands in for approval
+      requesting, // forceApproval: book by WhatsApp
     );
 
     const [store, resource] = await Promise.all([
@@ -453,6 +483,46 @@ export class BookingCheckoutService {
       .returning({ id: appointments.id })
       .execute();
 
-    return expired.length + expiredApprovals.length;
+    // Bank-transfer holds whose money never came: they already have an
+    // order (for the proof upload), so the sweep above passes them by.
+    // Proof uploaded clears holdExpiresAt, so only bookings nobody paid
+    // for reach here. Each one's order goes with it.
+    const expiredTransfers = await this.db
+      .update(appointments)
+      .set({
+        status: 'cancelled',
+        cancelledAt: new Date(),
+        cancellationReason: 'Booking hold expired before the transfer arrived',
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(appointments.status, 'pending'),
+          eq(appointments.requiresApproval, false),
+          isNotNull(appointments.orderId),
+          eq(appointments.paymentStatus, 'pending'),
+          lt(appointments.holdExpiresAt, new Date()),
+        ),
+      )
+      .returning({
+        id: appointments.id,
+        companyId: appointments.companyId,
+        orderId: appointments.orderId,
+      })
+      .execute();
+
+    for (const t of expiredTransfers) {
+      if (!t.orderId) continue;
+      await this.appointmentOrders
+        .cancelUnpaidBookingOrder(this.db as any, t.companyId, t.orderId)
+        .catch((err) =>
+          console.error(
+            `Couldn't cancel the order of lapsed booking ${t.id}:`,
+            err,
+          ),
+        );
+    }
+
+    return expired.length + expiredApprovals.length + expiredTransfers.length;
   }
 }

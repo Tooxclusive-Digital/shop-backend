@@ -14,6 +14,8 @@ export type SendBookingConfirmedEmailInput = {
   locale?: string | null;
 
   priceMinor?: number | null;
+  /** Already paid towards the booking (online, or recorded by the merchant). */
+  paidMinor?: number | null;
   currency?: string | null;
   depositPercent?: number | null;
   depositMinor?: number | null;

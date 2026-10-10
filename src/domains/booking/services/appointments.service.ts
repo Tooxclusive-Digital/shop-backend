@@ -653,6 +653,13 @@ export class AppointmentsService {
     // email hiccup must not affect the status change that already committed.
     if (dto.status === 'confirmed' && existing.status !== 'confirmed') {
       void (async () => {
+        // What's been paid already: online to book, or a recorded deposit.
+        const paidMinor = updated.orderId
+          ? await this.appointmentOrders
+              .getOutstandingMinor(this.db, companyId, updated.orderId)
+              .then((r) => r.paidMinor)
+              .catch(() => 0)
+          : 0;
         const [service, store, resource, bankDetails] = await Promise.all([
           this.db.query.services.findFirst({
             where: and(
@@ -697,6 +704,7 @@ export class AppointmentsService {
             currency: updated.currency,
             depositPercent: updated.depositPercent as number | null,
             depositMinor: updated.depositMinor as number | null,
+            paidMinor,
             addons: addonsWithResponses,
             bankDetails: bankDetails as any,
             contactEmail: store?.storeEmail ?? null,

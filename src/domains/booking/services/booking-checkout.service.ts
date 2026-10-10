@@ -24,6 +24,7 @@ import { PaymentMethodsService } from 'src/domains/billing/payment/services/paym
 import { buildWhatsAppCheckoutUrl } from 'src/domains/commerce/checkout/helpers/whatsapp-message.helper';
 import { BookingRequestAdminNotificationService } from 'src/domains/notification/email/services/booking-request-admin.service';
 import { StartBookingCheckoutInput } from '../input/start-booking-checkout.type';
+import { storeUsesPayToBookTheme } from './booking-payment-mode';
 
 // Emergency kill switch, independent of the plan-feature gate — a plan
 // gate can't be flipped off without downgrading a customer's plan, so
@@ -93,6 +94,34 @@ export class BookingCheckoutService {
   }
 
   /**
+   * Whether this store takes payment to book: it's on a pay-to-book theme
+   * and can take Paystack payments. Until bank transfer and WhatsApp
+   * requests arrive, a store on such a theme without Paystack keeps
+   * instant booking rather than being unable to take any.
+   */
+  async takesPaymentToBook(companyId: string, storeId: string) {
+    if (!(await storeUsesPayToBookTheme(this.db, companyId, storeId))) {
+      return false;
+    }
+    const { methods } = await this.paymentMethods.getCheckoutMethods(
+      companyId,
+      storeId,
+    );
+    return methods.some(
+      (m: any) => m.method === 'gateway' && m.provider === 'paystack',
+    );
+  }
+
+  /** Refuses instant (unpaid) booking for a store that takes payment. */
+  async assertInstantBookingAllowed(companyId: string, storeId: string) {
+    if (await this.takesPaymentToBook(companyId, storeId)) {
+      throw new BadRequestException(
+        'This store takes payment to book. Choose a time and pay to confirm it.',
+      );
+    }
+  }
+
+  /**
    * Books the slot outright — creates a 'confirmed' appointment (see
    * AppointmentsService.create's requiresPayment param) and emails the guest
    * a confirmation. Payment and deposits are settled offline, directly with
@@ -103,8 +132,19 @@ export class BookingCheckoutService {
    * payment record is created here — if the merchant wants one, they create
    * it manually from the admin dashboard once payment is settled.
    */
-  async start(companyId: string, dto: StartBookingCheckoutInput, ip?: string) {
+  async start(
+    companyId: string,
+    dto: StartBookingCheckoutInput,
+    ip?: string,
+    // Set by BookingPaymentsService: hold the slot as 'pending' for this
+    // long while the guest pays, instead of confirming it now. The
+    // merchant hears about it once it's paid, not before.
+    opts: { holdMinutes?: number } = {},
+  ) {
     await this.assertEnabled(companyId, dto.storeId);
+    const holding = !!opts.holdMinutes;
+    if (!holding)
+      await this.assertInstantBookingAllowed(companyId, dto.storeId);
 
     const service = await this.db.query.services.findFirst({
       where: and(
@@ -249,9 +289,9 @@ export class BookingCheckoutService {
       // holdExpiresAt is set, so sweepExpiredHolds can no longer cancel a
       // real booking, and AppointmentsService.create fires the guest
       // confirmation email on the transition into 'confirmed'.
-      false, // requiresPayment
-      HOLD_TTL_MINUTES,
-      true, // checkApprovalSetting — storefront-facing booking
+      holding, // requiresPayment: a hold while the guest pays
+      opts.holdMinutes ?? HOLD_TTL_MINUTES,
+      !holding, // checkApprovalSetting: payment stands in for approval
     );
 
     const [store, resource] = await Promise.all([
@@ -319,7 +359,7 @@ export class BookingCheckoutService {
     // already committed. Skipped when the appointment came back as an
     // approval request — AppointmentsService.create already sent the
     // merchant their own (accept/decline) notification for that case.
-    if (!appointment.requiresApproval) {
+    if (!appointment.requiresApproval && !holding) {
       // The store's email and everyone on its list who wants booking emails.
       void (async () => {
         const recipients = await this.notificationPrefs.storeEmailRecipients(
@@ -357,6 +397,11 @@ export class BookingCheckoutService {
     return {
       appointmentId: appointment.id,
       whatsappUrl,
+      appointment,
+      addonsTotalMinor: selectedAddons.reduce(
+        (sum, a) => sum + a.priceMinor,
+        0,
+      ),
     };
   }
 

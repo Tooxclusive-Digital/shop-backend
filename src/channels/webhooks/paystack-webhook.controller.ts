@@ -17,6 +17,7 @@ import { BillingPaystackService } from 'src/domains/subscriptions/services/billi
 import { SubscriptionWebhookService } from 'src/domains/subscriptions/services/subscription-webhook.service';
 import { CheckoutCardPaymentService } from 'src/domains/commerce/checkout/checkout-card-payment.service';
 import { WalletPayoutsService } from 'src/domains/billing/wallet/wallet-payouts.service';
+import { BookingPaymentsService } from 'src/domains/booking/services/booking-payments.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -69,6 +70,7 @@ export class PaystackWebhookController extends BaseController {
     private readonly refunds: PaystackRefundsService,
     private readonly cardPayments: CheckoutCardPaymentService,
     private readonly walletPayouts: WalletPayoutsService,
+    private readonly bookingPayments: BookingPaymentsService,
   ) {
     super();
   }
@@ -207,8 +209,21 @@ export class PaystackWebhookController extends BaseController {
       return;
     }
 
+    // Paying to book (the booking themes): confirms the held booking.
+    if (metadata.bookingAttemptId) {
+      const outcome = UUID.test(String(metadata.bookingAttemptId))
+        ? await this.bookingPayments.confirmById(
+            String(metadata.bookingAttemptId),
+          )
+        : null;
+      this.logger.log(
+        `[PaystackWebhook] ${reference} for booking payment ${metadata.bookingAttemptId}: ${outcome?.state ?? 'no such payment'}`,
+      );
+      return;
+    }
+
     this.logger.debug(
-      `[PaystackWebhook] charge.success ${reference} isn't a checkout, link or plan payment`,
+      `[PaystackWebhook] charge.success ${reference} isn't a checkout, booking, link or plan payment`,
     );
   }
 }

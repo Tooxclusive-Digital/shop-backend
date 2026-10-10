@@ -9,6 +9,7 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
   companies,
+  companySubscriptions,
   stores,
   storeDomains,
   userStoreAccess,
@@ -187,6 +188,16 @@ export class StoresService {
         await tx
           .insert(storeDomains)
           .values({ storeId: store.id, domain, isPrimary: true })
+          .execute();
+      }
+
+      // A store for services: bookings on for the company, as signup does
+      // for a merchant who says they take bookings. Only ever granted.
+      if (payload.takesBookings) {
+        await tx
+          .update(companySubscriptions)
+          .set({ bookingsEnabled: true, updatedAt: new Date() })
+          .where(eq(companySubscriptions.companyId, companyId))
           .execute();
       }
 

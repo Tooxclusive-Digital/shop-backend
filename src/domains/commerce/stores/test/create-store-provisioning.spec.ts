@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { StoresService } from '../stores.service';
 import {
+  companySubscriptions,
   inventoryLocations,
   storeDomains,
   storefrontOverrides,
@@ -26,6 +27,7 @@ describe('StoresService.createStore provisioning', () => {
 
   const make = (opts: { domainTaken?: boolean } = {}) => {
     const inserted: Array<{ table: unknown; values: any }> = [];
+    const updated: Array<{ table: unknown; values: any }> = [];
 
     const tx = {
       // default base and theme lookups
@@ -43,6 +45,12 @@ describe('StoresService.createStore provisioning', () => {
         ];
         return c;
       },
+      update: (table: unknown) => ({
+        set: (values: any) => {
+          updated.push({ table, values });
+          return { where: () => ({ execute: async () => [] }) };
+        },
+      }),
     };
 
     const selects = [
@@ -62,7 +70,7 @@ describe('StoresService.createStore provisioning', () => {
       aws: {},
       subscriptions: { getWithPlan: async () => null },
     });
-    return { svc, inserted };
+    return { svc, inserted, updated };
   };
 
   const payload = {
@@ -134,5 +142,26 @@ describe('StoresService.createStore provisioning', () => {
       svc.createStore('co-1', { ...payload, domain: 'taken.salescenta.com' }),
     ).rejects.toThrow('taken.salescenta.com is already taken');
     expect(inserted).toHaveLength(0);
+  });
+
+  it('turns bookings on for the company when the store takes bookings', async () => {
+    const { svc, updated } = make();
+
+    await svc.createStore('co-1', { ...payload, takesBookings: true });
+
+    expect(updated).toEqual([
+      {
+        table: companySubscriptions,
+        values: expect.objectContaining({ bookingsEnabled: true }),
+      },
+    ]);
+  });
+
+  it('leaves bookings alone for a store that does not take them', async () => {
+    const { svc, updated } = make();
+
+    await svc.createStore('co-1', payload);
+
+    expect(updated).toEqual([]);
   });
 });

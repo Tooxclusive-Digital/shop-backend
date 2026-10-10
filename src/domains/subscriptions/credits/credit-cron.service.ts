@@ -1,5 +1,6 @@
 // src/domains/subscriptions/credits/credit-cron.service.ts
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import { Cron } from '@nestjs/schedule';
 import { and, eq, gt, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
@@ -27,6 +28,7 @@ export class CreditCronService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly notifications: CreditNotificationService,
+    private readonly notificationPrefs: NotificationPreferencesService,
   ) {}
 
   // ── Daily at 9am, same slot as the subscription reminders ──
@@ -110,14 +112,17 @@ export class CreditCronService {
     );
   }
 
-  // Same recipients as billing reminders: owners plus accountants
+  // Same recipients as billing reminders: owners plus accountants who
+  // haven't turned billing emails off, always keeping one owner
   private async getBillingRecipients(companyId: string) {
-    return this.db
+    const rows = await this.db
       .select({
+        userId: users.id,
         email: users.email,
         firstName: users.firstName,
         lastName: users.lastName,
         companyName: companies.name,
+        isOwner: sql<boolean>`${companyRoles.name} = 'owner'`,
       })
       .from(users)
       .innerJoin(companies, eq(users.companyId, companies.id))
@@ -130,5 +135,7 @@ export class CreditCronService {
         ),
       )
       .execute();
+
+    return this.notificationPrefs.filterEmailRecipients(rows, 'billing');
   }
 }

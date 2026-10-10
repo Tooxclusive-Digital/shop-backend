@@ -1,0 +1,89 @@
+/**
+ * The notification categories a person can choose email and push for.
+ * Security emails (login codes, password resets, invitations) are not a
+ * category: they always go. Billing always reaches at least one owner,
+ * whatever the owners choose, so a company can't silence itself into a
+ * lockout.
+ */
+export const NOTIFICATION_CATEGORIES = [
+  'orders',
+  'dispatch',
+  'bookings',
+  'billing',
+  'news',
+] as const;
+
+export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
+
+export function isNotificationCategory(
+  value: string,
+): value is NotificationCategory {
+  return (NOTIFICATION_CATEGORIES as readonly string[]).includes(value);
+}
+
+export const CATEGORY_META: Record<
+  NotificationCategory,
+  { label: string; description: string }
+> = {
+  orders: {
+    label: 'Orders & payments',
+    description:
+      "New orders and quotes, payments, cancellations, refunds and returns. Emails come when you're on a store's email list.",
+  },
+  dispatch: {
+    label: 'Dispatch & stock',
+    description:
+      'Dispatch requests and updates, and stock running out or oversold.',
+  },
+  bookings: {
+    label: 'Bookings',
+    description:
+      "New bookings, booking requests and cancellations. Emails come when you're on a store's email list.",
+  },
+  billing: {
+    label: 'Billing',
+    description: 'Your SalesCenta invoices, payment reminders and credits.',
+  },
+  news: {
+    label: 'SalesCenta news',
+    description: 'Product updates and announcements from SalesCenta.',
+  },
+};
+
+/**
+ * Which category an in-app notification's type belongs to, for push.
+ * A type not listed here has no category and is always pushed.
+ */
+const TYPE_CATEGORY: Record<string, NotificationCategory> = {
+  new_order: 'orders',
+  new_quote: 'orders',
+  payment_received: 'orders',
+  payment_recorded: 'orders',
+  marked_paid: 'orders',
+  deposit_received: 'orders',
+  converted_to_lay_buy: 'orders',
+  order_cancelled: 'orders',
+  order_fulfilled: 'orders',
+  fulfilled: 'orders',
+  shipping_updated: 'orders',
+  refunded: 'orders',
+  return_requested: 'orders',
+  return_processed: 'orders',
+
+  dispatch_requested: 'dispatch',
+  dispatched: 'dispatch',
+  dispatch_cancelled: 'dispatch',
+  stock_oversold: 'dispatch',
+  return_restock: 'dispatch',
+  pos_deduct_forced: 'dispatch',
+
+  new_booking: 'bookings',
+  new_booking_request: 'bookings',
+  booking_cancelled: 'bookings',
+};
+
+export function categoryForType(
+  type: string | null | undefined,
+): NotificationCategory | null {
+  return (type && TYPE_CATEGORY[type]) || null;
+}

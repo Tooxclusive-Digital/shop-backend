@@ -179,10 +179,12 @@ export class StoresService {
       // A warehouse to hold stock and a draft site to build, as setup
       // makes for the first store (see store-provisioning.ts).
       await insertDefaultWarehouse(tx, { companyId, storeId: store.id });
-      await insertDraftStorefrontOverride(tx, {
-        companyId,
-        storeId: store.id,
-      });
+      await insertDraftStorefrontOverride(
+        tx,
+        { companyId, storeId: store.id },
+        // A store for services starts on the booking theme.
+        { takesBookings: !!payload.takesBookings },
+      );
 
       if (domain) {
         await tx

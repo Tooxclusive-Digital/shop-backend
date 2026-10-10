@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   inventoryLocations,
@@ -87,12 +87,38 @@ async function getDefaultThemeId(tx: db) {
   return theme.id;
 }
 
+/**
+ * The booking theme a store that takes bookings starts on: Calla, once
+ * it's released (shown in the theme gallery). Null until then, so a
+ * hidden theme being tried out never lands on a merchant's new store.
+ */
+async function getBookingThemeId(tx: db) {
+  const [theme] = await tx
+    .select({ id: storefrontThemes.id })
+    .from(storefrontThemes)
+    .where(
+      and(
+        eq(storefrontThemes.key, 'calla'),
+        isNull(storefrontThemes.companyId),
+        eq(storefrontThemes.isActive, true),
+        eq(storefrontThemes.showInGallery, true),
+      ),
+    )
+    .limit(1)
+    .execute();
+
+  return theme?.id ?? null;
+}
+
 export async function insertDraftStorefrontOverride(
   tx: db,
   ids: { companyId: string; storeId: string },
+  opts: { takesBookings?: boolean } = {},
 ) {
   const baseId = await getDefaultBaseId(tx);
-  const themeId = await getDefaultThemeId(tx);
+  const themeId =
+    (opts.takesBookings ? await getBookingThemeId(tx) : null) ??
+    (await getDefaultThemeId(tx));
 
   const [draftOverride] = await tx
     .insert(storefrontOverrides)

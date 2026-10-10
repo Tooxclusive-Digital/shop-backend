@@ -25,13 +25,24 @@ describe('StoresService.createStore provisioning', () => {
     return c;
   };
 
-  const make = (opts: { domainTaken?: boolean } = {}) => {
+  const make = (
+    opts: {
+      domainTaken?: boolean;
+      /** Answers for the transaction's lookups, in order (base, theme...). */
+      txSelects?: unknown[][];
+    } = {},
+  ) => {
     const inserted: Array<{ table: unknown; values: any }> = [];
     const updated: Array<{ table: unknown; values: any }> = [];
 
     const tx = {
       // default base and theme lookups
-      select: () => chain([{ id: 'default-id' }]),
+      select: () =>
+        chain(
+          opts.txSelects
+            ? (opts.txSelects.shift() ?? [])
+            : [{ id: 'default-id' }],
+        ),
       insert: (table: unknown) => {
         const c: Record<string, any> = {};
         c.values = (values: any) => {
@@ -163,5 +174,29 @@ describe('StoresService.createStore provisioning', () => {
     await svc.createStore('co-1', payload);
 
     expect(updated).toEqual([]);
+  });
+
+  it('starts a store that takes bookings on Calla once it is released', async () => {
+    const { svc, inserted } = make({
+      txSelects: [[{ id: 'base-id' }], [{ id: 'calla-id' }]],
+    });
+
+    await svc.createStore('co-1', { ...payload, takesBookings: true });
+
+    expect(
+      inserted.find((i) => i.table === storefrontOverrides)?.values,
+    ).toMatchObject({ baseId: 'base-id', themeId: 'calla-id' });
+  });
+
+  it('falls back to the default theme while Calla is not released', async () => {
+    const { svc, inserted } = make({
+      txSelects: [[{ id: 'base-id' }], [], [{ id: 'modave-id' }]],
+    });
+
+    await svc.createStore('co-1', { ...payload, takesBookings: true });
+
+    expect(
+      inserted.find((i) => i.table === storefrontOverrides)?.values,
+    ).toMatchObject({ themeId: 'modave-id' });
   });
 });

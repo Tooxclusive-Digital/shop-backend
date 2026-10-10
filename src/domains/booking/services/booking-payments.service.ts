@@ -33,6 +33,8 @@ type VerifiedCharge = Awaited<ReturnType<PaystackService['verifyTransaction']>>;
 
 /** How long the slot is held while the guest pays. */
 export const BOOKING_PAYMENT_HOLD_MINUTES = 30;
+/** A transfer takes longer: a day to send it (or the proof), then the merchant decides. */
+export const BANK_TRANSFER_HOLD_MINUTES = 24 * 60;
 
 export type BookingPaymentState =
   | { state: 'paid'; appointmentId: string }
@@ -101,9 +103,7 @@ export class BookingPaymentsService {
     input: { callbackUrl?: string | null },
     ip?: string,
   ) {
-    if (
-      !(await this.bookingCheckout.takesPaymentToBook(companyId, dto.storeId))
-    ) {
+    if (!(await this.payToBookMethods(companyId, dto.storeId)).paystack) {
       throw new BadRequestException('This store does not take payment online');
     }
 
@@ -201,6 +201,197 @@ export class BookingPaymentsService {
       currency: appointment.currency,
       holdExpiresAt: appointment.holdExpiresAt,
     };
+  }
+
+  /** The ways this store's booking theme takes a booking; none when not pay-to-book. */
+  private async payToBookMethods(companyId: string, storeId: string) {
+    const none = { paystack: false, bankTransfer: null, whatsapp: false };
+    if (!(await this.bookingCheckout.takesPaymentToBook(companyId, storeId))) {
+      return none;
+    }
+    return this.bookingCheckout.bookingMethods(companyId, storeId);
+  }
+
+  /**
+   * The two ways to book without paying online:
+   * - bank_transfer: the slot is held while the guest transfers the
+   *   deposit (or full price). It gets its order and a pending bank
+   *   transfer payment now, so the guest can upload proof as for any
+   *   order; the merchant confirming the transfer confirms the booking.
+   * - whatsapp: a booking request the merchant accepts or declines, with
+   *   a link to continue the conversation on WhatsApp.
+   */
+  async request(
+    companyId: string,
+    dto: StartBookingCheckoutInput,
+    method: 'bank_transfer' | 'whatsapp',
+    ip?: string,
+  ) {
+    const methods = await this.payToBookMethods(companyId, dto.storeId);
+
+    if (method === 'whatsapp') {
+      if (!methods.whatsapp) {
+        throw new BadRequestException(
+          'This store does not take WhatsApp bookings',
+        );
+      }
+      const requested = await this.bookingCheckout.start(companyId, dto, ip, {
+        approval: true,
+      });
+      return {
+        method,
+        appointmentId: requested.appointmentId,
+        whatsappUrl: requested.whatsappUrl,
+      };
+    }
+
+    const bank = methods.bankTransfer;
+    if (!bank) {
+      throw new BadRequestException('This store does not take bank transfers');
+    }
+    const service = await this.db.query.services.findFirst({
+      where: and(
+        eq(services.companyId, companyId),
+        eq(services.storeId, dto.storeId),
+        eq(services.id, dto.serviceId),
+      ),
+    });
+    if (!service) throw new NotFoundException('Service not found');
+    if (service.priceMinor === null || service.pricingType === 'custom') {
+      throw new BadRequestException(
+        'This service is booked by enquiry, not online',
+      );
+    }
+
+    const held = await this.bookingCheckout.start(companyId, dto, ip, {
+      holdMinutes: BANK_TRANSFER_HOLD_MINUTES,
+    });
+    const appointment = held.appointment;
+    const { kind, amountMinor } = bookingCharge({
+      priceMinor: appointment.priceMinor as number | null,
+      depositMinor: appointment.depositMinor as number | null,
+      addonsTotalMinor: held.addonsTotalMinor,
+    });
+    if (!(amountMinor > 0)) {
+      await this.releaseHold(companyId, appointment.id, 'Nothing to pay');
+      throw new BadRequestException('Nothing to pay for this booking');
+    }
+
+    // What the guest quotes on the transfer, so the merchant can match it.
+    const reference = `BKG-${appointment.id
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .slice(-8)
+      .toUpperCase()}`;
+
+    const paymentId = await this.db.transaction(async (tx) => {
+      const ensured = await this.appointmentOrders.ensureOrderForAppointment(
+        tx as any,
+        companyId,
+        appointment.id,
+      );
+      const [row] = await tx
+        .insert(payments)
+        .values({
+          companyId,
+          storeId: dto.storeId,
+          orderId: ensured.orderId,
+          method: 'bank_transfer',
+          status: 'pending',
+          currency: appointment.currency,
+          amountMinor,
+          reference,
+          meta: { appointmentId: appointment.id, kind },
+        } as any)
+        .returning({ id: payments.id })
+        .execute();
+      return row.id as string;
+    });
+
+    await this.tellMerchant(
+      { companyId, storeId: dto.storeId, appointmentId: appointment.id },
+      {
+        title: 'New booking awaiting a transfer',
+        body: (guest, serviceName) =>
+          `${guest} booked ${serviceName} and is paying ${money(appointment.currency, amountMinor)} by transfer (ref ${reference}). Confirm the payment when it arrives.`,
+      },
+    );
+
+    return {
+      method,
+      appointmentId: appointment.id,
+      paymentId,
+      kind,
+      amountMinor,
+      currency: appointment.currency,
+      reference,
+      holdExpiresAt: appointment.holdExpiresAt,
+      bankDetails: {
+        accountName: bank.accountName ?? null,
+        accountNumber: bank.accountNumber,
+        bankName: bank.bankName ?? null,
+        sortCode: bank.sortCode ?? null,
+        instructions: bank.instructions ?? null,
+      },
+      requireProof: !!bank.requireProof,
+    };
+  }
+
+  /**
+   * The guest sent proof of a booking's transfer: the slot stays held until
+   * the merchant decides, rather than lapsing while they check their bank.
+   */
+  async onEvidenceUploaded(companyId: string, paymentId: string) {
+    const [payment] = await this.db
+      .select({ orderId: payments.orderId })
+      .from(payments)
+      .where(and(eq(payments.companyId, companyId), eq(payments.id, paymentId)))
+      .limit(1)
+      .execute();
+    if (!payment?.orderId) return;
+
+    await this.db
+      .update(appointments)
+      .set({ holdExpiresAt: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(appointments.companyId, companyId),
+          eq(appointments.orderId, payment.orderId),
+          eq(appointments.status, 'pending'),
+        ),
+      )
+      .execute();
+  }
+
+  /**
+   * The merchant confirmed a bank transfer on an order: when it's a held
+   * booking's, the booking is paid and confirmed (the guest gets their
+   * confirmation, showing what they paid).
+   */
+  async onOrderPaymentConfirmed(companyId: string, orderId: string) {
+    const [appt] = await this.db
+      .select({ id: appointments.id, status: appointments.status })
+      .from(appointments)
+      .where(
+        and(
+          eq(appointments.companyId, companyId),
+          eq(appointments.orderId, orderId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!appt) return;
+
+    await this.db
+      .update(appointments)
+      .set({ paymentStatus: 'succeeded', updatedAt: new Date() })
+      .where(eq(appointments.id, appt.id))
+      .execute();
+
+    if (appt.status === 'pending') {
+      await this.appointments.updateStatus(companyId, appt.id, {
+        status: 'confirmed',
+      } as any);
+    }
   }
 
   /** The storefront's status poll: confirms if paid, scoped to its store. */
@@ -424,7 +615,11 @@ export class BookingPaymentsService {
 
     // The browser, the webhook and the sweep can all land here for one payment; only the first tells the merchant.
     if (!finalized?.alreadyProcessed) {
-      await this.tellMerchant(attempt);
+      await this.tellMerchant(attempt, {
+        title: 'New paid booking',
+        body: (guest, serviceName) =>
+          `${guest} booked ${serviceName} and paid ${money(attempt.currency, attempt.amountMinor)}`,
+      });
     }
 
     return { state: 'paid', appointmentId: attempt.appointmentId };
@@ -549,8 +744,14 @@ export class BookingPaymentsService {
     return { state: 'received' };
   }
 
-  /** The merchant hears about a paid booking: in-app, push and email. */
-  private async tellMerchant(attempt: Attempt) {
+  /** The merchant hears about a new booking: in-app, push and email. */
+  private async tellMerchant(
+    attempt: { companyId: string; storeId: string; appointmentId: string },
+    notice: {
+      title: string;
+      body: (guestName: string, serviceName: string) => string;
+    },
+  ) {
     const appt = await this.db.query.appointments.findFirst({
       where: eq(appointments.id, attempt.appointmentId),
     });
@@ -564,8 +765,8 @@ export class BookingPaymentsService {
         companyId: attempt.companyId,
         storeId: attempt.storeId,
         type: 'new_booking',
-        title: 'New paid booking',
-        body: `${appt.guestName} booked ${service?.name ?? 'a service'} and paid ${money(attempt.currency, attempt.amountMinor)}`,
+        title: notice.title,
+        body: notice.body(appt.guestName, service?.name ?? 'a service'),
         data: { appointmentId: appt.id },
         channel: 'both',
       })

@@ -24,6 +24,7 @@ import {
   CancelAppointmentDto,
   StartBookingCheckoutDto,
   StartBookingPaymentDto,
+  StartBookingRequestDto,
   SendBookingVerificationDto,
   VerifyBookingEmailDto,
 } from './dto';
@@ -93,6 +94,25 @@ export class StorefrontAppointmentsController extends BaseController {
       companyId,
       { ...booking, storeId },
       { callbackUrl },
+      ip,
+    );
+  }
+
+  // Book without paying online (the booking themes): by bank transfer,
+  // holding the slot for a day with a pending payment to send proof
+  // against, or as a WhatsApp request the merchant accepts or declines.
+  @Post('request')
+  async requestBooking(
+    @CurrentCompanyId() companyId: string,
+    @CurrentStoreId() storeId: string,
+    @Body() dto: StartBookingRequestDto,
+    @Ip() ip: string,
+  ) {
+    const { method, ...booking } = dto;
+    return this.bookingPayments.request(
+      companyId,
+      { ...booking, storeId },
+      method,
       ip,
     );
   }

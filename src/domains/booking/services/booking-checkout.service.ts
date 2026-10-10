@@ -61,6 +61,17 @@ export class BookingCheckoutService {
     }
 
     const sub = await this.subscriptions.getWithPlan(companyId);
+
+    // The merchant turned Bookings off under Plugins: their admin no
+    // longer shows bookings, so the storefront must not take any it would
+    // hide. Only an explicit false: companies that never set it are left
+    // as they were.
+    if (sub?.bookingsEnabled === false) {
+      throw new BadRequestException(
+        'Online booking is not available for this store',
+      );
+    }
+
     const usable = !!sub && isSubscriptionUsable(sub);
     const hasFeature =
       usable &&

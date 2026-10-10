@@ -2,48 +2,55 @@ import { BadRequestException } from '@nestjs/common';
 import { BookingCheckoutService } from '../booking-checkout.service';
 
 /**
- * A merchant who turns Bookings off under Plugins loses the Bookings
- * section in their admin, so the storefront must stop taking bookings
- * they could no longer see. Companies that never set the flag are left
- * as they were.
+ * Bookings are per store. A store that doesn't take them, including one
+ * whose merchant turned them off, takes none online, so nothing arrives
+ * that its admin wouldn't show.
  */
-describe('BookingCheckoutService: bookings switched off', () => {
-  const make = (sub: Record<string, unknown> | null) => {
+describe('BookingCheckoutService: store takes bookings', () => {
+  const make = (storeRow: { bookingsEnabled: boolean } | undefined) => {
+    const chain: Record<string, unknown> = {};
+    for (const m of ['from', 'where', 'limit']) chain[m] = () => chain;
+    chain.execute = async () => (storeRow ? [storeRow] : []);
+
     const svc = Object.create(
       BookingCheckoutService.prototype,
     ) as BookingCheckoutService;
     Object.assign(svc, {
-      subscriptions: { getWithPlan: jest.fn().mockResolvedValue(sub) },
+      db: { select: () => chain },
+      subscriptions: {
+        getWithPlan: jest.fn().mockResolvedValue({
+          status: 'trialing',
+          trialEndsAt: new Date(Date.now() + 86_400_000),
+          plan: { name: 'Starter' },
+        }),
+      },
     });
     return (
-      svc as unknown as { assertEnabled: (c: string) => Promise<void> }
+      svc as unknown as {
+        assertEnabled: (c: string, s: string) => Promise<void>;
+      }
     ).assertEnabled.bind(svc);
   };
 
-  const trialing = {
-    status: 'trialing',
-    trialEndsAt: new Date(Date.now() + 86_400_000),
-    plan: { name: 'Starter' },
-  };
+  it('refuses online booking for a store that does not take bookings', async () => {
+    const assertEnabled = make({ bookingsEnabled: false });
 
-  it('refuses online booking once the merchant has turned bookings off', async () => {
-    const assertEnabled = make({ ...trialing, bookingsEnabled: false });
-
-    await expect(assertEnabled('co-1')).rejects.toThrow(BadRequestException);
-    await expect(assertEnabled('co-1')).rejects.toThrow(
-      'Online booking is not available for this store',
+    await expect(assertEnabled('co-1', 'store-1')).rejects.toThrow(
+      new BadRequestException('Online booking is not available for this store'),
     );
   });
 
-  it('allows it when bookings are on', async () => {
-    const assertEnabled = make({ ...trialing, bookingsEnabled: true });
+  it('allows it for a store that takes bookings', async () => {
+    const assertEnabled = make({ bookingsEnabled: true });
 
-    await expect(assertEnabled('co-1')).resolves.toBeUndefined();
+    await expect(assertEnabled('co-1', 'store-1')).resolves.toBeUndefined();
   });
 
-  it('leaves a company that never set the flag as it was', async () => {
-    const assertEnabled = make({ ...trialing, bookingsEnabled: null });
+  it("refuses a store it can't find for this company", async () => {
+    const assertEnabled = make(undefined);
 
-    await expect(assertEnabled('co-1')).resolves.toBeUndefined();
+    await expect(assertEnabled('co-1', 'store-x')).rejects.toThrow(
+      BadRequestException,
+    );
   });
 });

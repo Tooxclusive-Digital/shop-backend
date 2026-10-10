@@ -3,6 +3,7 @@ import { StoresService } from '../stores.service';
 import {
   companySubscriptions,
   inventoryLocations,
+  stores,
   storeDomains,
   storefrontOverrides,
 } from 'src/infrastructure/drizzle/schema';
@@ -155,11 +156,14 @@ describe('StoresService.createStore provisioning', () => {
     expect(inserted).toHaveLength(0);
   });
 
-  it('turns bookings on for the company when the store takes bookings', async () => {
-    const { svc, updated } = make();
+  it('marks a store that takes bookings, and the company flag follows', async () => {
+    const { svc, inserted, updated } = make();
 
     await svc.createStore('co-1', { ...payload, takesBookings: true });
 
+    expect(inserted.find((i) => i.table === stores)?.values).toMatchObject({
+      bookingsEnabled: true,
+    });
     expect(updated).toEqual([
       {
         table: companySubscriptions,
@@ -168,11 +172,14 @@ describe('StoresService.createStore provisioning', () => {
     ]);
   });
 
-  it('leaves bookings alone for a store that does not take them', async () => {
-    const { svc, updated } = make();
+  it('leaves bookings off for a store that does not take them', async () => {
+    const { svc, inserted, updated } = make();
 
     await svc.createStore('co-1', payload);
 
+    expect(inserted.find((i) => i.table === stores)?.values).toMatchObject({
+      bookingsEnabled: false,
+    });
     expect(updated).toEqual([]);
   });
 

@@ -3,11 +3,13 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  ConflictException,
 } from '@nestjs/common';
-import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
+  appointments,
   companies,
   companySubscriptions,
   stores,
@@ -153,6 +155,7 @@ export class StoresService {
           defaultLocale: payload.defaultLocale ?? 'en-US',
           isActive: payload.isActive ?? true,
           supportedCurrencies: payload.supportedCurrencies ?? ['NGN'],
+          bookingsEnabled: !!payload.takesBookings,
           imageUrl: null,
           imageAltText: payload.imageAltText ?? null,
         })
@@ -193,8 +196,8 @@ export class StoresService {
           .execute();
       }
 
-      // A store for services: bookings on for the company, as signup does
-      // for a merchant who says they take bookings. Only ever granted.
+      // A store for services: the company-wide flag (any store takes
+      // bookings) follows, for what still reads it.
       if (payload.takesBookings) {
         await tx
           .update(companySubscriptions)
@@ -851,4 +854,95 @@ export class StoresService {
       { ttlSeconds: 60 },
     );
   }
+
+  // ── Bookings, per store ────────────────────────────────────────────
+
+  /** Appointments still to come at this store, which turning off would hide. */
+  private async countUpcomingAppointments(companyId: string, storeId: string) {
+    const [row] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(appointments)
+      .where(
+        and(
+          eq(appointments.companyId, companyId),
+          eq(appointments.storeId, storeId),
+          inArray(appointments.status, ['pending', 'confirmed']),
+          gt(appointments.startAt, new Date()),
+        ),
+      )
+      .execute();
+    return row?.count ?? 0;
+  }
+
+  /** Whether this store takes bookings, shaped for a settings switch. */
+  async getBookingsSwitch(companyId: string, storeId: string) {
+    // Fresh rather than cached: a cached row from before this column
+    // existed would read as off.
+    const [store] = await this.db
+      .select({ bookingsEnabled: stores.bookingsEnabled })
+      .from(stores)
+      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+      .limit(1)
+      .execute();
+    if (!store) throw new NotFoundException('Store not found');
+    const enabled = store.bookingsEnabled === true;
+    const inUseCount = enabled
+      ? await this.countUpcomingAppointments(companyId, storeId)
+      : 0;
+
+    return {
+      enabled,
+      inUseCount,
+      canDisable: inUseCount === 0,
+      inUseReason: inUseCount > 0 ? bookingsInUseReason(inUseCount) : null,
+    };
+  }
+
+  /**
+   * Turn bookings on or off for one store. Off is refused while customers
+   * have appointments still to come there. Services and past appointments
+   * are kept either way. The company-wide flag follows as "any store takes
+   * bookings", for the mobile app and setup checklist that read it.
+   */
+  async setBookingsEnabled(
+    companyId: string,
+    storeId: string,
+    enabled: boolean,
+  ) {
+    await this.getStoreById(companyId, storeId);
+
+    if (!enabled) {
+      const upcoming = await this.countUpcomingAppointments(companyId, storeId);
+      if (upcoming > 0) {
+        throw new ConflictException(bookingsInUseReason(upcoming));
+      }
+    }
+
+    await this.db
+      .update(stores)
+      .set({ bookingsEnabled: enabled, updatedAt: new Date() })
+      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+      .execute();
+
+    await this.db
+      .update(companySubscriptions)
+      .set({
+        bookingsEnabled: sql`exists (
+          select 1 from ${stores}
+          where ${stores.companyId} = ${companyId}
+            and ${stores.bookingsEnabled}
+            and ${stores.deletedAt} is null
+        )`,
+        updatedAt: new Date(),
+      })
+      .where(eq(companySubscriptions.companyId, companyId))
+      .execute();
+
+    await this.cache.bumpCompanyVersion(companyId);
+    return { storeId, bookingsEnabled: enabled };
+  }
+}
+
+function bookingsInUseReason(count: number) {
+  return `${count} upcoming appointment${count === 1 ? '' : 's'} at this store. Cancel or complete ${count === 1 ? 'it' : 'them'} before turning bookings off.`;
 }

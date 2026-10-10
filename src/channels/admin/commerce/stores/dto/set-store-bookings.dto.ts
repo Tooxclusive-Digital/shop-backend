@@ -1,6 +1,6 @@
 import { IsBoolean } from 'class-validator';
 
-export class SetBookingsDto {
+export class SetStoreBookingsDto {
   @IsBoolean()
   enabled: boolean;
 }

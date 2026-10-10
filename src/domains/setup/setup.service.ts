@@ -257,6 +257,8 @@ export class SetupService {
             input.defaultLocale ?? updatedCompany.defaultLocale ?? 'en-NG',
           isActive: input.isActive ?? true,
           supportedCurrencies: input.supportedCurrencies ?? null,
+          // A bookings business's first store takes bookings.
+          bookingsEnabled: updatedCompany.useCase === 'booking',
           createdAt: new Date(),
           updatedAt: new Date(),
         } as any)

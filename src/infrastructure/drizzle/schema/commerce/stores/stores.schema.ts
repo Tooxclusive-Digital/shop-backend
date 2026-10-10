@@ -31,6 +31,15 @@ export const stores = pgTable(
 
     isActive: boolean('is_active').notNull().default(true),
 
+    /**
+     * This store takes bookings: Bookings in its admin sidebar, booking
+     * themes, and online booking on its storefront. Per store, so a
+     * company with a shop and a salon gets bookings on the salon only.
+     * company_subscriptions.bookings_enabled is kept in step as "any
+     * store takes bookings" for what still reads it company-wide.
+     */
+    bookingsEnabled: boolean('bookings_enabled').notNull().default(false),
+
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { mode: 'date' }).notNull().defaultNow(),
     deletedAt: timestamp('deleted_at', { mode: 'date' }),

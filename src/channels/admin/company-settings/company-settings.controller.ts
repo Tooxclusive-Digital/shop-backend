@@ -10,7 +10,6 @@ import {
 } from '@nestjs/common';
 import { MarkOnboardingStepDto } from './dto/mark-onboarding-step.dto';
 import { SetPluginDto } from './dto/set-plugin.dto';
-import { SetBookingsDto } from './dto/set-bookings.dto';
 import { User } from 'src/domains/iam/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -123,24 +122,6 @@ export class CompanySettingsController extends BaseController {
       body.enabled,
     );
 
-    return { success: true };
-  }
-
-  // ── Bookings ───────────────────────────────────────────────────────
-
-  /** Bookings' state, shaped like a plugin row for the Plugins screen. */
-  @Get('bookings')
-  async getBookings(@CurrentUser() user: User) {
-    return this.companySettingsService.getBookingsSwitch(user.companyId);
-  }
-
-  /** Off is refused (409) while customers have upcoming appointments. */
-  @Patch('bookings')
-  async setBookings(@CurrentUser() user: User, @Body() body: SetBookingsDto) {
-    await this.companySettingsService.setBookingsEnabled(
-      user.companyId,
-      body.enabled,
-    );
     return { success: true };
   }
 }

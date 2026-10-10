@@ -12,6 +12,7 @@ import {
   services,
   appointments,
   serviceAddons,
+  stores,
 } from 'src/infrastructure/drizzle/schema';
 import { AppointmentsService } from 'src/domains/booking/services/appointments.service';
 import { BookingResourcesService } from 'src/domains/booking/services/booking-resources.service';
@@ -53,25 +54,31 @@ export class BookingCheckoutService {
     private readonly notificationPrefs: NotificationPreferencesService,
   ) {}
 
-  private async assertEnabled(companyId: string) {
+  private async assertEnabled(companyId: string, storeId: string) {
     if (!bookingCheckoutEnabled()) {
       throw new BadRequestException(
         'Booking checkout is temporarily unavailable',
       );
     }
 
-    const sub = await this.subscriptions.getWithPlan(companyId);
-
-    // The merchant turned Bookings off under Plugins: their admin no
-    // longer shows bookings, so the storefront must not take any it would
-    // hide. Only an explicit false: companies that never set it are left
-    // as they were.
-    if (sub?.bookingsEnabled === false) {
+    // Bookings are per store: a store that doesn't take them (or whose
+    // merchant turned them off) takes none online, so nothing arrives
+    // that its admin wouldn't show.
+    // Read fresh, not through the store cache: a cached row from before
+    // this column existed would read as off.
+    const [store] = await this.db
+      .select({ bookingsEnabled: stores.bookingsEnabled })
+      .from(stores)
+      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+      .limit(1)
+      .execute();
+    if (store?.bookingsEnabled !== true) {
       throw new BadRequestException(
         'Online booking is not available for this store',
       );
     }
 
+    const sub = await this.subscriptions.getWithPlan(companyId);
     const usable = !!sub && isSubscriptionUsable(sub);
     const hasFeature =
       usable &&
@@ -97,7 +104,7 @@ export class BookingCheckoutService {
    * it manually from the admin dashboard once payment is settled.
    */
   async start(companyId: string, dto: StartBookingCheckoutInput, ip?: string) {
-    await this.assertEnabled(companyId);
+    await this.assertEnabled(companyId, dto.storeId);
 
     const service = await this.db.query.services.findFirst({
       where: and(

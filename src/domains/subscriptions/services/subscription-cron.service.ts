@@ -1,5 +1,6 @@
 // src/domains/subscriptions/services/subscription-cron.service.ts
 import { Injectable, Logger } from '@nestjs/common';
+import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import { SubscriptionInvoicingService } from '../invoices/subscription-invoicing.service';
 import { Cron } from '@nestjs/schedule';
 import { Inject } from '@nestjs/common';
@@ -30,6 +31,7 @@ export class SubscriptionCronService {
     private readonly subscriptions: CompanySubscriptionsService,
     private readonly notifications: SubscriptionNotificationService,
     private readonly invoicing: SubscriptionInvoicingService,
+    private readonly notificationPrefs: NotificationPreferencesService,
   ) {}
 
   // ── Run daily at midnight ─────────────────────────────────
@@ -377,16 +379,22 @@ export class SubscriptionCronService {
       : `https://${row.domain}`;
   }
 
+  /**
+   * Owners and accountants (or just the given roles) who haven't turned
+   * billing emails off, always keeping at least one owner.
+   */
   private async getBillingRecipients(
     companyId: string,
     roles: string[] = ['owner', 'accountant'],
   ) {
-    return this.db
+    const rows = await this.db
       .select({
+        userId: users.id,
         email: users.email,
         firstName: users.firstName,
         lastName: users.lastName,
         companyName: companies.name,
+        isOwner: sql<boolean>`${companyRoles.name} = 'owner'`,
       })
       .from(users)
       .innerJoin(companies, eq(users.companyId, companies.id))
@@ -402,5 +410,7 @@ export class SubscriptionCronService {
         ),
       )
       .execute();
+
+    return this.notificationPrefs.filterEmailRecipients(rows, 'billing');
   }
 }

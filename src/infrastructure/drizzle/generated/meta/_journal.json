@@ -1030,6 +1030,13 @@
       "when": 1791295127302,
       "tag": "0146_add_company_is_demo",
       "breakpoints": true
+    },
+    {
+      "idx": 147,
+      "version": "7",
+      "when": 1791622930100,
+      "tag": "0147_add_notification_preferences",
+      "breakpoints": true
     }
   ]
 }

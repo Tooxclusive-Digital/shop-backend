@@ -181,6 +181,7 @@ export * from './schema/support/feedback.schema';
 export * from './schema/notifications/notifications.schema';
 export * from './schema/notifications/announcements.schema';
 export * from './schema/notifications/device-tokens.schema';
+export * from './schema/notifications/notification-preferences.schema';
 
 // Credits
 export * from './schema/credits/credit-balance.schema';

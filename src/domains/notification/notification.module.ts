@@ -34,6 +34,7 @@ import { NewSignupAdminNotificationService } from './email/services/new-signup.s
 import { NotificationsService } from './in-app/notifications.service';
 
 import { PushSenderService } from './push/push-sender.service';
+import { NotificationPreferencesService } from './preferences/notification-preferences.service';
 import { DeviceTokensService } from './push/device-tokens.service';
 import { RealtimeNotificationsService } from './realtime/realtime-notifications.service';
 
@@ -71,6 +72,10 @@ const pushServices = [PushSenderService, DeviceTokensService];
 
 const realtimeServices = [RealtimeNotificationsService];
 
+// Who gets which notification by email and push (people's choices and
+// each store's email list).
+const preferenceServices = [NotificationPreferencesService];
+
 @Module({
   imports: [
     BullModule.registerQueue({
@@ -83,6 +88,7 @@ const realtimeServices = [RealtimeNotificationsService];
     ...inAppServices,
     ...pushServices,
     ...realtimeServices,
+    ...preferenceServices,
   ],
   // ResendProvider and EmailQueueProcessor stay internal — consumers
   // send mail through the individual services, not the transport.
@@ -93,6 +99,7 @@ const realtimeServices = [RealtimeNotificationsService];
     ...inAppServices,
     ...pushServices,
     ...realtimeServices,
+    ...preferenceServices,
   ],
 })
 export class NotificationModule {}

@@ -340,10 +340,12 @@ export class SetupService {
         .execute();
 
       // 5) draft storefront override on the default base and theme
-      const draftOverride = await insertDraftStorefrontOverride(tx, {
-        companyId,
-        storeId: store.id,
-      });
+      const draftOverride = await insertDraftStorefrontOverride(
+        tx,
+        { companyId, storeId: store.id },
+        // A bookings business starts on the booking theme.
+        { takesBookings: updatedCompany.useCase === 'booking' },
+      );
 
       return {
         company: updatedCompany,

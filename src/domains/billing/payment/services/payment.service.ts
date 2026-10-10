@@ -22,6 +22,7 @@ import {
   stores,
 } from 'src/infrastructure/drizzle/schema';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
+import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import { InvoiceService } from '../../invoice/invoice.service';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import {
@@ -84,6 +85,7 @@ export class PaymentService {
     private readonly auditService: AuditLogService,
     private readonly companySettings: CompanySettingsService,
     private readonly stock: InventoryStockService,
+    private readonly notificationPrefs: NotificationPreferencesService,
   ) {}
 
   /**
@@ -2256,17 +2258,23 @@ export class PaymentService {
       if (!order) return;
 
       const store = await this.getStore(companyId, order.storeId);
-      if (!store?.storeEmail) return;
+      // The store's email and everyone on its list who wants order emails.
+      const recipients = await this.notificationPrefs.storeEmailRecipients(
+        order.storeId,
+        'orders',
+      );
 
-      await this.evidenceUploadedEmail.sendEvidenceUploadedEmail({
-        toEmail: store.storeEmail,
-        orderId: input.orderId,
-        orderNumber: order.orderNumber ?? input.orderId,
-        amount: input.amountMinor / 100,
-        currency: input.currency,
-        fileName: input.fileName,
-        storeName: store.name,
-      });
+      for (const toEmail of recipients) {
+        await this.evidenceUploadedEmail.sendEvidenceUploadedEmail({
+          toEmail,
+          orderId: input.orderId,
+          orderNumber: order.orderNumber ?? input.orderId,
+          amount: input.amountMinor / 100,
+          currency: input.currency,
+          fileName: input.fileName,
+          storeName: store?.name,
+        });
+      }
     } catch (error) {
       console.error(
         'Failed to send bank transfer evidence uploaded email:',

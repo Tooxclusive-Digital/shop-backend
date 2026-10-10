@@ -157,6 +157,10 @@ describe('CheckoutCardPaymentService', () => {
       stripe as any,
       rates as any,
       wallet as any,
+      {
+        // The store's email list: just the store's own address here.
+        storeEmailRecipients: jest.fn().mockResolvedValue(['owner@shop.ng']),
+      } as any,
     );
   });
 

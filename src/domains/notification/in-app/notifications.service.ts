@@ -7,6 +7,7 @@ import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { CreateNotificationInput } from '../input/create-notification.type';
 import { PushSenderService } from '../push/push-sender.service';
+import { categoryForType } from '../preferences/notification-categories';
 import { RealtimeNotificationsService } from '../realtime/realtime-notifications.service';
 
 @Injectable()
@@ -71,6 +72,9 @@ export class NotificationsService {
         // Carries the entity ids through to the app so tapping the
         // notification can deep-link straight to the order/quote.
         data: { ...(input.data ?? {}), type: input.type },
+        // People who've turned push off for this kind of notification
+        // still see it in-app; it just doesn't buzz their phone.
+        category: categoryForType(input.type),
       });
     }
 

@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import {
   and,
   desc,
@@ -65,6 +66,7 @@ export class QuoteService {
     private readonly zohoBooks: ZohoBooksService,
     private readonly stock: InventoryStockService,
     private readonly totals: InvoiceTotalsService,
+    private readonly notificationPrefs: NotificationPreferencesService,
   ) {}
 
   // --------------------------------------------------------------------------
@@ -492,8 +494,14 @@ export class QuoteService {
         .where(eq(stores.id, dto.storeId))
         .limit(1);
 
+      // The store's email and everyone on its list who wants order emails.
+      const quoteRecipients = await this.notificationPrefs.storeEmailRecipients(
+        dto.storeId,
+        'orders',
+      );
+
       await this.quoteNotification.sendQuoteNotification({
-        to: store?.storeEmail ? [store.storeEmail] : [''],
+        to: quoteRecipients.length ? quoteRecipients : [''],
         fromName: store?.name || 'Quote Request',
         storeName: store?.name,
         quoteId: created.id,

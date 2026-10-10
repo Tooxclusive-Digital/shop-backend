@@ -64,6 +64,16 @@ function makeDb(selects: unknown[][]) {
     query: {
       services: { findFirst: jest.fn() },
       appointments: { findFirst: jest.fn().mockResolvedValue(null) },
+      stores: {
+        findFirst: jest.fn().mockResolvedValue({
+          name: 'Ivory Lane Studio',
+          defaultLocale: 'en-NG',
+          storeEmail: 'hello@ivorylane.test',
+        }),
+      },
+      bookingResources: {
+        findFirst: jest.fn().mockResolvedValue({ timezone: 'Africa/Lagos' }),
+      },
     },
   };
   db.transaction = async (cb: (tx: unknown) => unknown) => cb(db);
@@ -84,6 +94,12 @@ function make(selects: unknown[][] = []) {
         appointmentId: APPT,
         appointment: {
           id: APPT,
+          serviceId: 'svc-1',
+          resourceId: 'res-1',
+          guestName: 'Ada',
+          guestEmail: 'ada@example.com',
+          startAt: new Date('2026-10-13T10:00:00Z'),
+          endAt: new Date('2026-10-13T12:00:00Z'),
           priceMinor: 2_500_000,
           depositMinor: 750_000,
           currency: 'NGN',
@@ -115,6 +131,9 @@ function make(selects: unknown[][] = []) {
     notificationPrefs: {
       storeEmailRecipients: jest.fn().mockResolvedValue([]),
     },
+    bookingTransferDueEmail: {
+      sendBookingTransferDueEmail: jest.fn().mockResolvedValue({}),
+    },
   };
   const svc = new BookingPaymentsService(
     db,
@@ -126,6 +145,7 @@ function make(selects: unknown[][] = []) {
     deps.notifications as any,
     deps.bookingRequestAdminEmail as any,
     deps.notificationPrefs as any,
+    deps.bookingTransferDueEmail as any,
   );
   return { svc, db, writes, ...deps };
 }
@@ -356,6 +376,68 @@ describe('BookingPaymentsService.request', () => {
         body: expect.stringContaining(`ref ${payment.reference}`),
       }),
     );
+  });
+
+  it('emails the guest what to transfer, where, and by when', async () => {
+    const t = make();
+    priced(t);
+
+    const res = await t.svc.request(COMPANY, booking as any, 'bank_transfer');
+
+    expect(
+      t.bookingTransferDueEmail.sendBookingTransferDueEmail,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toEmail: 'ada@example.com',
+        storeName: 'Ivory Lane Studio',
+        timezone: 'Africa/Lagos',
+        amountMinor: 750_000,
+        kind: 'deposit',
+        totalMinor: 2_500_000,
+        currency: 'NGN',
+        reference: res.reference,
+        holdExpiresAt: '2026-10-13T10:30:00.000Z',
+        bankDetails: expect.objectContaining({ accountNumber: '0123456789' }),
+        contactEmail: 'hello@ivorylane.test',
+      }),
+    );
+  });
+
+  it("still books when the guest's email fails", async () => {
+    const t = make();
+    priced(t);
+    t.bookingTransferDueEmail.sendBookingTransferDueEmail.mockRejectedValue(
+      new Error('resend down'),
+    );
+
+    await expect(
+      t.svc.request(COMPANY, booking as any, 'bank_transfer'),
+    ).resolves.toMatchObject({ paymentId: 'pay-new' });
+  });
+
+  it("frees the slot when the booking's order can't be made", async () => {
+    const t = make();
+    priced(t);
+    t.appointmentOrders.ensureOrderForAppointment.mockRejectedValue(
+      new BadRequestException('Store has no active inventory location'),
+    );
+
+    await expect(
+      t.svc.request(COMPANY, booking as any, 'bank_transfer'),
+    ).rejects.toThrow('Store has no active inventory location');
+    expect(t.writes).toContainEqual(
+      expect.objectContaining({
+        op: 'update',
+        table: appointments,
+        values: expect.objectContaining({
+          status: 'cancelled',
+          cancellationReason: 'Booking could not be set up for a transfer',
+        }),
+      }),
+    );
+    expect(
+      t.bookingTransferDueEmail.sendBookingTransferDueEmail,
+    ).not.toHaveBeenCalled();
   });
 
   it('refuses a transfer when the store has no account to pay into', async () => {

@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import { and, eq, gte, lt } from 'drizzle-orm';
 import { addMinutes } from 'date-fns';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
@@ -80,6 +81,7 @@ export class AppointmentsService {
     private readonly bookingRequestAdminEmail: BookingRequestAdminNotificationService,
     private readonly adminCustomers: AdminCustomersService,
     private readonly notifications: NotificationsService,
+    private readonly notificationPrefs: NotificationPreferencesService,
   ) {}
 
   // ----------------- Helpers -----------------
@@ -465,14 +467,19 @@ export class AppointmentsService {
               ),
             );
 
-          if (store?.storeEmail) {
+          // The store's email and everyone on its list who wants booking
+          // emails.
+          const bookingRecipients = await this.notificationPrefs
+            .storeEmailRecipients(storeId, 'bookings')
+            .catch(() => (store?.storeEmail ? [store.storeEmail] : []));
+          for (const toEmail of bookingRecipients) {
             const meta = (created.metadata ?? {}) as {
               addons?: { id?: string; name: string; priceMinor: number }[];
               addonResponses?: Record<string, string>;
             };
             await this.bookingRequestAdminEmail
               .sendBookingRequestAdminEmail({
-                toEmail: store.storeEmail,
+                toEmail,
                 appointmentId: created.id,
                 serviceName: service.name,
                 startAt: startAt.toISOString(),

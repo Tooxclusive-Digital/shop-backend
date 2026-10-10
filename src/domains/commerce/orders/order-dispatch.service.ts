@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -39,6 +40,7 @@ export class OrderDispatchService {
     private readonly cache: CacheService,
     private readonly dispatchNotification: DispatchNotificationService,
     private readonly notifications: NotificationsService,
+    private readonly notificationPrefs: NotificationPreferencesService,
   ) {}
 
   // ─────────────────────────────────────────────
@@ -820,12 +822,14 @@ export class OrderDispatchService {
     }
   }
 
+  /** Team members in these roles who haven't turned dispatch emails off. */
   private async getUserEmailsByRoles(
     companyId: string,
     roleNames: string[],
   ): Promise<string[]> {
-    const rows = await this.db
+    const members = await this.db
       .select({
+        userId: users.id,
         email: users.email,
       })
       .from(users)
@@ -840,6 +844,10 @@ export class OrderDispatchService {
       .where(and(eq(users.companyId, companyId), eq(users.isActive, true)))
       .execute();
 
+    const rows = await this.notificationPrefs.filterEmailRecipients(
+      members,
+      'dispatch',
+    );
     return rows.map((r) => r.email).filter(Boolean) as string[];
   }
 

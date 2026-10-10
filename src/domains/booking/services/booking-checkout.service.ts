@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import { and, eq, inArray, isNull, lt } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -49,6 +50,7 @@ export class BookingCheckoutService {
     private readonly stores: StoresService,
     private readonly paymentMethods: PaymentMethodsService,
     private readonly bookingRequestAdminEmail: BookingRequestAdminNotificationService,
+    private readonly notificationPrefs: NotificationPreferencesService,
   ) {}
 
   private async assertEnabled(companyId: string) {
@@ -299,32 +301,39 @@ export class BookingCheckoutService {
     // already committed. Skipped when the appointment came back as an
     // approval request — AppointmentsService.create already sent the
     // merchant their own (accept/decline) notification for that case.
-    if (store?.storeEmail && !appointment.requiresApproval) {
-      void this.bookingRequestAdminEmail
-        .sendBookingRequestAdminEmail({
-          toEmail: store.storeEmail,
-          appointmentId: appointment.id,
-          serviceName: service.name,
-          startAt: (appointment.startAt as Date).toISOString(),
-          guestName: dto.guestName,
-          guestEmail: dto.guestEmail,
-          guestPhone: dto.guestPhone,
-          priceMinor: appointment.priceMinor as number | null,
-          currency: appointment.currency,
-          addons: selectedAddons.length
-            ? selectedAddons.map((a) => ({
-                name: a.name,
-                priceMinor: a.priceMinor,
-                response: addonResponses[a.id],
-              }))
-            : undefined,
-          customerNote: dto.customerNote,
-          storeName: store?.name,
-          timezone: resource?.timezone,
-        })
-        .catch((err) =>
-          console.error('Failed to send booking request admin email:', err),
+    if (!appointment.requiresApproval) {
+      // The store's email and everyone on its list who wants booking emails.
+      void (async () => {
+        const recipients = await this.notificationPrefs.storeEmailRecipients(
+          dto.storeId,
+          'bookings',
         );
+        for (const toEmail of recipients) {
+          await this.bookingRequestAdminEmail.sendBookingRequestAdminEmail({
+            toEmail,
+            appointmentId: appointment.id,
+            serviceName: service.name,
+            startAt: (appointment.startAt as Date).toISOString(),
+            guestName: dto.guestName,
+            guestEmail: dto.guestEmail,
+            guestPhone: dto.guestPhone,
+            priceMinor: appointment.priceMinor as number | null,
+            currency: appointment.currency,
+            addons: selectedAddons.length
+              ? selectedAddons.map((a) => ({
+                  name: a.name,
+                  priceMinor: a.priceMinor,
+                  response: addonResponses[a.id],
+                }))
+              : undefined,
+            customerNote: dto.customerNote,
+            storeName: store?.name,
+            timezone: resource?.timezone,
+          });
+        }
+      })().catch((err) =>
+        console.error('Failed to send booking request admin email:', err),
+      );
     }
 
     return {

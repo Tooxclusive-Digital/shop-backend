@@ -17,6 +17,7 @@ import {
 import { and, eq, inArray, lte, gte, ne, sql, isNull, desc } from 'drizzle-orm';
 import { CompanySubscriptionsService } from './company-subscriptions.service';
 import { SubscriptionNotificationService } from 'src/domains/notification/email/services/subscription-notification.service';
+import { areTrialEmailsMuted } from 'src/domains/notification/email/trial-emails';
 import { format } from 'date-fns';
 import { priceForCycle, BILLING_CYCLES } from '../billing-cycle';
 
@@ -144,11 +145,14 @@ export class SubscriptionCronService {
       await this.subscriptions.markExpired(companyId);
       this.logger.log(`[SubscriptionCron] Trial expired: ${companyId}`);
 
-      // The 1-day warning is otherwise the last thing a lapsing trial
+      // The 3-day reminder is otherwise the last thing a lapsing trial
       // hears — without this they discover the lockout by walking into
       // it. Failures here must not stop the expiry loop.
       try {
-        const recipients = await this.getBillingRecipients(companyId);
+        if (await areTrialEmailsMuted(this.db, companyId)) continue;
+        const recipients = await this.getBillingRecipients(companyId, [
+          'owner',
+        ]);
         const storeUrl = await this.getPrimaryStoreUrl(companyId);
 
         for (const recipient of recipients) {
@@ -218,9 +222,13 @@ export class SubscriptionCronService {
     let trialRemindersSent = 0;
     let pastDueRemindersSent = 0;
 
-    // ── Trial reminders: 7 days, 3 days, 1 day ───────────────
+    // ── Trial reminder: 3 days left ──────────────────────────
+    // One reminder, then the trial-ended notice. There used to be three
+    // (7, 3 and 1 days), and with the onboarding emails a merchant on a
+    // 14-day trial heard from us eight times; 7 days left arrived halfway
+    // through, before they'd had a chance to try anything.
     // Custom plan excluded — they don't have trials
-    const reminderDays = [7, 3, 1];
+    const reminderDays = [3];
 
     for (const days of reminderDays) {
       const windowStart = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
@@ -251,7 +259,13 @@ export class SubscriptionCronService {
         .execute();
 
       for (const row of trialRows) {
-        const recipients = await this.getBillingRecipients(row.companyId);
+        if (await areTrialEmailsMuted(this.db, row.companyId)) continue;
+        // The owner only: an accountant starts getting billing emails
+        // once there's a real invoice, not while the business is trying
+        // SalesCenta out.
+        const recipients = await this.getBillingRecipients(row.companyId, [
+          'owner',
+        ]);
         if (!recipients.length) continue;
 
         for (const recipient of recipients) {
@@ -363,7 +377,10 @@ export class SubscriptionCronService {
       : `https://${row.domain}`;
   }
 
-  private async getBillingRecipients(companyId: string) {
+  private async getBillingRecipients(
+    companyId: string,
+    roles: string[] = ['owner', 'accountant'],
+  ) {
     return this.db
       .select({
         email: users.email,
@@ -381,7 +398,7 @@ export class SubscriptionCronService {
           // Owner is too busy in a lot of these companies to see billing
           // reminders in time — accountant (if the company has one) gets
           // them too so payment lapses actually get caught.
-          inArray(companyRoles.name, ['owner', 'accountant']),
+          inArray(companyRoles.name, roles),
         ),
       )
       .execute();

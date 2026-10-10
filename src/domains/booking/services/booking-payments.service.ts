@@ -11,8 +11,11 @@ import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   appointments,
   bookingPaymentAttempts,
+  bookingResources,
+  orders,
   payments,
   services,
+  stores,
 } from 'src/infrastructure/drizzle/schema';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import {
@@ -24,6 +27,7 @@ import { AppointmentOrdersService } from 'src/domains/commerce/orders/appointmen
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { BookingRequestAdminNotificationService } from 'src/domains/notification/email/services/booking-request-admin.service';
 import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
+import { BookingTransferDueNotificationService } from 'src/domains/notification/email/services/booking-transfer-due.service';
 import { AppointmentsService } from './appointments.service';
 import { BookingCheckoutService } from './booking-checkout.service';
 import { StartBookingCheckoutInput } from '../input/start-booking-checkout.type';
@@ -91,6 +95,7 @@ export class BookingPaymentsService {
     private readonly notifications: NotificationsService,
     private readonly bookingRequestAdminEmail: BookingRequestAdminNotificationService,
     private readonly notificationPrefs: NotificationPreferencesService,
+    private readonly bookingTransferDueEmail: BookingTransferDueNotificationService,
   ) {}
 
   /**
@@ -283,28 +288,37 @@ export class BookingPaymentsService {
       .slice(-8)
       .toUpperCase()}`;
 
-    const paymentId = await this.db.transaction(async (tx) => {
-      const ensured = await this.appointmentOrders.ensureOrderForAppointment(
-        tx as any,
+    // Its order and the pending payment to send proof against. If they can't
+    // be made, free the slot rather than leave it held for a day behind an
+    // error the guest can't get past.
+    let paymentId: string;
+    try {
+      paymentId = await this.createTransferPayment(
+        companyId,
+        dto.storeId,
+        appointment,
+        { amountMinor, kind, reference },
+      );
+    } catch (err) {
+      await this.releaseHold(
         companyId,
         appointment.id,
+        'Booking could not be set up for a transfer',
       );
-      const [row] = await tx
-        .insert(payments)
-        .values({
-          companyId,
-          storeId: dto.storeId,
-          orderId: ensured.orderId,
-          method: 'bank_transfer',
-          status: 'pending',
-          currency: appointment.currency,
-          amountMinor,
-          reference,
-          meta: { appointmentId: appointment.id, kind },
-        } as any)
-        .returning({ id: payments.id })
-        .execute();
-      return row.id as string;
+      throw err;
+    }
+
+    // The guest's own copy of what to pay and where, in case they close the page.
+    await this.emailTransferDetails(appointment, {
+      companyId,
+      storeId: dto.storeId,
+      amountMinor,
+      kind,
+      totalMinor:
+        ((appointment.priceMinor as number | null) ?? 0) +
+        held.addonsTotalMinor,
+      reference,
+      bank,
     });
 
     await this.tellMerchant(
@@ -334,6 +348,122 @@ export class BookingPaymentsService {
       },
       requireProof: !!bank.requireProof,
     };
+  }
+
+  private async createTransferPayment(
+    companyId: string,
+    storeId: string,
+    appointment: { id: string; currency: string },
+    charge: { amountMinor: number; kind: string; reference: string },
+  ): Promise<string> {
+    return this.db.transaction(async (tx) => {
+      const ensured = await this.appointmentOrders.ensureOrderForAppointment(
+        tx as any,
+        companyId,
+        appointment.id,
+      );
+      // The order page and Orders show it as a transfer, like a shop order paid that way.
+      await tx
+        .update(orders)
+        .set({ paymentMethodType: 'bank_transfer', updatedAt: new Date() })
+        .where(eq(orders.id, ensured.orderId))
+        .execute();
+      const [row] = await tx
+        .insert(payments)
+        .values({
+          companyId,
+          storeId,
+          orderId: ensured.orderId,
+          method: 'bank_transfer',
+          status: 'pending',
+          currency: appointment.currency,
+          amountMinor: charge.amountMinor,
+          reference: charge.reference,
+          meta: { appointmentId: appointment.id, kind: charge.kind },
+        } as any)
+        .returning({ id: payments.id })
+        .execute();
+      return row.id as string;
+    });
+  }
+
+  private async emailTransferDetails(
+    appointment: {
+      id: string;
+      serviceId: string;
+      resourceId: string;
+      guestName: string;
+      guestEmail: string;
+      startAt: Date | string;
+      endAt: Date | string;
+      currency: string;
+      holdExpiresAt?: Date | string | null;
+    },
+    input: {
+      companyId: string;
+      storeId: string;
+      amountMinor: number;
+      kind: 'deposit' | 'full';
+      totalMinor: number;
+      reference: string;
+      bank: {
+        accountName?: string | null;
+        accountNumber: string;
+        bankName?: string | null;
+        sortCode?: string | null;
+        instructions?: string | null;
+      };
+    },
+  ) {
+    try {
+      const [store, service, resource] = await Promise.all([
+        this.db.query.stores.findFirst({ where: eq(stores.id, input.storeId) }),
+        this.db.query.services.findFirst({
+          where: eq(services.id, appointment.serviceId),
+        }),
+        this.db.query.bookingResources.findFirst({
+          where: eq(bookingResources.id, appointment.resourceId),
+        }),
+      ]);
+      const iso = (v: Date | string) =>
+        v instanceof Date ? v.toISOString() : new Date(v).toISOString();
+
+      await this.bookingTransferDueEmail.sendBookingTransferDueEmail({
+        toEmail: appointment.guestEmail,
+        companyId: input.companyId,
+        storeId: input.storeId,
+        appointmentId: appointment.id,
+        serviceName: service?.name ?? 'your appointment',
+        startAt: iso(appointment.startAt),
+        endAt: iso(appointment.endAt),
+        guestName: appointment.guestName,
+        storeName: store?.name,
+        timezone: resource?.timezone ?? null,
+        locale: store?.defaultLocale ?? null,
+        amountMinor: input.amountMinor,
+        currency: appointment.currency,
+        kind: input.kind,
+        totalMinor: input.totalMinor,
+        holdExpiresAt: appointment.holdExpiresAt
+          ? iso(appointment.holdExpiresAt)
+          : null,
+        reference: input.reference,
+        bankDetails: {
+          bankName: input.bank.bankName ?? null,
+          accountName: input.bank.accountName ?? null,
+          accountNumber: input.bank.accountNumber,
+          sortCode: input.bank.sortCode ?? null,
+          instructions: input.bank.instructions ?? null,
+        },
+        contactEmail: store?.storeEmail ?? null,
+      });
+    } catch (err) {
+      // The booking stands; the done page has the same details.
+      this.logger.error(
+        `[BookingPayment] transfer details email for ${appointment.id} failed`,
+        err,
+      );
+    }
   }
 
   /**

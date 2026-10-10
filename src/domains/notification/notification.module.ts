@@ -26,6 +26,7 @@ import { BookingCancelledNotificationService } from './email/services/booking-ca
 import { DepositReceivedNotificationService } from './email/services/deposit-received.service';
 import { BookingRequestAdminNotificationService } from './email/services/booking-request-admin.service';
 import { BookingRequestReceivedNotificationService } from './email/services/booking-request-received.service';
+import { BookingTransferDueNotificationService } from './email/services/booking-transfer-due.service';
 import { BookingEmailVerificationNotificationService } from './email/services/booking-email-verification.service';
 import { CreditNotificationService } from './email/services/credit-notification.service';
 import { OnboardingDripService } from './email/services/onboarding-drip.service';
@@ -60,6 +61,7 @@ const emailServices = [
   DepositReceivedNotificationService,
   BookingRequestAdminNotificationService,
   BookingRequestReceivedNotificationService,
+  BookingTransferDueNotificationService,
   BookingEmailVerificationNotificationService,
   CreditNotificationService,
   OnboardingDripService,

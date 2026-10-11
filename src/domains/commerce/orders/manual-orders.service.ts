@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -12,6 +12,7 @@ import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import {
   companySubscriptions,
+  customers,
   inventoryItems,
   inventoryLocations,
   inventoryReservations,
@@ -25,18 +26,23 @@ import {
   productVariants,
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
-import { InventoryStockService } from '../inventory/services/inventory-stock.service';
+import {
+  InventoryStockService,
+  sumQtyByVariant,
+} from '../inventory/services/inventory-stock.service';
 import { CreateManualOrderInput } from './input/create-manual-order.type';
 import { AddManualOrderItemInput } from './input/add-manual-order-item.type';
 import { AddManualOrderServiceItemInput } from './input/add-manual-order-service-item.type';
 import { UpdateManualOrderItemInput } from './input/update-manual-order-item.type';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
+import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
 import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
 import {
   isInvoicingEnabled,
   INVOICING_ENABLED_SETTING_KEY,
 } from 'src/domains/billing/invoice/invoicing-enabled';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
+import { normalizeOrderAddress } from './order-address';
 
 type TxOrDb = DbType | any;
 
@@ -49,7 +55,14 @@ export class ManualOrdersService {
     private readonly stock: InventoryStockService,
     private readonly invoiceService: InvoiceService,
     private readonly companySettings: CompanySettingsService,
+    private readonly invoiceTotals: InvoiceTotalsService,
   ) {}
+
+  /** Whether new orders get an invoice — the Invoicing plugin, which
+   * Enterprise always has on. */
+  async isInvoicingEnabled(companyId: string): Promise<boolean> {
+    return this.companySettings.isPluginEnabled(companyId, 'invoicing');
+  }
 
   // Counters are seeded per store, at store-creation time (see
   // StoresService.createStore / SetupService) — a company has no stores
@@ -188,6 +201,26 @@ export class ManualOrdersService {
           ? (input.fulfillmentModel ?? 'stock_first')
           : 'stock_first';
 
+      // Store addresses in the shape the order page writes when a customer is
+      // attached there, with the customer's email and phone filled in.
+      const [contact] =
+        input.customerId && (input.shippingAddress || input.billingAddress)
+          ? await tx
+              .select({
+                billingEmail: customers.billingEmail,
+                phone: customers.phone,
+              })
+              .from(customers)
+              .where(
+                and(
+                  eq(customers.companyId, companyId),
+                  eq(customers.id, input.customerId),
+                ),
+              )
+              .limit(1)
+              .execute()
+          : [];
+
       const [created] = await tx
         .insert(orders)
         .values({
@@ -199,8 +232,14 @@ export class ManualOrdersService {
           storeId,
           customerId: input.customerId ?? null,
           deliveryMethodType: 'shipping',
-          shippingAddress: input.shippingAddress ?? null,
-          billingAddress: input.billingAddress ?? null,
+          shippingAddress: normalizeOrderAddress(
+            input.shippingAddress,
+            contact ?? null,
+          ),
+          billingAddress: normalizeOrderAddress(
+            input.billingAddress,
+            contact ?? null,
+          ),
           originInventoryLocationId: input.originInventoryLocationId,
           fulfillmentModel: effectiveFulfillmentModel,
           ...(isFromQuote
@@ -463,15 +502,14 @@ export class ManualOrdersService {
 
         await this.stock.releaseOrderReservationsInTx(tx, companyId, orderId);
 
-        for (const it of items) {
-          if (!it.variantId) continue;
+        for (const [variantId, qty] of sumQtyByVariant(items)) {
           await this.stock.reserveForOrderInTx(
             tx,
             companyId,
             orderId,
             newLocationId,
-            it.variantId,
-            Number(it.quantity),
+            variantId,
+            qty,
             `Reserved stock for order ${ord.orderNumber} (location change)`,
           );
         }
@@ -1008,13 +1046,23 @@ export class ManualOrdersService {
 
           if (ord.fulfillmentModel === 'stock_first') {
             if (delta > 0) {
+              // reserveForOrderInTx takes the order's new TOTAL for the
+              // variant. Passing the increase (+2) as the total made it a
+              // no-op whenever the order already held more than that.
+              const held = await this.stock.reservedQtyForOrderInTx(
+                tx,
+                companyId,
+                ord.id,
+                origin,
+                it.variantId,
+              );
               await this.stock.reserveForOrderInTx(
                 tx,
                 companyId,
                 ord.id,
                 origin,
                 it.variantId,
-                delta,
+                held + delta,
               );
             } else {
               await this.stock.releaseReservationInTx(
@@ -1860,7 +1908,15 @@ export class ManualOrdersService {
             { tx },
           );
 
-      return { order: after, invoice };
+      // Same reason as syncInvoiceAfterItems: the total above was read from the invoice before it was synced.
+      await this.recalculateTotalsInTx(tx, companyId, orderId);
+      const [synced] = await tx
+        .select()
+        .from(orders)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .execute();
+
+      return { order: synced ?? after, invoice };
     };
 
     const result = outerTx
@@ -1919,6 +1975,8 @@ export class ManualOrdersService {
       .limit(1)
       .execute();
 
+    let invoice;
+
     // No invoice yet — create draft
     if (!existingInvoice) {
       const [order] = await tx
@@ -1929,7 +1987,7 @@ export class ManualOrdersService {
 
       if (!order) throw new NotFoundException('Order not found');
 
-      return this.invoiceService.createDraftFromOrder(
+      invoice = await this.invoiceService.createDraftFromOrder(
         {
           orderId,
           storeId: (order as any).storeId ?? null,
@@ -1939,16 +1997,26 @@ export class ManualOrdersService {
         companyId,
         { tx },
       );
+    } else if (existingInvoice.status === 'draft') {
+      // Draft — just sync
+      invoice = await this.invoiceService.syncFromOrder(orderId, companyId, {
+        tx,
+      });
+    } else {
+      // Void or issued/paid — always use voidAndRecreateDraft
+      // which handles both cases correctly without idempotency issues
+      invoice = await this.invoiceService.voidAndRecreateDraft(
+        companyId,
+        orderId,
+        { tx },
+      );
     }
 
-    // Draft — just sync
-    if (existingInvoice.status === 'draft') {
-      return this.invoiceService.syncFromOrder(orderId, companyId, { tx });
-    }
+    // The order's total is copied from its invoice, so it was one edit behind until the invoice caught up just now.
+    await this.recalculateTotalsInTx(tx, companyId, orderId);
+    if (!ctx?.tx) await this.cache.bumpCompanyVersion(companyId);
 
-    // Void or issued/paid — always use voidAndRecreateDraft
-    // which handles both cases correctly without idempotency issues
-    return this.invoiceService.voidAndRecreateDraft(companyId, orderId, { tx });
+    return invoice;
   }
   // -------------------------
   // Internal helpers
@@ -2018,10 +2086,51 @@ export class ManualOrdersService {
       )
       .execute();
 
+    // Tax lives on the invoice (see POSService.applyStoreTax, which
+    // writes tax_rate_bps onto invoice_lines and recalculates the
+    // invoice's own totals), not computed here — this used to
+    // unconditionally write taxTotal: '0.00', so a POS sale with VAT
+    // applied showed the correct tax on its invoice but the order
+    // itself, and everything that reads order.taxTotal/order.total
+    // (the orders list, analytics, this same order's own detail page),
+    // never saw it.
+    //
+    // The order's own total is read from invoice.totalMinor directly,
+    // not re-derived as subtotal + tax - discount here — orderItems'
+    // lineTotal is the cashier-entered/gross price, which for an
+    // inclusive tax already has the tax baked in, so adding taxMinor on
+    // top a second time double-counted it (an inclusive-tax order's
+    // total came out taxMinor too high). recalculateDraftTotals on the
+    // invoice already gets this right (its own subtotal is the net,
+    // tax-excluded figure, correctly summed once), so this defers to
+    // that instead of re-implementing the inclusive/exclusive branch a
+    // second time. Defaults to the naive subtotal+shipping-discount sum
+    // for an order with no invoice yet (a draft, before
+    // syncInvoiceAfterItems has run) rather than assuming one exists.
+    // Newest live invoice: editing a paid order voids the old one and creates a new draft.
+    const [inv] = await tx
+      .select({ taxMinor: invoices.taxMinor, totalMinor: invoices.totalMinor })
+      .from(invoices)
+      .where(
+        and(
+          eq(invoices.companyId, companyId),
+          eq(invoices.orderId, orderId),
+          ne(invoices.status, 'void'),
+        ),
+      )
+      .orderBy(desc(invoices.createdAt))
+      .limit(1)
+      .execute();
+    const taxMinor = Number(inv?.taxMinor ?? 0);
+    const taxNum = taxMinor / 100;
+
     const subtotalNum = Number(subtotal ?? '0') + Number(customSubtotal ?? '0');
     const shippingNum = Number(ord.shippingTotal ?? '0');
     const discountNum = Number(ord.discountTotal ?? '0');
-    const totalNum = Math.max(subtotalNum + shippingNum - discountNum, 0);
+    const totalMinorExact = inv
+      ? Number(inv.totalMinor)
+      : this.toMinor(Math.max(subtotalNum + shippingNum - discountNum, 0));
+    const totalNum = totalMinorExact / 100;
 
     // Every order-creation path (checkout, manual, POS) must populate the
     // *Minor columns as real kobo — analytics queries sum these directly
@@ -2034,18 +2143,143 @@ export class ManualOrdersService {
       .set({
         subtotal: subtotalNum.toFixed(2),
         discountTotal: discountNum.toFixed(2),
-        taxTotal: '0.00',
+        taxTotal: taxNum.toFixed(2),
         shippingTotal: (ord.shippingTotal ?? '0.00').toString(),
         total: totalNum.toFixed(2),
         subtotalMinor: this.toMinor(subtotalNum),
         discountTotalMinor: this.toMinor(discountNum),
-        taxTotalMinor: 0,
+        taxTotalMinor: taxMinor,
         shippingTotalMinor: this.toMinor(shippingNum),
-        totalMinor: this.toMinor(totalNum),
+        totalMinor: totalMinorExact,
         updatedAt: new Date(),
       } as any)
       .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
       .execute();
+  }
+
+  /** Public, non-transactional entry point to recalculateTotalsInTx —
+   * for callers outside this service (POSService, after applyStoreTax
+   * writes tax onto the invoice) that need the order row's own totals
+   * resynced but aren't already inside one of this service's own
+   * transactions. */
+  async recalculateTotals(companyId: string, orderId: string) {
+    await this.db.transaction(async (tx) => {
+      await this.recalculateTotalsInTx(tx, companyId, orderId);
+    });
+  }
+
+  /**
+   * Order totals with tax, for an order that has no invoice to carry it.
+   * Lines and totals are built exactly as createDraftFromOrder and
+   * recalculateDraftTotals build them, so a sale comes to the same amount
+   * whether or not invoicing is on.
+   */
+  async recalculateTotalsWithTax(
+    companyId: string,
+    orderId: string,
+    tax: { rateBps: number; isInclusive: boolean } | null,
+  ) {
+    await this.db.transaction(async (tx) => {
+      const [ord] = await tx
+        .select({
+          shippingTotal: orders.shippingTotal,
+          shippingTotalMinor: orders.shippingTotalMinor,
+          discountTotal: orders.discountTotal,
+          discountTotalMinor: orders.discountTotalMinor,
+        })
+        .from(orders)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .execute();
+      if (!ord) throw new NotFoundException('Order not found');
+
+      const items = await tx
+        .select({
+          quantity: orderItems.quantity,
+          unitPrice: orderItems.unitPrice,
+          unitPriceMinor: orderItems.unitPriceMinor,
+          lineTotal: orderItems.lineTotal,
+        })
+        .from(orderItems)
+        .where(
+          and(
+            eq(orderItems.companyId, companyId),
+            eq(orderItems.orderId, orderId),
+          ),
+        )
+        .execute();
+
+      const customItems = await tx
+        .select({
+          quantity: orderCustomItems.quantity,
+          unitPrice: orderCustomItems.unitPrice,
+          unitPriceMinor: orderCustomItems.unitPriceMinor,
+          lineTotal: orderCustomItems.lineTotal,
+        })
+        .from(orderCustomItems)
+        .where(
+          and(
+            eq(orderCustomItems.companyId, companyId),
+            eq(orderCustomItems.orderId, orderId),
+          ),
+        )
+        .execute();
+
+      const pickMinor = (minor: unknown, major: unknown) =>
+        Number(minor ?? 0) > 0
+          ? Number(minor)
+          : this.toMinor(Number(major ?? 0));
+
+      const lineTax = {
+        taxRateBps: tax?.rateBps ?? 0,
+        taxInclusive: tax?.isInclusive ?? false,
+        taxExempt: !tax,
+      };
+      const lines = [...items, ...customItems].map((l) => ({
+        quantity: Number(l.quantity ?? 1),
+        unitPriceMinor: pickMinor(l.unitPriceMinor, l.unitPrice),
+        tax: lineTax,
+      }));
+
+      const discountMinor = pickMinor(
+        ord.discountTotalMinor,
+        ord.discountTotal,
+      );
+      const shippingMinor = pickMinor(
+        ord.shippingTotalMinor,
+        ord.shippingTotal,
+      );
+
+      const totals = this.invoiceTotals.calcDiscountedTotals(
+        lines,
+        discountMinor,
+        shippingMinor,
+      );
+
+      const grossSubtotal = [...items, ...customItems].reduce(
+        (sum, l) => sum + Number(l.lineTotal ?? 0),
+        0,
+      );
+
+      await tx
+        .update(orders)
+        .set({
+          subtotal: grossSubtotal.toFixed(2),
+          subtotalMinor: this.toMinor(grossSubtotal),
+          discountTotal: (discountMinor / 100).toFixed(2),
+          discountTotalMinor: discountMinor,
+          taxTotal: (totals.taxMinor / 100).toFixed(2),
+          taxTotalMinor: totals.taxMinor,
+          shippingTotal: (shippingMinor / 100).toFixed(2),
+          shippingTotalMinor: shippingMinor,
+          total: (totals.totalMinor / 100).toFixed(2),
+          totalMinor: totals.totalMinor,
+          updatedAt: new Date(),
+        } as any)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .execute();
+    });
+
+    await this.cache.bumpCompanyVersion(companyId);
   }
 
   private toMinor(n: number): number {
@@ -2083,43 +2317,18 @@ export class ManualOrdersService {
         );
       }
 
-      // 4) Load items
-      const items = await tx
-        .select()
-        .from(orderItems)
+      // 4) Release whatever the order holds, from its reservation rows —
+      //    then drop the rows: the order they record is being deleted.
+      await this.stock.releaseOrderReservationsInTx(tx, companyId, order.id);
+      await tx
+        .delete(inventoryReservations)
         .where(
           and(
-            eq(orderItems.companyId, companyId),
-            eq(orderItems.orderId, orderId),
+            eq(inventoryReservations.companyId, companyId),
+            eq(inventoryReservations.orderId, order.id),
           ),
         )
         .execute();
-
-      // 5) Release inventory reservations if needed
-      if (order.status === 'pending_payment') {
-        const origin = (order as any).originInventoryLocationId;
-        if (!origin) {
-          throw new BadRequestException(
-            'Order missing originInventoryLocationId',
-          );
-        }
-
-        for (const it of items) {
-          if (!it.variantId) continue;
-
-          const qty = Number(it.quantity ?? 0);
-          if (qty <= 0) continue;
-
-          await this.stock.releaseReservationInTx(
-            tx,
-            companyId,
-            order.id,
-            origin,
-            it.variantId,
-            qty,
-          );
-        }
-      }
 
       // 6) Insert order event (before delete)
       await tx.insert(orderEvents).values({

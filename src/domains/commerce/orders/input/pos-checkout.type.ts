@@ -40,4 +40,24 @@ export type POSCheckoutInput = {
   loyaltyPoints?: number;
 
   note?: string | null;
+
+  /** Forwarded as-is to createManualOrder, whose own plan gate is the
+   * authority — Enterprise only, same as the manual-order form. See
+   * POSCheckoutDto for the full reasoning. */
+  fulfillmentModel?: 'stock_first' | 'payment_first';
+
+  /** Applied the same way the standalone order's shipping-fee endpoint
+   * does (OrdersService.updateShippingFee) — folded into checkout so a
+   * merchant can set it in the one till flow instead of a second edit
+   * against the order after the fact. Major units, same as discounts. */
+  shippingFee?: number;
+
+  /** Client-generated UUID, set only by the mobile till's offline queue
+   * (generated the moment the cashier taps "Complete sale", before the
+   * request is even attempted). A retried sync for the same queued sale
+   * sends the same key — checkout() looks up an existing order by
+   * (companyId, idempotencyKey) first and returns it unchanged instead
+   * of creating a duplicate. Omitted entirely for a live (online) sale,
+   * which has no retry concept and doesn't need one. */
+  idempotencyKey?: string | null;
 };

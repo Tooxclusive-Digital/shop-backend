@@ -262,4 +262,56 @@ describe('InvoiceTotalsService', () => {
       expect(() => service.calcInvoice(lines)).toThrow(BadRequestException);
     });
   });
+
+  describe('calcDiscountedTotals', () => {
+    const line = (
+      unitPriceMinor: number,
+      tax: { rate: number; inclusive: boolean } | null,
+    ): LineForCalc => ({
+      quantity: 1,
+      unitPriceMinor,
+      tax: {
+        taxRateBps: tax?.rate ?? 0,
+        taxInclusive: tax?.inclusive ?? false,
+        taxExempt: !tax,
+      },
+    });
+
+    it('adds exclusive tax on top', () => {
+      expect(
+        service.calcDiscountedTotals(
+          [line(10_000, { rate: 750, inclusive: false })],
+          0,
+          0,
+        ),
+      ).toEqual({ subtotalMinor: 10_000, taxMinor: 750, totalMinor: 10_750 });
+    });
+
+    it('extracts inclusive tax without changing the total', () => {
+      expect(
+        service.calcDiscountedTotals(
+          [line(10_750, { rate: 750, inclusive: true })],
+          0,
+          0,
+        ),
+      ).toEqual({ subtotalMinor: 10_000, taxMinor: 750, totalMinor: 10_750 });
+    });
+
+    it('takes the discount off the taxable base, scales tax, and adds shipping untaxed', () => {
+      // base 10,000 - 2,000 = 8,000 (ratio 0.8) → tax 750 × 0.8 = 600
+      expect(
+        service.calcDiscountedTotals(
+          [line(10_000, { rate: 750, inclusive: false })],
+          2_000,
+          1_500,
+        ),
+      ).toEqual({ subtotalMinor: 11_500, taxMinor: 600, totalMinor: 10_100 });
+    });
+
+    it('never lets a discount larger than the goods eat into shipping', () => {
+      expect(
+        service.calcDiscountedTotals([line(1_000, null)], 5_000, 1_500),
+      ).toEqual({ subtotalMinor: 2_500, taxMinor: 0, totalMinor: 1_500 });
+    });
+  });
 });

@@ -6,6 +6,7 @@ import {
 } from '@nestjs/platform-fastify';
 import { AppModule } from './app.module';
 import { Logger } from 'nestjs-pino';
+import { scheduledJobsEnabled } from './infrastructure/schedule/scheduled-jobs';
 import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import fastifyCompress from '@fastify/compress';
 import fastifyCookie from '@fastify/cookie';
@@ -161,6 +162,13 @@ async function bootstrap() {
   const port = process.env.PORT! || 8000;
   await app.listen(port, '0.0.0.0');
   app.get(Logger).log(`🚀 Listening on port ${port}`);
+  app
+    .get(Logger)
+    .log(
+      scheduledJobsEnabled()
+        ? 'Scheduled jobs on'
+        : 'Scheduled jobs off outside production (SCHEDULED_JOBS=on to run them)',
+    );
 }
 
 bootstrap();

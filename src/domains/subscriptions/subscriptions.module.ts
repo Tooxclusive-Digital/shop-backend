@@ -17,6 +17,9 @@ import { NotificationModule } from '../notification/notification.module';
 import { AppleIapService } from './services/apple-iap.service';
 import { AppleSubscriptionPaymentService } from './services/apple-subscription-payment.service';
 import { AppleWebhookService } from './services/apple-webhook.service';
+import { GoogleIapService } from './services/google-iap.service';
+import { GoogleSubscriptionPaymentService } from './services/google-subscription-payment.service';
+import { GoogleWebhookService } from './services/google-webhook.service';
 
 @Module({
   imports: [HttpModule, CreditModule, NotificationModule],
@@ -34,7 +37,10 @@ import { AppleWebhookService } from './services/apple-webhook.service';
     BillingSummaryService,
     AppleIapService,
     AppleSubscriptionPaymentService,
-    AppleWebhookService, // ← new
+    AppleWebhookService,
+    GoogleIapService,
+    GoogleSubscriptionPaymentService,
+    GoogleWebhookService, // ← new
   ],
   exports: [
     SubscriptionInvoicePdfService,
@@ -49,7 +55,10 @@ import { AppleWebhookService } from './services/apple-webhook.service';
     BillingSummaryService,
     AppleIapService,
     AppleSubscriptionPaymentService,
-    AppleWebhookService, // ← new
+    AppleWebhookService,
+    GoogleIapService,
+    GoogleSubscriptionPaymentService,
+    GoogleWebhookService, // ← new
   ],
 })
 export class SubscriptionsModule {}

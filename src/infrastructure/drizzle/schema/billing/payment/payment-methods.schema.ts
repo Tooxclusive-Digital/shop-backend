@@ -36,7 +36,7 @@ export const paymentMethods = pgTable(
     isEnabled: boolean('is_enabled').notNull().default(false),
 
     // json config:
-    // - gateway: { publicKey, secretKey?, connectedAccountId?, ... }
+    // - gateway: { publicKey, secretKey?, ... }
     // - bank_transfer: { bankDetails: { accountName, accountNumber, bankName, instructions? } }
     config: jsonb('config'),
 

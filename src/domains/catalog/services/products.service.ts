@@ -53,6 +53,15 @@ import { BarcodeService } from './barcode.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { BundleAvailabilityService } from './bundle-availability.service';
 import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
+import {
+  assertVideoMimeAllowed,
+  assertVideoObjectWithinLimit,
+  galleryPositions,
+  isVideoMime,
+  mediaExtension,
+  photosOnly,
+  pickDefaultPhoto,
+} from '../utils/product-media';
 
 type CollectionCategory = {
   id: string;
@@ -155,7 +164,7 @@ export class ProductsService {
       where: and(eq(products.companyId, companyId), eq(products.id, productId)),
       with: {
         // basic relations; you can extend this as needed
-        variants: true,
+        variants: { where: isNull(productVariants.deletedAt) },
         images: true,
         productCategories: true,
       },
@@ -274,6 +283,12 @@ export class ProductsService {
     // ensure object exists
     await this.aws.assertObjectExists(image.key);
 
+    let size: number | null = null;
+    if (isVideoMime(image.mimeType)) {
+      assertVideoMimeAllowed(image.mimeType);
+      size = await assertVideoObjectWithinLimit(this.aws, image.key);
+    }
+
     // move from tmp -> final (optional but recommended)
     // if you don't use tmp, you can skip moveObject and just keep image.key
     const isTmp = image.key.includes('/tmp/');
@@ -300,7 +315,9 @@ export class ProductsService {
         variantId: null,
         fileName: image.fileName ?? null,
         mimeType: image.mimeType ?? null,
-        // size/width/height can be filled later if you want
+        // size/width/height can be filled later if you want (a video's
+        // size is known from its upload check)
+        size,
         url: moved.url,
         altText: image.altText ?? null,
         position: image.position ?? 1,
@@ -337,7 +354,11 @@ export class ProductsService {
     const productType = dto.productType ?? 'simple';
     const maxImages = productType === 'variable' ? 25 : 9;
 
-    if (dto.images?.length && dto.images.length > maxImages) {
+    // The one video a product may have doesn't count towards its photos.
+    const photoCount = (dto.images ?? []).filter(
+      (img) => !isVideoMime(img.mimeType),
+    ).length;
+    if (photoCount > maxImages) {
       throw new BadRequestException(`Too many images. Max is ${maxImages}.`);
     }
 
@@ -401,11 +422,16 @@ export class ProductsService {
 
       // 2) Images (product-level images from S3 key)
       if (dto.images?.length) {
-        const inserted: Array<{ id: string }> = [];
+        const inserted: Array<{ id: string; isVideo: boolean }> = [];
+        const media = dto.images.map((image) => ({
+          isVideo: isVideoMime(image.mimeType),
+          position: image.position,
+        }));
+        const positions = galleryPositions(media);
 
         for (let i = 0; i < dto.images.length; i++) {
           const image = dto.images[i];
-          const position = image.position ?? i;
+          const position = positions[i];
 
           const resolvedKey =
             image.key ??
@@ -427,10 +453,10 @@ export class ProductsService {
             },
           });
 
-          inserted.push(img);
+          inserted.push({ id: img.id, isVideo: media[i].isVideo });
         }
 
-        const chosen = inserted[safeDefaultIndex] ?? inserted[0];
+        const chosen = pickDefaultPhoto(inserted, safeDefaultIndex);
         defaultImageId = chosen?.id ?? null;
 
         if (chosen) {
@@ -1080,6 +1106,8 @@ export class ProductsService {
              ${sortLocationId ? sql`AND ${inventoryItems.locationId} = ${sortLocationId}` : sql``}
             WHERE ${productVariants.companyId} = ${products.companyId}
               AND ${productVariants.productId} = ${products.id}
+              AND ${productVariants.deletedAt} IS NULL
+              AND ${productVariants.isActive} = true
           )`;
           orderBy =
             sort === 'stock_asc'
@@ -1170,6 +1198,14 @@ export class ProductsService {
             and(
               eq(productVariants.companyId, companyId),
               inArray(productVariants.productId, productIds),
+              // A soft-deleted variant (deleteVariant sets deletedAt +
+              // isActive: false) keeps its inventory_items rows untouched,
+              // so without this a deleted variant's leftover stock still
+              // counted toward the product's total here — this is the
+              // "stock" badge shown on the admin product list, storefront
+              // listing cards, and the external API.
+              isNull(productVariants.deletedAt),
+              eq(productVariants.isActive, true),
             ),
           )
           .groupBy(productVariants.productId)
@@ -1286,6 +1322,7 @@ export class ProductsService {
                 page.map((p) => p.id),
               ),
               isNull(productImages.deletedAt),
+              photosOnly(productImages.mimeType),
             ),
           )
           .orderBy(productImages.position)
@@ -1526,7 +1563,7 @@ export class ProductsService {
     const products = await this.db.query.products.findMany({
       where: (fields, { eq }) => eq(fields.companyId, companyId),
       with: {
-        variants: true,
+        variants: { where: isNull(productVariants.deletedAt) },
         options: { with: { values: { with: { color: true } } } },
         // Specs ride along on the relation the storefront already
         // loads: a handful of rows per product, and the blocks they
@@ -1553,7 +1590,7 @@ export class ProductsService {
       where: (fields, { and, eq }) =>
         and(eq(fields.id, productId), eq(fields.companyId, companyId)),
       with: {
-        variants: true,
+        variants: { where: isNull(productVariants.deletedAt) },
         options: {
           with: {
             values: {
@@ -1607,7 +1644,11 @@ export class ProductsService {
         ),
       with: {
         defaultImage: true,
-        variants: { with: { image: true } },
+        variants: {
+          where: (fields, { and, eq, isNull: isNullOp }) =>
+            and(isNullOp(fields.deletedAt), eq(fields.isActive, true)),
+          with: { image: true },
+        },
         // Colour-tagged galleries ride along with the option values,
         // for the same reason specs do below: one small join on the
         // page that actually renders them, and shipping the URLs
@@ -1842,7 +1883,7 @@ export class ProductsService {
   async getProductForEdit(companyId: string, productId: string) {
     return this.cache.getOrSetVersioned(
       companyId,
-      ['catalog', 'product', productId, 'edit', 'v3'],
+      ['catalog', 'product', productId, 'edit', 'v4'],
       async () => {
         // 1) product base fields (+ defaultImageId so we can compute defaultImageIndex)
         const product = await this.db
@@ -2046,9 +2087,14 @@ export class ProductsService {
           productType: product.productType,
           moq: product.moq,
           bundleItems: bundleComponents,
+          // The type tells the form the video from the photos; the name
+          // and size label it.
           images: images.map((img) => ({
             id: img.id,
             url: img.url,
+            mimeType: img.mimeType,
+            fileName: img.fileName,
+            size: img.size,
           })),
           defaultImageIndex,
           seoTitle: product.seoTitle ?? null,
@@ -2163,13 +2209,6 @@ export class ProductsService {
         // Same headroom as createProduct — one photo per colour/variant.
         const maxImages = nextProductType === 'variable' ? 25 : 9;
 
-        // ✅ match createProduct behavior: throw instead of silently truncating
-        if (Array.isArray(dto.images) && dto.images.length > maxImages) {
-          throw new BadRequestException(
-            `Too many images. Max is ${maxImages}.`,
-          );
-        }
-
         const incoming = Array.isArray(dto.images) ? dto.images : [];
 
         // Load current (non-deleted) images
@@ -2178,6 +2217,7 @@ export class ProductsService {
             id: productImages.id,
             url: productImages.url,
             position: productImages.position,
+            mimeType: productImages.mimeType,
           })
           .from(productImages)
           .where(
@@ -2190,8 +2230,12 @@ export class ProductsService {
           .orderBy(productImages.position)
           .execute();
 
-        const inserted: Array<{ id: string; url: string; position: number }> =
-          [];
+        const inserted: Array<{
+          id: string;
+          url: string;
+          position: number;
+          isVideo: boolean;
+        }> = [];
         // Keys re-submitted in this update (e.g. kept existing images) must
         // survive the cleanup below — only truly dropped objects get deleted.
         const insertedKeys = new Set<string>();
@@ -2203,6 +2247,26 @@ export class ProductsService {
         const matchedExistingIds = new Set<string>();
         const currentByUrl = new Map(currentImages.map((r) => [r.url, r]));
 
+        // A kept image is a video if its saved row is, whatever the client
+        // re-sends; a new upload by the type it was uploaded as.
+        const media = incoming.map((img) => {
+          const saved = img?.url ? currentByUrl.get(img.url) : undefined;
+          return {
+            isVideo: isVideoMime(saved ? saved.mimeType : img?.mimeType),
+            position: img?.position,
+          };
+        });
+
+        // ✅ match createProduct behavior: throw instead of silently truncating
+        // (the one video doesn't count towards the photos)
+        if (media.filter((m) => !m.isVideo).length > maxImages) {
+          throw new BadRequestException(
+            `Too many images. Max is ${maxImages}.`,
+          );
+        }
+
+        const positions = galleryPositions(media);
+
         for (let i = 0; i < incoming.length; i++) {
           const img = incoming[i];
 
@@ -2210,7 +2274,7 @@ export class ProductsService {
             throw new BadRequestException('Image must include key or url');
           }
 
-          const position = typeof img.position === 'number' ? img.position : i;
+          const position = positions[i];
 
           const existing = img.url ? currentByUrl.get(img.url) : undefined;
 
@@ -2228,7 +2292,12 @@ export class ProductsService {
             const existingKey = this.aws.extractKeyFromUrl(existing.url);
             if (existingKey) insertedKeys.add(existingKey);
 
-            inserted.push({ id: existing.id, url: existing.url, position });
+            inserted.push({
+              id: existing.id,
+              url: existing.url,
+              position,
+              isVideo: media[i].isVideo,
+            });
             continue;
           }
 
@@ -2250,12 +2319,16 @@ export class ProductsService {
             );
           }
 
+          let size: number | null = null;
+          if (media[i].isVideo) {
+            assertVideoMimeAllowed(img.mimeType);
+            size = await assertVideoObjectWithinLimit(this.aws, key);
+          }
+
           const isTmp = key.includes('/tmp/');
           const safeProvidedName = this.sanitizeFileName(img.fileName);
 
-          const inferredExt = img.mimeType?.startsWith('image/')
-            ? `.${img.mimeType.split('/')[1] || 'jpg'}`
-            : '.jpg';
+          const inferredExt = mediaExtension(img.mimeType);
 
           const finalFileName =
             safeProvidedName && safeProvidedName.includes('.')
@@ -2290,7 +2363,7 @@ export class ProductsService {
               altText: img.altText ?? `${p.name} product image`,
               fileName: img.fileName ?? finalFileName ?? null,
               mimeType,
-              size: null,
+              size,
               width: null,
               height: null,
               position,
@@ -2298,13 +2371,18 @@ export class ProductsService {
             .returning()
             .execute();
 
-          inserted.push({ id: row.id, url: row.url, position });
+          inserted.push({
+            id: row.id,
+            url: row.url,
+            position,
+            isVideo: media[i].isVideo,
+          });
           insertedKeys.add(finalKey);
         }
 
         const safeDefaultIndex = dto.defaultImageIndex ?? 0;
 
-        const chosen = inserted[safeDefaultIndex] ?? inserted[0] ?? null;
+        const chosen = pickDefaultPhoto(inserted, safeDefaultIndex);
 
         await tx
           .update(products)
@@ -2396,7 +2474,11 @@ export class ProductsService {
       // ---------------------------------------------------------------------
       if (dto.defaultImageIndex !== undefined && !dto.images) {
         const existingImages = await tx
-          .select({ id: productImages.id, position: productImages.position })
+          .select({
+            id: productImages.id,
+            position: productImages.position,
+            mimeType: productImages.mimeType,
+          })
           .from(productImages)
           .where(
             and(
@@ -2408,8 +2490,13 @@ export class ProductsService {
           .orderBy(productImages.position)
           .execute();
 
-        const chosen =
-          existingImages[dto.defaultImageIndex] ?? existingImages[0] ?? null;
+        const chosen = pickDefaultPhoto(
+          existingImages.map((img) => ({
+            ...img,
+            isVideo: isVideoMime(img.mimeType),
+          })),
+          dto.defaultImageIndex,
+        );
 
         if (chosen) {
           await tx
@@ -3610,6 +3697,7 @@ export class ProductsService {
             eq(productImages.companyId, companyId),
             inArray(productImages.productId, productIds),
             isNull(productImages.deletedAt),
+            photosOnly(productImages.mimeType),
           ),
         )
         .orderBy(productImages.position)
@@ -3690,6 +3778,11 @@ export class ProductsService {
         and(
           eq(productVariants.companyId, companyId),
           inArray(productVariants.productId, productIds),
+          // Same reasoning as listProducts's stockPriceRows above: a
+          // soft-deleted variant's leftover inventory_items rows must not
+          // count toward the product's total stock.
+          isNull(productVariants.deletedAt),
+          eq(productVariants.isActive, true),
         ),
       )
       .groupBy(productVariants.productId)

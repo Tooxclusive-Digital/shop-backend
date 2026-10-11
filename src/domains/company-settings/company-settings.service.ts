@@ -383,7 +383,13 @@ export class CompanySettingsService {
 
   /** One plugin's state — the check enforcement points use. */
   async isPluginEnabled(companyId: string, key: PluginKey): Promise<boolean> {
-    const plugins = await this.getPlugins(companyId);
+    // Resolve the plan only for plugins a plan can force on — otherwise
+    // invoicing would read as off for an Enterprise company that never
+    // saved the setting.
+    const planName = PLUGIN_REGISTRY[key].alwaysOnForPlans
+      ? await this.getPlanName(companyId)
+      : null;
+    const plugins = await this.getPlugins(companyId, planName);
     return plugins[key];
   }
 

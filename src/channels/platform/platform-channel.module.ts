@@ -4,11 +4,17 @@ import { SupportAccessModule } from 'src/domains/support-access/support-access.m
 import { PlatformController } from './platform.controller';
 import { PlatformSupportAccessController } from './support-access.controller';
 import { PublicSupportAccessController } from './public-support-access.controller';
+import { PlatformWalletController } from './platform-wallet.controller';
+import { PlatformStoresController } from './platform-stores.controller';
+import { PlatformMerchantsController } from './platform-merchants.controller';
 
 @Module({
   imports: [PlatformModule, SupportAccessModule],
   controllers: [
     PlatformController,
+    PlatformWalletController,
+    PlatformStoresController,
+    PlatformMerchantsController,
     PlatformSupportAccessController,
     // Unauthenticated (the merchant's consent link) but lives here
     // because it is the other half of the same feature — splitting it

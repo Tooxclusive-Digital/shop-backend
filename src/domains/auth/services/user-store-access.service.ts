@@ -59,6 +59,9 @@ export class UserStoreAccessService {
         name: stores.name,
         imageUrl: stores.imageUrl,
         defaultCurrency: stores.defaultCurrency,
+        // Bookings are per store: the admin sidebar follows the store
+        // picked in the switcher.
+        bookingsEnabled: stores.bookingsEnabled,
       })
       .from(userStoreAccess)
       .innerJoin(stores, eq(stores.id, userStoreAccess.storeId))

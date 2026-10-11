@@ -134,12 +134,13 @@ export const billingCycleEnum = pgEnum('billing_cycle', [
 ]);
 
 // Which rail owns a subscription's billing lifecycle. Determines whether
-// cron/renewal code should call Paystack's API, defer to Apple's own
-// auto-renewal, or (in future) another store's equivalent — never inferred
-// from which fields happen to be populated.
+// cron/renewal code should call Paystack's API, or defer to Apple's or
+// Google's own auto-renewal — never inferred from which fields happen to
+// be populated.
 export const billingProviderEnum = pgEnum('billing_provider', [
   'paystack',
   'apple',
+  'google',
 ]);
 
 export const topupStatusEnum = pgEnum('topup_status', [

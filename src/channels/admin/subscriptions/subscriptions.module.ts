@@ -9,6 +9,10 @@ import {
   AppleIapController,
   AppleWebhookController,
 } from './apple-iap.controller';
+import {
+  GoogleIapController,
+  GoogleWebhookController,
+} from './google-iap.controller';
 import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
 
 @Module({
@@ -21,6 +25,8 @@ import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.mod
     BillingWebhookController,
     AppleIapController,
     AppleWebhookController,
+    GoogleIapController,
+    GoogleWebhookController,
   ],
 })
 export class AdminSubscriptionsModule {}

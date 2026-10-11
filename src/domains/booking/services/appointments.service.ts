@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import { and, eq, gte, lt } from 'drizzle-orm';
 import { addMinutes } from 'date-fns';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
@@ -80,6 +81,7 @@ export class AppointmentsService {
     private readonly bookingRequestAdminEmail: BookingRequestAdminNotificationService,
     private readonly adminCustomers: AdminCustomersService,
     private readonly notifications: NotificationsService,
+    private readonly notificationPrefs: NotificationPreferencesService,
   ) {}
 
   // ----------------- Helpers -----------------
@@ -192,6 +194,9 @@ export class AppointmentsService {
     // requiresApproval so the admin UI knows to show Confirm/Decline
     // rather than nothing, and the sweep/guest copy differ accordingly.
     checkApprovalSetting?: boolean,
+    // A booking request the merchant accepts or declines, whatever the
+    // store's approval setting: the booking themes' "book by WhatsApp".
+    forceApproval?: boolean,
   ) {
     const service = await this.db.query.services.findFirst({
       where: and(
@@ -259,12 +264,13 @@ export class AppointmentsService {
     // requiresPayment already forces a hold, so an approval check would be
     // redundant — payment must clear before there's anything to approve.
     const requiresApproval =
-      !!checkApprovalSetting &&
-      !requiresPayment &&
-      !!(await this.companySettings.getSetting(
-        companyId,
-        REQUIRE_MERCHANT_APPROVAL_SETTING_KEY,
-      ));
+      (!!forceApproval && !requiresPayment) ||
+      (!!checkApprovalSetting &&
+        !requiresPayment &&
+        !!(await this.companySettings.getSetting(
+          companyId,
+          REQUIRE_MERCHANT_APPROVAL_SETTING_KEY,
+        )));
 
     // A guest booking still deserves a real customer record — otherwise a
     // repeat guest never accumulates history and never shows up in the
@@ -465,14 +471,19 @@ export class AppointmentsService {
               ),
             );
 
-          if (store?.storeEmail) {
+          // The store's email and everyone on its list who wants booking
+          // emails.
+          const bookingRecipients = await this.notificationPrefs
+            .storeEmailRecipients(storeId, 'bookings')
+            .catch(() => (store?.storeEmail ? [store.storeEmail] : []));
+          for (const toEmail of bookingRecipients) {
             const meta = (created.metadata ?? {}) as {
               addons?: { id?: string; name: string; priceMinor: number }[];
               addonResponses?: Record<string, string>;
             };
             await this.bookingRequestAdminEmail
               .sendBookingRequestAdminEmail({
-                toEmail: store.storeEmail,
+                toEmail,
                 appointmentId: created.id,
                 serviceName: service.name,
                 startAt: startAt.toISOString(),
@@ -646,6 +657,13 @@ export class AppointmentsService {
     // email hiccup must not affect the status change that already committed.
     if (dto.status === 'confirmed' && existing.status !== 'confirmed') {
       void (async () => {
+        // What's been paid already: online to book, or a recorded deposit.
+        const paidMinor = updated.orderId
+          ? await this.appointmentOrders
+              .getOutstandingMinor(this.db, companyId, updated.orderId)
+              .then((r) => r.paidMinor)
+              .catch(() => 0)
+          : 0;
         const [service, store, resource, bankDetails] = await Promise.all([
           this.db.query.services.findFirst({
             where: and(
@@ -690,6 +708,7 @@ export class AppointmentsService {
             currency: updated.currency,
             depositPercent: updated.depositPercent as number | null,
             depositMinor: updated.depositMinor as number | null,
+            paidMinor,
             addons: addonsWithResponses,
             bankDetails: bankDetails as any,
             contactEmail: store?.storeEmail ?? null,

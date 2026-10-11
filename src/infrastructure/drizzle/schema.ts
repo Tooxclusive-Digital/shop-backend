@@ -65,10 +65,12 @@ export * from './schema/catalogs/product-reviews.schema';
 export * from './schema/booking/booking.enums';
 export * from './schema/booking/service-categories.schema';
 export * from './schema/booking/services.schema';
+export * from './schema/booking/service-images.schema';
 export * from './schema/booking/service-addons.schema';
 export * from './schema/booking/booking-resources.schema';
 export * from './schema/booking/booking-availability.schema';
 export * from './schema/booking/appointments.schema';
+export * from './schema/booking/booking-payment-attempts.schema';
 export * from './schema/booking/booking.relations';
 
 // ---------------------------------------------------------
@@ -95,6 +97,7 @@ export * from './schema/commerce/cart/cart-items.schema';
 export * from './schema/commerce/checkout/checkouts.schema';
 export * from './schema/commerce/checkout/checkout-items.schema';
 export * from './schema/commerce/checkout/pickup-locations.schema';
+export * from './schema/commerce/checkout/checkout-payment-attempts.schema';
 
 //  ---------------------------------------------------------
 //  DISCOUNT CODES
@@ -111,6 +114,11 @@ export * from './schema/commerce/orders/order-custom-items.schema';
 export * from './schema/commerce/orders/inventory-reservations.schema';
 export * from './schema/commerce/orders/order-events.schema';
 export * from './schema/commerce/orders/order-dispatch.schema';
+export * from './schema/commerce/orders/refunds.schema';
+export * from './schema/commerce/orders/refund-items.schema';
+export * from './schema/commerce/orders/returns.schema';
+export * from './schema/commerce/orders/return-items.schema';
+export * from './schema/commerce/orders/exchange-items.schema';
 // ---------------------------------------------------------
 
 //  QUOTE REQUESTS
@@ -139,6 +147,8 @@ export * from './schema/billing/payment/payment-methods.schema';
 export * from './schema/billing/bank-accounts.schema';
 export * from './schema/billing/payment/payment-provider-connections.schema';
 export * from './schema/billing/payment/payment-links.schema';
+export * from './schema/billing/payment/payouts.schema';
+export * from './schema/billing/payment/merchant-wallet-entries.schema';
 // TAXES
 export * from './schema/billing/tax/taxes.schema';
 
@@ -173,6 +183,7 @@ export * from './schema/support/feedback.schema';
 export * from './schema/notifications/notifications.schema';
 export * from './schema/notifications/announcements.schema';
 export * from './schema/notifications/device-tokens.schema';
+export * from './schema/notifications/notification-preferences.schema';
 
 // Credits
 export * from './schema/credits/credit-balance.schema';
@@ -203,3 +214,6 @@ export * from './schema/subscriptions/subscription-addons.schema';
 export * from './schema/subscriptions/subscription-invoice-counters.schema';
 export * from './schema/booking/booking-locations.schema';
 export * from './schema/expenses/expenses.schema';
+
+// Exchange rates (display-only currency conversion)
+export * from './schema/fx/exchange-rates.schema';

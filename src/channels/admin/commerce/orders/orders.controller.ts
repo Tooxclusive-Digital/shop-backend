@@ -31,8 +31,11 @@ import {
   ConfirmDispatchDto,
   RequestDispatchDto,
 } from './dto/request-dispatch.dto';
-import { POSService } from 'src/domains/commerce/orders/pos.service';
-import { POSCheckoutDto } from './dto/pos-checkout.dto';
+import { RefundsService } from 'src/domains/commerce/orders/refunds.service';
+import { CreateRefundDto } from './dto/create-refund.dto';
+import { ReturnsService } from 'src/domains/commerce/orders/returns.service';
+import { CreateReturnDto } from './dto/create-return.dto';
+import { ProcessReturnDto } from './dto/process-return.dto';
 
 @Controller('orders')
 @UseGuards(JwtAuthGuard, PlanGuard)
@@ -42,7 +45,8 @@ export class OrdersController extends BaseController {
     private readonly orders: OrdersService,
     private readonly manualOrdersService: ManualOrdersService,
     private readonly dispatch: OrderDispatchService,
-    private readonly posService: POSService,
+    private readonly refunds: RefundsService,
+    private readonly returnsService: ReturnsService,
   ) {
     super();
   }
@@ -90,13 +94,72 @@ export class OrdersController extends BaseController {
     );
   }
 
-  // ─────────────────────────────────────────────
-  // POS
-  // ─────────────────────────────────────────────
-  @RequirePlanFeature('pos')
-  @Post('pos-checkout')
-  async checkout(@CurrentUser() user: User, @Body() dto: POSCheckoutDto) {
-    return this.posService.checkout(user.companyId, dto, user);
+  // POS checkout/tax routes moved to POSController
+  // (src/channels/pos/pos.controller.ts) — still the same /orders/
+  // pos-checkout and /orders/pos-tax paths, just relocated so
+  // offline-sync work has its own home. See that file's doc comment.
+
+  // ✅ static routes before :id — 'returns' would otherwise be matched
+  // as an :id value by the generic order routes below.
+  // Phase 2 of docs/pos-gaps/refund-plan.md — Step 2, processing a
+  // previously requested return: sets each line's disposition and
+  // resolves it to a refund (via RefundsService) or no financial
+  // outcome. 'exchange' resolution is rejected here — Phase 3.
+  @Post('returns/:returnId/process')
+  @SetMetadata('permissions', ['orders.refund'])
+  processReturn(
+    @CurrentUser() user: User,
+    @Param('returnId') returnId: string,
+    @Ip() ip: string,
+    @Body() body: ProcessReturnDto,
+  ) {
+    return this.returnsService.processReturn(
+      user.companyId,
+      returnId,
+      body,
+      user,
+      ip,
+    );
+  }
+
+  @Get('returns/:returnId')
+  @SetMetadata('permissions', ['orders.refund'])
+  getReturn(@CurrentUser() user: User, @Param('returnId') returnId: string) {
+    return this.returnsService.getReturn(user.companyId, returnId);
+  }
+
+  @Post('returns/:returnId/decline')
+  @SetMetadata('permissions', ['orders.refund'])
+  declineReturn(
+    @CurrentUser() user: User,
+    @Param('returnId') returnId: string,
+    @Ip() ip: string,
+    @Body() body: { note?: string },
+  ) {
+    return this.returnsService.declineReturn(
+      user.companyId,
+      returnId,
+      user,
+      ip,
+      body?.note,
+    );
+  }
+
+  @Post('returns/:returnId/cancel')
+  @SetMetadata('permissions', ['orders.refund'])
+  cancelReturn(
+    @CurrentUser() user: User,
+    @Param('returnId') returnId: string,
+    @Ip() ip: string,
+    @Body() body: { note?: string },
+  ) {
+    return this.returnsService.cancelReturn(
+      user.companyId,
+      returnId,
+      user,
+      ip,
+      body?.note,
+    );
   }
 
   @Get(':id')
@@ -109,6 +172,18 @@ export class OrdersController extends BaseController {
   @SetMetadata('permissions', ['inventory.dispatches.read'])
   getDispatch(@CurrentUser() user: User, @Param('id') id: string) {
     return this.dispatch.getDispatch(user.companyId, id);
+  }
+
+  @Get(':id/refunds')
+  @SetMetadata('permissions', ['orders.refund'])
+  listRefunds(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.refunds.listRefundsForOrder(user.companyId, id);
+  }
+
+  @Get(':id/returns')
+  @SetMetadata('permissions', ['orders.refund'])
+  listReturns(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.returnsService.listReturnsForOrder(user.companyId, id);
   }
 
   // ─────────────────────────────────────────────
@@ -156,6 +231,61 @@ export class OrdersController extends BaseController {
     @Body() body: { forceRefund?: boolean; refundNote?: string },
   ) {
     return this.orders.cancel(user.companyId, id, user, ip, body);
+  }
+
+  // Whole-order shortcut ahead of the Return object (Phase 2 of
+  // docs/pos-gaps/refund-plan.md) — tags status as refunded and
+  // returns stock, no line-item-level record. Kept as a fallback for
+  // "just refund the whole thing" until the Phase 4 UI exists; prefer
+  // POST :id/refunds below for anything partial.
+  @Post(':id/refund')
+  @SetMetadata('permissions', ['orders.refund'])
+  refundFulfilledOrder(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Ip() ip: string,
+    @Body() body: { note?: string },
+  ) {
+    return this.orders.refundFulfilledOrder(user.companyId, id, user, ip, body);
+  }
+
+  // Phase 1 of docs/pos-gaps/refund-plan.md — a proper line-item-aware
+  // refund record. Does not call any payment gateway (decided against
+  // Paystack refund-API integration, see docs/pos-gaps/refunds.md) —
+  // the merchant has already refunded the customer manually; this
+  // records what was refunded, restocks what's marked for restock, and
+  // corrects the order's status/totals.
+  @Post(':id/refunds')
+  @SetMetadata('permissions', ['orders.refund'])
+  createRefund(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Ip() ip: string,
+    @Body() body: CreateRefundDto,
+  ) {
+    return this.refunds.createRefund(user.companyId, id, body, user, ip);
+  }
+
+  // Phase 2 of docs/pos-gaps/refund-plan.md — Step 1, logging a return.
+  // Reserves the requested quantity against orderItems.returnedQuantity
+  // so it can't be claimed by an overlapping return; nothing is
+  // refunded or restocked yet — that's processReturn below, once the
+  // items have actually been inspected.
+  @Post(':id/returns')
+  @SetMetadata('permissions', ['orders.refund'])
+  requestReturn(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Ip() ip: string,
+    @Body() body: CreateReturnDto,
+  ) {
+    return this.returnsService.requestReturn(
+      user.companyId,
+      id,
+      body,
+      user,
+      ip,
+    );
   }
 
   @Patch(':id/lay-buy')

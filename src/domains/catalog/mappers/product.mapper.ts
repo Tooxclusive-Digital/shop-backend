@@ -12,6 +12,7 @@ import {
 import { getEffectivePrice } from '../utils/pricing';
 import { StorefrontProduct } from '../input/products/storefront-product.type';
 import { toCdnUrl } from 'src/infrastructure/cdn/to-cdn-url';
+import { isVideoMime } from '../utils/product-media';
 
 // ---- DB row types ----
 type ProductRow = typeof products.$inferSelect;
@@ -76,6 +77,12 @@ export type ProductDetailResponse = {
   rating_count: number;
 
   images: { id: string; src: string; alt: string | null }[];
+  /**
+   * The product's video, if it has one. Kept out of `images` so every
+   * card, cart line and feed that takes images[0] still gets a photo;
+   * galleries show it after the last photo.
+   */
+  video: { id: string; src: string; mimeType: string } | null;
   tags: { id: string; name: string; slug: string }[];
 
   categories: {
@@ -180,7 +187,12 @@ type ProductListRowStoreFront = {
   /** Second gallery photo — the storefront card crossfades to this on
    * hover, when present. */
   secondImageUrl?: string | null;
-  categories: { id: string; name: string }[];
+  categories: {
+    id: string;
+    name: string;
+    slug: string;
+    parentId: string | null;
+  }[];
 
   averageRating: number | null;
   ratingCount: number | null;
@@ -500,12 +512,26 @@ export function mapProductToDetailResponse(
   product: ProductWithRelations,
   currency: string = 'NGN',
 ): ProductDetailResponse {
+  // The detail queries load every gallery row, including ones a save
+  // soft-deleted, so those are dropped here.
+  const live = (product.images ?? []).filter((img) => !img.deletedAt);
+  const photos = live.filter((img) => !isVideoMime(img.mimeType));
+  const videoRow = live.find((img) => isVideoMime(img.mimeType));
+  const video = videoRow
+    ? {
+        id: videoRow.id,
+        src: toCdnUrl(videoRow.url),
+        mimeType: videoRow.mimeType!,
+      }
+    : null;
+
   const hero =
-    product.defaultImage ??
-    (product.images && product.images.length ? product.images[0] : null);
+    (product.defaultImage && !isVideoMime(product.defaultImage.mimeType)
+      ? product.defaultImage
+      : null) ?? (photos.length ? photos[0] : null);
 
   // images (hero first, then rest, dedup, position sort)
-  const all = (product.images ?? []).slice().sort((a, b) => {
+  const all = photos.slice().sort((a, b) => {
     const ap = a.position ?? 0;
     const bp = b.position ?? 0;
     return ap - bp;
@@ -692,6 +718,7 @@ export function mapProductToDetailResponse(
     rating_count: Number((product as any).rating_count ?? 0),
 
     images,
+    video,
     tags: [],
 
     categories,
@@ -793,6 +820,11 @@ export function mapProductsListToStorefront(
         .slice(0, 1)
         .map((c) => ({ name: c.name, slug: c.id })),
 
+      // Full list, unlike tags above — a rail building a filter-pill row
+      // across several products needs every category each one belongs
+      // to, not just the first.
+      categories: p.categories ?? [],
+
       manage_stock: true,
       stock_quantity: stockQuantity,
       stock_status: stockQuantity > 0 ? 'instock' : 'outofstock',
@@ -822,13 +854,15 @@ export function mapProductToCollectionListResponse(
   currency: string = 'NGN',
 ) {
   /* ================= HERO IMAGE ================= */
-  const hero =
-    product.defaultImage ??
-    (product.images && product.images.length ? product.images[0] : null);
+  // A card shows photos only — never the product's video.
+  const photos = (product.images ?? []).filter(
+    (img) => !isVideoMime(img.mimeType),
+  );
+  const hero = product.defaultImage ?? (photos.length ? photos[0] : null);
 
   // Second gallery photo — the storefront card crossfades to this on
   // hover. Position-ordered, excluding whichever image is the hero.
-  const second = (product.images ?? [])
+  const second = photos
     .filter((img) => img.id !== hero?.id)
     .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))[0];
 

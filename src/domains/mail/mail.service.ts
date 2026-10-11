@@ -1,4 +1,5 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { and, desc, eq, ilike, or, sql } from 'drizzle-orm';
@@ -21,6 +22,7 @@ export class MailService {
     @Inject(DRIZZLE) private readonly db: db,
     @InjectQueue('emailQueue') private readonly emailQueue: Queue,
     private readonly contactNotificationService: ContactNotificationService,
+    private readonly notificationPrefs: NotificationPreferencesService,
   ) {}
 
   // --------------------------------------------------------------------------
@@ -309,7 +311,10 @@ export class MailService {
     await this.emailQueue.add(
       'sendContactNotification',
       {
-        to: store.storeEmail,
+        // The store's email and everyone on its list.
+        to: await this.notificationPrefs
+          .storeEmailRecipients(dto.storeId, null)
+          .catch(() => [store.storeEmail]),
         storeName: store?.name ?? 'My Store',
         customerName: dto.name ?? null,
         customerEmail: normalizedEmail,

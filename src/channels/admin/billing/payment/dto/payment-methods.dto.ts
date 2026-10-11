@@ -1,11 +1,14 @@
 import {
   IsBoolean,
   IsEnum,
+  IsInt,
   IsNotEmpty,
   IsObject,
   IsOptional,
   IsString,
   IsUUID,
+  Max,
+  Min,
 } from 'class-validator';
 
 export enum PaymentMethodType {
@@ -80,7 +83,7 @@ export class UpsertGatewayConfigDto {
 
   @IsOptional()
   @IsObject()
-  config?: Record<string, any>; // e.g. { publicKey, secretKey } or { connectedAccountId }
+  config?: Record<string, any>; // e.g. { publicKey, secretKey }
 }
 
 /**
@@ -96,6 +99,15 @@ export class UpsertBankTransferConfigDto {
   @IsOptional()
   @IsObject()
   config?: Record<string, any>;
+
+  /** Hours an unpaid bank-transfer order holds its stock before it's
+   *  released and the order cancelled. 0 turns it off; omitted keeps the
+   *  current setting (default 48). */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(168)
+  holdHours?: number;
 }
 
 export class WhatsAppConfigDto {

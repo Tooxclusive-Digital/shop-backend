@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -18,7 +19,10 @@ import {
   orders,
   users,
 } from 'src/infrastructure/drizzle/schema';
-import { InventoryStockService } from '../inventory/services/inventory-stock.service';
+import {
+  InventoryStockService,
+  sumQtyByVariant,
+} from '../inventory/services/inventory-stock.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { DispatchNotificationService } from 'src/domains/notification/email/services/dispatch-notification.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
@@ -36,6 +40,7 @@ export class OrderDispatchService {
     private readonly cache: CacheService,
     private readonly dispatchNotification: DispatchNotificationService,
     private readonly notifications: NotificationsService,
+    private readonly notificationPrefs: NotificationPreferencesService,
   ) {}
 
   // ─────────────────────────────────────────────
@@ -302,22 +307,28 @@ export class OrderDispatchService {
 
         await this.assertEnoughStockForDispatch(companyId, origin, items);
 
-        for (const it of items) {
-          if (!it.variantId) continue;
-          const qty = Number(it.quantity ?? 0);
-          if (qty <= 0) continue;
-
+        // Summed per variant: reserveForOrderInTx takes the order's total
+        // for a variant, so two lines of one variant must be added first.
+        for (const [variantId, qty] of sumQtyByVariant(items)) {
           await this.stock.reserveForOrderInTx(
             tx,
             companyId,
             orderId,
             origin,
-            it.variantId,
+            variantId,
             qty,
             `Reserved stock for dispatch of order ${(order as any).orderNumber ?? orderId}`,
           );
         }
       }
+
+      // Holds the sweep expired (then reinstated with a shortfall) must be
+      // back in place before dispatch — strict, since what isn't in stock
+      // can't ship.
+      await this.stock.reReserveExpiredInTx(tx, companyId, orderId, {
+        strict: true,
+        note: `Re-reserved stock for dispatch of order ${(order as any).orderNumber ?? orderId}`,
+      });
 
       // stock_first — reservations already exist, just fulfill them
       await this.stock.fulfillOrderReservationsInTx(tx, companyId, orderId);
@@ -811,12 +822,14 @@ export class OrderDispatchService {
     }
   }
 
+  /** Team members in these roles who haven't turned dispatch emails off. */
   private async getUserEmailsByRoles(
     companyId: string,
     roleNames: string[],
   ): Promise<string[]> {
-    const rows = await this.db
+    const members = await this.db
       .select({
+        userId: users.id,
         email: users.email,
       })
       .from(users)
@@ -831,6 +844,10 @@ export class OrderDispatchService {
       .where(and(eq(users.companyId, companyId), eq(users.isActive, true)))
       .execute();
 
+    const rows = await this.notificationPrefs.filterEmailRecipients(
+      members,
+      'dispatch',
+    );
     return rows.map((r) => r.email).filter(Boolean) as string[];
   }
 

@@ -3,6 +3,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { bookingLocations } from 'src/infrastructure/drizzle/schema';
+import { CacheService } from 'src/infrastructure/cache/cache.service';
 
 export type UpsertBookingLocationInput = {
   name?: string;
@@ -25,7 +26,10 @@ export type UpsertBookingLocationInput = {
  */
 @Injectable()
 export class BookingLocationsService {
-  constructor(@Inject(DRIZZLE) private readonly db: db) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly cache: CacheService,
+  ) {}
 
   /** The store's location, or null when one has never been set. */
   async get(companyId: string, storeId: string) {
@@ -65,6 +69,8 @@ export class BookingLocationsService {
         .set({ ...input, updatedAt: new Date() })
         .where(eq(bookingLocations.id, existing.id))
         .returning();
+      // The storefront's booking profile shows this address.
+      await this.cache.bumpCompanyVersion(companyId);
       return updated;
     }
 
@@ -86,6 +92,7 @@ export class BookingLocationsService {
       })
       .returning();
 
+    await this.cache.bumpCompanyVersion(companyId);
     return created;
   }
 }

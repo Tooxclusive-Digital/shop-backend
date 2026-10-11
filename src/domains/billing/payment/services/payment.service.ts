@@ -17,12 +17,12 @@ import {
   orders,
   orderEvents,
   paymentReceipts,
-  receiptCounters,
   checkouts,
   customers,
   stores,
 } from 'src/infrastructure/drizzle/schema';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
+import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import { InvoiceService } from '../../invoice/invoice.service';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import {
@@ -34,6 +34,10 @@ import { NotificationsService } from 'src/domains/notification/in-app/notificati
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { OrderPaymentConfirmedNotificationService } from 'src/domains/notification/email/services/order-payment-confirmed.service';
 import { PaymentReceiptService } from './payment-receipt.service';
+import {
+  nextReceiptNumberTx,
+  resolveReceiptStoreIdTx,
+} from './receipt-numbering';
 import { BankTransferEvidenceUploadedNotificationService } from 'src/domains/notification/email/services/bank-transfer-evidence-uploaded.service';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { RecordInvoicePaymentInput } from '../inputs/record-invoice-payment.type';
@@ -48,6 +52,7 @@ import {
   companySubscriptions,
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
+import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
 
 function sanitizeFileName(name: string) {
   return (name || 'upload')
@@ -79,7 +84,51 @@ export class PaymentService {
     private readonly evidenceUploadedEmail: BankTransferEvidenceUploadedNotificationService,
     private readonly auditService: AuditLogService,
     private readonly companySettings: CompanySettingsService,
+    private readonly stock: InventoryStockService,
+    private readonly notificationPrefs: NotificationPreferencesService,
   ) {}
+
+  /**
+   * Run inside every path that records money against an order, before the
+   * order is marked paid. If the reservation sweep auto-cancelled the
+   * order because its stock hold ran out (a card payment that finished
+   * late, a transfer confirmed after the window), the order is brought
+   * back so the payment lands on a live order. Orders cancelled by a
+   * person are left alone.
+   *
+   * Returns what to run once the transaction has committed: a merchant
+   * alert when some of the stock sold out in the meantime. Sent after
+   * commit so a payment that fails part-way can't raise a false alarm.
+   */
+  private async reinstateIfHoldExpiredInTx(
+    tx: any,
+    companyId: string,
+    orderId: string | null | undefined,
+  ): Promise<() => void> {
+    const noop = () => undefined;
+    if (!orderId) return noop;
+
+    const res = await this.stock.reinstateExpiredOrderInTx(
+      tx,
+      companyId,
+      orderId,
+    );
+    if (!res.reinstated || res.shortfalls.length === 0) return noop;
+
+    return () => {
+      this.notifications
+        .create({
+          companyId,
+          storeId: res.storeId,
+          type: 'stock_oversold',
+          title: 'Paid order is short of stock',
+          body: `Order #${res.orderNumber ?? orderId} was paid after its stock hold expired, and ${res.shortfalls.length} item(s) have sold out since. Restock or refund.`,
+          data: { orderId, shortfalls: res.shortfalls },
+          channel: 'both',
+        })
+        .catch(() => undefined);
+    };
+  }
 
   // ── Email helpers ─────────────────────────────────────────────────────────
 
@@ -396,6 +445,7 @@ export class PaymentService {
     companyId: string,
     userId: string,
   ) {
+    let afterCommit = () => undefined as void;
     const result = await this.db.transaction(async (tx) => {
       // 1) Lock invoice
       const [inv] = await tx
@@ -412,6 +462,12 @@ export class PaymentService {
       if (!inv) throw new NotFoundException('Invoice not found');
       if (inv.status === 'void')
         throw new BadRequestException('Cannot pay a void invoice');
+
+      afterCommit = await this.reinstateIfHoldExpiredInTx(
+        tx,
+        companyId,
+        inv.orderId,
+      );
 
       const currency = dto.currency.toUpperCase();
       if (inv.currency !== currency)
@@ -584,6 +640,8 @@ export class PaymentService {
       };
     });
 
+    afterCommit();
+
     // ✅ After transaction commits — safe to fire notification
     await this.auditService.logAction({
       action: 'create',
@@ -636,7 +694,8 @@ export class PaymentService {
     companyId: string,
     userId: string,
   ) {
-    return this.db.transaction(async (tx) => {
+    let afterCommit = () => undefined as void;
+    const result = await this.db.transaction(async (tx) => {
       const provider = 'paystack';
       const providerRef = dto.providerRef;
 
@@ -678,6 +737,12 @@ export class PaymentService {
       if (!Number.isFinite(amountMinor) || amountMinor <= 0) {
         throw new BadRequestException('Invalid amountMinor');
       }
+
+      afterCommit = await this.reinstateIfHoldExpiredInTx(
+        tx,
+        companyId,
+        dto.orderId,
+      );
 
       // Enterprise always gets real invoicing; every other tier is
       // opt-in via billing.invoicing_enabled (see isInvoicingEnabled) —
@@ -893,6 +958,9 @@ export class PaymentService {
         alreadyProcessed: false,
       };
     });
+
+    afterCommit();
+    return result;
   }
 
   // ----------------------------
@@ -1040,47 +1108,6 @@ export class PaymentService {
       .execute();
   }
 
-  private formatReceiptNumber(seq: number) {
-    return `RCT-${String(seq).padStart(6, '0')}`;
-  }
-
-  private async nextReceiptSequenceTx(tx: any, companyId: string) {
-    const result = await tx.execute(
-      sql`
-      SELECT *
-      FROM receipt_counters
-      WHERE company_id = ${companyId}
-      FOR UPDATE
-    `,
-    );
-
-    const row = (result as any)?.rows?.[0] ?? null;
-
-    if (!row) {
-      await tx.insert(receiptCounters).values({
-        companyId,
-        nextNumber: 2,
-        updatedAt: new Date(),
-      } as any);
-
-      return 1;
-    }
-
-    const currentNext = Number(row.next_number ?? 1);
-    const seq = currentNext;
-
-    await tx
-      .update(receiptCounters)
-      .set({
-        nextNumber: seq + 1,
-        updatedAt: new Date(),
-      } as any)
-      .where(eq(receiptCounters.companyId, companyId))
-      .execute();
-
-    return seq;
-  }
-
   private async createReceiptForPaymentTx(
     tx: any,
     args: {
@@ -1119,13 +1146,22 @@ export class PaymentService {
 
     if (existing) return existing;
 
-    const seq = await this.nextReceiptSequenceTx(tx, args.companyId);
-    const receiptNumber = this.formatReceiptNumber(seq);
+    const storeId = await resolveReceiptStoreIdTx(tx, args.companyId, {
+      paymentId: args.paymentId,
+      invoiceId: args.invoiceId,
+      orderId: args.orderId,
+    });
+    const { sequenceNumber: seq, receiptNumber } = await nextReceiptNumberTx(
+      tx,
+      args.companyId,
+      storeId,
+    );
 
     const [row] = await tx
       .insert(paymentReceipts)
       .values({
         companyId: args.companyId,
+        storeId,
         paymentId: args.paymentId,
 
         invoiceId: args.invoiceId ?? null,
@@ -1161,6 +1197,7 @@ export class PaymentService {
     companyId: string,
     userId: string,
   ) {
+    let afterCommit = () => undefined as void;
     const result = await this.db.transaction(async (tx) => {
       // 1) lock payment
       const payRes = await tx.execute(
@@ -1223,6 +1260,13 @@ export class PaymentService {
           'Cannot confirm payment for a void invoice',
         );
       }
+
+      afterCommit = await this.reinstateIfHoldExpiredInTx(
+        tx,
+        companyId,
+        inv.order_id ?? inv.orderId ?? null,
+      );
+
       if (inv.status === 'draft') {
         const issued = await this.invoiceService.issueInvoice(
           inv.id,
@@ -1331,6 +1375,8 @@ export class PaymentService {
       };
     });
 
+    afterCommit();
+
     // ✅ After transaction commits
     if (!result.alreadyConfirmed) {
       this.notifications
@@ -1365,6 +1411,7 @@ export class PaymentService {
     companyId: string,
     userId: string,
   ) {
+    let afterCommit = () => undefined as void;
     const result = await this.db.transaction(async (tx) => {
       // 1) lock payment
       const payRes = await tx.execute(
@@ -1411,6 +1458,12 @@ export class PaymentService {
         throw new BadRequestException('Payment is not linked to an order');
       }
 
+      afterCommit = await this.reinstateIfHoldExpiredInTx(
+        tx,
+        companyId,
+        p.order_id,
+      );
+
       // 2) lock order
       const orderRes = await tx.execute(
         sql`
@@ -1456,25 +1509,48 @@ export class PaymentService {
         .where(eq(payments.id, p.id))
         .execute();
 
-      // 5) mark order paid
-      await tx
-        .update(orders)
-        .set({
-          status: 'paid',
-          paidAt: new Date(),
-          updatedAt: new Date(),
-        } as any)
-        .where(and(eq(orders.companyId, companyId), eq(orders.id, order.id)))
-        .execute();
+      // 5) mark order paid — in full, except a booking's deposit: the same
+      // carve-out as finalizeGatewayPaymentForOrder, so a booking paid a
+      // deposit by transfer stays open for its balance on the day.
+      let isOrderNowFullyPaid = true;
+      if (order.source_type === 'booking') {
+        const orderTotalMinor =
+          Number(order.total_minor ?? 0) ||
+          Math.round(Number(order.total ?? 0) * 100);
+        const paidRes = await tx.execute(
+          sql`
+          SELECT COALESCE(SUM(amount_minor), 0) AS paid
+          FROM payments
+          WHERE order_id = ${order.id}
+            AND company_id = ${companyId}
+            AND status = 'succeeded'
+        ` as any,
+        );
+        const paidMinor = Number((paidRes as any)?.rows?.[0]?.paid ?? 0);
+        isOrderNowFullyPaid =
+          orderTotalMinor <= 0 || paidMinor >= orderTotalMinor;
+      }
+
+      if (isOrderNowFullyPaid) {
+        await tx
+          .update(orders)
+          .set({
+            status: 'paid',
+            paidAt: new Date(),
+            updatedAt: new Date(),
+          } as any)
+          .where(and(eq(orders.companyId, companyId), eq(orders.id, order.id)))
+          .execute();
+      }
 
       await tx.insert(orderEvents).values({
         companyId,
         orderId: order.id,
         type: 'payment_recorded',
         fromStatus: order.status ?? null,
-        toStatus: 'paid',
+        toStatus: isOrderNowFullyPaid ? 'paid' : (order.status ?? null),
         actorUserId: userId ?? null,
-        message: `Bank transfer payment confirmed${dto.reference ? ` (ref: ${dto.reference})` : ''}`,
+        message: `Bank transfer payment confirmed${dto.reference ? ` (ref: ${dto.reference})` : ''}${isOrderNowFullyPaid ? '' : ' — deposit received'}`,
       });
 
       // 6) create receipt
@@ -1508,6 +1584,8 @@ export class PaymentService {
         currency: p.currency ?? order.currency ?? 'NGN',
       };
     });
+
+    afterCommit();
 
     // ✅ After transaction commits
     if (!result.alreadyConfirmed) {
@@ -1599,6 +1677,7 @@ export class PaymentService {
       settlementModel = null,
     } = params;
 
+    let afterCommit = () => undefined as void;
     const result = await this.db.transaction(async (tx) => {
       if (!orderId) throw new BadRequestException('orderId is required');
       if (!provider) throw new BadRequestException('provider is required');
@@ -1612,6 +1691,12 @@ export class PaymentService {
       ) {
         throw new BadRequestException('amountMinor must be greater than 0');
       }
+
+      afterCommit = await this.reinstateIfHoldExpiredInTx(
+        tx,
+        companyId,
+        orderId,
+      );
 
       // 1) lock order
       const orderRes = await tx.execute(
@@ -1874,6 +1959,8 @@ export class PaymentService {
         orderFullyPaid: isOrderNowFullyPaid,
       };
     });
+
+    afterCommit();
 
     // ✅ After transaction commits
     if (!result.alreadyProcessed) {
@@ -2194,17 +2281,23 @@ export class PaymentService {
       if (!order) return;
 
       const store = await this.getStore(companyId, order.storeId);
-      if (!store?.storeEmail) return;
+      // The store's email and everyone on its list who wants order emails.
+      const recipients = await this.notificationPrefs.storeEmailRecipients(
+        order.storeId,
+        'orders',
+      );
 
-      await this.evidenceUploadedEmail.sendEvidenceUploadedEmail({
-        toEmail: store.storeEmail,
-        orderId: input.orderId,
-        orderNumber: order.orderNumber ?? input.orderId,
-        amount: input.amountMinor / 100,
-        currency: input.currency,
-        fileName: input.fileName,
-        storeName: store.name,
-      });
+      for (const toEmail of recipients) {
+        await this.evidenceUploadedEmail.sendEvidenceUploadedEmail({
+          toEmail,
+          orderId: input.orderId,
+          orderNumber: order.orderNumber ?? input.orderId,
+          amount: input.amountMinor / 100,
+          currency: input.currency,
+          fileName: input.fileName,
+          storeName: store?.name,
+        });
+      }
     } catch (error) {
       console.error(
         'Failed to send bank transfer evidence uploaded email:',
@@ -2219,9 +2312,19 @@ export class PaymentService {
     dto: RecordOrderPaymentInput,
     companyId: string,
     userId: string,
-    ctx?: { tx?: any },
+    // skipNotification: for callers that send their own, richer one (POS).
+    ctx?: { tx?: any; skipNotification?: boolean },
   ) {
     const run = async (tx: any) => {
+      // Before the status check below, so a payment recorded against an
+      // order whose hold expired is accepted instead of "not awaiting
+      // payment". Sent at the end, alongside this method's own notice.
+      const notifyShortfall = await this.reinstateIfHoldExpiredInTx(
+        tx,
+        companyId,
+        dto.orderId,
+      );
+
       const [order] = await tx
         .select()
         .from(orders)
@@ -2299,7 +2402,7 @@ export class PaymentService {
         .returning({ id: payments.id })
         .execute();
 
-      await this.createReceiptForPaymentTx(tx, {
+      const receipt = await this.createReceiptForPaymentTx(tx, {
         companyId,
         paymentId: p.id,
         invoiceId: null,
@@ -2362,20 +2465,25 @@ export class PaymentService {
         },
       });
 
-      await this.notifications
-        .create({
-          companyId,
-          storeId: (order as any).storeId ?? null,
-          type: 'payment_received',
-          title: fullyPaid ? 'Order fully paid' : 'Payment recorded',
-          body: `${(requestedMinor / 100).toFixed(2)} ${currency} recorded for order #${(order as any).orderNumber ?? dto.orderId}`,
-          data: { orderId: dto.orderId },
-          channel: 'both',
-        })
-        .catch(() => null);
+      if (!ctx?.skipNotification) {
+        await this.notifications
+          .create({
+            companyId,
+            storeId: (order as any).storeId ?? null,
+            type: 'payment_received',
+            title: fullyPaid ? 'Order fully paid' : 'Payment recorded',
+            body: `${(requestedMinor / 100).toFixed(2)} ${currency} recorded for order #${(order as any).orderNumber ?? dto.orderId}`,
+            data: { orderId: dto.orderId },
+            channel: 'both',
+          })
+          .catch(() => null);
+      }
+
+      notifyShortfall();
 
       return {
         paymentId: p.id,
+        receipt,
         amountMinor: requestedMinor,
         fullyPaid,
         remainingMinor: Math.max(orderTotalMinor - newPaidMinor, 0),

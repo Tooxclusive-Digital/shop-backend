@@ -13,11 +13,7 @@ import {
   stores,
   storeDomains,
   users,
-  storefrontOverrides,
-  storefrontBases,
-  storefrontThemes,
   companies,
-  inventoryLocations,
   userStoreAccess,
   invoiceSeries,
   orderSeries,
@@ -26,6 +22,14 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { User } from 'src/domains/iam/types/user.type';
 import { SetupCreateStoreAndDomainInput } from './input/setup-store.type';
+import {
+  insertDefaultWarehouse,
+  insertDraftStorefrontOverride,
+} from 'src/domains/commerce/stores/store-provisioning';
+import {
+  isReservedDomain,
+  reservedDomainMessage,
+} from 'src/domains/commerce/stores/reserved-subdomains';
 
 @Injectable()
 export class SetupService {
@@ -78,6 +82,13 @@ export class SetupService {
       throw new BadRequestException('At least one domain is required.');
     }
 
+    const reserved = normalized
+      .map((d) => d.domain)
+      .filter((d) => isReservedDomain(d));
+    if (reserved.length) {
+      throw new BadRequestException(reservedDomainMessage(reserved));
+    }
+
     const primaryCount = normalized.filter((d) => d.isPrimary).length;
     if (primaryCount > 1) {
       throw new BadRequestException('Only one primary domain is allowed.');
@@ -100,49 +111,6 @@ export class SetupService {
     }
 
     return deduped;
-  }
-
-  private async getDefaultBaseId(tx: db) {
-    const [base] = await tx
-      .select({ id: storefrontBases.id })
-      .from(storefrontBases)
-      .where(
-        and(
-          eq(storefrontBases.key, 'default-v1'),
-          eq(storefrontBases.isActive, true),
-        ),
-      )
-      .limit(1)
-      .execute();
-
-    if (!base?.id) {
-      throw new BadRequestException('No default storefront base found');
-    }
-
-    return base.id;
-  }
-
-  private async getDefaultThemeId(tx: db) {
-    // 'modave' is the default theme's key (matches the storefront client's
-    // theme registry); 'theme-v1' is its pre-rename key, kept as a
-    // fallback so this works regardless of deploy/migration order.
-    const [theme] = await tx
-      .select({ id: storefrontThemes.id })
-      .from(storefrontThemes)
-      .where(
-        and(
-          inArray(storefrontThemes.key, ['modave', 'theme-v1']),
-          eq(storefrontThemes.isActive, true),
-        ),
-      )
-      .limit(1)
-      .execute();
-
-    if (!theme?.id) {
-      throw new BadRequestException('No default storefront theme found');
-    }
-
-    return theme.id;
   }
 
   /* -------------------------------------------------------------------------- */
@@ -289,6 +257,8 @@ export class SetupService {
             input.defaultLocale ?? updatedCompany.defaultLocale ?? 'en-NG',
           isActive: input.isActive ?? true,
           supportedCurrencies: input.supportedCurrencies ?? null,
+          // A bookings business's first store takes bookings.
+          bookingsEnabled: updatedCompany.useCase === 'booking',
           createdAt: new Date(),
           updatedAt: new Date(),
         } as any)
@@ -351,27 +321,12 @@ export class SetupService {
           .execute();
       }
 
-      // 4) create default warehouse location for this store. name is a
-      // fixed "Warehouse" — the store name is already implied by scope
-      // (companyId/storeId), so repeating it in the label is noise.
-      // code is a fixed literal — safe today since uniqueness is scoped
-      // per store, but would need to change if a store is ever allowed
-      // multiple auto-created locations.
-      const [warehouse] = await tx
-        .insert(inventoryLocations)
-        .values({
-          companyId,
-          storeId: store.id,
-          name: 'Warehouse',
-          code: 'WAREHOUSE-001',
-          type: 'warehouse',
-          isDefault: true,
-          isActive: true,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        } as any)
-        .returning()
-        .execute();
+      // 4) default warehouse, shared with Settings → Stores (see
+      // store-provisioning.ts)
+      const warehouse = await insertDefaultWarehouse(tx, {
+        companyId,
+        storeId: store.id,
+      });
 
       // 4) insert domains
       const insertedDomains = await tx
@@ -386,22 +341,13 @@ export class SetupService {
         .returning()
         .execute();
 
-      // 5) create draft override
-      const baseId = await this.getDefaultBaseId(tx);
-      const themeId = await this.getDefaultThemeId(tx);
-
-      const [draftOverride] = await tx
-        .insert(storefrontOverrides)
-        .values({
-          companyId,
-          storeId: store.id,
-          status: 'draft' as any,
-          baseId,
-          themeId,
-          publishedAt: null,
-        } as any)
-        .returning()
-        .execute();
+      // 5) draft storefront override on the default base and theme
+      const draftOverride = await insertDraftStorefrontOverride(
+        tx,
+        { companyId, storeId: store.id },
+        // A bookings business starts on the booking theme.
+        { takesBookings: updatedCompany.useCase === 'booking' },
+      );
 
       return {
         company: updatedCompany,

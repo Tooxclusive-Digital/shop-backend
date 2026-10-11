@@ -17,6 +17,7 @@ import {
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
+import { photosOnly } from '../utils/product-media';
 import { OptionValueImagesInput } from '../input/images/option-value-images.type';
 
 /**
@@ -178,6 +179,8 @@ export class OptionValueImagesService {
             eq(productImages.companyId, companyId),
             eq(productImages.productId, productId),
             inArray(productImages.id, imageIds),
+            // A colour's gallery is photos; the video plays after them.
+            photosOnly(productImages.mimeType),
           ),
         )
         .execute();

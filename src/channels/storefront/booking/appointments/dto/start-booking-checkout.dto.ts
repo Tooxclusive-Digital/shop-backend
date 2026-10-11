@@ -2,6 +2,7 @@ import {
   IsArray,
   IsDateString,
   IsEmail,
+  IsIn,
   IsInt,
   IsObject,
   IsOptional,
@@ -55,4 +56,17 @@ export class StartBookingCheckoutDto {
   @IsOptional()
   @IsObject()
   addonResponses?: Record<string, string>;
+}
+
+export class StartBookingPaymentDto extends StartBookingCheckoutDto {
+  /** Where Paystack sends the guest back to, when it redirects. */
+  @IsOptional()
+  @IsString()
+  callbackUrl?: string;
+}
+
+export class StartBookingRequestDto extends StartBookingCheckoutDto {
+  /** Book by paying into the store's account, or by asking on WhatsApp. */
+  @IsIn(['bank_transfer', 'whatsapp'])
+  method: 'bank_transfer' | 'whatsapp';
 }

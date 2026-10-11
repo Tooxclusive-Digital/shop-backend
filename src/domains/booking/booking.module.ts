@@ -10,6 +10,9 @@ import { AppointmentsService } from './services/appointments.service';
 import { BookingCheckoutService } from './services/booking-checkout.service';
 import { BookingHoldExpiryCronService } from './services/booking-hold-expiry.cron.service';
 import { BookingEmailVerificationService } from './services/booking-email-verification.service';
+import { BookingProfileService } from './services/booking-profile.service';
+import { BookingPaymentsService } from './services/booking-payments.service';
+import { BookingPaymentReconcileCronService } from './services/booking-payment-reconcile.cron.service';
 import { NotificationModule } from 'src/domains/notification/notification.module';
 import { StoresModule } from 'src/domains/commerce/stores/stores.module';
 import { GoogleCalendarModule } from 'src/domains/integration/google-calendar/google-calendar.module';
@@ -45,6 +48,9 @@ import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.mod
     BookingCheckoutService,
     BookingHoldExpiryCronService,
     BookingEmailVerificationService,
+    BookingProfileService,
+    BookingPaymentsService,
+    BookingPaymentReconcileCronService,
   ],
   exports: [
     ServiceCategoriesService,
@@ -57,6 +63,8 @@ import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.mod
     AppointmentsService,
     BookingCheckoutService,
     BookingEmailVerificationService,
+    BookingProfileService,
+    BookingPaymentsService,
   ],
 })
 export class BookingModule {}

@@ -16,6 +16,12 @@ export interface BookingConfirmedTemplateData {
   currency?: string | null;
   depositPercent?: number | null;
   depositMinor?: number | null;
+  /**
+   * Already paid towards the booking (paid online to book, or a deposit
+   * the merchant recorded). Shown as paid, with any balance due on the
+   * day, in place of the "deposit required" notice and bank details.
+   */
+  paidMinor?: number | null;
 
   addons?: { name: string; priceMinor: number; response?: string }[];
 
@@ -114,7 +120,11 @@ export const bookingConfirmedHtml = (
   const addonsTotal = addons.reduce((sum, a) => sum + (a.priceMinor || 0), 0);
   const total = (d.priceMinor ?? 0) + addonsTotal;
 
-  const hasDeposit = !!d.depositMinor && d.depositMinor > 0;
+  const paidMinor = d.paidMinor && d.paidMinor > 0 ? d.paidMinor : 0;
+  const isPaid = paidMinor > 0;
+  const balanceAfterPaidMinor = Math.max(total - paidMinor, 0);
+  // Once something's paid there's no deposit left to ask for.
+  const hasDeposit = !isPaid && !!d.depositMinor && d.depositMinor > 0;
   const balanceMinor = hasDeposit ? total - (d.depositMinor as number) : 0;
   // Lets the deposit alert point straight at the bank details block
   // below instead of the vaguer "we'll be in touch" when we actually
@@ -167,6 +177,24 @@ export const bookingConfirmedHtml = (
             <td align="right" style="padding:10px 0 0 0;font-size:15px;font-weight:700;color:${INK};">${money(total, currency, locale)}</td>
           </tr>
           ${
+            isPaid
+              ? `
+          <tr>
+            <td style="padding:10px 0 0 0;font-size:14px;font-weight:700;color:${BRAND};">Paid</td>
+            <td align="right" style="padding:10px 0 0 0;font-size:14px;font-weight:700;color:${BRAND};">${money(paidMinor, currency, locale)}</td>
+          </tr>
+          ${
+            balanceAfterPaidMinor > 0
+              ? `
+          <tr>
+            <td style="padding:4px 0 0 0;font-size:13px;color:${MUTED};">Balance on the day</td>
+            <td align="right" style="padding:4px 0 0 0;font-size:13px;color:${MUTED};">${money(balanceAfterPaidMinor, currency, locale)}</td>
+          </tr>`
+              : ''
+          }`
+              : ''
+          }
+          ${
             hasDeposit
               ? `
           <tr>
@@ -183,8 +211,17 @@ export const bookingConfirmedHtml = (
           }
         </table>
         ${
-          hasDeposit
+          isPaid
             ? `
+        <p style="margin:10px 0 0 0;font-size:13px;line-height:1.6;color:${MUTED};">
+          ${
+            balanceAfterPaidMinor > 0
+              ? `Thanks for paying ${money(paidMinor, currency, locale)} to book. The balance of ${money(balanceAfterPaidMinor, currency, locale)} is paid on the day.`
+              : 'Paid in full. Nothing more to pay on the day.'
+          }
+        </p>`
+            : hasDeposit
+              ? `
         <div style="margin-top:10px;padding:12px 14px;background-color:${ALERT_BG};border:1px solid ${ALERT_BORDER};border-radius:8px;font-size:13px;line-height:1.6;color:${ALERT_TEXT};">
           <strong>A deposit of ${money(d.depositMinor as number, currency, locale)} is required to secure this booking.</strong>
           Nothing has been charged online yet — ${
@@ -193,7 +230,7 @@ export const bookingConfirmedHtml = (
               : 'we&rsquo;ll be in touch to arrange payment.'
           } Your booking isn&rsquo;t guaranteed until the deposit is paid.
         </div>`
-            : `
+              : `
         <p style="margin:10px 0 0 0;font-size:13px;line-height:1.6;color:${MUTED};">
           Payment is arranged directly with us — nothing has been charged online, and no deposit is required to book.
         </p>`
@@ -205,8 +242,9 @@ export const bookingConfirmedHtml = (
   // Only rendered when bank transfer is enabled and an account number is
   // actually set — a merchant with the method toggled on but no details
   // filled in yet shouldn't get a blank/broken-looking block.
-  const bankDetailsBlock = d.bankDetails?.accountNumber
-    ? `
+  const bankDetailsBlock =
+    !isPaid && d.bankDetails?.accountNumber
+      ? `
     <tr>
       <td style="padding:18px 26px 0 26px;">
         <div style="font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:${MUTED};margin-bottom:10px;">
@@ -237,7 +275,7 @@ export const bookingConfirmedHtml = (
         }
       </td>
     </tr>`
-    : '';
+      : '';
 
   const contactBits = [
     d.contactEmail

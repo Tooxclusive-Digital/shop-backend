@@ -7,6 +7,7 @@ import { PlatformPostsService } from './services/platform-posts.service';
 import { PlatformAuthService } from './services/platform-auth.service';
 import { PlatformUploadsService } from './services/platform-uploads.service';
 import { AnnouncementsService } from './services/announcements.service';
+import { PlatformMerchantsService } from './services/platform-merchants.service';
 
 /**
  * Platform-level concerns: content and admins that belong to the platform
@@ -24,6 +25,7 @@ import { AnnouncementsService } from './services/announcements.service';
     PlatformAuthService,
     PlatformUploadsService,
     AnnouncementsService,
+    PlatformMerchantsService,
   ],
   exports: [
     PlatformContentService,
@@ -31,6 +33,7 @@ import { AnnouncementsService } from './services/announcements.service';
     PlatformAuthService,
     PlatformUploadsService,
     AnnouncementsService,
+    PlatformMerchantsService,
   ],
 })
 export class PlatformModule {}

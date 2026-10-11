@@ -12,6 +12,7 @@ import {
   productImages,
   inventoryItems,
 } from 'src/infrastructure/drizzle/schema';
+import { photosOnly } from 'src/domains/catalog/utils/product-media';
 
 @Injectable()
 export class CartQueryService {
@@ -62,7 +63,12 @@ export class CartQueryService {
         url: productImages.url,
       })
       .from(productImages)
-      .where(eq(productImages.companyId, companyId))
+      .where(
+        and(
+          eq(productImages.companyId, companyId),
+          photosOnly(productImages.mimeType),
+        ),
+      )
       .orderBy(productImages.productId, productImages.position)
       .as('primary_images');
 

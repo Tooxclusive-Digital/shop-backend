@@ -32,6 +32,7 @@ describe('PaystackWebhookController', () => {
   };
   let refunds: { recordRefundEvent: jest.Mock };
   let walletPayouts: { handleTransferEvent: jest.Mock };
+  let bookingPayments: { confirmById: jest.Mock };
   let controller: PaystackWebhookController;
 
   beforeEach(() => {
@@ -55,6 +56,11 @@ describe('PaystackWebhookController', () => {
     };
     refunds = { recordRefundEvent: jest.fn() };
     walletPayouts = { handleTransferEvent: jest.fn() };
+    bookingPayments = {
+      confirmById: jest
+        .fn()
+        .mockResolvedValue({ state: 'paid', appointmentId: 'appt-1' }),
+    };
 
     controller = new PaystackWebhookController(
       billingPaystack as any,
@@ -64,6 +70,7 @@ describe('PaystackWebhookController', () => {
       refunds as any,
       cardPayments as any,
       walletPayouts as any,
+      bookingPayments as any,
     );
   });
 
@@ -182,6 +189,13 @@ describe('PaystackWebhookController', () => {
       await deliver(charge({ metadata: { paymentLinkId: LINK_ID } }));
 
       expect(paymentLinks.confirmPaystackPayment).not.toHaveBeenCalled();
+    });
+
+    it('confirms a booking payment through its attempt', async () => {
+      await deliver(charge({ metadata: { bookingAttemptId: ATTEMPT_ID } }));
+
+      expect(bookingPayments.confirmById).toHaveBeenCalledWith(ATTEMPT_ID);
+      expect(cardPayments.confirmById).not.toHaveBeenCalled();
     });
 
     it('confirms a card checkout payment through its attempt', async () => {

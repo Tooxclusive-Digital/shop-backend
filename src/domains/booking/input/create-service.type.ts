@@ -25,6 +25,8 @@ export type CreateServiceInput = {
   maxPartySize?: number;
 
   imageId?: string;
+  /** Every photo in order; the first is the cover. */
+  imageIds?: string[];
 
   sortOrder?: number;
   isActive?: boolean;

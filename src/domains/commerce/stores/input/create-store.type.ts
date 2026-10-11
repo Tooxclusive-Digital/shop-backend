@@ -9,4 +9,8 @@ export type CreateStoreInput = {
   imageAltText?: string;
   removeImage?: boolean;
   supportedCurrencies?: string[];
+  /** The store's address; becomes its primary domain. */
+  domain?: string;
+  /** Turns bookings on for the company (never off). */
+  takesBookings?: boolean;
 };

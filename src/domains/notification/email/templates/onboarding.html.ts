@@ -132,8 +132,8 @@ export const onboardingWelcomeHtml = (d: {
         </tr>
       </table>
 
-      <p style="margin:0 0 14px 0;">Over the next few days I'll send you short, practical tips to get the most out
-      of it — no spam, just the useful stuff.</p>
+      <p style="margin:0 0 14px 0;">In a couple of days I'll send one short email with a few more things worth
+      setting up, and that's it.</p>
       <p style="margin:0;">Welcome to the family. If you ever need anything, just reply to this email — a real
       person reads it.</p>
       <p style="margin:14px 0 0 0;">— Tyler, SalesCenta</p>
@@ -142,51 +142,33 @@ export const onboardingWelcomeHtml = (d: {
     ctaUrl: d.dashboardUrl,
   });
 
+/**
+ * The one follow-up, two days after signup, sent only to merchants who
+ * haven't added a product yet. The welcome already covers products, the
+ * storefront and the store link, so this carries what it doesn't.
+ */
 export const onboardingGettingStartedHtml = (d: {
   firstName: string;
   dashboardUrl: string;
 }) =>
   wrap({
-    preview: 'Five quick wins to get your SalesCenta store selling.',
-    heading: 'Five quick wins for your first week',
+    preview: 'A few things worth setting up this week, and where to get help.',
+    heading: 'A few things worth setting up this week',
     bodyHtml: `
-      <p style="margin:0 0 14px 0;">${d.firstName}, here's where merchants get value fastest:</p>
-      <p style="margin:0 0 10px 0;"><strong>1. Add your first products.</strong> Photos, price, stock — done in minutes,
-      from your phone or laptop.</p>
-      <p style="margin:0 0 10px 0;"><strong>2. Make the storefront yours.</strong> Pick a theme, set your colours and
-      logo — your website, not a template that looks like everyone else's.</p>
-      <p style="margin:0 0 10px 0;"><strong>3. Set up delivery &amp; pickup.</strong> Delivery zones with your own fees,
-      or pickup locations for walk-ins.</p>
-      <p style="margin:0 0 10px 0;"><strong>4. Record a sale &amp; send an invoice.</strong> Even WhatsApp and walk-in
-      sales belong in your books — invoices and receipts generate themselves.</p>
-      <p style="margin:0 0 14px 0;"><strong>5. Share your store link.</strong> Drop it in your Instagram bio and
-      WhatsApp status — orders come to you with payment built in.</p>
-      <p style="margin:0;">Each one takes minutes, and together they turn SalesCenta from an app into your business's
-      engine room.</p>
+      <p style="margin:0 0 14px 0;">${d.firstName}, once your first products are in, these make the biggest
+      difference:</p>
+      <p style="margin:0 0 10px 0;"><strong>Set up delivery &amp; pickup.</strong> Delivery zones with your own fees,
+      or pickup for walk-ins.</p>
+      <p style="margin:0 0 10px 0;"><strong>Record sales &amp; send invoices.</strong> WhatsApp and walk-in sales
+      belong in your books too, and invoices and receipts generate themselves.</p>
+      <p style="margin:0 0 10px 0;"><strong>Run a promo.</strong> Discount codes with expiry dates and usage limits,
+      shared on your socials.</p>
+      <p style="margin:0 0 14px 0;"><strong>Watch your numbers.</strong> Sales and best sellers, live on your
+      dashboard.</p>
+      <p style="margin:0 0 14px 0;">Stuck on anything? Reply to this email or use Help &amp; Support in the app.
+      A real person answers.</p>
+      <p style="margin:0;">— Tyler, SalesCenta</p>
     `,
     ctaLabel: 'Open your dashboard',
-    ctaUrl: d.dashboardUrl,
-  });
-
-export const onboardingTipsSupportHtml = (d: {
-  firstName: string;
-  dashboardUrl: string;
-}) =>
-  wrap({
-    preview: 'Discounts, campaigns, and where to get help fast.',
-    heading: 'Selling more, and getting help when you need it',
-    bodyHtml: `
-      <p style="margin:0 0 14px 0;">${d.firstName}, once your store is set up, these move the needle:</p>
-      <p style="margin:0 0 10px 0;"><strong>Run a promo.</strong> Discount codes with expiry dates and usage limits —
-      share the code on your socials and watch it convert.</p>
-      <p style="margin:0 0 10px 0;"><strong>Talk to your customers.</strong> Email and SMS campaigns from right inside
-      SalesCenta — restock alerts and offers to the people who already buy from you.</p>
-      <p style="margin:0 0 14px 0;"><strong>Watch your numbers.</strong> Sales, best sellers, and where your visitors
-      come from — it's all on your dashboard, updated live.</p>
-      <p style="margin:0 0 14px 0;">And when you need help: reply to any of our emails, or use Help &amp; Support in
-      the app — real people, ready to help.</p>
-      <p style="margin:0;">— The SalesCenta Team</p>
-    `,
-    ctaLabel: 'Explore your dashboard',
     ctaUrl: d.dashboardUrl,
   });

@@ -24,6 +24,8 @@ export type UpdateServiceInput = {
   maxPartySize?: number;
 
   imageId?: string | null;
+  /** Every photo in order; the first is the cover. */
+  imageIds?: string[];
 
   sortOrder?: number;
   isActive?: boolean;

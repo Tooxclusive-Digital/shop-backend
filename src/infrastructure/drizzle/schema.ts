@@ -65,10 +65,12 @@ export * from './schema/catalogs/product-reviews.schema';
 export * from './schema/booking/booking.enums';
 export * from './schema/booking/service-categories.schema';
 export * from './schema/booking/services.schema';
+export * from './schema/booking/service-images.schema';
 export * from './schema/booking/service-addons.schema';
 export * from './schema/booking/booking-resources.schema';
 export * from './schema/booking/booking-availability.schema';
 export * from './schema/booking/appointments.schema';
+export * from './schema/booking/booking-payment-attempts.schema';
 export * from './schema/booking/booking.relations';
 
 // ---------------------------------------------------------
@@ -181,6 +183,7 @@ export * from './schema/support/feedback.schema';
 export * from './schema/notifications/notifications.schema';
 export * from './schema/notifications/announcements.schema';
 export * from './schema/notifications/device-tokens.schema';
+export * from './schema/notifications/notification-preferences.schema';
 
 // Credits
 export * from './schema/credits/credit-balance.schema';

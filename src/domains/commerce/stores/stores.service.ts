@@ -3,12 +3,15 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  ConflictException,
 } from '@nestjs/common';
-import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
+  appointments,
   companies,
+  companySubscriptions,
   stores,
   storeDomains,
   userStoreAccess,
@@ -27,6 +30,10 @@ import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/
 import { assertWithinQuota } from 'src/domains/subscriptions/quota-limit';
 import { isReservedDomain, reservedDomainMessage } from './reserved-subdomains';
 import { isDemoCompany } from 'src/domains/companies/utils/demo-company';
+import {
+  insertDefaultWarehouse,
+  insertDraftStorefrontOverride,
+} from './store-provisioning';
 
 @Injectable()
 export class StoresService {
@@ -87,6 +94,27 @@ export class StoresService {
   ) {
     await this.ensureSlugUniqueForCompany(companyId, payload.slug);
 
+    // The store's address, checked before anything is written: not one of
+    // SalesCenta's own names, and not already any store's (domains are
+    // unique across every company, so the database would refuse it).
+    const domain = this.normalizeHost(payload.domain ?? '');
+    if (domain) {
+      if (isReservedDomain(domain)) {
+        throw new BadRequestException(reservedDomainMessage([domain]));
+      }
+      const [taken] = await this.db
+        .select({ id: storeDomains.id })
+        .from(storeDomains)
+        .where(eq(storeDomains.domain, domain))
+        .limit(1)
+        .execute();
+      if (taken) {
+        throw new BadRequestException(
+          `${domain} is already taken. Try another address.`,
+        );
+      }
+    }
+
     // Same policy as team-member quota (see InvitationsService.verifyInvite):
     // reads the real underlying plan's numbers even while trialing —
     // quota is about actual resource usage, not which features are
@@ -127,6 +155,7 @@ export class StoresService {
           defaultLocale: payload.defaultLocale ?? 'en-US',
           isActive: payload.isActive ?? true,
           supportedCurrencies: payload.supportedCurrencies ?? ['NGN'],
+          bookingsEnabled: !!payload.takesBookings,
           imageUrl: null,
           imageAltText: payload.imageAltText ?? null,
         })
@@ -147,6 +176,33 @@ export class StoresService {
             grantedBy: user.id,
           })
           .onConflictDoNothing()
+          .execute();
+      }
+
+      // A warehouse to hold stock and a draft site to build, as setup
+      // makes for the first store (see store-provisioning.ts).
+      await insertDefaultWarehouse(tx, { companyId, storeId: store.id });
+      await insertDraftStorefrontOverride(
+        tx,
+        { companyId, storeId: store.id },
+        // A store for services starts on the booking theme.
+        { takesBookings: !!payload.takesBookings },
+      );
+
+      if (domain) {
+        await tx
+          .insert(storeDomains)
+          .values({ storeId: store.id, domain, isPrimary: true })
+          .execute();
+      }
+
+      // A store for services: the company-wide flag (any store takes
+      // bookings) follows, for what still reads it.
+      if (payload.takesBookings) {
+        await tx
+          .update(companySubscriptions)
+          .set({ bookingsEnabled: true, updatedAt: new Date() })
+          .where(eq(companySubscriptions.companyId, companyId))
           .execute();
       }
 
@@ -240,6 +296,7 @@ export class StoresService {
           name: created.name,
           slug: created.slug,
           imageUrl: created.imageUrl ?? null,
+          domain: domain || null,
         },
       });
     }
@@ -797,4 +854,95 @@ export class StoresService {
       { ttlSeconds: 60 },
     );
   }
+
+  // ── Bookings, per store ────────────────────────────────────────────
+
+  /** Appointments still to come at this store, which turning off would hide. */
+  private async countUpcomingAppointments(companyId: string, storeId: string) {
+    const [row] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(appointments)
+      .where(
+        and(
+          eq(appointments.companyId, companyId),
+          eq(appointments.storeId, storeId),
+          inArray(appointments.status, ['pending', 'confirmed']),
+          gt(appointments.startAt, new Date()),
+        ),
+      )
+      .execute();
+    return row?.count ?? 0;
+  }
+
+  /** Whether this store takes bookings, shaped for a settings switch. */
+  async getBookingsSwitch(companyId: string, storeId: string) {
+    // Fresh rather than cached: a cached row from before this column
+    // existed would read as off.
+    const [store] = await this.db
+      .select({ bookingsEnabled: stores.bookingsEnabled })
+      .from(stores)
+      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+      .limit(1)
+      .execute();
+    if (!store) throw new NotFoundException('Store not found');
+    const enabled = store.bookingsEnabled === true;
+    const inUseCount = enabled
+      ? await this.countUpcomingAppointments(companyId, storeId)
+      : 0;
+
+    return {
+      enabled,
+      inUseCount,
+      canDisable: inUseCount === 0,
+      inUseReason: inUseCount > 0 ? bookingsInUseReason(inUseCount) : null,
+    };
+  }
+
+  /**
+   * Turn bookings on or off for one store. Off is refused while customers
+   * have appointments still to come there. Services and past appointments
+   * are kept either way. The company-wide flag follows as "any store takes
+   * bookings", for the mobile app and setup checklist that read it.
+   */
+  async setBookingsEnabled(
+    companyId: string,
+    storeId: string,
+    enabled: boolean,
+  ) {
+    await this.getStoreById(companyId, storeId);
+
+    if (!enabled) {
+      const upcoming = await this.countUpcomingAppointments(companyId, storeId);
+      if (upcoming > 0) {
+        throw new ConflictException(bookingsInUseReason(upcoming));
+      }
+    }
+
+    await this.db
+      .update(stores)
+      .set({ bookingsEnabled: enabled, updatedAt: new Date() })
+      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+      .execute();
+
+    await this.db
+      .update(companySubscriptions)
+      .set({
+        bookingsEnabled: sql`exists (
+          select 1 from ${stores}
+          where ${stores.companyId} = ${companyId}
+            and ${stores.bookingsEnabled}
+            and ${stores.deletedAt} is null
+        )`,
+        updatedAt: new Date(),
+      })
+      .where(eq(companySubscriptions.companyId, companyId))
+      .execute();
+
+    await this.cache.bumpCompanyVersion(companyId);
+    return { storeId, bookingsEnabled: enabled };
+  }
+}
+
+function bookingsInUseReason(count: number) {
+  return `${count} upcoming appointment${count === 1 ? '' : 's'} at this store. Cancel or complete ${count === 1 ? 'it' : 'them'} before turning bookings off.`;
 }

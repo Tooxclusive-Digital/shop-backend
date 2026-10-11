@@ -32,6 +32,7 @@ import {
 import { ExchangeRatesService } from 'src/domains/fx/exchange-rates.service';
 import { MerchantWalletService } from 'src/domains/billing/wallet/merchant-wallet.service';
 import { CheckoutService, StockShortfall } from './checkout.service';
+import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import { CompleteCheckoutInput } from './input/complete-checkout.type';
 import {
   PresentmentQuote,
@@ -122,6 +123,7 @@ export class CheckoutCardPaymentService {
     private readonly stripe: StripeSalescentaService,
     private readonly rates: ExchangeRatesService,
     private readonly wallet: MerchantWalletService,
+    private readonly notificationPrefs: NotificationPreferencesService,
   ) {}
 
   /**
@@ -937,36 +939,43 @@ export class CheckoutCardPaymentService {
     orderId: string,
   ) {
     const [store] = await this.db
-      .select({ storeEmail: stores.storeEmail, name: stores.name })
+      .select({ name: stores.name })
       .from(stores)
       .where(eq(stores.id, attempt.storeId))
       .limit(1)
       .execute();
 
-    if (!store?.storeEmail) {
+    // The store's email and everyone on its list who wants order emails.
+    const recipients = await this.notificationPrefs.storeEmailRecipients(
+      attempt.storeId,
+      'orders',
+    );
+    if (!recipients.length) {
       this.logger.warn(
         `[CardPayment] store ${attempt.storeId} has no email for the order-paid notice`,
       );
       return;
     }
 
-    await this.orderPaidAdmin
-      .sendOrderPaidAdminEmail({
-        toEmail: store.storeEmail,
-        orderId,
-        reference: attempt.reference,
-        // What the merchant sold it for, in their own currency.
-        amount: storeAmount(attempt).amountMinor / 100,
-        currency: storeAmount(attempt).currency,
-        channel: charge.channel ?? null,
-        paidAt: charge.paidAt ?? null,
-        storeName: store.name ?? undefined,
-      })
-      .catch((err) =>
-        this.logger.error(
-          `[CardPayment] order-paid email for ${orderId} failed`,
-          err instanceof Error ? err.stack : String(err),
-        ),
-      );
+    for (const toEmail of recipients) {
+      await this.orderPaidAdmin
+        .sendOrderPaidAdminEmail({
+          toEmail,
+          orderId,
+          reference: attempt.reference,
+          // What the merchant sold it for, in their own currency.
+          amount: storeAmount(attempt).amountMinor / 100,
+          currency: storeAmount(attempt).currency,
+          channel: charge.channel ?? null,
+          paidAt: charge.paidAt ?? null,
+          storeName: store?.name ?? undefined,
+        })
+        .catch((err) =>
+          this.logger.error(
+            `[CardPayment] order-paid email for ${orderId} failed`,
+            err instanceof Error ? err.stack : String(err),
+          ),
+        );
+    }
   }
 }

@@ -22,6 +22,7 @@ import {
   stores,
 } from 'src/infrastructure/drizzle/schema';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
+import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import { InvoiceService } from '../../invoice/invoice.service';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import {
@@ -84,6 +85,7 @@ export class PaymentService {
     private readonly auditService: AuditLogService,
     private readonly companySettings: CompanySettingsService,
     private readonly stock: InventoryStockService,
+    private readonly notificationPrefs: NotificationPreferencesService,
   ) {}
 
   /**
@@ -1507,25 +1509,48 @@ export class PaymentService {
         .where(eq(payments.id, p.id))
         .execute();
 
-      // 5) mark order paid
-      await tx
-        .update(orders)
-        .set({
-          status: 'paid',
-          paidAt: new Date(),
-          updatedAt: new Date(),
-        } as any)
-        .where(and(eq(orders.companyId, companyId), eq(orders.id, order.id)))
-        .execute();
+      // 5) mark order paid — in full, except a booking's deposit: the same
+      // carve-out as finalizeGatewayPaymentForOrder, so a booking paid a
+      // deposit by transfer stays open for its balance on the day.
+      let isOrderNowFullyPaid = true;
+      if (order.source_type === 'booking') {
+        const orderTotalMinor =
+          Number(order.total_minor ?? 0) ||
+          Math.round(Number(order.total ?? 0) * 100);
+        const paidRes = await tx.execute(
+          sql`
+          SELECT COALESCE(SUM(amount_minor), 0) AS paid
+          FROM payments
+          WHERE order_id = ${order.id}
+            AND company_id = ${companyId}
+            AND status = 'succeeded'
+        ` as any,
+        );
+        const paidMinor = Number((paidRes as any)?.rows?.[0]?.paid ?? 0);
+        isOrderNowFullyPaid =
+          orderTotalMinor <= 0 || paidMinor >= orderTotalMinor;
+      }
+
+      if (isOrderNowFullyPaid) {
+        await tx
+          .update(orders)
+          .set({
+            status: 'paid',
+            paidAt: new Date(),
+            updatedAt: new Date(),
+          } as any)
+          .where(and(eq(orders.companyId, companyId), eq(orders.id, order.id)))
+          .execute();
+      }
 
       await tx.insert(orderEvents).values({
         companyId,
         orderId: order.id,
         type: 'payment_recorded',
         fromStatus: order.status ?? null,
-        toStatus: 'paid',
+        toStatus: isOrderNowFullyPaid ? 'paid' : (order.status ?? null),
         actorUserId: userId ?? null,
-        message: `Bank transfer payment confirmed${dto.reference ? ` (ref: ${dto.reference})` : ''}`,
+        message: `Bank transfer payment confirmed${dto.reference ? ` (ref: ${dto.reference})` : ''}${isOrderNowFullyPaid ? '' : ' — deposit received'}`,
       });
 
       // 6) create receipt
@@ -2256,17 +2281,23 @@ export class PaymentService {
       if (!order) return;
 
       const store = await this.getStore(companyId, order.storeId);
-      if (!store?.storeEmail) return;
+      // The store's email and everyone on its list who wants order emails.
+      const recipients = await this.notificationPrefs.storeEmailRecipients(
+        order.storeId,
+        'orders',
+      );
 
-      await this.evidenceUploadedEmail.sendEvidenceUploadedEmail({
-        toEmail: store.storeEmail,
-        orderId: input.orderId,
-        orderNumber: order.orderNumber ?? input.orderId,
-        amount: input.amountMinor / 100,
-        currency: input.currency,
-        fileName: input.fileName,
-        storeName: store.name,
-      });
+      for (const toEmail of recipients) {
+        await this.evidenceUploadedEmail.sendEvidenceUploadedEmail({
+          toEmail,
+          orderId: input.orderId,
+          orderNumber: order.orderNumber ?? input.orderId,
+          amount: input.amountMinor / 100,
+          currency: input.currency,
+          fileName: input.fileName,
+          storeName: store?.name,
+        });
+      }
     } catch (error) {
       console.error(
         'Failed to send bank transfer evidence uploaded email:',

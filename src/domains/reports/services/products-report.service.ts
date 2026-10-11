@@ -16,6 +16,7 @@ import {
 import { AwsService } from 'src/infrastructure/aws/aws.service'; // must have uploadFilePath
 import { toCdnUrl } from 'src/infrastructure/cdn/to-cdn-url';
 import { ExportUtil } from 'src/infrastructure/exports/export.util';
+import { photosOnly } from 'src/domains/catalog/utils/product-media';
 
 type ExportColumn = { field: string; title: string };
 
@@ -216,6 +217,8 @@ export class ProductsReportService {
           eq(productImages.companyId, companyId),
           inArray(productImages.productId, productIds),
           isNull(productImages.deletedAt),
+          // The export's image columns re-import as photos.
+          photosOnly(productImages.mimeType),
         ),
       )
       .orderBy(productImages.productId, productImages.position)

@@ -265,11 +265,13 @@ export class ProductImportService {
     if (isSingle) return 1;
 
     // Options carry the position variants' option1/option2 line up with —
-    // Size first (if present), then Colour — so they must exist before the
-    // variants that reference them.
-    const optionNames: ('Size' | 'Colour')[] = [];
+    // Size first (if present), then colour — so they must exist before the
+    // variants that reference them. Named "Color", not the file's
+    // "COLOURS": admin's option presets and the storefront themes only
+    // recognise "Color", and a "Colour" option never showed its picker.
+    const optionNames: ('Size' | 'Color')[] = [];
     if (hasSize) optionNames.push('Size');
-    if (hasColour) optionNames.push('Colour');
+    if (hasColour) optionNames.push('Color');
 
     for (const [i, optName] of optionNames.entries()) {
       const option = await this.options.createOption(companyId, product.id, {

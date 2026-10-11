@@ -7,7 +7,7 @@ import {
   ConflictException,
   ForbiddenException,
 } from '@nestjs/common';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -22,6 +22,7 @@ import {
   storefrontBases,
   storefrontThemes,
   storefrontOverrides,
+  products,
 } from 'src/infrastructure/drizzle/schema';
 import { StorefrontConfigV1Schema } from '../schema';
 
@@ -503,9 +504,28 @@ export class StorefrontConfigService {
       // theme registry uses this key to pick the component set to render.
       meta: {
         themeKey: themePreset?.key ?? null,
+        // Whether the store sells anything, so a booking theme can leave
+        // out links to an empty shop.
+        hasProducts: await this.storeHasProducts(store.id),
       },
     };
 
     return resolved;
+  }
+
+  private async storeHasProducts(storeId: string) {
+    const [row] = await this.db
+      .select({ id: products.id })
+      .from(products)
+      .where(
+        and(
+          eq(products.storeId, storeId),
+          eq(products.status, 'active'),
+          isNull(products.deletedAt),
+        ),
+      )
+      .limit(1)
+      .execute();
+    return !!row;
   }
 }

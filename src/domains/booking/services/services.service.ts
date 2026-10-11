@@ -4,11 +4,12 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   services,
+  serviceImages,
   media,
   serviceCategories,
   stores,
@@ -20,6 +21,9 @@ import { User } from 'src/domains/iam/types/user.type';
 import { CreateServiceInput } from '../input/create-service.type';
 import { UpdateServiceInput } from '../input/update-service.type';
 import { slugify } from 'src/domains/catalog/utils/slugify';
+
+/** The cover and the photos after it. */
+export const MAX_SERVICE_PHOTOS = 10;
 
 @Injectable()
 export class ServicesService {
@@ -105,6 +109,118 @@ export class ServicesService {
     if (!row) throw new BadRequestException('Invalid imageId for this store');
   }
 
+  /**
+   * Each service's photos, in order: its cover (services.image_id), then
+   * its other photos by position. A photo deleted from the media library
+   * drops out; one that is also the cover isn't shown twice.
+   */
+  private async photosFor(
+    rows: { id: string; imageId: string | null; imageUrl: string | null }[],
+  ) {
+    const ids = rows.map((r) => r.id);
+    const extras = ids.length
+      ? await this.db
+          .select({
+            serviceId: serviceImages.serviceId,
+            id: media.id,
+            url: media.url,
+            alt: media.altText,
+          })
+          .from(serviceImages)
+          .innerJoin(
+            media,
+            and(eq(media.id, serviceImages.mediaId), isNull(media.deletedAt)),
+          )
+          .where(inArray(serviceImages.serviceId, ids))
+          .orderBy(asc(serviceImages.position))
+          .execute()
+      : [];
+
+    const byService = new Map<
+      string,
+      { id: string; url: string; alt: string | null }[]
+    >();
+    for (const row of rows) {
+      byService.set(
+        row.id,
+        row.imageId && row.imageUrl
+          ? [{ id: row.imageId, url: row.imageUrl, alt: null }]
+          : [],
+      );
+    }
+    for (const e of extras) {
+      const list = byService.get(e.serviceId);
+      if (list && !list.some((p) => p.id === e.id)) {
+        list.push({ id: e.id, url: e.url, alt: e.alt ?? null });
+      }
+    }
+    return byService;
+  }
+
+  /** Photos in the order given, without repeats; each must be this store's. */
+  private async checkPhotos(
+    companyId: string,
+    storeId: string,
+    imageIds: string[],
+  ) {
+    const ids = [...new Set(imageIds.filter(Boolean))];
+    if (ids.length > MAX_SERVICE_PHOTOS) {
+      throw new BadRequestException(
+        `A service can have up to ${MAX_SERVICE_PHOTOS} photos`,
+      );
+    }
+    if (!ids.length) return ids;
+
+    const found = await this.db
+      .select({ id: media.id })
+      .from(media)
+      .where(
+        and(
+          inArray(media.id, ids),
+          eq(media.companyId, companyId),
+          eq(media.storeId, storeId),
+          isNull(media.deletedAt),
+        ),
+      )
+      .execute();
+    if (found.length !== ids.length) {
+      throw new BadRequestException('Invalid imageIds for this store');
+    }
+    return ids;
+  }
+
+  /** The service's photos after its cover, replacing what was there. */
+  private async replaceExtraPhotos(
+    companyId: string,
+    serviceId: string,
+    extraIds: string[],
+  ) {
+    await this.db.transaction(async (tx) => {
+      await tx
+        .delete(serviceImages)
+        .where(
+          and(
+            eq(serviceImages.companyId, companyId),
+            eq(serviceImages.serviceId, serviceId),
+          ),
+        )
+        .execute();
+      if (extraIds.length) {
+        await tx
+          .insert(serviceImages)
+          .values(
+            extraIds.map((mediaId, i) => ({
+              companyId,
+              serviceId,
+              mediaId,
+              position: i,
+            })),
+          )
+          .execute();
+      }
+    });
+  }
+
   private validatePricing(
     pricingType: string,
     priceMinor: number | null | undefined,
@@ -188,7 +304,12 @@ export class ServicesService {
           this.getStoreCurrency(storeId),
         ]);
 
-        return rows.map((row) => ({ ...row, currency }));
+        const photos = await this.photosFor(rows);
+        return rows.map((row) => ({
+          ...row,
+          images: photos.get(row.id) ?? [],
+          currency,
+        }));
       },
     );
   }
@@ -238,8 +359,23 @@ export class ServicesService {
       .execute();
 
     if (!row) throw new NotFoundException('Service not found');
-    const currency = await this.getStoreCurrency(row.storeId);
-    return { ...row, currency };
+    const [currency, photos] = await Promise.all([
+      this.getStoreCurrency(row.storeId),
+      this.photosFor([row]),
+    ]);
+    return { ...row, images: photos.get(row.id) ?? [], currency };
+  }
+
+  /**
+   * One active service for the storefront, in the same shape as list():
+   * with its cover's URL and every photo. getBySlug's raw row has neither,
+   * so a service page could never show its photo.
+   */
+  async getStorefrontBySlug(companyId: string, storeId: string, slug: string) {
+    const all = await this.list(companyId, storeId, { activeOnly: true });
+    const service = all.find((s) => s.slug === slug);
+    if (!service) throw new NotFoundException('Service not found');
+    return service;
   }
 
   async getBySlug(companyId: string, storeId: string, slug: string) {
@@ -279,6 +415,11 @@ export class ServicesService {
         dto.imageId,
       );
     }
+    // Every photo in order, the first being the cover.
+    const photoIds =
+      dto.imageIds === undefined
+        ? undefined
+        : await this.checkPhotos(companyId, dto.storeId, dto.imageIds);
 
     const pricingType = dto.pricingType ?? 'flat';
     this.validatePricing(pricingType, dto.priceMinor);
@@ -320,13 +461,17 @@ export class ServicesService {
         minLeadTimeHours: dto.minLeadTimeHours ?? 24,
         maxAdvanceDays: dto.maxAdvanceDays ?? 180,
         maxPartySize: dto.maxPartySize ?? 1,
-        imageId: dto.imageId ?? null,
+        imageId: photoIds ? (photoIds[0] ?? null) : (dto.imageId ?? null),
         sortOrder: dto.sortOrder ?? 0,
         isActive: dto.isActive ?? true,
         isBookableOnline: dto.isBookableOnline ?? true,
       })
       .returning()
       .execute();
+
+    if (photoIds && photoIds.length > 1) {
+      await this.replaceExtraPhotos(companyId, created.id, photoIds.slice(1));
+    }
 
     await this.cache.bumpCompanyVersion(companyId);
 
@@ -379,6 +524,12 @@ export class ServicesService {
         dto.imageId,
       );
     }
+    // Every photo in order, the first being the cover. Left out (as the app
+    // does), the photos after the cover stay as they are.
+    const photoIds =
+      dto.imageIds === undefined
+        ? undefined
+        : await this.checkPhotos(companyId, existing.storeId, dto.imageIds);
 
     const pricingType = dto.pricingType ?? existing.pricingType;
     const priceMinor =
@@ -441,7 +592,11 @@ export class ServicesService {
         minLeadTimeHours: dto.minLeadTimeHours ?? existing.minLeadTimeHours,
         maxAdvanceDays: dto.maxAdvanceDays ?? existing.maxAdvanceDays,
         maxPartySize: dto.maxPartySize ?? existing.maxPartySize,
-        imageId: dto.imageId === undefined ? existing.imageId : dto.imageId,
+        imageId: photoIds
+          ? (photoIds[0] ?? null)
+          : dto.imageId === undefined
+            ? existing.imageId
+            : dto.imageId,
         sortOrder: dto.sortOrder ?? existing.sortOrder,
         isActive: dto.isActive === undefined ? existing.isActive : dto.isActive,
         isBookableOnline:
@@ -455,6 +610,10 @@ export class ServicesService {
       .execute();
 
     if (!updated) throw new NotFoundException('Service not found');
+
+    if (photoIds) {
+      await this.replaceExtraPhotos(companyId, serviceId, photoIds.slice(1));
+    }
 
     await this.cache.bumpCompanyVersion(companyId);
 

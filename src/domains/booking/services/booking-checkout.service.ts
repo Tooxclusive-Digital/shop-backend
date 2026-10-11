@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
-import { and, eq, inArray, isNull, lt } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -24,6 +24,8 @@ import { PaymentMethodsService } from 'src/domains/billing/payment/services/paym
 import { buildWhatsAppCheckoutUrl } from 'src/domains/commerce/checkout/helpers/whatsapp-message.helper';
 import { BookingRequestAdminNotificationService } from 'src/domains/notification/email/services/booking-request-admin.service';
 import { StartBookingCheckoutInput } from '../input/start-booking-checkout.type';
+import { storeUsesPayToBookTheme } from './booking-payment-mode';
+import { AppointmentOrdersService } from 'src/domains/commerce/orders/appointment-orders.service';
 
 // Emergency kill switch, independent of the plan-feature gate — a plan
 // gate can't be flipped off without downgrading a customer's plan, so
@@ -52,6 +54,7 @@ export class BookingCheckoutService {
     private readonly paymentMethods: PaymentMethodsService,
     private readonly bookingRequestAdminEmail: BookingRequestAdminNotificationService,
     private readonly notificationPrefs: NotificationPreferencesService,
+    private readonly appointmentOrders: AppointmentOrdersService,
   ) {}
 
   private async assertEnabled(companyId: string, storeId: string) {
@@ -93,6 +96,58 @@ export class BookingCheckoutService {
   }
 
   /**
+   * How a booking theme's guest can secure a booking at this store: the
+   * methods it has turned on for product checkout, minus cash (pay-later).
+   */
+  async bookingMethods(companyId: string, storeId: string) {
+    const { methods } = await this.paymentMethods.getCheckoutMethods(
+      companyId,
+      storeId,
+    );
+    const bank = methods.find((m: any) => m.method === 'bank_transfer') as any;
+    return {
+      paystack: methods.some(
+        (m: any) => m.method === 'gateway' && m.provider === 'paystack',
+      ),
+      // Offered only with an account to pay into.
+      bankTransfer: bank?.bankDetails?.accountNumber
+        ? (bank.bankDetails as {
+            accountName?: string | null;
+            accountNumber: string;
+            bankName?: string | null;
+            sortCode?: string | null;
+            instructions?: string | null;
+            requireProof?: boolean | null;
+          })
+        : null,
+      whatsapp: methods.some((m: any) => m.method === 'whatsapp'),
+    };
+  }
+
+  /**
+   * Whether this store takes payment to book: it's on a booking theme and
+   * offers a way to secure a booking (Paystack, bank transfer or WhatsApp).
+   * A booking-theme store with none of them keeps instant booking rather
+   * than being unable to take any.
+   */
+  async takesPaymentToBook(companyId: string, storeId: string) {
+    if (!(await storeUsesPayToBookTheme(this.db, companyId, storeId))) {
+      return false;
+    }
+    const m = await this.bookingMethods(companyId, storeId);
+    return m.paystack || !!m.bankTransfer || m.whatsapp;
+  }
+
+  /** Refuses instant (unpaid) booking for a store that takes payment. */
+  async assertInstantBookingAllowed(companyId: string, storeId: string) {
+    if (await this.takesPaymentToBook(companyId, storeId)) {
+      throw new BadRequestException(
+        'This store takes payment to book. Choose a time and pay to confirm it.',
+      );
+    }
+  }
+
+  /**
    * Books the slot outright — creates a 'confirmed' appointment (see
    * AppointmentsService.create's requiresPayment param) and emails the guest
    * a confirmation. Payment and deposits are settled offline, directly with
@@ -103,8 +158,22 @@ export class BookingCheckoutService {
    * payment record is created here — if the merchant wants one, they create
    * it manually from the admin dashboard once payment is settled.
    */
-  async start(companyId: string, dto: StartBookingCheckoutInput, ip?: string) {
+  async start(
+    companyId: string,
+    dto: StartBookingCheckoutInput,
+    ip?: string,
+    // Set by BookingPaymentsService. holdMinutes: hold the slot as
+    // 'pending' for this long while the guest pays, instead of confirming
+    // it now (the merchant hears once it's paid). approval: a booking
+    // request the merchant accepts or declines (book by WhatsApp).
+    opts: { holdMinutes?: number; approval?: boolean } = {},
+  ) {
     await this.assertEnabled(companyId, dto.storeId);
+    const holding = !!opts.holdMinutes;
+    const requesting = !!opts.approval;
+    if (!holding && !requesting) {
+      await this.assertInstantBookingAllowed(companyId, dto.storeId);
+    }
 
     const service = await this.db.query.services.findFirst({
       where: and(
@@ -249,9 +318,10 @@ export class BookingCheckoutService {
       // holdExpiresAt is set, so sweepExpiredHolds can no longer cancel a
       // real booking, and AppointmentsService.create fires the guest
       // confirmation email on the transition into 'confirmed'.
-      false, // requiresPayment
-      HOLD_TTL_MINUTES,
-      true, // checkApprovalSetting — storefront-facing booking
+      holding, // requiresPayment: a hold while the guest pays
+      opts.holdMinutes ?? HOLD_TTL_MINUTES,
+      !holding, // checkApprovalSetting: payment stands in for approval
+      requesting, // forceApproval: book by WhatsApp
     );
 
     const [store, resource] = await Promise.all([
@@ -319,7 +389,7 @@ export class BookingCheckoutService {
     // already committed. Skipped when the appointment came back as an
     // approval request — AppointmentsService.create already sent the
     // merchant their own (accept/decline) notification for that case.
-    if (!appointment.requiresApproval) {
+    if (!appointment.requiresApproval && !holding) {
       // The store's email and everyone on its list who wants booking emails.
       void (async () => {
         const recipients = await this.notificationPrefs.storeEmailRecipients(
@@ -357,6 +427,11 @@ export class BookingCheckoutService {
     return {
       appointmentId: appointment.id,
       whatsappUrl,
+      appointment,
+      addonsTotalMinor: selectedAddons.reduce(
+        (sum, a) => sum + a.priceMinor,
+        0,
+      ),
     };
   }
 
@@ -408,6 +483,46 @@ export class BookingCheckoutService {
       .returning({ id: appointments.id })
       .execute();
 
-    return expired.length + expiredApprovals.length;
+    // Bank-transfer holds whose money never came: they already have an
+    // order (for the proof upload), so the sweep above passes them by.
+    // Proof uploaded clears holdExpiresAt, so only bookings nobody paid
+    // for reach here. Each one's order goes with it.
+    const expiredTransfers = await this.db
+      .update(appointments)
+      .set({
+        status: 'cancelled',
+        cancelledAt: new Date(),
+        cancellationReason: 'Booking hold expired before the transfer arrived',
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(appointments.status, 'pending'),
+          eq(appointments.requiresApproval, false),
+          isNotNull(appointments.orderId),
+          eq(appointments.paymentStatus, 'pending'),
+          lt(appointments.holdExpiresAt, new Date()),
+        ),
+      )
+      .returning({
+        id: appointments.id,
+        companyId: appointments.companyId,
+        orderId: appointments.orderId,
+      })
+      .execute();
+
+    for (const t of expiredTransfers) {
+      if (!t.orderId) continue;
+      await this.appointmentOrders
+        .cancelUnpaidBookingOrder(this.db as any, t.companyId, t.orderId)
+        .catch((err) =>
+          console.error(
+            `Couldn't cancel the order of lapsed booking ${t.id}:`,
+            err,
+          ),
+        );
+    }
+
+    return expired.length + expiredApprovals.length + expiredTransfers.length;
   }
 }

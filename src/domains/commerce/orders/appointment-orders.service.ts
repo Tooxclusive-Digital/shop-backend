@@ -8,6 +8,7 @@ import {
   orderEvents,
   orders,
   payments,
+  paymentFiles,
   services,
 } from 'src/infrastructure/drizzle/schema';
 import { User } from 'src/domains/iam/types/user.type';
@@ -353,5 +354,52 @@ export class AppointmentOrdersService {
     });
 
     return updated;
+  }
+
+  /**
+   * A booking held for a bank transfer that never came: its order and the
+   * pending payment it was waiting on are cancelled with it, so neither
+   * sits in Orders as something still owed. A payment that did succeed
+   * leaves the order alone.
+   */
+  async cancelUnpaidBookingOrder(
+    tx: TxOrDb,
+    companyId: string,
+    orderId: string,
+  ) {
+    const [paid] = await tx
+      .select({ id: payments.id })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.companyId, companyId),
+          eq(payments.orderId, orderId),
+          eq(payments.status, 'succeeded'),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (paid) return;
+
+    // payment_status has no 'cancelled'. A pending payment nobody sent
+    // proof for is just removed; one with proof is never reached here (an
+    // upload stops the hold expiring), and is kept regardless.
+    await tx
+      .delete(payments)
+      .where(
+        and(
+          eq(payments.companyId, companyId),
+          eq(payments.orderId, orderId),
+          eq(payments.status, 'pending'),
+          sql`not exists (select 1 from ${paymentFiles} where ${paymentFiles.paymentId} = ${payments.id})`,
+        ),
+      )
+      .execute();
+
+    await tx
+      .update(orders)
+      .set({ status: 'cancelled', updatedAt: new Date() } as any)
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .execute();
   }
 }

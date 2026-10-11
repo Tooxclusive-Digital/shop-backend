@@ -126,14 +126,28 @@ export class BookingResourcesService {
   async getById(companyId: string, resourceId: string) {
     const resource = await this.findByIdOrThrow(companyId, resourceId);
 
-    const assignedServices = await this.db
-      .select({ serviceId: bookingResourceServices.serviceId })
-      .from(bookingResourceServices)
-      .where(eq(bookingResourceServices.resourceId, resourceId))
-      .execute();
+    // The photo's URL too, as the list has: the edit page shows it, and
+    // without it a form saved again would read as having no photo.
+    const [assignedServices, avatar] = await Promise.all([
+      this.db
+        .select({ serviceId: bookingResourceServices.serviceId })
+        .from(bookingResourceServices)
+        .where(eq(bookingResourceServices.resourceId, resourceId))
+        .execute(),
+      resource.avatarMediaId
+        ? this.db.query.media.findFirst({
+            where: and(
+              eq(media.id, resource.avatarMediaId),
+              isNull(media.deletedAt),
+            ),
+            columns: { url: true },
+          })
+        : Promise.resolve(undefined),
+    ]);
 
     return {
       ...resource,
+      avatarUrl: avatar?.url ?? null,
       serviceIds: assignedServices.map((s) => s.serviceId),
     };
   }

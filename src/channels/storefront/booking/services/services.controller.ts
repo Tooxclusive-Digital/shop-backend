@@ -69,16 +69,7 @@ export class StorefrontServicesController extends BaseController {
     if (!(await this.servicesService.storeTakesBookings(companyId, storeId))) {
       throw new NotFoundException('Service not found');
     }
-    const service = await this.servicesService.getBySlug(
-      companyId,
-      storeId,
-      slug,
-    );
-
-    if (!service.isActive) {
-      throw new NotFoundException('Service not found');
-    }
-
-    return service;
+    // Active only, with its cover's URL and every photo, as in the list.
+    return this.servicesService.getStorefrontBySlug(companyId, storeId, slug);
   }
 }

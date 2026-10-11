@@ -16,6 +16,7 @@ import { ListPaymentsQueryDto } from '../dto/payment-list.dto';
 import { FinalizeBankTransferPaymentDto } from '../dto/finalize-bank-transfer.dto';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { PaymentReceiptService } from 'src/domains/billing/payment/services/payment-receipt.service';
+import { BookingPaymentsService } from 'src/domains/booking/services/booking-payments.service';
 import { JwtAuthGuard } from 'src/channels/admin/common/guards/jwt-auth.guard';
 import { CurrentUser } from 'src/channels/admin/common/decorator/current-user.decorator';
 
@@ -25,6 +26,7 @@ export class PaymentController extends BaseController {
   constructor(
     private readonly paymentsService: PaymentService,
     private readonly receipts: PaymentReceiptService,
+    private readonly bookingPayments: BookingPaymentsService,
   ) {
     super();
   }
@@ -105,6 +107,14 @@ export class PaymentController extends BaseController {
       await this.receipts.generateReceiptPdfUrl(
         user.companyId,
         result.receipt.paymentId,
+      );
+    }
+
+    // A booking held for this transfer is now paid: confirm it.
+    if (result && !result.alreadyConfirmed && result.orderId) {
+      await this.bookingPayments.onOrderPaymentConfirmed(
+        user.companyId,
+        result.orderId,
       );
     }
 

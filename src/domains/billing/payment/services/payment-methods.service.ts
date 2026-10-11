@@ -100,6 +100,10 @@ export class PaymentMethodsService {
     const gateway = rows
       .filter((r: any) => r.method === 'gateway' && r.isEnabled)
       .filter((r: any) => {
+        // Merchants' own Stripe (Connect) is gone: a shopper paying in
+        // another currency pays SalesCenta's Stripe from the checkout
+        // instead. Rows saved back then are left alone, never offered.
+        if (r.provider === 'stripe') return false;
         if (r.provider !== 'paystack' || !usesSubaccount) return true;
         return !!payoutSubaccount;
       })
@@ -171,11 +175,6 @@ export class PaymentMethodsService {
       return {
         publicKey: config.publicKey ?? null,
         channels: config.channels ?? null,
-      };
-    }
-    if (provider === 'stripe') {
-      return {
-        publishableKey: config.publishableKey ?? null,
       };
     }
     return null;
@@ -355,9 +354,15 @@ export class PaymentMethodsService {
 
     const existing = rows?.[0] ?? null;
 
-    const nextConfig = {
+    // Kept on top of the existing config, so saving the method (or just
+    // toggling it) doesn't wipe the stock-hold setting. holdHours is read
+    // at checkout — see CheckoutService.stockHoldExpiresAt.
+    const prevConfig = (existing?.config ?? {}) as Record<string, any>;
+    const nextConfig: Record<string, any> = {
+      ...prevConfig,
       bankDetails: dto.config,
     };
+    if (dto.holdHours !== undefined) nextConfig.holdHours = dto.holdHours;
 
     let result;
 

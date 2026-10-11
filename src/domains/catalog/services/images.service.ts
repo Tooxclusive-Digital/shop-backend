@@ -18,6 +18,12 @@ import { User } from 'src/domains/iam/types/user.type';
 import { CreateImageInput } from '../input/images/create-image.type';
 import { UpdateImageInput } from '../input/images/update-image.type';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
+import {
+  MAX_VIDEOS_PER_PRODUCT,
+  assertVideoMimeAllowed,
+  assertVideoObjectWithinLimit,
+  isVideoMime,
+} from '../utils/product-media';
 
 type CreateImageOptions = {
   tx?: db;
@@ -165,6 +171,33 @@ export class ImagesService {
       throw new BadRequestException('imageKey or base64Image is required');
     }
 
+    const isVideo = isVideoMime(dto.mimeType);
+    if (isVideo) {
+      if (dto.variantId) {
+        throw new BadRequestException('A video can’t be a variant’s image');
+      }
+      if (!useKey) {
+        throw new BadRequestException('Upload the video, then send its key');
+      }
+      assertVideoMimeAllowed(dto.mimeType);
+
+      const videos = await tx
+        .select({ mimeType: productImages.mimeType })
+        .from(productImages)
+        .where(
+          and(
+            eq(productImages.companyId, companyId),
+            eq(productImages.productId, productId),
+            isNull(productImages.deletedAt),
+            sql`${productImages.mimeType} like 'video/%'`,
+          ),
+        )
+        .execute();
+      if (videos.length >= MAX_VIDEOS_PER_PRODUCT) {
+        throw new BadRequestException('A product can have one video');
+      }
+    }
+
     // ------------------------------------------------------------
     // Load existing row if variant image (for replacement cleanup)
     // ------------------------------------------------------------
@@ -198,6 +231,8 @@ export class ImagesService {
       } catch {
         throw new BadRequestException('Uploaded object not found in S3');
       }
+
+      if (isVideo) size = await assertVideoObjectWithinLimit(this.aws, key);
 
       // use url from dto if provided, else build from key
       url =
@@ -328,7 +363,8 @@ export class ImagesService {
           productId,
           url,
           altText: dto.altText ?? null,
-          position: dto.position ?? position,
+          // A video always goes after the photos, whatever it was sent with.
+          position: isVideo ? position : (dto.position ?? position),
           variantId: null,
           fileName,
           mimeType,
@@ -341,16 +377,32 @@ export class ImagesService {
 
       image = inserted;
 
-      await tx
-        .update(products)
-        .set({ defaultImageId: image.id, updatedAt: new Date() })
-        .where(
-          and(
-            eq(products.companyId, companyId),
-            eq(products.id, productId),
-            isNull(products.defaultImageId),
-          ),
-        );
+      if (!isVideo) {
+        await tx
+          .update(products)
+          .set({ defaultImageId: image.id, updatedAt: new Date() })
+          .where(
+            and(
+              eq(products.companyId, companyId),
+              eq(products.id, productId),
+              isNull(products.defaultImageId),
+            ),
+          );
+
+        // A photo added after the video still goes before it.
+        await tx
+          .update(productImages)
+          .set({ position: image.position + 1 })
+          .where(
+            and(
+              eq(productImages.companyId, companyId),
+              eq(productImages.productId, productId),
+              isNull(productImages.deletedAt),
+              sql`${productImages.mimeType} like 'video/%'`,
+              sql`${productImages.position} <= ${image.position}`,
+            ),
+          );
+      }
     }
 
     // update variant pointer
@@ -482,6 +534,9 @@ export class ImagesService {
     const existing = await this.findImageOrThrow(companyId, imageId);
 
     if (dto.variantId) {
+      if (isVideoMime(existing.mimeType)) {
+        throw new BadRequestException('A video can’t be a variant’s image');
+      }
       await this.assertVariantBelongsToCompany(companyId, dto.variantId);
     }
 

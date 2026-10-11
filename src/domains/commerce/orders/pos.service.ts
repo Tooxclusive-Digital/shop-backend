@@ -1,24 +1,104 @@
 // src/domains/pos/pos.service.ts
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, or } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  bankAccounts,
   customers,
   orderEvents,
   orders,
   taxes,
+  payments,
+  paymentReceipts,
+  invoices,
+  inventoryItems,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { ManualOrdersService } from './manual-orders.service';
+import { OrdersService } from './orders.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { sql } from 'drizzle-orm/sql/sql';
-import { InventoryStockService } from '../inventory/services/inventory-stock.service';
+import {
+  InventoryStockService,
+  sumQtyByVariant,
+} from '../inventory/services/inventory-stock.service';
+import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
 import { POSCheckoutInput } from './input/pos-checkout.type';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
+
+type DaySummaryRow = { method: string; amount_minor: unknown; count: unknown };
+
+/** The three ways a till takes money, always listed in this order so the
+ * card doesn't reshuffle as the day goes on. Anything else (e.g. an invoice
+ * for a payment-first sale paid online) is appended after. */
+const POS_SUMMARY_METHODS = ['cash', 'pos', 'bank_transfer'];
+
+export function buildPosDaySummary(
+  taken: DaySummaryRow[],
+  refunded: DaySummaryRow[],
+  from: Date,
+  to: Date,
+) {
+  const byMethod = new Map<
+    string,
+    {
+      takenMinor: number;
+      salesCount: number;
+      refundedMinor: number;
+      refundsCount: number;
+    }
+  >();
+  const entry = (method: string) => {
+    let e = byMethod.get(method);
+    if (!e) {
+      e = { takenMinor: 0, salesCount: 0, refundedMinor: 0, refundsCount: 0 };
+      byMethod.set(method, e);
+    }
+    return e;
+  };
+
+  POS_SUMMARY_METHODS.forEach(entry);
+  // bigint columns arrive as strings from the pg driver.
+  for (const r of taken) {
+    const e = entry(r.method);
+    e.takenMinor += Number(r.amount_minor ?? 0);
+    e.salesCount += Number(r.count ?? 0);
+  }
+  for (const r of refunded) {
+    const e = entry(r.method);
+    e.refundedMinor += Number(r.amount_minor ?? 0);
+    e.refundsCount += Number(r.count ?? 0);
+  }
+
+  const methods = [...byMethod.entries()].map(([method, e]) => ({
+    method,
+    ...e,
+    netMinor: e.takenMinor - e.refundedMinor,
+  }));
+
+  const totals = methods.reduce(
+    (t, m) => ({
+      takenMinor: t.takenMinor + m.takenMinor,
+      salesCount: t.salesCount + m.salesCount,
+      refundedMinor: t.refundedMinor + m.refundedMinor,
+      refundsCount: t.refundsCount + m.refundsCount,
+      netMinor: t.netMinor + m.netMinor,
+    }),
+    {
+      takenMinor: 0,
+      salesCount: 0,
+      refundedMinor: 0,
+      refundsCount: 0,
+      netMinor: 0,
+    },
+  );
+
+  return { from: from.toISOString(), to: to.toISOString(), methods, totals };
+}
 
 @Injectable()
 export class POSService {
@@ -26,24 +106,52 @@ export class POSService {
     @Inject(DRIZZLE) private readonly db: DbType,
     private readonly cache: CacheService,
     private readonly manualOrders: ManualOrdersService,
+    private readonly orders_: OrdersService,
     private readonly invoiceService: InvoiceService,
     private readonly paymentService: PaymentService,
     private readonly notifications: NotificationsService,
     private readonly stock: InventoryStockService, // ← add
     private readonly loyalty: LoyaltyService,
+    private readonly ledger: InventoryLedgerService,
   ) {}
 
   async checkout(companyId: string, dto: POSCheckoutInput, actor: User) {
     const currency = dto.currency ?? 'NGN';
 
+    // ── 0. Idempotency (offline-queued sales only) ─────────────────────────────
+    // Only the mobile till's offline queue ever sends this — a live
+    // checkout has no retry concept and always creates fresh. When it IS
+    // present, a matching order means this exact queued sale already
+    // synced (an earlier attempt succeeded but the response was lost —
+    // dropped connection on the way back, app killed mid-request, etc.)
+    // and the sync retried. Return the original result rather than
+    // creating a duplicate order/payment/stock deduction for one sale.
+    if (dto.idempotencyKey) {
+      const existing = await this.findByIdempotencyKey(
+        companyId,
+        dto.idempotencyKey,
+      );
+      if (existing) return existing;
+    }
+
     // ── 1. Create order ────────────────────────────────────────────────────────
+    // Was hardcoded to 'payment_first', which createManualOrder's own
+    // Enterprise-only gate then silently downgraded to 'stock_first' for
+    // every other plan — meaning the field here did nothing below
+    // Enterprise and was actively misleading above it (asking for no
+    // stock check on a walk-up till sale). Forwarded as-is instead: the
+    // admin UI only shows a fulfillment-model picker to Enterprise
+    // merchants (mirroring the manual-order form), so every other plan
+    // simply never sends this and gets createManualOrder's stock_first
+    // default — the gate that decides who MAY use payment_first still
+    // lives in exactly one place.
     const order = await this.manualOrders.createManualOrder(
       companyId,
       {
         storeId: dto.storeId,
         currency,
         channel: 'pos',
-        fulfillmentModel: 'payment_first',
+        fulfillmentModel: dto.fulfillmentModel,
         originInventoryLocationId: dto.originInventoryLocationId,
         skipDraft: false,
       },
@@ -51,6 +159,45 @@ export class POSService {
     );
 
     const orderId = order.id;
+
+    // Stamped immediately (before any step that could fail) so a retried
+    // sync — even one that fails before completeCheckout finishes — has
+    // something to dedupe against on its next attempt. This is a
+    // deliberate exception to "delete the aborted order on failure"
+    // below: deleteAbortedOrder still runs and removes this row along
+    // with everything else, so a genuinely-failed attempt doesn't leave
+    // a stale key blocking a real retry.
+    //
+    // The unique index on (companyId, idempotencyKey) is the real guard
+    // against two concurrent syncs for the same queued sale racing past
+    // the findByIdempotencyKey check above (both find nothing, both
+    // create an order) — the loser hits 23505 here. Rather than surface
+    // that as a 500, delete this order (nothing external has happened
+    // yet) and return whichever order actually won the race.
+    if (dto.idempotencyKey) {
+      try {
+        await this.db
+          .update(orders)
+          .set({
+            idempotencyKey: dto.idempotencyKey,
+            updatedAt: new Date(),
+          } as any)
+          .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+          .execute();
+      } catch (err: any) {
+        if (this.isUniqueViolation(err)) {
+          await this.deleteAbortedOrder(companyId, orderId).catch(
+            console.error,
+          );
+          const winner = await this.findByIdempotencyKey(
+            companyId,
+            dto.idempotencyKey,
+          );
+          if (winner) return winner;
+        }
+        throw err;
+      }
+    }
 
     // Link the picked customer immediately so the order carries them even if
     // a later step fails, and so the invoice is drafted against them.
@@ -170,6 +317,21 @@ export class POSService {
       }
     }
 
+    // ── 4b. Shipping fee ────────────────────────────────────────────────────────
+    // Same OrdersService.updateShippingFee path the standalone order's
+    // shipping-fee editor uses. Must run after discount above — it reads
+    // the order's current discountTotal to recompute total, so applying
+    // it first would have this overwrite that recalculation with a stale
+    // (pre-discount) figure.
+    if (dto.shippingFee && dto.shippingFee > 0) {
+      await this.orders_.updateShippingFee(
+        companyId,
+        orderId,
+        dto.shippingFee,
+        actor,
+      );
+    }
+
     // ── 5. Submit for payment (draft → pending_payment) ────────────────────────
     await this.manualOrders.submitForPayment(
       companyId,
@@ -179,44 +341,137 @@ export class POSService {
       { skipInvoice: true },
     );
 
-    // ── 6. Sync invoice with items ─────────────────────────────────────────────
-    const invoice = await this.manualOrders.syncInvoiceAfterItems(
-      companyId,
-      orderId,
-      { skipPlanGate: true },
-    );
+    // ── 6–8. Invoice, or tax straight onto the order ───────────────────────────
+    // With the Invoicing plugin off, no invoice is created at all — tax is
+    // applied to the order itself and the payment recorded against it, the
+    // same arithmetic either way so the sale totals identically.
+    const invoicingOn = await this.manualOrders.isInvoicingEnabled(companyId);
 
-    if (!invoice) {
-      throw new BadRequestException('Failed to create invoice for POS order');
+    let invoiceId: string | null = null;
+    let totalMinor: number;
+
+    if (invoicingOn) {
+      const invoice = await this.manualOrders.syncInvoiceAfterItems(
+        companyId,
+        orderId,
+        { skipPlanGate: true },
+      );
+
+      if (!invoice) {
+        throw new BadRequestException('Failed to create invoice for POS order');
+      }
+
+      if (dto.applyVat) {
+        await this.applyStoreTax(companyId, dto.storeId, invoice.id);
+        // applyStoreTax only updates the invoice's own totals — the order
+        // row (order.taxTotal/order.total) doesn't read from the invoice
+        // automatically, so without this a POS sale with VAT applied
+        // showed correct tax on the invoice but not on the order itself
+        // (order list, analytics, the order's own detail page).
+        await this.manualOrders.recalculateTotals(companyId, orderId);
+      }
+
+      const issuedInvoice = await this.invoiceService.issueInvoice(
+        invoice.id,
+        { storeId: dto.storeId },
+        companyId,
+        actor.id,
+        undefined,
+        { autoSyncZoho: false },
+      );
+
+      invoiceId = issuedInvoice.id;
+      totalMinor = Number(issuedInvoice.totalMinor ?? 0);
+    } else {
+      const tax = dto.applyVat
+        ? await this.getApplicablePosTax(companyId, dto.storeId)
+        : null;
+      await this.manualOrders.recalculateTotalsWithTax(companyId, orderId, tax);
+
+      const [row] = await this.db
+        .select({ totalMinor: orders.totalMinor })
+        .from(orders)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .execute();
+      totalMinor = Number(row?.totalMinor ?? 0);
     }
 
-    // ── 7. Apply VAT if enabled ────────────────────────────────────────────────
-    if (dto.applyVat) {
-      await this.applyStoreTax(companyId, dto.storeId, invoice.id);
-    }
-
-    // ── 8. Issue invoice ───────────────────────────────────────────────────────
-    const issuedInvoice = await this.invoiceService.issueInvoice(
-      invoice.id,
-      { storeId: dto.storeId },
-      companyId,
-      actor.id,
-      undefined,
-      { autoSyncZoho: false },
-    );
-
-    // ── 9. Record payment ──────────────────────────────────────────────────────
-    const totalMinor = Number(issuedInvoice.totalMinor ?? 0);
     const totalMajor = totalMinor / 100;
 
-    const { paymentId, receiptId, receipt } =
-      await this.paymentService.recordInvoicePayment(
+    // payment_first (Enterprise only — see createManualOrder's gate):
+    // the counter is recording a sale to invoice, not a payment that
+    // already happened. Nothing here is paid or fulfilled yet — the
+    // invoice is issued and left pending, and stock is only checked and
+    // reserved later at dispatch (order-dispatch.service.ts's own
+    // payment_first branch), same as any other payment_first order.
+    // Steps 9-10 below (record payment, reserve+fulfill stock) are the
+    // stock_first-only path; skipping them here is the entire
+    // difference between the two fulfillment models at POS checkout.
+    // Requires an invoice: payment_first is Enterprise-only, and Enterprise
+    // always has invoicing, so without one the order is stock_first.
+    if (dto.fulfillmentModel === 'payment_first' && invoiceId) {
+      onPaymentRecorded();
+
+      if (
+        !dto.customerId &&
+        (dto.customer?.name || dto.customer?.phone || dto.customer?.email)
+      ) {
+        this.findOrCreateCustomer(
+          companyId,
+          dto.storeId,
+          orderId,
+          dto.customer,
+        ).catch(console.error);
+      }
+
+      this.notifications
+        .create({
+          companyId,
+          storeId: dto.storeId,
+          type: 'payment_received',
+          title: 'POS order sent to invoice',
+          body: `${currency} ${totalMajor.toLocaleString()} invoiced — Order #${order.orderNumber}`,
+          data: {
+            orderId,
+            orderNumber: order.orderNumber,
+            invoiceId,
+            fulfilled: false,
+          },
+          channel: 'both',
+        })
+        .catch(console.error);
+
+      await this.cache.bumpCompanyVersion(companyId);
+
+      return {
+        orderId,
+        orderNumber: order.orderNumber,
+        invoiceId,
+        paymentId: null,
+        receiptId: null,
+        receiptNumber: null,
+        totalMinor,
+        totalMajor,
+        currency,
+        fulfillmentModel: 'payment_first' as const,
+      };
+    }
+
+    // ── 9. Record payment ──────────────────────────────────────────────────────
+    const method =
+      dto.paymentMethod === 'pos_machine' ? 'pos' : dto.paymentMethod;
+
+    let paymentId: string;
+    let receiptId: string | null;
+    let receiptNumber: string | null;
+
+    if (invoiceId) {
+      const recorded = await this.paymentService.recordInvoicePayment(
         {
-          invoiceId: issuedInvoice.id,
+          invoiceId,
           amount: totalMajor,
           currency,
-          method:
-            dto.paymentMethod === 'pos_machine' ? 'pos' : dto.paymentMethod,
+          method,
           reference: null,
           meta: {
             channel: 'pos',
@@ -226,6 +481,22 @@ export class POSService {
         companyId,
         actor.id,
       );
+      paymentId = recorded.paymentId;
+      receiptId = recorded.receiptId ?? null;
+      receiptNumber = recorded.receipt?.receiptNumber ?? null;
+    } else {
+      // The POS notification below is the richer one, so the generic
+      // "Order fully paid" one is skipped rather than sent twice.
+      const recorded = await this.paymentService.recordOrderPayment(
+        { orderId, amount: totalMajor, currency, method, reference: null },
+        companyId,
+        actor.id,
+        { skipNotification: true },
+      );
+      paymentId = recorded.paymentId;
+      receiptId = recorded.receipt?.id ?? null;
+      receiptNumber = recorded.receipt?.receiptNumber ?? null;
+    }
 
     onPaymentRecorded();
 
@@ -240,47 +511,78 @@ export class POSService {
     }
 
     // ── 10. Reserve + fulfill inventory + mark fulfilled ───────────────────────
-    await this.db.transaction(async (tx) => {
-      const origin = dto.originInventoryLocationId;
+    // Offline-queued sales (idempotencyKey present) get one extra
+    // allowance: if the normal guarded reserve/fulfill rejects for
+    // insufficient stock, force the deduction through anyway instead of
+    // failing the sync. By the time this runs, the sale already
+    // happened at the counter — money changed hands, the customer left
+    // with the goods — while the till was offline and couldn't have
+    // known someone else (or this same till) had already sold the last
+    // unit. Rejecting here doesn't undo the sale, it just leaves it
+    // permanently un-synced. See docs/pos-gaps/offline-mode.md #3.
+    //
+    // A live (online) checkout has no idempotencyKey and gets no such
+    // allowance — the guard stays exactly as strict as it's always
+    // been for a cashier selling in front of a customer right now.
+    const isOfflineSync = !!dto.idempotencyKey;
+    let overStockedItems: { variantId: string; quantity: number }[] = [];
 
-      // Reserve stock for each variant item
-      for (const item of dto.items) {
-        await this.stock.reserveForOrderInTx(
-          tx,
-          companyId,
-          orderId,
-          origin,
-          item.variantId,
-          item.quantity,
-          `POS sale — Order #${order.orderNumber}`,
-        );
-      }
+    try {
+      await this.db.transaction(async (tx) => {
+        const origin = dto.originInventoryLocationId;
 
-      // Fulfill reservations — deducts from available immediately
-      await this.stock.fulfillOrderReservationsInTx(tx, companyId, orderId);
+        // Summed per variant: reserveForOrderInTx takes the sale's total for
+        // a variant, so the same item rung up twice must be added first.
+        for (const [variantId, qty] of sumQtyByVariant(dto.items)) {
+          await this.stock.reserveForOrderInTx(
+            tx,
+            companyId,
+            orderId,
+            origin,
+            variantId,
+            qty,
+            `POS sale — Order #${order.orderNumber}`,
+          );
+        }
 
-      // Mark order fulfilled
-      await tx
-        .update(orders)
-        .set({
-          status: 'fulfilled',
-          fulfilledAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
-        .execute();
+        await this.stock.fulfillOrderReservationsInTx(tx, companyId, orderId);
+        await this.markOrderFulfilledInTx(tx, companyId, orderId, actor.id);
+      });
+    } catch (err) {
+      if (!isOfflineSync) throw err;
 
-      // Log fulfillment event
-      await tx.insert(orderEvents).values({
+      // Forced path: skip the shared service's stock-availability guard
+      // entirely rather than weaken it for every other caller (transfers,
+      // manual orders, refunds all rely on it staying strict). This does
+      // the same reserve→fulfill→mark-fulfilled work, just without the
+      // "insufficient stock" rejection.
+      overStockedItems = await this.forceReserveAndFulfillInTx(
         companyId,
         orderId,
-        type: 'fulfilled',
-        fromStatus: 'paid',
-        toStatus: 'fulfilled',
-        actorUserId: actor.id,
-        message: 'Auto-fulfilled at POS — goods handed over at counter',
-      } as any);
-    });
+        order.orderNumber,
+        dto.originInventoryLocationId,
+        dto.items,
+        actor.id,
+      );
+    }
+
+    if (overStockedItems.length > 0) {
+      this.notifications
+        .create({
+          companyId,
+          storeId: dto.storeId,
+          type: 'stock_oversold',
+          title: 'Offline sale oversold stock',
+          body: `Order #${order.orderNumber} synced from an offline sale and pushed ${overStockedItems.length} item(s) below zero stock — review and reconcile.`,
+          data: {
+            orderId,
+            orderNumber: order.orderNumber,
+            items: overStockedItems,
+          },
+          channel: 'both',
+        })
+        .catch(console.error);
+    }
 
     // ── 11. Link customer ──────────────────────────────────────────────────────
     // A picked customer was linked at order creation; fall back to
@@ -321,17 +623,253 @@ export class POSService {
     return {
       orderId,
       orderNumber: order.orderNumber,
-      invoiceId: issuedInvoice.id,
+      invoiceId,
       paymentId,
       receiptId,
-      receiptNumber: receipt?.receiptNumber ?? null,
+      receiptNumber,
       totalMinor,
       totalMajor,
       currency,
+      fulfillmentModel: 'stock_first' as const,
     };
   }
 
   // ── Private helpers ──────────────────────────────────────────────────────────
+
+  private isUniqueViolation(err: any) {
+    return err?.code === '23505';
+  }
+
+  private async markOrderFulfilledInTx(
+    tx: DbType,
+    companyId: string,
+    orderId: string,
+    actorUserId: string,
+  ) {
+    await tx
+      .update(orders)
+      .set({
+        status: 'fulfilled',
+        fulfilledAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .execute();
+
+    await tx.insert(orderEvents).values({
+      companyId,
+      orderId,
+      type: 'fulfilled',
+      fromStatus: 'paid',
+      toStatus: 'fulfilled',
+      actorUserId,
+      message: 'Auto-fulfilled at POS — goods handed over at counter',
+    } as any);
+  }
+
+  /**
+   * The offline-sync fallback for step 10 — same reserve→fulfill→mark-
+   * fulfilled outcome as the normal guarded path, but the availability
+   * check that path enforces (via InventoryStockService's shared
+   * WHERE-guarded UPDATEs) is skipped entirely here rather than made
+   * optional on the shared service. Every other caller of
+   * InventoryStockService — transfers, manual orders, refunds — needs
+   * that guard to stay unconditional; only an offline-queued POS sale
+   * (after the fact — the sale already happened at the counter) gets
+   * this allowance.
+   *
+   * One inventory_items row per variant is updated directly (available
+   * -= qty, no floor), each logged to the ledger as 'pos_deduct_forced'
+   * so the movement is visible and distinguishable from a normal
+   * deduction. Returns the list of items that actually went negative,
+   * for the merchant-facing notification — not every item in an
+   * offline sale is necessarily oversold, so this only flags the ones
+   * that were.
+   */
+  private async forceReserveAndFulfillInTx(
+    companyId: string,
+    orderId: string,
+    orderNumber: string,
+    locationId: string,
+    items: { variantId: string; quantity: number }[],
+    actorUserId: string,
+  ): Promise<{ variantId: string; quantity: number }[]> {
+    const oversold: { variantId: string; quantity: number }[] = [];
+
+    await this.db.transaction(async (tx) => {
+      for (const item of items) {
+        if (item.quantity <= 0) continue;
+
+        const [before] = await tx
+          .select({ available: inventoryItems.available })
+          .from(inventoryItems)
+          .where(
+            and(
+              eq(inventoryItems.companyId, companyId),
+              eq(inventoryItems.locationId, locationId),
+              eq(inventoryItems.productVariantId, item.variantId),
+            ),
+          )
+          .limit(1)
+          .execute();
+
+        const availableBefore = before?.available ?? 0;
+        if (availableBefore - item.quantity < 0) {
+          oversold.push({ variantId: item.variantId, quantity: item.quantity });
+        }
+
+        // Upsert-by-hand: most rows already exist (the guarded path
+        // above would have found and updated them); this only differs
+        // by having no floor on the result.
+        if (before) {
+          await tx
+            .update(inventoryItems)
+            .set({
+              available: sql<number>`${inventoryItems.available} - ${item.quantity}`,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(inventoryItems.companyId, companyId),
+                eq(inventoryItems.locationId, locationId),
+                eq(inventoryItems.productVariantId, item.variantId),
+              ),
+            )
+            .execute();
+        } else {
+          // No inventory_items row for this variant+location at all
+          // (never stocked here) — same edge case
+          // InventoryStockService.adjustInventoryInTx handles by
+          // reading the location's storeId first; mirrored here rather
+          // than reused since that method's own negative-stock guard is
+          // exactly what this path exists to bypass.
+          const loc = await tx.query.inventoryLocations.findFirst({
+            columns: { storeId: true },
+            where: (f, { and, eq }) =>
+              and(eq(f.companyId, companyId), eq(f.id, locationId)),
+          });
+
+          await tx.insert(inventoryItems).values({
+            companyId,
+            storeId: loc?.storeId,
+            locationId,
+            productVariantId: item.variantId,
+            available: -item.quantity,
+            reserved: 0,
+            safetyStock: 0,
+          } as any);
+        }
+
+        await this.ledger.logInTx(tx, {
+          companyId,
+          locationId,
+          productVariantId: item.variantId,
+          type: 'pos_deduct_forced',
+          deltaAvailable: -item.quantity,
+          ref: { refType: 'order', refId: orderId },
+          note: `Offline POS sale — Order #${orderNumber} (synced after the fact, stock guard bypassed)`,
+          meta: { availableBefore, requestedQty: item.quantity },
+        });
+
+        // No inventoryReservations row exists yet for this forced path
+        // (the guarded reserve above never succeeded), so there's
+        // nothing to release/mark-fulfilled there — available was
+        // deducted directly, matching what the guarded path's net
+        // effect would have been (reserve then immediately fulfill).
+      }
+
+      await this.markOrderFulfilledInTx(tx, companyId, orderId, actorUserId);
+    });
+
+    return oversold;
+  }
+
+  /**
+   * Reconstructs checkout()'s response shape from an already-completed
+   * order, for a retried offline-queue sync that matches an existing
+   * idempotencyKey. Returns null if no order has this key yet (the
+   * normal case — most sync attempts are the first and only one).
+   *
+   * Deliberately re-reads from the order/invoice/payment rows rather
+   * than caching the original response anywhere: the order is the
+   * single source of truth, and this way a sync retried much later
+   * (e.g. after a manual correction to the order) still reflects
+   * reality instead of a stale snapshot from the first attempt.
+   */
+  private async findByIdempotencyKey(
+    companyId: string,
+    idempotencyKey: string,
+  ) {
+    const [order] = await this.db
+      .select({
+        id: orders.id,
+        orderNumber: orders.orderNumber,
+        currency: orders.currency,
+        totalMinor: orders.totalMinor,
+        fulfillmentModel: orders.fulfillmentModel,
+      })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.companyId, companyId),
+          eq(orders.idempotencyKey, idempotencyKey),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    if (!order) return null;
+
+    const [invoice] = await this.db
+      .select({ id: invoices.id })
+      .from(invoices)
+      .where(
+        and(eq(invoices.companyId, companyId), eq(invoices.orderId, order.id)),
+      )
+      .limit(1)
+      .execute();
+
+    const [payment] = await this.db
+      .select({ id: payments.id })
+      .from(payments)
+      .where(
+        and(eq(payments.companyId, companyId), eq(payments.orderId, order.id)),
+      )
+      .limit(1)
+      .execute();
+
+    const [receipt] = payment
+      ? await this.db
+          .select({
+            id: paymentReceipts.id,
+            receiptNumber: paymentReceipts.receiptNumber,
+          })
+          .from(paymentReceipts)
+          .where(
+            and(
+              eq(paymentReceipts.companyId, companyId),
+              eq(paymentReceipts.paymentId, payment.id),
+            ),
+          )
+          .limit(1)
+          .execute()
+      : [undefined];
+
+    const totalMinor = Number(order.totalMinor ?? 0);
+
+    return {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      invoiceId: invoice?.id ?? null,
+      paymentId: payment?.id ?? null,
+      receiptId: receipt?.id ?? null,
+      receiptNumber: receipt?.receiptNumber ?? null,
+      totalMinor,
+      totalMajor: totalMinor / 100,
+      currency: order.currency,
+      fulfillmentModel: order.fulfillmentModel,
+    };
+  }
 
   /**
    * Removes an order that failed mid-checkout before any payment existed.
@@ -370,29 +908,195 @@ export class POSService {
     });
   }
 
+  /**
+   * The single tax that applies automatically at the till for a store —
+   * store-specific first (a tax row scoped to this exact storeId), and
+   * only if none exists, the company default (storeId IS NULL). Was
+   * previously store-only with no fallback, meaning any store without
+   * its own tax row silently applied no tax at all even when the
+   * company had a default tax with applyToPos on — the same
+   * store-then-fallback order TaxService.list() already uses elsewhere,
+   * just not shared code (that method returns every matching row for
+   * management UI; this needs exactly one, or none).
+   */
+  private async getApplicablePosTax(companyId: string, storeId: string) {
+    const activeAndPos = (extra: ReturnType<typeof eq>) =>
+      and(
+        eq(taxes.companyId, companyId),
+        eq(taxes.isActive, true),
+        // The till's own flag, so a tax can apply here without applying
+        // to the storefront (and vice versa). Defaults to true, so
+        // existing rows keep taxing POS sales exactly as before.
+        eq(taxes.applyToPos, true),
+        extra,
+      );
+
+    const [storeTax] = await this.db
+      .select()
+      .from(taxes)
+      .where(activeAndPos(eq(taxes.storeId, storeId)))
+      .orderBy(desc(taxes.isDefault), desc(taxes.createdAt))
+      .limit(1)
+      .execute();
+
+    if (storeTax) return storeTax;
+
+    const [defaultTax] = await this.db
+      .select()
+      .from(taxes)
+      .where(activeAndPos(sql`${taxes.storeId} IS NULL` as any))
+      .orderBy(desc(taxes.isDefault), desc(taxes.createdAt))
+      .limit(1)
+      .execute();
+
+    return defaultTax ?? null;
+  }
+
+  /** Read-only lookup for the POS UI to show/calculate the real tax
+   * rate instead of a hardcoded guess. */
+  async getPosTax(companyId: string, storeId: string) {
+    const tax = await this.getApplicablePosTax(companyId, storeId);
+    if (!tax) return null;
+    return {
+      id: tax.id,
+      name: tax.name,
+      rateBps: tax.rateBps,
+      isInclusive: tax.isInclusive,
+    };
+  }
+
+  /**
+   * The account a customer paying by transfer at the till should send
+   * money to — picked the same way online checkout picks it (marked for
+   * checkout, this store's own before a company-wide one, then sortOrder),
+   * so a customer is never told two different accounts. Only the fields
+   * the customer needs. On the POS channel rather than the bank-accounts
+   * API because that needs payments.read, which cashiers on the staff
+   * role don't have — same reasoning as getPosTax.
+   */
+  async getPosTransferAccount(companyId: string, storeId: string) {
+    const [account] = await this.db
+      .select({
+        bankName: bankAccounts.bankName,
+        accountName: bankAccounts.accountName,
+        accountNumber: bankAccounts.accountNumber,
+        sortCode: bankAccounts.sortCode,
+      })
+      .from(bankAccounts)
+      .where(
+        and(
+          eq(bankAccounts.companyId, companyId),
+          eq(bankAccounts.usableForCheckout, true),
+          or(eq(bankAccounts.storeId, storeId), isNull(bankAccounts.storeId)),
+        ),
+      )
+      // ASC puts NULLs last in Postgres: the store's own account first.
+      .orderBy(asc(bankAccounts.storeId), asc(bankAccounts.sortOrder))
+      .limit(1)
+      .execute();
+
+    return account ?? null;
+  }
+
+  /**
+   * Money in and out at the till over a window (the till sends its own
+   * local midnight as `from`, so "today" is the shop's day, not UTC's),
+   * by payment method — what a cashier needs to check the cash drawer and
+   * the bank app at closing.
+   *
+   * Taken: succeeded payments on POS orders at this store, dated by when
+   * the money arrived. Refunded: set against the method of the sale they
+   * reversed — POS has no split tender, so each sale has one payment
+   * method. Two sources, because the till's whole-sale refund
+   * (OrdersService.refundFulfilledOrder) writes no refunds row, only a
+   * 'refunded' order event; orders that do have refunds rows are counted
+   * from those instead, so nothing is counted twice.
+   */
+  async getPosDaySummary(
+    companyId: string,
+    storeId: string,
+    fromRaw: string,
+    toRaw?: string,
+  ) {
+    if (!storeId) throw new BadRequestException('storeId is required.');
+    const from = new Date(fromRaw);
+    const to = toRaw ? new Date(toRaw) : new Date();
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+      throw new BadRequestException('from and to must be valid dates.');
+    }
+    if (to <= from) {
+      throw new BadRequestException('to must be after from.');
+    }
+    if (to.getTime() - from.getTime() > 31 * 24 * 60 * 60 * 1000) {
+      throw new BadRequestException('The summary covers at most 31 days.');
+    }
+
+    const takenRes = await this.db.execute(sql`
+      SELECT p.method AS method,
+             COALESCE(SUM(p.amount_minor), 0)::bigint AS amount_minor,
+             COUNT(*)::int AS count
+      FROM payments p
+      JOIN orders o ON o.id = p.order_id
+      WHERE p.company_id = ${companyId}
+        AND o.store_id = ${storeId}
+        AND o.channel = 'pos'
+        AND p.status = 'succeeded'
+        AND COALESCE(p.received_at, p.created_at) >= ${from.toISOString()}::timestamptz
+        AND COALESCE(p.received_at, p.created_at) < ${to.toISOString()}::timestamptz
+      GROUP BY p.method
+    `);
+
+    const refundedRes = await this.db.execute(sql`
+      WITH pos_refunds AS (
+        SELECT r.order_id, r.amount_minor
+        FROM refunds r
+        JOIN orders o ON o.id = r.order_id
+        WHERE r.company_id = ${companyId}
+          AND o.store_id = ${storeId}
+          AND o.channel = 'pos'
+          AND r.created_at >= ${from.toISOString()}::timestamptz
+          AND r.created_at < ${to.toISOString()}::timestamptz
+        UNION ALL
+        SELECT e.order_id,
+               (SELECT COALESCE(SUM(p.amount_minor), 0)
+                FROM payments p
+                WHERE p.order_id = e.order_id AND p.status = 'succeeded')
+        FROM order_events e
+        JOIN orders o ON o.id = e.order_id
+        WHERE e.company_id = ${companyId}
+          AND o.store_id = ${storeId}
+          AND o.channel = 'pos'
+          AND e.type = 'refunded'
+          AND e.created_at >= ${from.toISOString()}::timestamptz
+          AND e.created_at < ${to.toISOString()}::timestamptz
+          AND NOT EXISTS (SELECT 1 FROM refunds r2 WHERE r2.order_id = e.order_id)
+      )
+      SELECT COALESCE(
+               (SELECT p.method::text
+                FROM payments p
+                WHERE p.order_id = pr.order_id AND p.status = 'succeeded'
+                ORDER BY p.created_at
+                LIMIT 1),
+               'other'
+             ) AS method,
+             COALESCE(SUM(pr.amount_minor), 0)::bigint AS amount_minor,
+             COUNT(*)::int AS count
+      FROM pos_refunds pr
+      GROUP BY 1
+    `);
+
+    const rowsOf = (res: unknown): any[] =>
+      Array.isArray(res) ? res : ((res as any)?.rows ?? []);
+
+    return buildPosDaySummary(rowsOf(takenRes), rowsOf(refundedRes), from, to);
+  }
+
   private async applyStoreTax(
     companyId: string,
     storeId: string,
     invoiceId: string,
   ) {
-    // The tax that applies at the till for this store
-    const [tax] = await this.db
-      .select()
-      .from(taxes)
-      .where(
-        and(
-          eq(taxes.companyId, companyId),
-          eq(taxes.storeId, storeId),
-          eq(taxes.isActive, true),
-          // The till's own flag, so a tax can apply here without applying
-          // to the storefront (and vice versa). Defaults to true, so
-          // existing rows keep taxing POS sales exactly as before.
-          eq(taxes.applyToPos, true),
-        ),
-      )
-      .orderBy(desc(taxes.isDefault), desc(taxes.createdAt))
-      .limit(1)
-      .execute();
+    const tax = await this.getApplicablePosTax(companyId, storeId);
 
     if (!tax) return; // no tax applies at the till — skip
 

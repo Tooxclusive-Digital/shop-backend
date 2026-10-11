@@ -19,11 +19,12 @@ import {
   orderCustomItems,
   invoiceSeries,
   customers,
-  customerAddresses,
   productVariants,
   products,
 } from 'src/infrastructure/drizzle/schema';
 import { InvoiceTotalsService } from './invoice-totals.service';
+import { InvoiceCustomerSnapshot } from './invoice-customer-snapshot';
+import { loadCustomerBillTo } from './load-customer-bill-to';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { CreateInvoiceFromOrderInput } from './inputs/create-invoice-from-order.input';
@@ -133,22 +134,11 @@ export class InvoiceService {
     // fail invoice creation outright, so it is verified first and left
     // null when the customer is gone. customerSnapshot still carries the
     // name for the printed document.
-    const rawCustomerId =
-      (ord as any).customerId ?? (ord as any).customer_id ?? null;
-    let resolvedCustomerId: string | null = null;
-    if (rawCustomerId) {
-      const [existingCustomer] = await tx
-        .select({ id: customers.id })
-        .from(customers)
-        .where(
-          and(
-            eq(customers.id, rawCustomerId),
-            eq(customers.companyId, companyId),
-          ),
-        )
-        .limit(1);
-      resolvedCustomerId = existingCustomer?.id ?? null;
-    }
+    const resolvedCustomerId = await this.existingCustomerIdTx(
+      tx,
+      companyId,
+      (ord as any).customerId ?? (ord as any).customer_id ?? null,
+    );
 
     const [inv] = await tx
       .insert(invoices)
@@ -309,6 +299,53 @@ export class InvoiceService {
     return inv;
   }
 
+  // The customer id, or null when that customer no longer exists — production
+  // has orders pointing at deleted customer rows (see createDraftFromOrder).
+  private async existingCustomerIdTx(
+    tx: TxOrDb,
+    companyId: string,
+    customerId: string | null,
+  ): Promise<string | null> {
+    if (!customerId) return null;
+    const [row] = await tx
+      .select({ id: customers.id })
+      .from(customers)
+      .where(
+        and(eq(customers.id, customerId), eq(customers.companyId, companyId)),
+      )
+      .limit(1)
+      .execute();
+    return row?.id ?? null;
+  }
+
+  // Who an invoice bills: its order's current customer, else its own link.
+  private async currentCustomerIdTx(
+    tx: TxOrDb,
+    companyId: string,
+    ref: { orderId: string | null; customerId: string | null },
+  ): Promise<string | null> {
+    let customerId = ref.customerId;
+    if (ref.orderId) {
+      const [ord] = await tx
+        .select({ customerId: orders.customerId })
+        .from(orders)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, ref.orderId)))
+        .limit(1)
+        .execute();
+      customerId = ord?.customerId ?? customerId;
+    }
+    return this.existingCustomerIdTx(tx, companyId, customerId);
+  }
+
+  // The Bill To block for a customer (see loadCustomerBillTo).
+  private buildCustomerSnapshotTx(
+    tx: TxOrDb,
+    companyId: string,
+    customerId: string,
+  ): Promise<InvoiceCustomerSnapshot | null> {
+    return loadCustomerBillTo(tx, companyId, customerId);
+  }
+
   async syncFromOrder(
     orderId: string,
     companyId: string,
@@ -353,10 +390,25 @@ export class InvoiceService {
       (ord as any)?.shippingMethod ??
       'Shipping';
 
-    // ✅ Update discount on invoice
+    // A draft bills whoever the order's customer is now, including one
+    // attached on the order page after the invoice was created. A snapshot
+    // taken for a previous customer is dropped so issuing rebuilds it.
+    const customerId = await this.existingCustomerIdTx(
+      tx,
+      companyId,
+      (ord as any).customerId ?? null,
+    );
+    const customerChanged =
+      !!customerId && customerId !== (invoice.customerId ?? null);
+
+    // ✅ Update discount (and customer) on invoice
     await tx
       .update(invoices)
-      .set({ discountMinor: orderDiscountMinor, updatedAt: new Date() })
+      .set({
+        discountMinor: orderDiscountMinor,
+        ...(customerChanged ? { customerId, customerSnapshot: null } : {}),
+        updatedAt: new Date(),
+      })
       .where(eq(invoices.id, invoice.id))
       .execute();
 
@@ -680,8 +732,17 @@ export class InvoiceService {
       (l) => l.meta?.kind === 'shipping',
     );
 
-    // Calculate totals on taxable lines only
-    const taxableTotals = this.totals.calcInvoice(
+    // Shipping total — no tax
+    const shippingMinor = shippingLines.reduce(
+      (sum, l) => sum + Number(l.lineTotalMinor ?? 0),
+      0,
+    );
+
+    const {
+      subtotalMinor,
+      taxMinor,
+      totalMinor: totalAfterDiscount,
+    } = this.totals.calcDiscountedTotals(
       taxableLines.map((l) => ({
         quantity: Number(l.quantity),
         unitPriceMinor: Number(l.unitPriceMinor),
@@ -691,31 +752,8 @@ export class InvoiceService {
           taxExempt: Boolean(l.taxExempt),
         },
       })),
-    );
-
-    // Shipping total — no tax
-    const shippingMinor = shippingLines.reduce(
-      (sum, l) => sum + Number(l.lineTotalMinor ?? 0),
-      0,
-    );
-
-    // ✅ Apply discount only to taxable subtotal, not shipping
-    const taxableBase = Math.max(
-      taxableTotals.subtotalMinor - orderDiscountMinor,
-      0,
-    );
-    const discountRatio =
-      taxableTotals.subtotalMinor > 0
-        ? taxableBase / taxableTotals.subtotalMinor
-        : 1;
-    const taxAfterDiscount = Math.round(taxableTotals.taxMinor * discountRatio);
-
-    // Final totals
-    const subtotalMinor = taxableTotals.subtotalMinor + shippingMinor;
-    const taxMinor = taxAfterDiscount;
-    const totalAfterDiscount = Math.max(
-      taxableBase + taxAfterDiscount + shippingMinor,
-      0,
+      orderDiscountMinor,
+      shippingMinor,
     );
 
     const paidMinor = Number(inv.paidMinor ?? 0);
@@ -776,20 +814,6 @@ export class InvoiceService {
         throw new BadRequestException(`Invalid date value: ${String(v)}`);
       }
       return d;
-    };
-
-    // ✅ Reusable address select fields
-    const addressSelectFields = {
-      line1: customerAddresses.line1,
-      line2: customerAddresses.line2,
-      city: customerAddresses.city,
-      state: customerAddresses.state,
-      postalCode: customerAddresses.postalCode,
-      country: customerAddresses.country,
-      addressee: customerAddresses.addressee,
-      companyName: customerAddresses.companyName,
-      firstName: customerAddresses.firstName,
-      lastName: customerAddresses.lastName,
     };
 
     const run = async (tx: TxOrDb) => {
@@ -948,106 +972,24 @@ export class InvoiceService {
         footerNote: branding?.footerNote ?? null,
       };
 
-      // ✅ Customer snapshot — look up from customers table via order's customerId
+      // ✅ Customer snapshot — the order's current customer, else the invoice's own link
       let customerSnapshot = inv.customer_snapshot ?? null;
 
       if (!customerSnapshot) {
-        const orderId = inv.order_id ?? inv.orderId ?? null;
-        let customerId: string | null = null;
-
-        if (orderId) {
-          const orderRes = await tx.execute(
-            sql`SELECT customer_id FROM orders WHERE id = ${orderId} AND company_id = ${companyId} LIMIT 1` as any,
-          );
-          const order = firstRow<any>(orderRes);
-          customerId = order?.customer_id ?? null;
-        }
-
-        if (customerId) {
-          const [customer] = await tx
-            .select({
-              displayName: customers.displayName,
-              billingEmail: customers.billingEmail,
-              phone: customers.phone,
-              taxId: customers.taxId,
-              companyName: customers.companyName,
-            })
-            .from(customers)
-            .where(
-              and(
-                eq(customers.id, customerId),
-                eq(customers.companyId, companyId),
-              ),
-            )
-            .limit(1)
-            .execute();
-
-          // ✅ Step 1 — try default billing address
-          let [address] = await tx
-            .select(addressSelectFields)
-            .from(customerAddresses)
-            .where(
-              and(
-                eq(customerAddresses.customerId, customerId),
-                eq(customerAddresses.companyId, companyId),
-                eq(customerAddresses.isDefaultBilling, true),
-              ),
-            )
-            .limit(1)
-            .execute();
-
-          // ✅ Step 2 — fallback: try default shipping, then any address
-          if (!address) {
-            [address] = await tx
-              .select(addressSelectFields)
-              .from(customerAddresses)
-              .where(
-                and(
-                  eq(customerAddresses.customerId, customerId),
-                  eq(customerAddresses.companyId, companyId),
-                ),
-              )
-              .orderBy(sql`is_default_shipping DESC, created_at ASC`)
-              .limit(1)
-              .execute();
-          }
-
-          if (customer) {
-            const addressName =
-              (address?.addressee ??
-                [address?.firstName, address?.lastName]
-                  .filter(Boolean)
-                  .join(' ')
-                  .trim()) ||
-              null;
-
-            customerSnapshot = {
-              name: addressName ?? customer.displayName,
-              email: customer.billingEmail ?? '',
-              phone: customer.phone ?? '',
-              taxId: customer.taxId ?? '',
-              companyName: address?.companyName ?? customer.companyName ?? '',
-              address: address
-                ? [
-                    address.line1,
-                    address.line2,
-                    address.city,
-                    address.state,
-                    address.postalCode,
-                    address.country,
-                  ]
-                    .filter(Boolean)
-                    .join(', ')
-                : '',
-            };
-          }
-        }
+        const customerId = await this.currentCustomerIdTx(tx, companyId, {
+          orderId: inv.order_id ?? null,
+          customerId: inv.customer_id ?? null,
+        });
+        customerSnapshot = customerId
+          ? await this.buildCustomerSnapshotTx(tx, companyId, customerId)
+          : null;
       }
 
       // ✅ Normalise existing snapshot to always have all fields
       if (customerSnapshot) {
         customerSnapshot = {
           name: customerSnapshot.name ?? 'Customer',
+          attention: customerSnapshot.attention ?? '',
           email: customerSnapshot.email ?? '',
           phone: customerSnapshot.phone ?? '',
           taxId: customerSnapshot.taxId ?? '',
@@ -1059,6 +1001,7 @@ export class InvoiceService {
       // Final fallback
       customerSnapshot = customerSnapshot ?? {
         name: 'Customer',
+        attention: '',
         email: '',
         phone: '',
         taxId: '',
@@ -1295,6 +1238,19 @@ export class InvoiceService {
       )
       .execute();
 
+    // A draft's Bill To is only frozen when it is issued. Until then, show
+    // the one issuing would print, so the draft names its customer.
+    if (inv.status === 'draft' && !inv.customerSnapshot) {
+      const customerId = await this.currentCustomerIdTx(this.db, companyId, {
+        orderId: inv.orderId ?? null,
+        customerId: inv.customerId ?? null,
+      });
+      const preview = customerId
+        ? await this.buildCustomerSnapshotTx(this.db, companyId, customerId)
+        : null;
+      return { invoice: { ...inv, customerSnapshot: preview }, lines };
+    }
+
     return { invoice: inv, lines };
   }
 
@@ -1454,11 +1410,32 @@ export class InvoiceService {
         ${invoices.number} ILIKE ${q}
         OR ${invoices.meta}->>'orderNumber' ILIKE ${q}
         OR ${invoices.customerSnapshot}->>'name' ILIKE ${q}
+        OR (${invoices.customerSnapshot} IS NULL AND ${customers.displayName} ILIKE ${q})
       )` as any,
       );
     }
 
     const where = and(...whereClauses);
+
+    // Drafts have no frozen Bill To yet; the order's current customer (else
+    // the invoice's own link) stands in for it, as on the invoice page.
+    const orderJoin = and(
+      eq(orders.id, invoices.orderId),
+      eq(orders.companyId, invoices.companyId),
+    );
+    const customerJoin = and(
+      eq(customers.companyId, invoices.companyId),
+      eq(
+        customers.id,
+        sql`coalesce(${orders.customerId}, ${invoices.customerId})`,
+      ),
+    );
+    const draftPreview = sql`case when ${invoices.status} = 'draft' and ${customers.id} is not null then jsonb_build_object(
+      'name', coalesce(nullif(trim(${customers.displayName}), ''), 'Customer'),
+      'email', coalesce(${customers.billingEmail}, ''),
+      'phone', coalesce(${customers.phone}, ''),
+      'companyName', coalesce(${customers.companyName}, '')
+    ) end`;
 
     // Run rows + count in parallel
     const [rows, [{ count }]] = await Promise.all([
@@ -1481,9 +1458,11 @@ export class InvoiceService {
           createdAt: invoices.createdAt,
           updatedAt: invoices.updatedAt,
           meta: invoices.meta,
-          customerSnapshot: invoices.customerSnapshot,
+          customerSnapshot: sql<any>`coalesce(${invoices.customerSnapshot}, ${draftPreview})`,
         })
         .from(invoices)
+        .leftJoin(orders, orderJoin)
+        .leftJoin(customers, customerJoin)
         .where(where)
         .orderBy(sql`${invoices.createdAt} DESC` as any)
         .limit(limit)
@@ -1493,6 +1472,8 @@ export class InvoiceService {
       this.db
         .select({ count: sql<number>`cast(count(*) as int)` })
         .from(invoices)
+        .leftJoin(orders, orderJoin)
+        .leftJoin(customers, customerJoin)
         .where(where)
         .execute(),
     ]);

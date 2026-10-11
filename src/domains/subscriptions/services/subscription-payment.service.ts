@@ -15,7 +15,9 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import {
   BillingCycle,
+  BillingProvider,
   billingCycleEnum,
+  SubscriptionStatus,
 } from 'src/infrastructure/drizzle/schema/enum.schema';
 import { BillingPaystackService } from './billing-paystack.service';
 import { isEnterprisePlan } from '../plan-tier';
@@ -25,10 +27,37 @@ import { CreditService } from 'src/domains/subscriptions/credits/credits.service
 import { priceForCycle, creditsForCycle } from '../billing-cycle';
 import { nanoid } from 'nanoid';
 
+/** What a verified Paystack charge says about where the money went. */
+export type BillingCharge = {
+  subaccountCode: string | null;
+  currency: string | null;
+};
+
+export function billingChargeFrom(data: any): BillingCharge {
+  return {
+    subaccountCode: data?.subaccount?.subaccount_code ?? null,
+    currency: data?.currency ?? null,
+  };
+}
+
 function toBillingCycle(value: unknown): BillingCycle {
   return billingCycleEnum.enumValues.includes(value as BillingCycle)
     ? (value as BillingCycle)
     : 'monthly';
+}
+
+// A live store subscription keeps renewing on Apple's/Google's side, so a Paystack charge on top bills twice.
+function assertNotBilledByAppStore(
+  sub: { billingProvider: BillingProvider; status: SubscriptionStatus } | null,
+): void {
+  if (!sub || sub.billingProvider === 'paystack') return;
+  if (sub.status !== 'active' && sub.status !== 'past_due') return;
+
+  const store =
+    sub.billingProvider === 'apple' ? 'the App Store' : 'Google Play';
+  throw new BadRequestException(
+    `This subscription is billed through ${store}. Change or renew it there instead.`,
+  );
 }
 
 @Injectable()
@@ -53,6 +82,8 @@ export class SubscriptionPaymentService {
     callbackUrl?: string,
     actor?: { id: string; ip?: string },
   ) {
+    assertNotBilledByAppStore(await this.subscriptions.getByCompany(companyId));
+
     const [plan] = await this.db
       .select()
       .from(subscriptionPlans)
@@ -125,6 +156,40 @@ export class SubscriptionPaymentService {
     };
   }
 
+  // Billing shares a Paystack account with every storefront, so a shopper's charge verifies here too; only a full-price charge to SalesCenta itself buys a plan.
+  private async assertPlanCharge(
+    planId: string,
+    billingCycle: BillingCycle,
+    amountNGN: number,
+    charge: BillingCharge,
+    paystackReference: string,
+  ) {
+    const plan = await this.plans.getById(planId);
+    const price = priceForCycle(plan, billingCycle);
+
+    const problem =
+      isEnterprisePlan(plan.name) || plan.name === 'Free'
+        ? `${plan.name} cannot be bought online`
+        : charge.subaccountCode
+          ? `paid to merchant subaccount ${charge.subaccountCode}`
+          : charge.currency && charge.currency !== 'NGN'
+            ? `paid in ${charge.currency}`
+            : !(price > 0) || amountNGN < price
+              ? `paid ${amountNGN}, ${plan.name} ${billingCycle} costs ${price}`
+              : null;
+
+    if (problem) {
+      this.logger.error(
+        `[SubscriptionPayment][ALERT] refusing ${paystackReference}: ${problem}`,
+      );
+      throw new BadRequestException(
+        'This payment cannot be used for a subscription.',
+      );
+    }
+
+    return plan;
+  }
+
   // ── Confirm after webhook charge.success ──────────────────
   async confirm(
     companyId: string,
@@ -132,8 +197,17 @@ export class SubscriptionPaymentService {
     billingCycle: BillingCycle,
     paystackReference: string,
     amountNGN: number,
+    charge: BillingCharge,
     paystackCustomerCode?: string, // ← add
   ): Promise<void> {
+    const plan = await this.assertPlanCharge(
+      planId,
+      billingCycle,
+      amountNGN,
+      charge,
+      paystackReference,
+    );
+
     // Idempotency gate: the invoice insert goes FIRST, racing on the
     // unique paystack_reference index. Whichever caller wins the insert
     // (client verify vs. webhook, retries, double-taps) performs the side
@@ -174,7 +248,6 @@ export class SubscriptionPaymentService {
       },
     );
 
-    const plan = await this.plans.getById(planId);
     const creditsGranted = creditsForCycle(plan, billingCycle);
     if (creditsGranted > 0) {
       await this.credits.topUp(
@@ -209,12 +282,23 @@ export class SubscriptionPaymentService {
       throw new BadRequestException('Plan ID missing from payment metadata.');
     }
 
+    // initiate() stamps the paying company on the charge; a charge another company started can't activate this one.
+    if (meta?.companyId !== companyId) {
+      this.logger.error(
+        `[SubscriptionPayment][ALERT] company ${companyId} tried to confirm ${reference}, started by ${meta?.companyId ?? 'nobody'}`,
+      );
+      throw new BadRequestException(
+        'This payment cannot be used for a subscription.',
+      );
+    }
+
     await this.confirm(
       companyId,
       planId,
       billingCycle,
       reference,
       amountNGN,
+      billingChargeFrom(result.raw),
       paystackCustomerCode, // ← pass through
     );
   }
@@ -227,6 +311,7 @@ export class SubscriptionPaymentService {
   ): Promise<{ reference: string; authorizationUrl: string }> {
     // ── Get current subscription + plan ──────────────────────
     const sub = await this.subscriptions.getByCompanyOrThrow(companyId);
+    assertNotBilledByAppStore(sub);
     const plan = await this.plans.getById(sub.planId);
 
     if (isEnterprisePlan(plan.name) || plan.name === 'Free') {

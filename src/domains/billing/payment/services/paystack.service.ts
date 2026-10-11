@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
@@ -12,13 +13,9 @@ import * as crypto from 'crypto';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
-  orders,
+  bankAccounts,
   paymentMethods,
-  stores,
 } from 'src/infrastructure/drizzle/schema';
-import { OrdersService } from 'src/domains/commerce/orders/orders.service';
-import { PaymentService } from './payment.service';
-import { OrderPaidAdminNotificationService } from 'src/domains/notification/email/services/order-paid.service';
 import {
   PaystackSubaccountsService,
   type PaystackSubaccountConfig,
@@ -98,20 +95,24 @@ function num(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null;
 }
 
+export class PaystackTransactionNotFoundException extends BadRequestException {}
+
 @Injectable()
 export class PaystackService {
   private readonly baseUrl = 'https://api.paystack.co';
+  private readonly logger = new Logger(PaystackService.name);
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DbType,
     private readonly http: HttpService,
-    private readonly order: OrdersService,
-    private readonly payment: PaymentService,
-    private readonly orderPaidAdmin: OrderPaidAdminNotificationService,
     private readonly subaccounts: PaystackSubaccountsService,
   ) {}
 
-  private async getStorePaystackMethod(companyId: string, storeId: string) {
+  private async getStorePaystackMethod(
+    companyId: string,
+    storeId: string,
+    { requireEnabled = true } = {},
+  ) {
     const rows = await this.db
       .select()
       .from(paymentMethods)
@@ -131,7 +132,7 @@ export class PaystackService {
       throw new NotFoundException('Paystack is not configured for this store');
     }
 
-    if (!row.isEnabled) {
+    if (requireEnabled && !row.isEnabled) {
       throw new BadRequestException('Paystack is disabled for this store');
     }
     return row;
@@ -190,6 +191,29 @@ export class PaystackService {
       secretKey: config.secretKey,
       subaccountCode: null as string | null,
     };
+  }
+
+  /**
+   * The key to ask Paystack about a payment that was already made. Unlike
+   * starting one, it doesn't need a current payout account or Paystack
+   * still switched on: a store that stopped payouts or turned card off
+   * still has to see through the payments shoppers already made.
+   */
+  private async getVerifyKey(companyId: string, storeId: string) {
+    if (await this.subaccounts.usesSubaccount(companyId)) {
+      return getPlatformSecretKey();
+    }
+
+    const method = await this.getStorePaystackMethod(companyId, storeId, {
+      requireEnabled: false,
+    });
+    const secretKey = (method.config as PaystackConfig | null)?.secretKey;
+    if (!secretKey) {
+      throw new BadRequestException(
+        'Paystack secret key is missing for this store',
+      );
+    }
+    return secretKey;
   }
 
   private toSubunit(amount: number) {
@@ -303,15 +327,27 @@ export class PaystackService {
       throw new BadRequestException('reference is required');
     }
 
-    const { secretKey } = await this.getSecretKey(companyId, storeId);
+    const secretKey = await this.getVerifyKey(companyId, storeId);
 
-    const response = await firstValueFrom(
-      this.http.get(`${this.baseUrl}/transaction/verify/${reference}`, {
-        headers: {
-          Authorization: `Bearer ${secretKey}`,
-        },
-      }),
-    );
+    let response: { data: any };
+    try {
+      response = await firstValueFrom(
+        this.http.get(`${this.baseUrl}/transaction/verify/${reference}`, {
+          headers: {
+            Authorization: `Bearer ${secretKey}`,
+          },
+        }),
+      );
+    } catch (err: any) {
+      const status = err?.response?.status;
+      const message = err?.response?.data?.message ?? err?.message;
+      this.logger.warn(`[Paystack] verify ${reference}: ${status} ${message}`);
+      // Paystack's answer for a reference it has no transaction under; a "not paid", not a server error.
+      if (status === 400 || status === 404) {
+        throw new PaystackTransactionNotFoundException(message);
+      }
+      throw err;
+    }
 
     const body = response.data;
 
@@ -340,113 +376,33 @@ export class PaystackService {
     };
   }
 
-  async verifyAndSyncOrder(
-    companyId: string,
-    storeId: string,
-    reference: string,
-  ) {
-    const result = await this.verifyTransaction(companyId, storeId, reference);
+  // Every split merchant charges on our Paystack account, so verifying a reference proves it was paid, not who it was paid to.
+  async assertPaidToCompany(companyId: string, charge: any): Promise<void> {
+    // Own-keys merchants were verified against their own account.
+    if (!(await this.subaccounts.usesSubaccount(companyId))) return;
 
-    const orderId = result.raw?.metadata?.orderId ?? null;
-
-    if (!orderId && !result.reference) {
-      throw new BadRequestException('Unable to resolve order from payment');
-    }
-
-    const [order] = await this.db
-      .select()
-      .from(orders)
-      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
-      .execute();
-
-    if (!order) {
-      throw new NotFoundException('Order not found for this payment');
-    }
-
-    if (result.verified) {
-      const finalizeResult = await this.payment.finalizeGatewayPaymentForOrder({
-        companyId,
-        storeId,
-        orderId: (order.id as string) ?? null,
-        provider: 'paystack',
-        providerRef: result.reference,
-        providerEventId: null,
-        amountMinor: Math.round(Number(result.amount ?? 0) * 100),
-        currency: 'NGN',
-        paidAt: result.paidAt ?? null,
-        // Where the money actually went. Captured now because Paystack is
-        // the only other record of it, and walking their API per transaction
-        // to rebuild this later is far worse than one write here.
-        platformFeeMinor: result.split.platformFeeMinor,
-        gatewayFeeMinor: result.split.gatewayFeeMinor,
-        merchantSettledMinor: result.split.merchantSettledMinor,
-        settlementModel: result.split.settlementModel,
-        meta: {
-          gatewayResponse: result.gatewayResponse ?? null,
-          channel: result.channel ?? null,
-          authorization: result.authorization ?? null,
-          customer: result.customer ?? null,
-          raw: result.raw ?? null,
-        },
-        confirmedByUserId: null,
-      });
-
-      // A booking order's deposit payment finalizes successfully here but
-      // doesn't fully pay the order — orderFullyPaid is false in that
-      // case, and the "order paid" admin email below must not fire yet.
-      // Idempotent-replay results don't carry this field; default to true
-      // there to preserve existing behavior exactly.
-      const orderFullyPaid = (finalizeResult as any).orderFullyPaid !== false;
-
-      if (orderFullyPaid) {
-        // Fetch store for admin email(s)
-        const [store] = await this.db
-          .select()
-          .from(stores)
-          .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+    // Our initialize always names the store's subaccount; a charge without one was made some other way.
+    const code: string | null = charge?.subaccount?.subaccount_code ?? null;
+    const [ours] = code
+      ? await this.db
+          .select({ id: bankAccounts.id })
+          .from(bankAccounts)
+          .where(
+            and(
+              eq(bankAccounts.companyId, companyId),
+              eq(bankAccounts.paystackSubaccountCode, code),
+            ),
+          )
           .limit(1)
-          .execute();
+          .execute()
+      : [];
 
-        const adminEmails: string[] = [
-          store?.storeEmail,
-          // store?.notificationEmails ?? [],  ← add this column later
-        ].filter(Boolean) as string[];
-
-        if (adminEmails.length === 0) {
-          console.warn(
-            'verifyAndSyncOrder: no admin email to send to — store.storeEmail is empty',
-            { companyId, storeId },
-          );
-        }
-
-        await Promise.all(
-          adminEmails.map((toEmail) =>
-            this.orderPaidAdmin
-              .sendOrderPaidAdminEmail({
-                toEmail,
-                orderId: order.id as string,
-                reference: result.reference,
-                amount: result.amount,
-                currency: result.currency ?? 'NGN',
-                channel: result.channel ?? null,
-                paidAt: result.paidAt ?? null,
-                storeName: store?.name ?? undefined,
-              })
-              .catch((err) =>
-                console.error(
-                  `Failed to send admin order-paid email to ${toEmail}:`,
-                  err,
-                ),
-              ),
-          ),
-        );
-      }
+    if (!ours) {
+      this.logger.error(
+        `[Paystack][ALERT] ${charge?.reference} was paid to ${code ?? 'no subaccount'}, not company ${companyId}; refusing it`,
+      );
+      throw new BadRequestException('This payment was not made to this store.');
     }
-
-    return {
-      ...result,
-      orderId: order.id,
-    };
   }
 
   async validateWebhookForStore(
@@ -456,7 +412,7 @@ export class PaystackService {
     storeId: string,
   ): Promise<boolean> {
     try {
-      const { secretKey } = await this.getSecretKey(companyId, storeId);
+      const secretKey = await this.getVerifyKey(companyId, storeId);
       return this.validateWebhookSignature(rawBody, signature, secretKey);
     } catch {
       return false;

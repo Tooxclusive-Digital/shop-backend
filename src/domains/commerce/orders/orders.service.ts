@@ -7,6 +7,7 @@ import {
 import { aliasedTable, and, desc, eq, gte, ilike, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
+import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { User } from 'src/domains/iam/types/user.type';
@@ -30,6 +31,7 @@ import {
   services,
   media,
   appointments,
+  pickupLocations,
 } from 'src/infrastructure/drizzle/schema';
 
 // Fallback image for default variants that have no image of their own.
@@ -39,13 +41,19 @@ import {
   decodeCursor,
   sliceCursorPage,
 } from 'src/infrastructure/pagination/cursor';
-import { InventoryStockService } from '../inventory/services/inventory-stock.service';
+import {
+  InventoryStockService,
+  sumQtyByVariant,
+} from '../inventory/services/inventory-stock.service';
+import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
 import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { RecordOrderPaymentInput } from './input/record-order-payment.type';
 import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
+import { orderAddressFromSaved } from './order-address';
+import { toStorefrontOrderView } from './storefront-order-view';
 
 @Injectable()
 export class OrdersService {
@@ -53,11 +61,13 @@ export class OrdersService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
     private readonly stock: InventoryStockService,
+    private readonly ledger: InventoryLedgerService,
     private readonly zohoBooks: ZohoBooksService,
     private readonly notifications: NotificationsService,
     private readonly paymentService: PaymentService,
     private readonly loyalty: LoyaltyService,
     private readonly audit: AuditLogService,
+    private readonly invoiceService: InvoiceService,
   ) {}
 
   // -----------------------
@@ -296,28 +306,50 @@ export class OrdersService {
 
     const customItems = customRows.map((c) => ({
       id: c.id,
-      variantId: null,
       name: c.name,
-      sku: null,
       quantity: c.quantity,
       unitPrice: c.unitPrice,
       lineTotal: c.lineTotal,
-      note: c.note ?? null,
       imageUrl: null,
-      isCustom: true,
     }));
 
-    const events = await this.db
-      .select()
-      .from(orderEvents)
-      .where(
-        and(
-          eq(orderEvents.companyId, companyId),
-          eq(orderEvents.orderId, orderId),
-        ),
-      )
-      .orderBy(desc(orderEvents.createdAt))
-      .execute();
+    const [pickupLocation] = order.pickupLocationId
+      ? await this.db
+          .select({
+            name: pickupLocations.name,
+            address: pickupLocations.address,
+            state: pickupLocations.state,
+            instructions: pickupLocations.instructions,
+          })
+          .from(pickupLocations)
+          .where(
+            and(
+              eq(pickupLocations.companyId, companyId),
+              eq(pickupLocations.id, order.pickupLocationId),
+            ),
+          )
+          .limit(1)
+          .execute()
+      : [];
+
+    // Only for the greeting and the "confirmation sent to" line, when the
+    // checkout didn't capture a name or email of its own (pickup orders).
+    const [customer] = order.customerId
+      ? await this.db
+          .select({
+            firstName: customers.firstName,
+            billingEmail: customers.billingEmail,
+          })
+          .from(customers)
+          .where(
+            and(
+              eq(customers.companyId, companyId),
+              eq(customers.id, order.customerId),
+            ),
+          )
+          .limit(1)
+          .execute()
+      : [];
 
     // ✅ Payment (storefront-safe)
     const payRows = await this.db
@@ -381,15 +413,10 @@ export class OrdersService {
         : remainingMinor;
 
     let evidenceCount = 0;
-    let lastEvidenceUrl: string | null = null;
 
     if (payment?.id) {
-      const evidenceRows = await this.db
-        .select({
-          id: paymentFiles.id,
-          url: paymentFiles.url,
-          createdAt: paymentFiles.createdAt,
-        })
+      const [row] = await this.db
+        .select({ count: sql<number>`count(*)` })
         .from(paymentFiles)
         .where(
           and(
@@ -397,22 +424,22 @@ export class OrdersService {
             eq(paymentFiles.paymentId, payment.id),
           ),
         )
-        .orderBy(desc(paymentFiles.createdAt))
         .execute();
 
-      evidenceCount = evidenceRows.length;
-      lastEvidenceUrl = evidenceRows?.[0]?.url ?? null;
+      evidenceCount = Number(row?.count ?? 0);
     }
 
-    return {
-      ...order,
+    return toStorefrontOrderView({
+      order,
       items: [...items, ...customItems],
-      events,
-      payment: payment ? { ...payment, evidenceCount, lastEvidenceUrl } : null,
+      pickupLocation: pickupLocation ?? null,
+      customer: customer ?? null,
+      payment,
+      evidenceCount,
       alreadyPaidMinor,
       remainingMinor,
       amountDueNowMinor,
-    };
+    });
   }
 
   // -----------------------
@@ -681,7 +708,19 @@ export class OrdersService {
   // POST /orders/:id/pay
   // -----------------------
   async markPaid(companyId: string, orderId: string, user?: User, ip?: string) {
+    let reinstated: Awaited<
+      ReturnType<InventoryStockService['reinstateExpiredOrderInTx']>
+    > | null = null;
+
     const result = await this.db.transaction(async (tx) => {
+      // An order auto-cancelled when its stock hold ran out is brought back
+      // first (stock re-reserved), so it can be marked paid like any other.
+      reinstated = await this.stock.reinstateExpiredOrderInTx(
+        tx,
+        companyId,
+        orderId,
+      );
+
       const [before] = await tx
         .select()
         .from(orders)
@@ -718,6 +757,22 @@ export class OrdersService {
     });
 
     await this.cache.bumpCompanyVersion(companyId);
+
+    const shortfalls = (reinstated as { shortfalls?: unknown[] } | null)
+      ?.shortfalls;
+    if (shortfalls?.length) {
+      this.notifications
+        .create({
+          companyId,
+          storeId: (result as any).storeId,
+          type: 'stock_oversold',
+          title: 'Paid order is short of stock',
+          body: `Order #${(result as any).orderNumber ?? orderId} was paid after its stock hold expired, and ${shortfalls.length} item(s) have sold out since. Restock or refund.`,
+          data: { orderId, shortfalls },
+          channel: 'both',
+        })
+        .catch(console.error);
+    }
 
     // Credit loyalty points for the paying customer (fire-and-forget)
     this.loyalty
@@ -788,6 +843,34 @@ export class OrdersService {
       .execute();
 
     if (inv && inv.status !== 'paid' && inv.status !== 'void') {
+      // This endpoint (POST /orders/:id/record-payment) is the order
+      // page's "Record Payment" action — reachable from any plan, not just
+      // Enterprise. Enterprise's own invoices are always auto-issued right
+      // after creation (see pos.service.ts / manual-orders.service.ts's
+      // submitForPayment), so in practice a still-draft invoice here means
+      // a non-Enterprise company that opted into billing.invoicing_enabled
+      // — the same "customer-facing invoicing without Enterprise" path
+      // isInvoicingEnabled describes — landing on an order whose invoice
+      // was created as a draft and never separately issued (that only
+      // happens today via the dedicated invoice page's own "Issue
+      // invoice" button, which this flow doesn't route through).
+      //
+      // Rather than surface recordInvoicePayment's "Issue invoice before
+      // recording payment" as a dead end, issue it here automatically —
+      // issueInvoice is idempotent on an already-issued invoice (returns
+      // it as-is), so this is safe to call unconditionally rather than
+      // adding a second draft-status branch.
+      if (inv.status === 'draft') {
+        await this.invoiceService.issueInvoice(
+          inv.id,
+          {},
+          companyId,
+          userId,
+          undefined,
+          { autoSyncZoho: false },
+        );
+      }
+
       return this.paymentService.recordInvoicePayment(
         {
           invoiceId: inv.id,
@@ -884,34 +967,47 @@ export class OrdersService {
         );
       }
 
-      // Reserve stock for every variant line item, then immediately fulfill.
-      // reserveForOrderInTx is idempotent, so this works for both
-      // payment_first and stock_first fulfillment models.
-      const items = await tx
-        .select()
-        .from(orderItems)
-        .where(
-          and(
-            eq(orderItems.companyId, companyId),
-            eq(orderItems.orderId, orderId),
-          ),
-        )
-        .execute();
+      const note = `Reserved for direct fulfillment of order ${(order as any).orderNumber ?? orderId}`;
 
-      for (const it of items) {
-        if (!it.variantId) continue;
-        const qty = Number(it.quantity ?? 0);
-        if (qty <= 0) continue;
+      // Holds the sweep expired (then reinstated with a shortfall) must be
+      // back in place before shipping — strict, since what isn't in stock
+      // can't be fulfilled.
+      await this.stock.reReserveExpiredInTx(tx, companyId, orderId, {
+        strict: true,
+        note,
+      });
 
-        await this.stock.reserveForOrderInTx(
-          tx,
-          companyId,
-          orderId,
-          origin,
-          it.variantId,
-          qty,
-          `Reserved for direct fulfillment of order ${(order as any).orderNumber ?? orderId}`,
-        );
+      // An order that already holds stock is fulfilled from exactly those
+      // reservation rows — for bundles they are the component variants
+      // checkout reserved, not the order's lines, and re-reserving by line
+      // failed on the bundle product itself. Only an order holding nothing
+      // (payment_first, or older data) reserves from its lines first,
+      // summed per variant.
+      if (
+        !(await this.stock.hasActiveReservationsInTx(tx, companyId, orderId))
+      ) {
+        const items = await tx
+          .select()
+          .from(orderItems)
+          .where(
+            and(
+              eq(orderItems.companyId, companyId),
+              eq(orderItems.orderId, orderId),
+            ),
+          )
+          .execute();
+
+        for (const [variantId, qty] of sumQtyByVariant(items)) {
+          await this.stock.reserveForOrderInTx(
+            tx,
+            companyId,
+            orderId,
+            origin,
+            variantId,
+            qty,
+            note,
+          );
+        }
       }
 
       await this.stock.fulfillOrderReservationsInTx(tx, companyId, orderId);
@@ -1078,34 +1174,12 @@ export class OrdersService {
         }
       }
 
-      const items = await tx
-        .select()
-        .from(orderItems)
-        .where(
-          and(
-            eq(orderItems.companyId, companyId),
-            eq(orderItems.orderId, orderId),
-          ),
-        )
-        .execute();
-
-      const origin = (before as any).originInventoryLocationId;
-
-      if (origin && (before as any).fulfillmentModel === 'stock_first') {
-        for (const it of items) {
-          if (!it.variantId) continue;
-          const qty = Number(it.quantity ?? 0);
-          if (qty <= 0) continue;
-          await this.stock.releaseReservationInTx(
-            tx,
-            companyId,
-            orderId,
-            origin,
-            it.variantId,
-            qty,
-          );
-        }
-      }
+      // Release whatever the order actually holds, from its reservation
+      // rows. Releasing by line item (as this used to, for stock_first
+      // only) missed that checkout reserves a bundle's components rather
+      // than the bundle, so cancelling a bundle order failed with "reserved
+      // too low" — or released another order's stock.
+      await this.stock.releaseOrderReservationsInTx(tx, companyId, orderId);
 
       const [after] = await tx
         .update(orders)
@@ -1168,6 +1242,150 @@ export class OrdersService {
           status: result.status,
           forceRefund: opts?.forceRefund ?? false,
           refundNote: opts?.refundNote ?? null,
+        },
+      });
+    }
+
+    return result;
+  }
+
+  /**
+   * The stock-return-and-refund-tag action for an already-fulfilled
+   * order — deliberately separate from cancel() rather than an
+   * extension of it, since cancel() only ever operates on pre-fulfilled
+   * statuses (pending_payment/paid/awaiting_dispatch/etc) and its stock
+   * step releases a *reservation*, which no longer exists once an order
+   * is fulfilled (fulfillOrderReservationsInTx already deducted it from
+   * both available and reserved). This restocks by adding straight back
+   * to available via adjustInventoryInTx instead.
+   *
+   * Placeholder for the real Returns feature (see returns/exchanges
+   * scoping): whole-order only, no partial-quantity/per-item return, no
+   * real payment-gateway reversal — same "tag as refunded, no real
+   * money movement" limitation cancel()'s forceRefund path already has.
+   * The invoice is left alone (still issued/paid) rather than voided —
+   * unlike cancel(), which voids an invoice that was never paid or is
+   * being abandoned, a fulfilled order's invoice is a true paid record
+   * of what happened and shouldn't be erased by a refund tag.
+   */
+  async refundFulfilledOrder(
+    companyId: string,
+    orderId: string,
+    user?: User,
+    ip?: string,
+    opts?: { note?: string },
+  ) {
+    const result = await this.db.transaction(async (tx) => {
+      const [before] = await tx
+        .select()
+        .from(orders)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .for('update')
+        .execute();
+
+      if (!before) throw new NotFoundException('Order not found');
+
+      if (before.status !== 'fulfilled') {
+        throw new BadRequestException(
+          `Cannot refund a fulfilled order with status: ${before.status}`,
+        );
+      }
+
+      const items = await tx
+        .select()
+        .from(orderItems)
+        .where(
+          and(
+            eq(orderItems.companyId, companyId),
+            eq(orderItems.orderId, orderId),
+          ),
+        )
+        .execute();
+
+      const origin = (before as any).originInventoryLocationId;
+
+      if (origin) {
+        for (const it of items) {
+          if (!it.variantId) continue;
+          const qty = Number(it.quantity ?? 0);
+          if (qty <= 0) continue;
+          await this.stock.adjustInventoryInTx(
+            tx,
+            companyId,
+            it.variantId,
+            origin,
+            qty,
+            0,
+          );
+          // adjustInventoryInTx only writes inventoryItems — every
+          // ledger caller elsewhere logs the movement itself right
+          // after, which this was skipping (a restock with no visible
+          // movement row anywhere).
+          await this.ledger.logInTx(tx, {
+            companyId,
+            locationId: origin,
+            productVariantId: it.variantId,
+            type: 'return_restock',
+            deltaAvailable: qty,
+            ref: { refType: 'order', refId: orderId },
+            note: 'Restocked from whole-order refund',
+            actorUserId: user?.id ?? null,
+            ipAddress: ip ?? null,
+          });
+        }
+      }
+
+      const [after] = await tx
+        .update(orders)
+        .set({ status: 'refunded' as any, updatedAt: new Date() })
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .returning()
+        .execute();
+
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId,
+        type: 'refunded',
+        fromStatus: before.status,
+        toStatus: after.status,
+        actorUserId: user?.id ?? null,
+        ipAddress: ip ?? null,
+        message: `Fulfilled order refunded — stock returned to inventory${opts?.note ? `: ${opts.note}` : ''}`,
+      });
+
+      return after;
+    });
+
+    await this.cache.bumpCompanyVersion(companyId);
+
+    this.notifications
+      .create({
+        companyId,
+        storeId: (result as any).storeId,
+        type: 'order_cancelled',
+        title: 'Order refunded',
+        body: `Order #${(result as any).orderNumber ?? orderId} has been refunded — stock returned to inventory`,
+        data: {
+          orderId,
+          orderNumber: (result as any).orderNumber ?? null,
+          status: result.status,
+        },
+        channel: 'both',
+      })
+      .catch(console.error);
+
+    if (user) {
+      await this.audit.logAction({
+        action: 'update',
+        entity: 'order',
+        entityId: orderId,
+        userId: user.id,
+        companyId,
+        ipAddress: ip,
+        details: `Refunded fulfilled order #${(result as any).orderNumber ?? orderId} — stock returned`,
+        changes: {
+          status: result.status,
+          note: opts?.note ?? null,
         },
       });
     }
@@ -1409,34 +1627,12 @@ export class OrdersService {
         subtotalMinor + taxTotalMinor + shippingTotalMinor - discountTotalMinor;
 
       const shippingSnapshot = {
-        customerAddressId: shippingAddress.id,
-        label: shippingAddress.label ?? null,
-        firstName: shippingAddress.firstName ?? null,
-        lastName: shippingAddress.lastName ?? null,
-        email: customer.billingEmail ?? null,
-        phone: shippingAddress.phone ?? customer.phone ?? null,
-        address1: shippingAddress.line1 ?? null,
-        address2: shippingAddress.line2 ?? null,
-        city: shippingAddress.city ?? null,
-        state: shippingAddress.state ?? null,
-        postalCode: shippingAddress.postalCode ?? null,
-        country: shippingAddress.country ?? null,
+        ...orderAddressFromSaved(shippingAddress, customer),
         isDefaultShipping: shippingAddress.isDefaultShipping ?? false,
       };
 
       const billingSnapshot = {
-        customerAddressId: billingAddress.id,
-        label: billingAddress.label ?? null,
-        firstName: billingAddress.firstName ?? null,
-        lastName: billingAddress.lastName ?? null,
-        email: customer.billingEmail ?? null,
-        phone: billingAddress.phone ?? customer.phone ?? null,
-        address1: billingAddress.line1 ?? null,
-        address2: billingAddress.line2 ?? null,
-        city: billingAddress.city ?? null,
-        state: billingAddress.state ?? null,
-        postalCode: billingAddress.postalCode ?? null,
-        country: billingAddress.country ?? null,
+        ...orderAddressFromSaved(billingAddress, customer),
         isDefaultBilling: billingAddress.isDefaultBilling ?? false,
       };
 

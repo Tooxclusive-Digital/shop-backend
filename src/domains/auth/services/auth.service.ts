@@ -26,6 +26,12 @@ import { LoginVerificationService } from './login-verification.service';
 import { PermissionsService } from '../../iam/permissions/permissions.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { SessionsService } from './sessions.service';
+import { AwsService } from 'src/infrastructure/aws/aws.service';
+import { CacheService } from 'src/infrastructure/cache/cache.service';
+import {
+  walletOwedMinor,
+  wipeCompany,
+} from 'src/domains/companies/wipe/company-wipe';
 import { JwtType, User } from 'src/domains/iam/types/user.type';
 import { LoginInput } from '../inputs';
 
@@ -43,6 +49,8 @@ export class AuthService {
     private readonly permissionsService: PermissionsService,
     private readonly session: SessionsService,
     private readonly logger: PinoLogger,
+    private readonly aws: AwsService,
+    private readonly cache: CacheService,
   ) {}
 
   // -----------------------------
@@ -358,9 +366,10 @@ export class AuthService {
    * Deletes the requesting user's own account after re-verifying their
    * password. An owner may only delete their account this way while they
    * are the sole remaining user in the company (which deletes the whole
-   * company via cascade); otherwise they must transfer ownership or remove
-   * their teammates first, since deleting the owner's `users` row alone
-   * would orphan a company that other people still depend on.
+   * company, its data and its files); otherwise they must transfer
+   * ownership or remove their teammates first, since deleting the owner's
+   * `users` row alone would orphan a company that other people still
+   * depend on.
    */
   async deleteAccount(user: User, password: string): Promise<void> {
     const [existing] = await this.db
@@ -391,6 +400,16 @@ export class AuthService {
         );
       }
 
+      // Deleting the company deletes its wallet, and with it the record of
+      // what SalesCenta owes for international sales. Pay that out first.
+      const owedMinor = await walletOwedMinor(this.db, user.companyId);
+      if (owedMinor > 0) {
+        const owed = `₦${(owedMinor / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`;
+        throw new BadRequestException(
+          `SalesCenta still owes you ${owed} from international sales. You can delete your account once it has been paid out to your bank.`,
+        );
+      }
+
       // The audit row's userId FK cascades on user deletion, so it must be
       // written before the delete, not after — otherwise deleting the
       // company (and its users) would wipe the very record we're writing,
@@ -402,12 +421,12 @@ export class AuthService {
         details: `Account deleted (role: ${user.role})`,
       });
 
-      // Sole remaining user — deleting the company cascades to this user
-      // row, sessions, and everything else scoped to companyId.
-      await this.db
-        .delete(companies)
-        .where(eq(companies.id, user.companyId))
-        .execute();
+      // Sole remaining user: deletes the company, this user row, sessions,
+      // everything else scoped to companyId, and the uploaded files.
+      await wipeCompany(
+        { db: this.db, aws: this.aws, cache: this.cache, logger: this.logger },
+        user.companyId,
+      );
     } else {
       await this.auditService.logAction({
         action: 'DeleteAccount',

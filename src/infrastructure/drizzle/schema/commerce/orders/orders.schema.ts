@@ -54,6 +54,24 @@ export const orders = pgTable(
     currency: varchar('currency', { length: 8 }).notNull(),
 
     customerId: uuid('customer_id'),
+
+    // Set only on an exchange order created by ReturnsService.processReturn
+    // (Phase 3 of docs/pos-gaps/refund-plan.md) — points back at the
+    // returns.id that produced it. No FK: returns.schema.ts already
+    // imports orders.schema.ts for returns.orderId, so a reverse FK here
+    // would be a genuine circular module reference, not just a type-only
+    // one. Soft reference instead, matching order_items.serviceId/
+    // appointmentId's existing convention on this same schema.
+    originatingReturnId: uuid('originating_return_id'),
+
+    // Client-generated (mobile POS offline queue) — a UUID the till
+    // creates the moment the cashier taps "Complete sale", stored with
+    // the locally-queued sale and sent on every sync attempt. Lets a
+    // retried/duplicated sync return the original order instead of
+    // creating a second one. Null for every order that isn't from an
+    // offline-queued POS checkout — see docs/pos-gaps/offline-mode.md.
+    idempotencyKey: uuid('idempotency_key'),
+
     fulfillmentModel: text('fulfillment_model')
       .notNull()
       .default('stock_first')
@@ -150,10 +168,30 @@ export const orders = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
   },
   (t) => [
-    uniqueIndex('order_number_unique').on(t.companyId, t.orderNumber),
+    // Order numbers are allocated per store now (order_series is scoped
+    // by companyId+storeId — see the "Move order/quote numbering to
+    // per-store series" migration), so two stores in the same company
+    // both legitimately produce ORD-000001. This constraint was never
+    // updated to match when that migration landed, so it still rejects
+    // the second store's first order as a duplicate of the first's.
+    // storeId included here is the actual fix — generate and run the
+    // migration for this before relying on it.
+    uniqueIndex('order_number_unique').on(
+      t.companyId,
+      t.storeId,
+      t.orderNumber,
+    ),
 
     uniqueIndex('orders_company_cart_unique').on(t.companyId, t.cartId),
     uniqueIndex('orders_company_checkout_unique').on(t.companyId, t.checkoutId),
+
+    // Postgres unique indexes allow any number of NULLs, so this only
+    // constrains the rows that actually have an idempotencyKey (offline-
+    // queued POS sales) — every other order is unaffected.
+    uniqueIndex('orders_company_idempotency_key_unique').on(
+      t.companyId,
+      t.idempotencyKey,
+    ),
 
     index('orders_status_idx').on(t.companyId, t.status),
     index('orders_delivery_idx').on(t.companyId, t.deliveryMethodType),

@@ -24,6 +24,18 @@ export type StorefrontProduct = {
   images: { src: string; alt?: string | null }[];
   tags: { name: string; slug?: string }[];
 
+  /** Every category the product belongs to — unlike `tags` above (which
+   * truncates to the first, for a card badge), this is the full list, so
+   * a rail spanning several products can build a real filter-pill row
+   * from it. Optional: listing paths that don't fetch categories at all
+   * simply omit it, same as `tags` degrading to []. */
+  categories?: {
+    id: string;
+    name: string;
+    slug: string;
+    parentId: string | null;
+  }[];
+
   manage_stock: boolean;
   stock_quantity: number | null;
   stock_status: 'instock' | 'outofstock' | 'onbackorder';

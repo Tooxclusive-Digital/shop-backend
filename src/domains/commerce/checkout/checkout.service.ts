@@ -28,9 +28,18 @@ import {
   productVariants,
   bundleItems,
   stores,
+  discountCodes,
+  inventoryItems,
 } from 'src/infrastructure/drizzle/schema'; // adjust barrel exports
+import { photosOnly } from 'src/domains/catalog/utils/product-media';
 import { CartService } from 'src/domains/commerce/cart/cart.service';
 import { ShippingOptionsService } from 'src/domains/fulfillment/shipping/services/shipping-options.service';
+import {
+  resolveShippingOptionPrice,
+  ShippingOptionPricingFields,
+  ShippingWeightTierRow,
+  totalWeightGrams,
+} from 'src/domains/fulfillment/shipping/pricing/shipping-option-pricing';
 import { CreateCheckoutFromCartInput } from './input/create-checkout-from-cart.type';
 import { SetCheckoutShippingInput } from './input/set-checkout-shipping.type';
 import { SetCheckoutPickupInput } from './input/set-checkout-pickup.type';
@@ -41,13 +50,22 @@ import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { CompleteCheckoutInput } from './input/complete-checkout.type';
 import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
+import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
+import { normalizeGuestPhone } from 'src/domains/customers/guest-phone';
 import {
   buildWhatsAppCheckoutUrl,
   buildWhatsAppOrderMessage,
 } from './helpers/whatsapp-message.helper';
 
-const WHATSAPP_RESERVATION_TTL_MS = 48 * 60 * 60 * 1000; // 48 hours
+// How long an unpaid order holds its stock before the reservation sweep
+// releases it and cancels the order (see stockHoldExpiresAt). Card
+// payments are all-or-nothing within minutes; a transfer or a WhatsApp
+// conversation takes longer.
+const CARD_HOLD_MS = 60 * 60 * 1000; // 60 minutes
+const WHATSAPP_HOLD_MS = 48 * 60 * 60 * 1000; // 48 hours
+const DEFAULT_BANK_TRANSFER_HOLD_HOURS = 48;
 
 type Money = string;
 type CheckoutRow = typeof checkouts.$inferSelect;
@@ -56,6 +74,29 @@ type CheckoutItemRow = typeof checkoutItems.$inferSelect & {
 };
 
 type CheckoutWithItems = CheckoutRow & { items: CheckoutItemRow[] };
+
+export type StockShortfall = { variantId: string; quantity: number };
+
+export type CompleteCheckoutOptions = {
+  /**
+   * The shopper has already paid by card and the order is being created from
+   * that payment. The money has moved, so the order must exist even if the
+   * checkout expired, the merchant's plan lapsed or stock ran out meanwhile.
+   */
+  paid?: {
+    /** Runs inside the order's transaction, only when this call created the order. */
+    onOrderCreated: (tx: any, order: any) => Promise<void>;
+  };
+};
+
+// Card checkouts create their order once the provider confirms the money,
+// not up front: Paystack, and Stripe (paying SalesCenta in another currency).
+function isCardCheckout(dto: CompleteCheckoutInput | undefined) {
+  return (
+    dto?.paymentMethodType === 'gateway' &&
+    (dto?.paymentProvider === 'paystack' || dto?.paymentProvider === 'stripe')
+  );
+}
 
 @Injectable()
 export class CheckoutService {
@@ -69,6 +110,8 @@ export class CheckoutService {
     private readonly invoiceService: InvoiceService,
     private readonly paymentMethods: PaymentMethodsService,
     private readonly subscriptions: CompanySubscriptionsService,
+    private readonly companySettings: CompanySettingsService,
+    private readonly adminCustomers: AdminCustomersService,
   ) {}
 
   /**
@@ -162,14 +205,181 @@ export class CheckoutService {
     return (Number(a ?? '0') + Number(b ?? '0')).toFixed(2);
   }
 
-  private computeTotalWeightGrams(
-    items: Array<{ weightKg?: any; quantity: any }>,
+  /**
+   * What a shipping option's price depends on for this checkout: the
+   * order's total weight (from each snapshot line's weightKg), its item
+   * total after discounts, and whether a free-shipping discount code is
+   * applied.
+   */
+  private async shippingPricingContext(
+    tx: any,
+    companyId: string,
+    checkout: Pick<
+      CheckoutRow,
+      'id' | 'subtotal' | 'discountTotal' | 'appliedDiscountCodeId'
+    >,
   ) {
-    return items.reduce((sum, it) => {
-      const kg = it.weightKg == null ? 0 : Number(it.weightKg);
-      const grams = Number.isFinite(kg) ? Math.round(kg * 1000) : 0;
-      return sum + grams * Number(it.quantity ?? 0);
-    }, 0);
+    const lines: Array<{ quantity: number; metadata: any }> = await tx
+      .select({
+        quantity: checkoutItems.quantity,
+        metadata: checkoutItems.metadata,
+      })
+      .from(checkoutItems)
+      .where(
+        and(
+          eq(checkoutItems.companyId, companyId),
+          eq(checkoutItems.checkoutId, checkout.id),
+        ),
+      )
+      .execute();
+
+    const weightGrams = totalWeightGrams(
+      lines.map((l) => ({
+        quantity: l.quantity,
+        weightKg: l.metadata?.weightKg ?? null,
+      })),
+    );
+
+    const orderSubtotal = Math.max(
+      0,
+      Number(checkout.subtotal ?? 0) - Number(checkout.discountTotal ?? 0),
+    );
+
+    // A free_shipping code only zeroes the cart's own shippingTotal, which
+    // is always 0 now that shipping is chosen at checkout — so without this
+    // the code did nothing once the shopper picked an option.
+    let freeShippingCode = false;
+    if (checkout.appliedDiscountCodeId) {
+      const [code] = await tx
+        .select({ type: discountCodes.type })
+        .from(discountCodes)
+        .where(
+          and(
+            eq(discountCodes.companyId, companyId),
+            eq(discountCodes.id, checkout.appliedDiscountCodeId),
+          ),
+        )
+        .limit(1)
+        .execute();
+      freeShippingCode = code?.type === 'free_shipping';
+    }
+
+    return { totalWeightGrams: weightGrams, orderSubtotal, freeShippingCode };
+  }
+
+  private priceShippingOption(
+    option: ShippingOptionPricingFields,
+    tiers: ShippingWeightTierRow[],
+    ctx: {
+      totalWeightGrams: number;
+      orderSubtotal: number;
+      freeShippingCode: boolean;
+    },
+  ) {
+    const resolved = resolveShippingOptionPrice(option, tiers, ctx);
+    if (!resolved.available) return resolved;
+
+    const freeReason: 'threshold' | 'discount_code' | null =
+      resolved.freeByThreshold
+        ? 'threshold'
+        : ctx.freeShippingCode
+          ? 'discount_code'
+          : null;
+
+    return {
+      ...resolved,
+      price: freeReason ? '0.00' : resolved.price,
+      freeReason,
+    };
+  }
+
+  /**
+   * Re-prices the checkout's chosen shipping option against its current
+   * items and totals. The cart-to-checkout resync paths copy the cart's
+   * shippingTotal, which is always 0 now that shipping is picked at
+   * checkout — so without this, changing a quantity or applying a
+   * discount after choosing an option silently dropped the shipping
+   * charge (and with weight bands or a free-shipping threshold, the price
+   * would also go stale).
+   *
+   * If the option has since been deleted, deactivated, or no longer has
+   * a weight band covering the order, the selection is cleared so the
+   * shopper has to choose again rather than check out with a wrong price.
+   */
+  private async repriceSelectedShippingInTx(
+    tx: any,
+    companyId: string,
+    checkoutId: string,
+  ) {
+    const [co] = await tx
+      .select()
+      .from(checkouts)
+      .where(
+        and(eq(checkouts.companyId, companyId), eq(checkouts.id, checkoutId)),
+      )
+      .execute();
+
+    const optionId = co?.shippingQuote?.shippingOptionId;
+    if (!co || co.deliveryMethodType !== 'shipping' || !optionId) return;
+
+    const option = await this.shippingOptions
+      .getById(optionId, companyId)
+      .catch(() => null);
+
+    let shippingTotal: Money = '0';
+    let selection: Record<string, any> = {
+      shippingMethodLabel: null,
+      shippingQuote: null,
+    };
+
+    if (option?.isActive) {
+      const tiers =
+        (
+          await this.shippingOptions.getTiersForOptions(
+            companyId,
+            [optionId],
+            tx,
+          )
+        ).get(optionId) ?? [];
+      const ctx = await this.shippingPricingContext(tx, companyId, co);
+      const priced = this.priceShippingOption(option, tiers, ctx);
+
+      if (priced.available) {
+        shippingTotal = priced.price;
+        selection = {
+          shippingMethodLabel: option.name,
+          shippingQuote: {
+            ...(co.shippingQuote ?? {}),
+            totalWeightGrams: ctx.totalWeightGrams,
+            calc: option.pricingMode,
+            tierId: priced.tierId,
+            computedAt: new Date().toISOString(),
+            rateSnapshot: {
+              ...(co.shippingQuote?.rateSnapshot ?? {}),
+              name: option.name,
+              basePrice: priced.basePrice,
+              freeReason: priced.freeReason,
+            },
+          },
+        };
+      }
+    }
+
+    const total = this.totalWithTax({
+      subtotal: this.toMoney(co.subtotal),
+      shippingTotal,
+      taxTotal: this.toMoney(co.taxTotal),
+      discountTotal: this.toMoney(co.discountTotal),
+      taxIsInclusive: await this.isTaxInclusive(co.companyId, co.storeId),
+    });
+
+    await tx
+      .update(checkouts)
+      .set({ shippingTotal, total, ...selection, updatedAt: new Date() })
+      .where(
+        and(eq(checkouts.companyId, companyId), eq(checkouts.id, checkoutId)),
+      )
+      .execute();
   }
 
   // -----------------------
@@ -598,6 +808,11 @@ export class CheckoutService {
           and(eq(checkouts.companyId, companyId), eq(checkouts.id, checkoutId)),
         )
         .execute();
+
+      // 5) The cart's shippingTotal copied above is always 0 (shipping is
+      //    chosen here, not on the cart) — re-price the shopper's chosen
+      //    option against the new items/discount instead.
+      await this.repriceSelectedShippingInTx(tx, companyId, checkoutId);
     });
 
     await this.cache.bumpCompanyVersion(companyId);
@@ -647,7 +862,12 @@ export class CheckoutService {
         url: productImages.url,
       })
       .from(productImages)
-      .where(eq(productImages.companyId, companyId))
+      .where(
+        and(
+          eq(productImages.companyId, companyId),
+          photosOnly(productImages.mimeType),
+        ),
+      )
       .orderBy(productImages.productId, productImages.position)
       .as('primary_images');
 
@@ -772,6 +992,70 @@ export class CheckoutService {
   // -----------------------
   // Set delivery method: SHIPPING
   // -----------------------
+  /**
+   * The shipping options a shopper can pick for this checkout, each priced
+   * for it — weight band and free-shipping rules applied — so the list
+   * shows what they will actually pay. Options with no weight band
+   * covering the order are left out rather than shown at a wrong price.
+   */
+  async quoteShippingOptions(
+    companyId: string,
+    storeId: string,
+    checkoutId: string,
+    state?: string,
+    countryCode?: string,
+  ) {
+    // Only what pricing needs — and named columns keep the row typed.
+    const [checkout] = await this.db
+      .select({
+        id: checkouts.id,
+        subtotal: checkouts.subtotal,
+        discountTotal: checkouts.discountTotal,
+        appliedDiscountCodeId: checkouts.appliedDiscountCodeId,
+      })
+      .from(checkouts)
+      .where(
+        and(
+          eq(checkouts.companyId, companyId),
+          eq(checkouts.storeId, storeId),
+          eq(checkouts.id, checkoutId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!checkout) throw new NotFoundException('Checkout not found');
+
+    const options = await this.shippingOptions.listForState(
+      companyId,
+      storeId,
+      state,
+      countryCode,
+    );
+    const tiersByOption = await this.shippingOptions.getTiersForOptions(
+      companyId,
+      options.map((o) => o.id),
+    );
+    const ctx = await this.shippingPricingContext(this.db, companyId, checkout);
+
+    return options.flatMap((option) => {
+      const priced = this.priceShippingOption(
+        option,
+        tiersByOption.get(option.id) ?? [],
+        ctx,
+      );
+      if (!priced.available) return [];
+      return [
+        {
+          ...option,
+          price: priced.price,
+          basePrice: priced.basePrice,
+          isFree: priced.freeReason !== null,
+          freeReason: priced.freeReason,
+        },
+      ];
+    });
+  }
+
   async setShipping(
     companyId: string,
     checkoutId: string,
@@ -804,10 +1088,32 @@ export class CheckoutService {
         );
       }
 
+      if (!option.isActive) {
+        throw new BadRequestException(
+          'Selected shipping option is no longer available',
+        );
+      }
+
+      const tiers =
+        (
+          await this.shippingOptions.getTiersForOptions(companyId, [option.id])
+        ).get(option.id) ?? [];
+      const pricingCtx = await this.shippingPricingContext(
+        this.db,
+        companyId,
+        checkout,
+      );
+      const priced = this.priceShippingOption(option, tiers, pricingCtx);
+      if (!priced.available) {
+        throw new BadRequestException(
+          "This shipping option doesn't cover your order's weight. Please choose another option.",
+        );
+      }
+
       const subtotal = this.toMoney(checkout.subtotal);
       const discountTotal = this.toMoney(checkout.discountTotal);
       const taxTotal = this.toMoney(checkout.taxTotal);
-      const shippingTotal = this.toMoney(option.price);
+      const shippingTotal: Money = priced.price;
       const total = this.totalWithTax({
         subtotal,
         shippingTotal,
@@ -842,10 +1148,16 @@ export class CheckoutService {
             countryCode: dto.countryCode?.toUpperCase?.() ?? dto.countryCode,
             state: dto.state ?? null,
             area: dto.area ?? null,
-            totalWeightGrams: 0,
+            totalWeightGrams: pricingCtx.totalWeightGrams,
+            calc: option.pricingMode,
+            tierId: priced.tierId,
             shippingOptionId: option.id,
             computedAt: new Date().toISOString(),
-            rateSnapshot: { name: option.name },
+            rateSnapshot: {
+              name: option.name,
+              basePrice: priced.basePrice,
+              freeReason: priced.freeReason,
+            },
           },
           updatedAt: new Date(),
         })
@@ -1081,6 +1393,43 @@ export class CheckoutService {
   // -----------------------
   // Expire checkout (admin/cron)
   // -----------------------
+  /**
+   * When an unpaid order's stock hold runs out — null for no deadline.
+   * Card: 60 min. Bank transfer: the store's `holdHours` on its bank
+   * transfer method (default 48, 0 = off). WhatsApp: 48h. Cash on
+   * delivery has none: it's paid at the door, like Shopify, so the
+   * merchant cancels it if it falls through.
+   */
+  private async stockHoldExpiresAt(
+    companyId: string,
+    storeId: string,
+    paymentMethodType: string | null | undefined,
+  ): Promise<Date | null> {
+    const now = Date.now();
+    switch (paymentMethodType) {
+      case 'gateway':
+        return new Date(now + CARD_HOLD_MS);
+      case 'whatsapp':
+        return new Date(now + WHATSAPP_HOLD_MS);
+      case 'bank_transfer': {
+        const methods = await this.paymentMethods.listStoreMethods(
+          companyId,
+          storeId,
+        );
+        const row = methods.find((r: any) => r.method === 'bank_transfer');
+        const raw = (row?.config as any)?.holdHours;
+        const hours =
+          raw === undefined || raw === null
+            ? DEFAULT_BANK_TRANSFER_HOLD_HOURS
+            : Number(raw);
+        if (!Number.isFinite(hours) || hours <= 0) return null;
+        return new Date(now + hours * 60 * 60 * 1000);
+      }
+      default:
+        return null;
+    }
+  }
+
   async expire(companyId: string, checkoutId: string) {
     await this.db
       .update(checkouts)
@@ -1098,6 +1447,300 @@ export class CheckoutService {
     return err?.code === '23505';
   }
 
+  /**
+   * Everything complete() would refuse, checked before a card payment takes
+   * the shopper's money. Once Paystack confirms, the order is created
+   * regardless (see CompleteCheckoutOptions.paid), so this is the last
+   * point at which "no" is free.
+   */
+  async assertCardPayableInTx(tx: any, companyId: string, co: any) {
+    this.assertMutableStatusOrThrow(co);
+    this.assertNotExpiredOrThrow(co);
+    await this.assertSubscriptionUsableOrThrow(companyId);
+    this.assertDeliveryReady(co, false);
+    const origin = await this.resolveOriginInTx(tx, companyId, co);
+
+    const items = await tx
+      .select()
+      .from(checkoutItems)
+      .where(
+        and(
+          eq(checkoutItems.companyId, companyId),
+          eq(checkoutItems.checkoutId, co.id),
+        ),
+      )
+      .execute();
+    if (!items.length) throw new BadRequestException('Checkout has no items');
+
+    const needed = new Map<string, number>();
+    for (const effect of await this.stockEffectsInTx(tx, companyId, items)) {
+      needed.set(
+        effect.variantId,
+        (needed.get(effect.variantId) ?? 0) + effect.quantity,
+      );
+    }
+
+    if (needed.size > 0) {
+      // Same sellable rule reserveInTx applies when the order is created.
+      const rows = await tx
+        .select({
+          variantId: inventoryItems.productVariantId,
+          sellable: sql<number>`${inventoryItems.available} - ${inventoryItems.reserved} - ${inventoryItems.safetyStock}`,
+        })
+        .from(inventoryItems)
+        .where(
+          and(
+            eq(inventoryItems.companyId, companyId),
+            eq(inventoryItems.locationId, origin),
+            inArray(inventoryItems.productVariantId, [...needed.keys()]),
+          ),
+        )
+        .execute();
+
+      const sellable = new Map<string, number>(
+        rows.map((r: any) => [r.variantId, Number(r.sellable)]),
+      );
+      const short = [...needed].filter(
+        ([variantId, quantity]) => (sellable.get(variantId) ?? 0) < quantity,
+      );
+      if (short.length > 0) {
+        throw new BadRequestException({
+          message: 'Some items in your cart are no longer in stock.',
+          variantIds: short.map(([variantId]) => variantId),
+        });
+      }
+    }
+
+    return { totalMinor: this.toMinor(co.total) };
+  }
+
+  // A paid order reports the lines it couldn't reserve instead of failing: the money has already moved.
+  private async reserveStockInTx(
+    tx: any,
+    companyId: string,
+    orderId: string,
+    origin: string,
+    effects: StockShortfall[],
+    expiresAt: Date | null,
+    paid: boolean,
+  ): Promise<StockShortfall[]> {
+    const shortfalls: StockShortfall[] = [];
+    for (const effect of effects) {
+      try {
+        await this.stock.reserveInTx(
+          tx,
+          companyId,
+          orderId,
+          origin,
+          effect.variantId,
+          effect.quantity,
+          expiresAt,
+        );
+      } catch (err) {
+        // Insufficient stock throws before writing anything, so the transaction is still good.
+        if (!paid || !(err instanceof BadRequestException)) throw err;
+        shortfalls.push(effect);
+      }
+    }
+    return shortfalls;
+  }
+
+  private assertDeliveryReady(co: CheckoutRow, isWhatsAppCheckout: boolean) {
+    if (co.deliveryMethodType === 'shipping') {
+      // WhatsApp checkout only needs the delivery method decided (per the
+      // "no detailed address fields" simplification) — it doesn't reconcile
+      // a shipping fee/address against an online payment, so neither a
+      // full shipping address nor a priced shipping option is required
+      // the way they are for gateway/bank/cash orders.
+      if (!isWhatsAppCheckout) {
+        if (!co.shippingAddress)
+          throw new BadRequestException('Shipping address is required');
+        const hasShippingOption = !!(co.shippingQuote as any)?.shippingOptionId;
+        const hasShippingRate = !!co.selectedShippingRateId;
+        const hasShippingLabel = !!co.shippingMethodLabel;
+        if (!hasShippingOption && !hasShippingRate && !hasShippingLabel)
+          throw new BadRequestException('Shipping rate is required');
+      }
+    } else if (co.deliveryMethodType === 'pickup') {
+      if (!co.pickupLocationId)
+        throw new BadRequestException('Pickup location is required');
+    } else {
+      throw new BadRequestException('Invalid delivery method');
+    }
+  }
+
+  // Where the stock leaves from: the pickup point's inventory location, or the checkout's own origin.
+  private async resolveOriginInTx(
+    tx: any,
+    companyId: string,
+    co: CheckoutRow,
+  ): Promise<string> {
+    let origin = (co.originInventoryLocationId as any) ?? null;
+
+    if (co.deliveryMethodType === 'pickup') {
+      const pickup = await tx.query.pickupLocations.findFirst({
+        where: and(
+          eq(pickupLocations.companyId, companyId),
+          eq(pickupLocations.id, co.pickupLocationId as any),
+          eq(pickupLocations.isActive, true),
+        ),
+      });
+
+      if (!pickup) throw new BadRequestException('Pickup location not found');
+      if (!pickup.inventoryLocationId) {
+        throw new BadRequestException(
+          'Pickup location missing inventoryLocationId',
+        );
+      }
+
+      origin = pickup.inventoryLocationId as any;
+    }
+
+    if (!origin) {
+      throw new BadRequestException(
+        'Checkout missing originInventoryLocationId',
+      );
+    }
+
+    return origin;
+  }
+
+  // The stock each checkout line actually moves: bundles expand into their component variants.
+  private async stockEffectsInTx(
+    tx: any,
+    companyId: string,
+    items: (typeof checkoutItems.$inferSelect)[],
+  ): Promise<StockShortfall[]> {
+    for (const it of items) {
+      if (!it.variantId) {
+        throw new BadRequestException('All checkout items must have variantId');
+      }
+    }
+
+    // Expand any bundle line items into their component {variantId, qty}
+    // pairs for the stock effect only — order_items below still records
+    // the original bundle line, not its exploded components. Two extra
+    // queries total when a bundle is present, regardless of cart size or
+    // component count (no N+1).
+    const rawItems = items
+      .map((it) => ({
+        variantId: it.variantId as string,
+        quantity: Number(it.quantity ?? 0),
+      }))
+      .filter((it) => it.quantity > 0);
+
+    const variantIds = rawItems.map((it) => it.variantId);
+
+    const typeRows = variantIds.length
+      ? await tx
+          .select({
+            variantId: productVariants.id,
+            productId: productVariants.productId,
+            productType: products.productType,
+          })
+          .from(productVariants)
+          .innerJoin(products, eq(products.id, productVariants.productId))
+          .where(
+            and(
+              eq(productVariants.companyId, companyId),
+              inArray(productVariants.id, variantIds),
+            ),
+          )
+          .execute()
+      : [];
+
+    const bundleProductIdByVariant = new Map<string, string>();
+    for (const r of typeRows) {
+      if (r.productType === 'bundle') {
+        bundleProductIdByVariant.set(r.variantId, r.productId);
+      }
+    }
+
+    const componentsByBundle = new Map<
+      string,
+      { componentVariantId: string; quantity: number }[]
+    >();
+
+    if (bundleProductIdByVariant.size > 0) {
+      const bundleProductIds = Array.from(
+        new Set(bundleProductIdByVariant.values()),
+      );
+
+      const componentRows = await tx
+        .select({
+          bundleProductId: bundleItems.bundleProductId,
+          componentVariantId: bundleItems.componentVariantId,
+          quantity: bundleItems.quantity,
+        })
+        .from(bundleItems)
+        .where(
+          and(
+            eq(bundleItems.companyId, companyId),
+            inArray(bundleItems.bundleProductId, bundleProductIds),
+          ),
+        )
+        .execute();
+
+      for (const c of componentRows) {
+        const list = componentsByBundle.get(c.bundleProductId);
+        if (list) list.push(c);
+        else componentsByBundle.set(c.bundleProductId, [c]);
+      }
+    }
+
+    // A row carrying live metadata.bundleSelections is a premium bundle —
+    // handled entirely by the dedicated loop below. Skip it here even if
+    // stale legacy bundle_items rows also happen to exist for the same
+    // bundle product, so it can't be expanded (and reserved) twice.
+    const variantIdsWithLiveSelections = new Set(
+      (items as any[])
+        .filter(
+          (it) =>
+            Array.isArray(it.metadata?.bundleSelections) &&
+            it.metadata.bundleSelections.length,
+        )
+        .map((it) => it.variantId),
+    );
+
+    const stockEffectItems: { variantId: string; quantity: number }[] = [];
+    for (const it of rawItems) {
+      if (variantIdsWithLiveSelections.has(it.variantId)) continue;
+
+      const bundleProductId = bundleProductIdByVariant.get(it.variantId);
+      if (!bundleProductId) {
+        stockEffectItems.push(it);
+        continue;
+      }
+
+      for (const c of componentsByBundle.get(bundleProductId) ?? []) {
+        stockEffectItems.push({
+          variantId: c.componentVariantId,
+          quantity: c.quantity * it.quantity,
+        });
+      }
+    }
+
+    // Premium (mix-and-match) bundle rows: the real component variants
+    // the customer picked live in metadata.bundleSelections (each already
+    // carrying its per-bundle-unit quantity, captured at add-to-cart
+    // time) — not the legacy bundle_items table, so they need their own
+    // expansion alongside the one above.
+    for (const it of items as any[]) {
+      const bundleSelections = it.metadata?.bundleSelections;
+      if (!Array.isArray(bundleSelections)) continue;
+
+      for (const sel of bundleSelections) {
+        if (!sel?.variantId) continue;
+        stockEffectItems.push({
+          variantId: sel.variantId,
+          quantity: Number(sel.quantity ?? 1) * Number(it.quantity ?? 0),
+        });
+      }
+    }
+
+    return stockEffectItems;
+  }
+
   // -----------------------
   // Complete checkout -> create order + commit inventory
   // -----------------------
@@ -1107,8 +1750,15 @@ export class CheckoutService {
     dto: CompleteCheckoutInput,
     user?: User,
     ip?: string,
+    options: CompleteCheckoutOptions = {},
   ) {
-    await this.assertSubscriptionUsableOrThrow(companyId);
+    if (!options.paid && isCardCheckout(dto)) {
+      throw new BadRequestException(
+        'Card payments start from the checkout; the order is created once the payment is confirmed.',
+      );
+    }
+
+    if (!options.paid) await this.assertSubscriptionUsableOrThrow(companyId);
 
     const created = await this.db.transaction(async (tx) => {
       // 1) Lock checkout
@@ -1122,8 +1772,11 @@ export class CheckoutService {
         .execute();
 
       if (!co) throw new NotFoundException('Checkout not found');
-      this.assertMutableStatusOrThrow(co);
-      this.assertNotExpiredOrThrow(co);
+      // A paid checkout may since have expired or completed from another confirmation; the cart pointer below settles which.
+      if (!options.paid) {
+        this.assertMutableStatusOrThrow(co);
+        this.assertNotExpiredOrThrow(co);
+      }
 
       // 2) Lock cart
       const [cart] = await tx
@@ -1180,60 +1833,11 @@ export class CheckoutService {
 
       if (!items.length) throw new BadRequestException('Checkout has no items');
 
-      const paymentMethodTypeForDelivery = dto?.paymentMethodType;
-      const isWhatsAppCheckoutForDelivery =
-        paymentMethodTypeForDelivery === 'whatsapp';
-
       // 4) Enforce delivery selections
-      if (co.deliveryMethodType === 'shipping') {
-        // WhatsApp checkout only needs the delivery method decided (per the
-        // "no detailed address fields" simplification) — it doesn't reconcile
-        // a shipping fee/address against an online payment, so neither a
-        // full shipping address nor a priced shipping option is required
-        // the way they are for gateway/bank/cash orders.
-        if (!isWhatsAppCheckoutForDelivery) {
-          if (!co.shippingAddress)
-            throw new BadRequestException('Shipping address is required');
-          const hasShippingOption = !!co.shippingQuote?.shippingOptionId;
-          const hasShippingRate = !!co.selectedShippingRateId;
-          const hasShippingLabel = !!co.shippingMethodLabel;
-          if (!hasShippingOption && !hasShippingRate && !hasShippingLabel)
-            throw new BadRequestException('Shipping rate is required');
-        }
-      } else if (co.deliveryMethodType === 'pickup') {
-        if (!co.pickupLocationId)
-          throw new BadRequestException('Pickup location is required');
-      } else {
-        throw new BadRequestException('Invalid delivery method');
-      }
+      this.assertDeliveryReady(co, dto?.paymentMethodType === 'whatsapp');
 
       // 5) Determine origin (tight pickup rules)
-      let origin = (co.originInventoryLocationId as any) ?? null;
-
-      if (co.deliveryMethodType === 'pickup') {
-        const pickup = await tx.query.pickupLocations.findFirst({
-          where: and(
-            eq(pickupLocations.companyId, companyId),
-            eq(pickupLocations.id, co.pickupLocationId as any),
-            eq(pickupLocations.isActive, true),
-          ),
-        });
-
-        if (!pickup) throw new BadRequestException('Pickup location not found');
-        if (!pickup.inventoryLocationId) {
-          throw new BadRequestException(
-            'Pickup location missing inventoryLocationId',
-          );
-        }
-
-        origin = pickup.inventoryLocationId as any;
-      }
-
-      if (!origin) {
-        throw new BadRequestException(
-          'Checkout missing originInventoryLocationId',
-        );
-      }
+      const origin = await this.resolveOriginInTx(tx, companyId, co);
 
       const paymentMethodType = dto?.paymentMethodType;
       const paymentProvider = dto?.paymentProvider ?? null;
@@ -1310,6 +1914,34 @@ export class CheckoutService {
         storeName = store?.name ?? storeName;
       }
 
+      // A guest's WhatsApp details used to live only in the merchant's chat; keep them as a customer and as the order's contact.
+      let customerId: string | null = (cart as any).customerId ?? null;
+      let whatsappContact: Record<string, string> | null = null;
+      let whatsappPhone: string | null = null;
+
+      if (isWhatsAppCheckout) {
+        const name = dto.customerName!.trim();
+        whatsappPhone = normalizeGuestPhone(dto.customerPhone!).e164;
+        const [firstName, ...rest] = name.split(/\s+/);
+        whatsappContact = {
+          firstName,
+          ...(rest.length ? { lastName: rest.join(' ') } : {}),
+          phone: whatsappPhone,
+          ...(co.email ? { email: co.email } : {}),
+        };
+
+        if (!customerId) {
+          const customer =
+            await this.adminCustomers.findOrCreateForGuestCheckout(
+              tx,
+              companyId,
+              co.storeId,
+              { name, phone: whatsappPhone, email: co.email ?? null },
+            );
+          customerId = customer.id;
+        }
+      }
+
       // 6) Create order first (so we have orderId for reservations)
       let orderRow: any;
       let didCreateOrder = false;
@@ -1340,7 +1972,7 @@ export class CheckoutService {
             channel: channel as any,
             currency: co.currency,
 
-            customerId: (cart as any).customerId ?? null,
+            customerId,
 
             deliveryMethodType: co.deliveryMethodType as any,
             pickupLocationId: co.pickupLocationId ?? null,
@@ -1350,7 +1982,10 @@ export class CheckoutService {
             shippingQuote: co.shippingQuote ?? null,
 
             shippingAddress: co.shippingAddress ?? null,
-            billingAddress: co.billingAddress ?? null,
+            // The admin order page falls back from billing to shipping, so only fill the gap when neither was collected.
+            billingAddress:
+              co.billingAddress ??
+              (co.shippingAddress ? null : whatsappContact),
 
             originInventoryLocationId: origin,
 
@@ -1429,151 +2064,37 @@ export class CheckoutService {
       }
 
       // 7) Inventory commit AFTER order exists
-      for (const it of items) {
-        if (!it.variantId) {
-          throw new BadRequestException(
-            'All checkout items must have variantId',
-          );
-        }
-      }
-
-      // Expand any bundle line items into their component {variantId, qty}
-      // pairs for the stock effect only — order_items below still records
-      // the original bundle line, not its exploded components. Two extra
-      // queries total when a bundle is present, regardless of cart size or
-      // component count (no N+1).
-      const rawItems = items
-        .map((it) => ({
-          variantId: it.variantId as string,
-          quantity: Number(it.quantity ?? 0),
-        }))
-        .filter((it) => it.quantity > 0);
-
-      const variantIds = rawItems.map((it) => it.variantId);
-
-      const typeRows = variantIds.length
-        ? await tx
-            .select({
-              variantId: productVariants.id,
-              productId: productVariants.productId,
-              productType: products.productType,
-            })
-            .from(productVariants)
-            .innerJoin(products, eq(products.id, productVariants.productId))
-            .where(
-              and(
-                eq(productVariants.companyId, companyId),
-                inArray(productVariants.id, variantIds),
-              ),
-            )
-            .execute()
-        : [];
-
-      const bundleProductIdByVariant = new Map<string, string>();
-      for (const r of typeRows) {
-        if (r.productType === 'bundle') {
-          bundleProductIdByVariant.set(r.variantId, r.productId);
-        }
-      }
-
-      const componentsByBundle = new Map<
-        string,
-        { componentVariantId: string; quantity: number }[]
-      >();
-
-      if (bundleProductIdByVariant.size > 0) {
-        const bundleProductIds = Array.from(
-          new Set(bundleProductIdByVariant.values()),
-        );
-
-        const componentRows = await tx
-          .select({
-            bundleProductId: bundleItems.bundleProductId,
-            componentVariantId: bundleItems.componentVariantId,
-            quantity: bundleItems.quantity,
-          })
-          .from(bundleItems)
-          .where(
-            and(
-              eq(bundleItems.companyId, companyId),
-              inArray(bundleItems.bundleProductId, bundleProductIds),
-            ),
-          )
-          .execute();
-
-        for (const c of componentRows) {
-          const list = componentsByBundle.get(c.bundleProductId);
-          if (list) list.push(c);
-          else componentsByBundle.set(c.bundleProductId, [c]);
-        }
-      }
-
-      // A row carrying live metadata.bundleSelections is a premium bundle —
-      // handled entirely by the dedicated loop below. Skip it here even if
-      // stale legacy bundle_items rows also happen to exist for the same
-      // bundle product, so it can't be expanded (and reserved) twice.
-      const variantIdsWithLiveSelections = new Set(
-        (items as any[])
-          .filter(
-            (it) =>
-              Array.isArray(it.metadata?.bundleSelections) &&
-              it.metadata.bundleSelections.length,
-          )
-          .map((it) => it.variantId),
+      const stockEffectItems = await this.stockEffectsInTx(
+        tx,
+        companyId,
+        items,
       );
 
-      const stockEffectItems: { variantId: string; quantity: number }[] = [];
-      for (const it of rawItems) {
-        if (variantIdsWithLiveSelections.has(it.variantId)) continue;
+      const holdsStock = channel === 'online' || isWhatsAppCheckout;
+      // Only an unpaid order's hold runs out; a paid one keeps its stock.
+      const holdExpiresAt =
+        holdsStock && !options.paid
+          ? await this.stockHoldExpiresAt(
+              companyId,
+              co.storeId,
+              paymentMethodType,
+            )
+          : null;
 
-        const bundleProductId = bundleProductIdByVariant.get(it.variantId);
-        if (!bundleProductId) {
-          stockEffectItems.push(it);
-          continue;
-        }
-
-        for (const c of componentsByBundle.get(bundleProductId) ?? []) {
-          stockEffectItems.push({
-            variantId: c.componentVariantId,
-            quantity: c.quantity * it.quantity,
-          });
-        }
-      }
-
-      // Premium (mix-and-match) bundle rows: the real component variants
-      // the customer picked live in metadata.bundleSelections (each already
-      // carrying its per-bundle-unit quantity, captured at add-to-cart
-      // time) — not the legacy bundle_items table, so they need their own
-      // expansion alongside the one above.
-      for (const it of items as any[]) {
-        const bundleSelections = it.metadata?.bundleSelections;
-        if (!Array.isArray(bundleSelections)) continue;
-
-        for (const sel of bundleSelections) {
-          if (!sel?.variantId) continue;
-          stockEffectItems.push({
-            variantId: sel.variantId,
-            quantity: Number(sel.quantity ?? 1) * Number(it.quantity ?? 0),
-          });
-        }
-      }
-
-      const whatsappExpiresAt = isWhatsAppCheckout
-        ? new Date(Date.now() + WHATSAPP_RESERVATION_TTL_MS)
-        : null;
-
-      for (const effect of stockEffectItems) {
-        if (channel === 'online' || isWhatsAppCheckout) {
-          await this.stock.reserveInTx(
+      const shortfalls = holdsStock
+        ? await this.reserveStockInTx(
             tx,
             companyId,
             orderRow.id,
             origin,
-            effect.variantId,
-            effect.quantity,
-            whatsappExpiresAt,
-          );
-        } else {
+            stockEffectItems,
+            holdExpiresAt,
+            !!options.paid,
+          )
+        : [];
+
+      for (const effect of stockEffectItems) {
+        if (!holdsStock) {
           if ((this.stock as any).deductAvailableInTx) {
             await (this.stock as any).deductAvailableInTx(
               tx,
@@ -1663,10 +2184,15 @@ export class CheckoutService {
       // 8.5) Invoice is optional for online checkout
       // Create/issue only for non-online, non-WhatsApp channels (e.g.
       // POS/offline) — WhatsApp orders aren't paid yet, so nothing to
-      // invoice until a merchant records payment manually.
+      // invoice until a merchant records payment manually — and only when
+      // the Invoicing plugin is on.
       let invoice: any = null;
 
-      if (channel !== 'online' && !isWhatsAppCheckout) {
+      if (
+        channel !== 'online' &&
+        !isWhatsAppCheckout &&
+        (await this.companySettings.isPluginEnabled(companyId, 'invoicing'))
+      ) {
         invoice = await this.invoiceService.createDraftFromOrder(
           {
             orderId: orderRow.id,
@@ -1785,6 +2311,10 @@ export class CheckoutService {
         )
         .execute();
 
+      if (didCreateOrder && options.paid) {
+        await options.paid.onOrderCreated(tx, orderRow);
+      }
+
       let whatsappUrl: string | null = null;
       if (isWhatsAppCheckout && whatsappMerchantNumber) {
         const firstItem = items[0];
@@ -1819,6 +2349,7 @@ export class CheckoutService {
                 and(
                   eq(productImages.companyId, companyId),
                   eq(productImages.productId, firstItem.productId),
+                  photosOnly(productImages.mimeType),
                 ),
               )
               .orderBy(productImages.position)
@@ -1841,11 +2372,18 @@ export class CheckoutService {
           total: Number(orderRow.total ?? 0),
           currency: orderRow.currency,
           customerName: dto.customerName,
+          customerPhone: whatsappPhone,
         });
         whatsappUrl = buildWhatsAppCheckoutUrl(whatsappMerchantNumber, message);
       }
 
-      return { ...orderRow, invoice, payment: paymentRow, whatsappUrl };
+      return {
+        ...orderRow,
+        invoice,
+        payment: paymentRow,
+        whatsappUrl,
+        shortfalls,
+      };
     });
 
     await this.cache.bumpCompanyVersion(companyId);
@@ -2121,5 +2659,9 @@ export class CheckoutService {
         and(eq(checkouts.companyId, companyId), eq(checkouts.id, checkoutId)),
       )
       .execute();
+
+    // 5) Same as syncFromCart: re-price the chosen shipping option rather
+    //    than keep the cart's always-0 shippingTotal.
+    await this.repriceSelectedShippingInTx(tx, companyId, checkoutId);
   }
 }

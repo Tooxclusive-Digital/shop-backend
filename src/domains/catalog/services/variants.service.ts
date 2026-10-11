@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { aliasedTable, and, eq, gt, ilike, or, sql } from 'drizzle-orm';
+import { aliasedTable, and, eq, gt, ilike, isNull, or, sql } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
@@ -15,10 +15,12 @@ import {
   products,
   productVariants,
   productChannels,
+  productCategories,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
+import { isVideoMime } from '../utils/product-media';
 import { CreateVariantInput } from '../input/variants/create-variant.type';
 import { UpdateVariantInput } from '../input/variants/update-variant.type';
 import { VariantQueryInput } from '../input/variants/variant-query.type';
@@ -265,7 +267,16 @@ export class VariantsService {
     ];
 
     return this.cache.getOrSetVersioned(companyId, cacheKey, async () => {
-      const where: any[] = [eq(productVariants.companyId, companyId)];
+      // Unconditional, not tied to the isActive param: a soft-deleted
+      // variant (deleteVariant sets deletedAt + isActive: false) should
+      // never come back from this listing, active-only filter or not —
+      // this is what the admin's product-edit variants table calls with
+      // no isActive param at all, so without this it silently included
+      // every "deleted" variant.
+      const where: any[] = [
+        eq(productVariants.companyId, companyId),
+        isNull(productVariants.deletedAt),
+      ];
 
       if (productId) {
         where.push(eq(productVariants.productId, productId));
@@ -534,8 +545,10 @@ export class VariantsService {
     const cacheKey = [
       'products',
       'variants',
-      // v3: sales-channel (pos) filter added
-      'pos-search-v3',
+      // v4: categoryIds added to the response shape — bumped so a
+      // cached v3 entry (no categoryIds field) is never served to a
+      // client expecting it.
+      'pos-search-v4',
       'store',
       storeId,
       'location',
@@ -611,6 +624,15 @@ export class VariantsService {
       // the product's default image so the POS grid isn't full of blanks.
       const defaultImages = aliasedTable(productImages, 'default_images');
 
+      // array_agg + FILTER, not a plain array_agg: without the FILTER a
+      // product with zero categories produces [null] (one row from the
+      // left join, category_id NULL) instead of an empty array, and the
+      // POS grid's category filter would then need to know to treat
+      // [null] as "uncategorised" specially.
+      const categoryIdsExpr = sql<
+        string[]
+      >`COALESCE(array_agg(DISTINCT ${productCategories.categoryId}) FILTER (WHERE ${productCategories.categoryId} IS NOT NULL), '{}')`;
+
       const rows = await this.db
         .select({
           id: productVariants.id,
@@ -623,6 +645,7 @@ export class VariantsService {
           >`COALESCE(MAX(${productImages.url}), MAX(${defaultImages.url}))`,
           suggestedUnitPrice: suggestedUnitPriceExpr,
           available: availableAtLocationExpr,
+          categoryIds: categoryIdsExpr,
         })
         .from(productVariants)
         // ← innerJoin to only return variants that EXIST at this location
@@ -655,6 +678,13 @@ export class VariantsService {
             eq(defaultImages.id, products.defaultImageId),
           ),
         )
+        .leftJoin(
+          productCategories,
+          and(
+            eq(productCategories.companyId, productVariants.companyId),
+            eq(productCategories.productId, productVariants.productId),
+          ),
+        )
         .where(and(...where))
         .groupBy(
           productVariants.id,
@@ -679,6 +709,7 @@ export class VariantsService {
         imageUrl: r.imageUrl ?? null,
         suggestedUnitPrice: r.suggestedUnitPrice ?? null,
         available: Number(r.available ?? 0),
+        categoryIds: r.categoryIds ?? [],
         label: `${r.productName ?? 'Product'} • ${r.title}${r.sku ? ` • ${r.sku}` : ''} • ${Number(r.available ?? 0)} in stock`,
       }));
     });
@@ -827,6 +858,9 @@ export class VariantsService {
             'Image not found on this product’s gallery',
           );
         }
+        if (isVideoMime(existingImage.mimeType)) {
+          throw new BadRequestException('A video can’t be a variant’s image');
+        }
 
         await tx
           .update(productVariants)
@@ -947,6 +981,9 @@ export class VariantsService {
 
     if (!image) {
       throw new NotFoundException('Image not found on this product’s gallery');
+    }
+    if (isVideoMime(image.mimeType)) {
+      throw new BadRequestException('A video can’t be a variant’s image');
     }
 
     const value = optionValue.trim();

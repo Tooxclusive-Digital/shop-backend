@@ -49,6 +49,11 @@ export const subscriptionInvoices = pgTable(
     amountNGN: integer('amount_ngn').notNull(),
     paystackReference: text('paystack_reference'),
     appleTransactionId: text('apple_transaction_id'),
+    // orderId, not purchaseToken — Google issues a distinct orderId per
+    // transaction (initial purchase, each renewal), while purchaseToken
+    // stays fixed for the life of the subscription. Mirrors
+    // appleTransactionId's role here, not appleOriginalTransactionId's.
+    googleOrderId: text('google_order_id'),
 
     /**
      * Human-facing invoice number, e.g. SC-2026-0007.
@@ -93,6 +98,12 @@ export const subscriptionInvoices = pgTable(
     // same transaction; only the first insert wins.
     uniqueIndex('subscription_invoices_apple_txn_unique').on(
       t.appleTransactionId,
+    ),
+    // Same idempotency gate, mirrored for Google — confirmPurchase() and
+    // the Real-time Developer Notifications webhook can both observe the
+    // same order; only the first insert wins.
+    uniqueIndex('subscription_invoices_google_order_unique').on(
+      t.googleOrderId,
     ),
   ],
 );

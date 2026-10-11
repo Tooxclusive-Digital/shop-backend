@@ -12,7 +12,10 @@ import {
   inventoryItems,
   inventoryLocations,
   inventoryReservations,
+  invoices,
+  orderEvents,
   orders,
+  payments,
   products,
   productVariants,
 } from 'src/infrastructure/drizzle/schema';
@@ -43,6 +46,35 @@ type Ref =
   | { refType: 'pos'; refId: string }
   | { refType: string; refId: string }
   | null;
+
+/** How a reservation row ended: released by a person or flow, or expired
+ *  by the sweep (which is what makes it eligible for reinstatement). */
+type ReleaseOutcome = 'released' | 'expired';
+
+/** Orders the sweep may cancel when their hold runs out. */
+const UNPAID_HOLD_STATUSES = new Set(['pending_payment', 'pending_whatsapp']);
+
+/**
+ * Totals line quantities per variant. reserveForOrderInTx takes the
+ * order's TARGET quantity for a variant, so two lines of the same variant
+ * (e.g. the same item twice with different monograms) must be summed
+ * first — passed one line at a time, only the larger line was reserved.
+ */
+export function sumQtyByVariant(
+  items: Array<{
+    variantId?: string | null;
+    quantity?: number | string | null;
+  }>,
+): Map<string, number> {
+  const totals = new Map<string, number>();
+  for (const it of items) {
+    if (!it.variantId) continue;
+    const qty = Number(it.quantity ?? 0);
+    if (!Number.isFinite(qty) || qty <= 0) continue;
+    totals.set(it.variantId, (totals.get(it.variantId) ?? 0) + qty);
+  }
+  return totals;
+}
 
 @Injectable()
 export class InventoryStockService {
@@ -748,12 +780,16 @@ export class InventoryStockService {
       const available = Number(inv?.available ?? 0);
       const reserved = Number(inv?.reserved ?? 0);
       const safetyStock = Number(inv?.safetyStock ?? 0);
-      const sellable = available - reserved - safetyStock;
-      if (sellable <= 0) {
-        throw new BadRequestException(
-          `Insufficient sellable stock to reserve.`,
-        );
-      }
+      const sellable = Math.max(available - reserved - safetyStock, 0);
+      // Always refuse. With some stock but less than asked for, this used
+      // to fall through and write the reservation row and ledger entry
+      // without raising `reserved` — a phantom hold that let the stock be
+      // sold again and made the eventual release fail.
+      throw new BadRequestException(
+        sellable > 0
+          ? `Insufficient sellable stock to reserve: ${sellable} available, ${delta} needed.`
+          : 'Insufficient sellable stock to reserve.',
+      );
     }
 
     // ✅ ledger
@@ -789,15 +825,27 @@ export class InventoryStockService {
         set: {
           quantity: qty,
           status: 'reserved' as any,
+          // Clear any deadline left on a row reused after it expired —
+          // otherwise the sweep would release a reinstated hold again on
+          // its next run.
+          expiresAt: null,
         },
       })
       .execute();
   }
 
+  /**
+   * Releases every live reservation an order holds, from the reservation
+   * rows themselves — not from the order's lines, which differ from what
+   * was reserved for bundles (checkout reserves their components). Rows
+   * are kept, marked with `outcome`, so the hold's history survives and an
+   * `expired` hold can be reinstated if a late payment arrives.
+   */
   async releaseOrderReservationsInTx(
     tx: db,
     companyId: string,
     orderId: string,
+    outcome: ReleaseOutcome = 'released',
   ) {
     const rows = await tx
       .select()
@@ -815,7 +863,6 @@ export class InventoryStockService {
       const qty = Number(r.quantity ?? 0);
       if (qty <= 0) continue;
 
-      // decrement reserved
       await this.releaseReservationInTx(
         tx,
         companyId,
@@ -824,31 +871,151 @@ export class InventoryStockService {
         r.productVariantId,
         qty,
         { refType: 'order', refId: orderId },
-        { reservationId: r.id },
+        { reservationId: r.id, outcome },
+        outcome,
       );
-
-      // mark reservation released
-      await tx
-        .update(inventoryReservations)
-        .set({ status: 'released' as any })
-        .where(
-          and(
-            eq(inventoryReservations.companyId, companyId),
-            eq(inventoryReservations.id, r.id),
-          ),
-        )
-        .execute();
     }
   }
 
+  /** Whether an order still holds any live reservation. */
+  async hasActiveReservationsInTx(
+    tx: db,
+    companyId: string,
+    orderId: string,
+  ): Promise<boolean> {
+    const [row] = await tx
+      .select({ id: inventoryReservations.id })
+      .from(inventoryReservations)
+      .where(
+        and(
+          eq(inventoryReservations.companyId, companyId),
+          eq(inventoryReservations.orderId, orderId),
+          eq(inventoryReservations.status, 'reserved' as any),
+        ),
+      )
+      .limit(1)
+      .execute();
+    return !!row;
+  }
+
+  /** The quantity an order currently holds for one variant at a location. */
+  async reservedQtyForOrderInTx(
+    tx: db,
+    companyId: string,
+    orderId: string,
+    locationId: string,
+    productVariantId: string,
+  ): Promise<number> {
+    const [row] = await tx
+      .select({ quantity: inventoryReservations.quantity })
+      .from(inventoryReservations)
+      .where(
+        and(
+          eq(inventoryReservations.companyId, companyId),
+          eq(inventoryReservations.orderId, orderId),
+          eq(inventoryReservations.locationId, locationId),
+          eq(inventoryReservations.productVariantId, productVariantId),
+          eq(inventoryReservations.status, 'reserved' as any),
+        ),
+      )
+      .limit(1)
+      .execute();
+    return Number(row?.quantity ?? 0);
+  }
+
   /**
-   * General-purpose reservation expiry sweep. Finds every `reserved`
-   * inventory_reservations row past its expiresAt (set by whichever flow
-   * opted into a TTL — currently only WhatsApp checkout does), releases
-   * the stock, and — scoped deliberately to pending_whatsapp orders only —
-   * cancels the order too. Other flows that later start setting expiresAt
-   * are still released here, but won't have their order auto-cancelled
-   * unless explicitly added below, so this stays safe to extend.
+   * Re-reserves the holds the sweep expired on an order. `strict` throws
+   * on the first variant that has sold out meanwhile (fulfilment can't
+   * ship what isn't there); otherwise the sold-out variants come back as
+   * shortfalls and the rest are still re-reserved.
+   */
+  async reReserveExpiredInTx(
+    tx: db,
+    companyId: string,
+    orderId: string,
+    opts: { strict: boolean; note?: string },
+  ): Promise<Array<{ variantId: string; quantity: number }>> {
+    const expired = await tx
+      .select()
+      .from(inventoryReservations)
+      .where(
+        and(
+          eq(inventoryReservations.companyId, companyId),
+          eq(inventoryReservations.orderId, orderId),
+          eq(inventoryReservations.status, 'expired' as any),
+        ),
+      )
+      .execute();
+
+    const shortfalls: Array<{ variantId: string; quantity: number }> = [];
+    for (const r of expired) {
+      const qty = Number(r.quantity ?? 0);
+      if (qty <= 0) continue;
+      try {
+        await this.reserveForOrderInTx(
+          tx,
+          companyId,
+          orderId,
+          r.locationId,
+          r.productVariantId,
+          qty,
+          opts.note ?? `Re-reserved stock for order ${orderId}`,
+        );
+      } catch (err) {
+        // Only a stock shortfall is recoverable here; a failed guarded
+        // UPDATE runs no SQL error, so the transaction stays usable.
+        if (opts.strict || !(err instanceof BadRequestException)) throw err;
+        shortfalls.push({ variantId: r.productVariantId, quantity: qty });
+      }
+    }
+    return shortfalls;
+  }
+
+  /** Any money received against the order, directly or via its invoice. */
+  private async orderHasPaymentInTx(
+    tx: db,
+    companyId: string,
+    orderId: string,
+  ): Promise<boolean> {
+    const [paid] = await tx
+      .select({ id: payments.id })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.companyId, companyId),
+          eq(payments.orderId, orderId),
+          eq(payments.status, 'succeeded' as any),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (paid) return true;
+
+    const [inv] = await tx
+      .select({ id: invoices.id })
+      .from(invoices)
+      .where(
+        and(
+          eq(invoices.companyId, companyId),
+          eq(invoices.orderId, orderId),
+          sql`${invoices.paidMinor} > 0`,
+        ),
+      )
+      .limit(1)
+      .execute();
+    return !!inv;
+  }
+
+  /**
+   * Reservation expiry sweep. A hold gets a deadline at checkout when the
+   * order is created unpaid (card: 60 min, bank transfer: the store's
+   * setting, WhatsApp: 48h). For each order whose deadline has passed:
+   *
+   * - still unpaid (pending_payment / pending_whatsapp, no money received):
+   *   release the stock (rows marked `expired`) and cancel the order;
+   * - moved on (paid, confirmed, lay-buy…): keep the stock held and clear
+   *   the deadline. Without this a paid order lost its stock the moment
+   *   the deadline passed, since nothing cleared it on payment.
    */
   async sweepExpiredReservations(): Promise<void> {
     const expired = await this.db
@@ -866,7 +1033,7 @@ export class InventoryStockService {
       )
       .execute();
 
-    // de-dupe to one release pass per order (an order can reserve several
+    // de-dupe to one pass per order (an order can reserve several
     // variant/location rows, all sharing the same expiresAt)
     const seen = new Set<string>();
     const orderRefs = expired.filter((r) => {
@@ -876,10 +1043,12 @@ export class InventoryStockService {
       return true;
     });
 
+    const touchedCompanies = new Set<string>();
+
     for (const ref of orderRefs) {
       await this.db.transaction(async (tx) => {
-        await this.releaseOrderReservationsInTx(tx, ref.companyId, ref.orderId);
-
+        // Locked first: a payment landing now waits for this decision,
+        // then sees the result (and reinstates the order if it expired).
         const [order] = await tx
           .select({ status: orders.status })
           .from(orders)
@@ -892,20 +1061,157 @@ export class InventoryStockService {
           .for('update')
           .execute();
 
-        if (order?.status === 'pending_whatsapp') {
+        // A hold whose order no longer exists holds stock for nobody.
+        if (!order) {
+          await this.releaseOrderReservationsInTx(
+            tx,
+            ref.companyId,
+            ref.orderId,
+          );
+          touchedCompanies.add(ref.companyId);
+          return;
+        }
+
+        const unpaid =
+          UNPAID_HOLD_STATUSES.has(order.status) &&
+          !(await this.orderHasPaymentInTx(tx, ref.companyId, ref.orderId));
+
+        if (!unpaid) {
           await tx
-            .update(orders)
-            .set({ status: 'cancelled' as any, updatedAt: new Date() })
+            .update(inventoryReservations)
+            .set({ expiresAt: null } as any)
             .where(
               and(
-                eq(orders.companyId, ref.companyId),
-                eq(orders.id, ref.orderId),
+                eq(inventoryReservations.companyId, ref.companyId),
+                eq(inventoryReservations.orderId, ref.orderId),
+                eq(inventoryReservations.status, 'reserved' as any),
               ),
             )
             .execute();
+          return;
         }
+
+        await this.releaseOrderReservationsInTx(
+          tx,
+          ref.companyId,
+          ref.orderId,
+          'expired',
+        );
+
+        await tx
+          .update(orders)
+          .set({ status: 'cancelled' as any, updatedAt: new Date() })
+          .where(
+            and(
+              eq(orders.companyId, ref.companyId),
+              eq(orders.id, ref.orderId),
+            ),
+          )
+          .execute();
+
+        await tx.insert(orderEvents).values({
+          companyId: ref.companyId,
+          orderId: ref.orderId,
+          type: 'cancelled',
+          fromStatus: order.status,
+          toStatus: 'cancelled',
+          actorUserId: null,
+          message:
+            'Cancelled automatically: not paid before its stock hold ran out. Stock released.',
+        } as any);
+
+        touchedCompanies.add(ref.companyId);
       });
     }
+
+    for (const companyId of touchedCompanies) {
+      await this.cache.bumpCompanyVersion(companyId);
+    }
+  }
+
+  /**
+   * A payment has arrived for an order the sweep auto-cancelled (a card
+   * payment finished late, a transfer confirmed after the window). Brings
+   * the order back to pending_payment — so the caller's own paid
+   * transition applies — and re-reserves what its hold covered. Stock
+   * that sold out meanwhile comes back as shortfalls instead of failing
+   * the payment: the money has already moved, and the merchant restocks
+   * or refunds. Orders cancelled by a person are left alone.
+   */
+  async reinstateExpiredOrderInTx(
+    tx: db,
+    companyId: string,
+    orderId: string,
+  ): Promise<{
+    reinstated: boolean;
+    orderNumber: string | null;
+    storeId: string | null;
+    shortfalls: Array<{ variantId: string; quantity: number }>;
+  }> {
+    const none = {
+      reinstated: false,
+      orderNumber: null,
+      storeId: null,
+      shortfalls: [],
+    };
+
+    const [order] = await tx
+      .select({
+        status: orders.status,
+        orderNumber: orders.orderNumber,
+        storeId: orders.storeId,
+      })
+      .from(orders)
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .for('update')
+      .execute();
+
+    if (!order || order.status !== 'cancelled') return none;
+
+    const [expiredRow] = await tx
+      .select({ id: inventoryReservations.id })
+      .from(inventoryReservations)
+      .where(
+        and(
+          eq(inventoryReservations.companyId, companyId),
+          eq(inventoryReservations.orderId, orderId),
+          eq(inventoryReservations.status, 'expired' as any),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    if (!expiredRow) return none;
+
+    const shortfalls = await this.reReserveExpiredInTx(tx, companyId, orderId, {
+      strict: false,
+      note: `Re-reserved: order ${order.orderNumber ?? orderId} paid after its stock hold expired`,
+    });
+
+    await tx
+      .update(orders)
+      .set({ status: 'pending_payment' as any, updatedAt: new Date() })
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .execute();
+
+    await tx.insert(orderEvents).values({
+      companyId,
+      orderId,
+      type: 'reinstated',
+      fromStatus: 'cancelled',
+      toStatus: 'pending_payment',
+      actorUserId: null,
+      message: shortfalls.length
+        ? `Payment arrived after the stock hold expired. Order reinstated, but ${shortfalls.length} item(s) are no longer in stock — restock or refund.`
+        : 'Payment arrived after the stock hold expired. Order reinstated and stock re-reserved.',
+    } as any);
+
+    return {
+      reinstated: true,
+      orderNumber: order.orderNumber ?? null,
+      storeId: order.storeId ?? null,
+      shortfalls,
+    };
   }
 
   async releaseReservationInTx(
@@ -917,6 +1223,7 @@ export class InventoryStockService {
     qty: number,
     ref?: Ref,
     meta?: any,
+    outcome: ReleaseOutcome = 'released',
   ) {
     if (!Number.isFinite(qty) || qty <= 0) return;
 
@@ -954,17 +1261,38 @@ export class InventoryStockService {
       meta,
     });
 
-    // delete reservation row so reserveForOrderInTx doesn't read stale data
-    await tx
-      .delete(inventoryReservations)
+    // Shrink the order's reservation row rather than deleting it. A partial
+    // release (a manual order's line cut from 5 to 3) used to drop the
+    // whole row, leaving the other 3 counted in `reserved` with nothing to
+    // fulfil or release them later. A fully released row is kept too,
+    // marked with its outcome, as the order's hold history.
+    const [row] = await tx
+      .select({
+        id: inventoryReservations.id,
+        quantity: inventoryReservations.quantity,
+      })
+      .from(inventoryReservations)
       .where(
         and(
           eq(inventoryReservations.companyId, companyId),
           eq(inventoryReservations.orderId, orderId),
           eq(inventoryReservations.locationId, locationId),
           eq(inventoryReservations.productVariantId, productVariantId),
+          eq(inventoryReservations.status, 'reserved' as any),
         ),
       )
+      .limit(1)
+      .execute();
+
+    if (!row) return;
+
+    const remaining = Number(row.quantity ?? 0) - qty;
+    await tx
+      .update(inventoryReservations)
+      .set(
+        (remaining > 0 ? { quantity: remaining } : { status: outcome }) as any,
+      )
+      .where(eq(inventoryReservations.id, row.id))
       .execute();
   }
 

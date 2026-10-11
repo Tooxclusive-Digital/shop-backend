@@ -9,6 +9,9 @@ import { PaymentService } from '../payment/services/payment.service';
 import { ZohoInvoicesService } from 'src/domains/integration/zoho/zoho-invoices.service';
 import { ZohoService } from 'src/domains/integration/zoho/zoho.service';
 import { ZohoCommonHelper } from 'src/domains/integration/zoho/helpers/zoho-common.helper';
+import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
+import { InventoryLocationsService } from 'src/domains/commerce/inventory/services/inventory-locations.service';
+import { InventoryLedgerService } from 'src/domains/commerce/inventory/services/inventory-ledger.service';
 
 @Module({
   providers: [
@@ -18,6 +21,10 @@ import { ZohoCommonHelper } from 'src/domains/integration/zoho/helpers/zoho-comm
     AwsService,
     InvoiceTotalsService,
     PaymentService,
+    // PaymentService's dependencies (late-payment reinstatement).
+    InventoryStockService,
+    InventoryLocationsService,
+    InventoryLedgerService,
     ZohoInvoicesService,
     ZohoService,
     ZohoCommonHelper,

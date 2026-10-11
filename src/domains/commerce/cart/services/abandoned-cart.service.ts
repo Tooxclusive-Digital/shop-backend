@@ -20,6 +20,8 @@ import { AbandonedCartNotificationService } from 'src/domains/notification/email
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
+import { DiscountValidationService } from '../../discounts/services/discount-validation.service';
+import { CartTotalsService } from './cart-totals.service';
 
 // How long before an active cart is considered abandoned (ms)
 const ABANDON_AFTER_MS = 60 * 60 * 1000; // 1 hour
@@ -65,6 +67,8 @@ export class AbandonedCartService {
     private readonly cache: CacheService,
     private readonly credits: CreditService,
     private readonly companySettings: CompanySettingsService,
+    private readonly discountValidation: DiscountValidationService,
+    private readonly cartTotals: CartTotalsService,
   ) {}
 
   // ── Called by cron every 30 min ───────────────────────────────────────────
@@ -81,6 +85,7 @@ export class AbandonedCartService {
         customerId: carts.customerId,
         total: carts.total,
         currency: carts.currency,
+        appliedDiscountCodeId: carts.appliedDiscountCodeId,
       })
       .from(carts)
       .where(
@@ -108,6 +113,34 @@ export class AbandonedCartService {
           stale.map((c) => c.id),
         ),
       );
+
+    // Give back the discount-code use each abandoned cart holds — applying
+    // a code reserves a use, and a limited code otherwise runs out on
+    // carts nobody completes. The code comes off the cart too (totals
+    // recalculated): left applied, a recovered cart would check out with
+    // the discount but no recorded use. A returning shopper re-applies it
+    // if it's still valid. Done before the emails so they show the total
+    // the shopper will actually see.
+    for (const c of stale) {
+      if (!c.appliedDiscountCodeId) continue;
+      try {
+        await this.discountValidation.releaseRedemption(c.id);
+        await this.db
+          .update(carts)
+          .set({ appliedDiscountCodeId: null })
+          .where(and(eq(carts.companyId, c.companyId), eq(carts.id, c.id)));
+        const updated = await this.cartTotals.recalculateTotals(
+          c.companyId,
+          c.storeId,
+          c.id,
+        );
+        if ((updated as any)?.total != null) c.total = (updated as any).total;
+      } catch (err: any) {
+        this.logger.warn(
+          `[AbandonedCart] Could not release the discount on cart ${c.id}: ${err?.message}`,
+        );
+      }
+    }
 
     // Auto-send recovery emails for carts with identified customers, for
     // the companies that asked for it. This runs every half hour against

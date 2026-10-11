@@ -1,4 +1,6 @@
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
@@ -84,6 +86,13 @@ export class UpdateServiceDto {
   @IsOptional()
   @IsUUID()
   imageId?: string | null;
+
+  /** Every photo in order, the first being the cover. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsUUID('all', { each: true })
+  imageIds?: string[];
 
   @IsOptional()
   @IsInt()

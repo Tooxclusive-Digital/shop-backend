@@ -1,10 +1,20 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import Expo, { ExpoPushMessage, ExpoPushTicket } from 'expo-server-sdk';
 import { PinoLogger } from 'nestjs-pino';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { deviceTokens, users } from 'src/infrastructure/drizzle/schema';
+import type { NotificationCategory } from '../preferences/notification-categories';
+
+/** Leaves out the devices of people who've turned push off for a category. */
+const pushNotOff = (category: NotificationCategory) =>
+  sql`NOT EXISTS (
+    SELECT 1 FROM user_notification_preferences p
+    WHERE p.user_id = ${deviceTokens.userId}
+      AND p.category = ${category}
+      AND p.push = false
+  )`;
 
 type SendParams = {
   companyId: string;
@@ -13,6 +23,8 @@ type SendParams = {
   title: string;
   body?: string | null;
   data?: Record<string, any> | null;
+  /** When set, people who've turned push off for it are skipped. */
+  category?: NotificationCategory | null;
 };
 
 @Injectable()
@@ -42,10 +54,12 @@ export class PushSenderService {
                 eq(deviceTokens.companyId, params.companyId),
                 eq(deviceTokens.userId, params.userId),
                 eq(users.isActive, true),
+                params.category ? pushNotOff(params.category) : undefined,
               )
             : and(
                 eq(deviceTokens.companyId, params.companyId),
                 eq(users.isActive, true),
+                params.category ? pushNotOff(params.category) : undefined,
               ),
         )
         .execute();
@@ -80,7 +94,8 @@ export class PushSenderService {
       .select({ token: deviceTokens.token })
       .from(deviceTokens)
       .innerJoin(users, eq(users.id, deviceTokens.userId))
-      .where(eq(users.isActive, true))
+      // Announcements are SalesCenta news: skip those who turned it off.
+      .where(and(eq(users.isActive, true), pushNotOff('news')))
       .execute();
 
     const delivered = await this.deliver(

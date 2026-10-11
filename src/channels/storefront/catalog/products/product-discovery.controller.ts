@@ -2,6 +2,7 @@ import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { ProductDiscoveryService } from 'src/domains/catalog/services/product-discovery.service';
 import { ProductsService } from 'src/domains/catalog/services/products.service';
+import { BundleAvailabilityService } from 'src/domains/catalog/services/bundle-availability.service';
 import { StorefrontGuard } from '../../common/guard/storefront.guard';
 import { CurrentCompanyId } from '../../common/decorators/current-company-id.decorator';
 import { CurrentStoreId } from '../../common/decorators/current-store.decorator';
@@ -13,6 +14,7 @@ export class ProductsDiscoveryController extends BaseController {
   constructor(
     private readonly productDiscoveryService: ProductDiscoveryService,
     private readonly productsService: ProductsService,
+    private readonly bundleAvailabilityService: BundleAvailabilityService,
   ) {
     super();
   }
@@ -37,7 +39,11 @@ export class ProductsDiscoveryController extends BaseController {
       this.productsService.getStoreCurrency(storeId),
     ]);
 
-    return mapProductsListToStorefront(rows as any, currency);
+    return this.bundleAvailabilityService.withBundleListingPrices(
+      companyId,
+      mapProductsListToStorefront(rows as any, currency),
+      currency,
+    );
   }
 
   @Get('on-sale')
@@ -60,7 +66,11 @@ export class ProductsDiscoveryController extends BaseController {
       this.productsService.getStoreCurrency(storeId),
     ]);
 
-    return mapProductsListToStorefront(rows as any, currency);
+    return this.bundleAvailabilityService.withBundleListingPrices(
+      companyId,
+      mapProductsListToStorefront(rows as any, currency),
+      currency,
+    );
   }
 
   @Get('best-sellers')
@@ -83,6 +93,10 @@ export class ProductsDiscoveryController extends BaseController {
       this.productsService.getStoreCurrency(storeId),
     ]);
 
-    return mapProductsListToStorefront(rows as any, currency);
+    return this.bundleAvailabilityService.withBundleListingPrices(
+      companyId,
+      mapProductsListToStorefront(rows as any, currency),
+      currency,
+    );
   }
 }

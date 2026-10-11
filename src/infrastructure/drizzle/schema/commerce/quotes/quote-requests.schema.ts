@@ -136,8 +136,15 @@ export const quoteRequests = pgTable(
     ),
     index('idx_quote_requests_expires').on(table.expiresAt),
     index('idx_quote_requests_zoho_estimate_id').on(table.zohoEstimateId),
+    // Same store-scoped numbering gap as orders' order_number_unique —
+    // quote_series is scoped by companyId+storeId (per the "Move
+    // order/quote numbering to per-store series" migration), so two
+    // stores in the same company can both legitimately produce
+    // QT-000001. storeId included here is the fix; generate and run the
+    // migration for this before relying on it.
     uniqueIndex('quote_requests_company_quote_number_unique').on(
       table.companyId,
+      table.storeId,
       table.quoteNumber,
     ),
   ],

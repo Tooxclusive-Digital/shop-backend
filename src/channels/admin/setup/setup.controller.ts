@@ -17,6 +17,7 @@ import { Inject } from '@nestjs/common';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import { storeDomains } from 'src/infrastructure/drizzle/schema';
 import { and, eq, isNull } from 'drizzle-orm';
+import { isReservedDomain } from 'src/domains/commerce/stores/reserved-subdomains';
 
 @Controller('setup')
 export class SetupController {
@@ -28,6 +29,8 @@ export class SetupController {
   @Get('check-domain')
   async checkDomain(@Query('domain') domain: string) {
     if (!domain) return { available: false };
+    // Reserved names read as taken: the form shows the same "not available".
+    if (isReservedDomain(domain)) return { available: false };
     const [existing] = await this.db
       .select({ id: storeDomains.id })
       .from(storeDomains)

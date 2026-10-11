@@ -4,6 +4,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { InvoiceService } from '../billing/invoice/invoice.service';
 import { InvoiceTotalsService } from '../billing/invoice/invoice-totals.service';
 import { AuthModule } from '../auth/auth.module';
+import { DemoStoresService } from './wipe/demo-stores.service';
 
 @Module({
   imports: [
@@ -12,7 +13,12 @@ import { AuthModule } from '../auth/auth.module';
     }),
     AuthModule,
   ],
-  providers: [CompaniesService, InvoiceService, InvoiceTotalsService],
-  exports: [CompaniesService],
+  providers: [
+    CompaniesService,
+    InvoiceService,
+    InvoiceTotalsService,
+    DemoStoresService,
+  ],
+  exports: [CompaniesService, DemoStoresService],
 })
 export class CompaniesModule {}

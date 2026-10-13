@@ -66,6 +66,27 @@ const CURRENCY_LOCALES: Record<string, string> = {
   PAB: 'es-PA',
 };
 
+/**
+ * A quote amount with its currency symbol. Despite the column names, quote
+ * amounts (`unitPriceMinor`, `totalMinor` and the rest) store the plain
+ * decimal as-is, not minor units, so there is no /100 here.
+ */
+export function formatQuoteAmount(
+  amount: number | null,
+  currency: string,
+): string {
+  const value = amount ?? 0;
+  try {
+    return new Intl.NumberFormat(CURRENCY_LOCALES[currency], {
+      style: 'currency',
+      currency,
+      minimumFractionDigits: 2,
+    }).format(value);
+  } catch {
+    return `${currency} ${value.toFixed(2)}`;
+  }
+}
+
 @Injectable()
 export class QuotePdfService {
   private readonly DEFAULT_LOGO_URL =
@@ -129,20 +150,7 @@ export class QuotePdfService {
     // non-naira quote rendered its PDF in naira symbols.
     const currency = (quote.currency || 'NGN').toUpperCase();
 
-    // Despite the column name, unitPriceMinor stores the plain decimal
-    // as-is (not minor units) — no /100 here.
-    const fmt = (amount: number | null) => {
-      const value = amount ?? 0;
-      try {
-        return new Intl.NumberFormat(CURRENCY_LOCALES[currency], {
-          style: 'currency',
-          currency,
-          minimumFractionDigits: 2,
-        }).format(value);
-      } catch {
-        return `${currency} ${value.toFixed(2)}`;
-      }
-    };
+    const fmt = (amount: number | null) => formatQuoteAmount(amount, currency);
 
     // Some lines (e.g. "Service charge") are total-only — unitPriceMinor is
     // nullable in the DB precisely to support this, but the template never

@@ -13,12 +13,14 @@ import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.servic
 import { ZohoService } from 'src/domains/integration/zoho/zoho.service';
 import { QuotePdfService } from './quote-pdf.service';
 import { QuoteBrandingService } from './quote-branding.service';
+import { QuoteSendService } from './quote-send.service';
 
 @Module({
   providers: [
     QuoteService,
     QuotePdfService,
     QuoteBrandingService,
+    QuoteSendService,
     ApiKeysService,
     ManualOrdersService,
     InventoryStockService,
@@ -31,6 +33,11 @@ import { QuoteBrandingService } from './quote-branding.service';
     ZohoBooksService,
     ZohoService,
   ],
-  exports: [QuoteService, QuotePdfService, QuoteBrandingService],
+  exports: [
+    QuoteService,
+    QuotePdfService,
+    QuoteBrandingService,
+    QuoteSendService,
+  ],
 })
 export class QuoteModule {}

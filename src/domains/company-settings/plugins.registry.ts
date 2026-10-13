@@ -27,7 +27,8 @@ export type PluginKey =
   | 'campaigns'
   | 'blog'
   | 'invoicing'
-  | 'abandoned_carts';
+  | 'abandoned_carts'
+  | 'follow_ups';
 
 export type PluginDefinition = {
   key: PluginKey;
@@ -52,6 +53,18 @@ export type PluginDefinition = {
    * list rather than a general plan system — one entry needs it.
    */
   alwaysOnForPlans?: readonly string[];
+  /**
+   * Sold separately, outside any plan. Available only while the company
+   * has an active `subscription_addons` row whose `grants_plugin` names
+   * this key; without one it reads as off and cannot be turned on. With
+   * one, the merchant still turns it on themselves, like any plugin.
+   *
+   * An add-on rather than a plan feature because a plan change reprices
+   * every company on the plan; the add-on is billed per company and ends
+   * on its own date, after which the plugin reads as off again with
+   * nothing to switch.
+   */
+  requiresAddon?: boolean;
   /** Shown on the Plugins screen. */
   label: string;
   /**
@@ -262,6 +275,20 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     // No guard: turning it off stops future sends and hides the list.
     // Carts already recorded stay recorded, and an email already sent
     // cannot be unsent, so there is nothing to protect.
+    inUseReason: () => '',
+    countInUse: async () => 0,
+  },
+
+  follow_ups: {
+    key: 'follow_ups',
+    label: 'Follow-ups',
+    description:
+      'A sales pipeline for businesses that sell through quotes. Every enquiry becomes a deal on a board, every open deal has a dated next step, and the team gets a reminder each morning of who to follow up. Deals move by themselves when a quote is sent or a deposit is paid, and a website enquiry opens one on its own.',
+    requiresAddon: true,
+    default: false,
+    // No guard: turning it off hides the pipeline and stops reminders.
+    // Deals are kept and come back when it is turned on again, and nothing
+    // a customer sees depends on it.
     inUseReason: () => '',
     countInUse: async () => 0,
   },

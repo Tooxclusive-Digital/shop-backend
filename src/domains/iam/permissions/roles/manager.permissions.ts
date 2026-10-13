@@ -235,6 +235,13 @@ export const ManagerPermissions = [
   'quotes.update',
   'quotes.delete',
 
+  // Deals (Follow-ups): every deal, and the pipeline's settings
+  'deals.read',
+  'deals.read_all',
+  'deals.create',
+  'deals.update',
+  'deals.settings',
+
   // Mails
   'mail.subscribers.read',
   'mail.subscribers.update',

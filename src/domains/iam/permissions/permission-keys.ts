@@ -269,6 +269,15 @@ export const PermissionKeys = [
   'quotes.update',
   'quotes.delete',
 
+  // Deals (Follow-ups). What a person sees is set by their role:
+  // deals.read is the deals they own or were added to, deals.read_all is
+  // every deal in their stores (and changing a deal's owner).
+  'deals.read',
+  'deals.read_all',
+  'deals.create',
+  'deals.update',
+  'deals.settings', // stages, templates and pipeline settings
+
   // Mails
   'mail.subscribers.read',
   'mail.subscribers.update',

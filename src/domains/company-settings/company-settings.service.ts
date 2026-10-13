@@ -1,5 +1,10 @@
 // src/company-settings/company-settings.service.ts
-import { ConflictException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+} from '@nestjs/common';
 import { allCompanySettings } from './settings';
 import type { CompanySettingSeed } from './settings/types';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -9,12 +14,14 @@ import {
   companies,
   companySettings,
   companySubscriptions,
+  subscriptionAddons,
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
-import { eq, sql, and } from 'drizzle-orm';
+import { eq, sql, and, gte, isNotNull, lte } from 'drizzle-orm';
 import {
   PLUGIN_KEYS,
   PLUGIN_REGISTRY,
+  isPluginKey,
   pluginSettingKey,
   type PluginKey,
 } from './plugins.registry';
@@ -342,9 +349,18 @@ export class CompanySettingsService {
       if (value !== undefined && value !== null) stored[key] = value;
     }
 
+    const addons = await this.getAddonPlugins(companyId);
+
     return PLUGIN_KEYS.reduce(
       (acc, key) => {
         const def = PLUGIN_REGISTRY[key];
+
+        // Before everything else: no setting or plan turns on something
+        // the company isn't paying for.
+        if (def.requiresAddon && !addons.has(key)) {
+          acc[key] = false;
+          return acc;
+        }
 
         if (planName && def.alwaysOnForPlans?.includes(planName)) {
           acc[key] = true;
@@ -357,6 +373,42 @@ export class CompanySettingsService {
       },
       {} as Record<PluginKey, boolean>,
     );
+  }
+
+  /**
+   * Plugins the company has an active add-on for today
+   * (`subscription_addons.grants_plugin`, `starts_at` ≤ today ≤ `ends_at`).
+   *
+   * Cached for ten minutes and keyed by day, so an add-on's end date takes
+   * effect by itself and a new add-on row (written by hand) shows up within
+   * ten minutes. There is no expiry job to forget to run.
+   */
+  private async getAddonPlugins(companyId: string): Promise<Set<PluginKey>> {
+    const today = new Date().toISOString().slice(0, 10);
+
+    const keys = await this.cache.getOrSetVersioned(
+      companyId,
+      ['plugin-addons', today],
+      async () => {
+        const rows = await this.db
+          .select({ plugin: subscriptionAddons.grantsPlugin })
+          .from(subscriptionAddons)
+          .where(
+            and(
+              eq(subscriptionAddons.companyId, companyId),
+              isNotNull(subscriptionAddons.grantsPlugin),
+              lte(subscriptionAddons.startsAt, today),
+              gte(subscriptionAddons.endsAt, today),
+            ),
+          )
+          .execute();
+
+        return rows.map((r) => r.plugin as string);
+      },
+      { ttlSeconds: 600 },
+    );
+
+    return new Set(keys.filter(isPluginKey));
   }
 
   /**
@@ -410,26 +462,34 @@ export class CompanySettingsService {
       await this.getPlanName(companyId),
     );
 
-    return Promise.all(
-      PLUGIN_KEYS.map(async (key) => {
-        const def = PLUGIN_REGISTRY[key];
-        // Only worth counting for something currently on: a disabled
-        // plugin cannot be disabled again, and the count is a query per
-        // plugin we would otherwise run on every page load.
-        const inUseCount = enabled[key]
-          ? await def.countInUse(this.db, companyId)
-          : 0;
+    const addons = await this.getAddonPlugins(companyId);
 
-        return {
-          key,
-          label: def.label,
-          description: def.description,
-          enabled: enabled[key],
-          inUseCount,
-          canDisable: inUseCount === 0,
-          inUseReason: inUseCount > 0 ? def.inUseReason(inUseCount) : null,
-        };
-      }),
+    return Promise.all(
+      PLUGIN_KEYS.filter((key) => !PLUGIN_REGISTRY[key].unlisted).map(
+        async (key) => {
+          const def = PLUGIN_REGISTRY[key];
+          // Only worth counting for something currently on: a disabled
+          // plugin cannot be disabled again, and the count is a query per
+          // plugin we would otherwise run on every page load.
+          const inUseCount = enabled[key]
+            ? await def.countInUse(this.db, companyId)
+            : 0;
+
+          return {
+            key,
+            label: def.label,
+            description: def.description,
+            enabled: enabled[key],
+            inUseCount,
+            canDisable: inUseCount === 0,
+            inUseReason: inUseCount > 0 ? def.inUseReason(inUseCount) : null,
+            // A paid add-on the company doesn't have: the screen shows it
+            // locked, with who to contact, instead of a working switch.
+            requiresAddon: def.requiresAddon === true,
+            available: !def.requiresAddon || addons.has(key),
+          };
+        },
+      ),
     );
   }
 
@@ -447,6 +507,17 @@ export class CompanySettingsService {
     key: PluginKey,
     enabled: boolean,
   ): Promise<void> {
+    const def = PLUGIN_REGISTRY[key];
+    if (
+      enabled &&
+      def.requiresAddon &&
+      !(await this.getAddonPlugins(companyId)).has(key)
+    ) {
+      throw new BadRequestException(
+        `${def.label} is a paid add-on. Contact SalesCenta to add it to your account.`,
+      );
+    }
+
     if (!enabled) {
       const inUse = await PLUGIN_REGISTRY[key].countInUse(this.db, companyId);
       if (inUse > 0) {

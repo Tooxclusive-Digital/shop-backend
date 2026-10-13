@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { CompanySettingsService } from '../company-settings.service';
 import { PLUGIN_REGISTRY, PLUGIN_KEYS } from '../plugins.registry';
 
@@ -20,6 +20,8 @@ function makeService(opts: {
   offPrefix?: Record<string, unknown>;
   /** The company's plan, for plugins a plan turns on outright. */
   planName?: string | null;
+  /** Plugins the company has an active add-on for. */
+  addons?: string[];
 }) {
   const setSetting = jest.fn().mockResolvedValue(undefined);
   const service = Object.create(
@@ -43,6 +45,11 @@ function makeService(opts: {
   (
     service as unknown as { getPlanName: () => Promise<string | null> }
   ).getPlanName = jest.fn().mockResolvedValue(opts.planName ?? null);
+  (
+    service as unknown as { getAddonPlugins: () => Promise<Set<string>> }
+  ).getAddonPlugins = jest
+    .fn()
+    .mockImplementation(async () => new Set(opts.addons ?? []));
 
   // Every registry entry's real count query is replaced — the queries
   // themselves are exercised against the database elsewhere; what is
@@ -251,6 +258,103 @@ describe('plugins', () => {
       await service.setPlugin(COMPANY, 'blog', false);
 
       expect(setSetting).toHaveBeenCalledWith(COMPANY, 'plugins.blog', false);
+    });
+  });
+
+  describe('a plugin sold as an add-on (follow_ups)', () => {
+    it('is off without the add-on, even if the setting says on', async () => {
+      // A setting left on from an add-on that has since ended must not
+      // keep the feature running unpaid.
+      const { service } = makeService({
+        stored: { 'plugins.follow_ups': true },
+      });
+
+      const plugins = await service.getPlugins(COMPANY, 'Enterprise');
+
+      expect(plugins.follow_ups).toBe(false);
+    });
+
+    it('follows the setting while the add-on is active', async () => {
+      const on = makeService({
+        stored: { 'plugins.follow_ups': true },
+        addons: ['follow_ups'],
+      });
+      const untouched = makeService({ addons: ['follow_ups'] });
+
+      expect((await on.service.getPlugins(COMPANY)).follow_ups).toBe(true);
+      // The add-on makes it available; the merchant still turns it on.
+      expect((await untouched.service.getPlugins(COMPANY)).follow_ups).toBe(
+        false,
+      );
+    });
+
+    it('cannot be turned on without the add-on', async () => {
+      const { service, setSetting } = makeService({});
+
+      await expect(
+        service.setPlugin(COMPANY, 'follow_ups', true),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.setPlugin(COMPANY, 'follow_ups', true),
+      ).rejects.toThrow(/Follow-ups is a paid add-on/);
+      expect(setSetting).not.toHaveBeenCalled();
+    });
+
+    it('can be turned on with the add-on, and off at any time', async () => {
+      const withAddon = makeService({ addons: ['follow_ups'] });
+      await withAddon.service.setPlugin(COMPANY, 'follow_ups', true);
+      expect(withAddon.setSetting).toHaveBeenCalledWith(
+        COMPANY,
+        'plugins.follow_ups',
+        true,
+      );
+
+      const without = makeService({});
+      await without.service.setPlugin(COMPANY, 'follow_ups', false);
+      expect(without.setSetting).toHaveBeenCalledWith(
+        COMPANY,
+        'plugins.follow_ups',
+        false,
+      );
+    });
+
+    it('stays off the Plugins screen while unlisted', async () => {
+      const { service } = makeService({ addons: ['follow_ups'] });
+
+      const rows = await service.getPluginsWithUsage(COMPANY);
+
+      expect(rows.map((r) => r.key)).not.toContain('follow_ups');
+    });
+
+    it('shows as locked on the Plugins screen without the add-on', async () => {
+      const def = PLUGIN_REGISTRY.follow_ups;
+      const unlisted = def.unlisted;
+      def.unlisted = false;
+      try {
+        const without = await makeService({}).service.getPluginsWithUsage(
+          COMPANY,
+        );
+        const withAddon = await makeService({
+          addons: ['follow_ups'],
+        }).service.getPluginsWithUsage(COMPANY);
+
+        expect(without.find((r) => r.key === 'follow_ups')).toMatchObject({
+          requiresAddon: true,
+          available: false,
+          enabled: false,
+        });
+        expect(withAddon.find((r) => r.key === 'follow_ups')).toMatchObject({
+          requiresAddon: true,
+          available: true,
+        });
+        // Everything else is available as before.
+        expect(without.find((r) => r.key === 'barcodes')).toMatchObject({
+          requiresAddon: false,
+          available: true,
+        });
+      } finally {
+        def.unlisted = unlisted;
+      }
     });
   });
 });

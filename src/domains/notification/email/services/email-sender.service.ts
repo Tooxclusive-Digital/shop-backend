@@ -40,10 +40,27 @@ function normalizeHost(raw: string): string | null {
  * Quotes a display name for a From header. A raw comma or quote in a store
  * name would otherwise split the header into extra addresses.
  */
-function formatFrom(displayName: string | null, address: string): string {
+export function formatFrom(
+  displayName: string | null,
+  address: string,
+): string {
   if (!displayName?.trim()) return address;
   const safe = displayName.replace(/["\\]/g, '').trim();
   return `"${safe}" <${address}>`;
+}
+
+/** SalesCenta's own mail: sign-in, billing, alerts to a store's team. */
+export const PLATFORM_FROM = formatFrom(
+  'SalesCenta',
+  `hello@${PLATFORM_DOMAIN}`,
+);
+
+/** Mail a store sends its customers, on the platform address. */
+export function storeFrom(storeName: string | null | undefined): string {
+  return formatFrom(
+    storeName?.trim() || 'SalesCenta',
+    `hello@${PLATFORM_DOMAIN}`,
+  );
 }
 
 /**

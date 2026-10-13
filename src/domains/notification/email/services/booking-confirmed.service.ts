@@ -3,6 +3,7 @@ import { ResendProvider } from '../resend.provider';
 import { bookingConfirmedHtml } from '../templates/booking-confirmed.html';
 import { SendBookingConfirmedEmailInput } from '../../input/booking-confirmed.type';
 import { EmailSenderService } from './email-sender.service';
+import { EmailBrandingService } from './email-branding.service';
 
 /** Storefront route that renders pages.services.bookingTerms. */
 const BOOKING_TERMS_PATH = '/pages/booking-tos';
@@ -12,6 +13,7 @@ export class BookingConfirmedNotificationService {
   constructor(
     private readonly resend: ResendProvider,
     private readonly sender: EmailSenderService,
+    private readonly branding: EmailBrandingService,
   ) {}
 
   async sendBookingConfirmedEmail(input: SendBookingConfirmedEmailInput) {
@@ -41,14 +43,17 @@ export class BookingConfirmedNotificationService {
       termsUrl = baseUrl ? `${baseUrl}${BOOKING_TERMS_PATH}` : null;
     }
 
+    const brand = await this.branding.forStore(input.storeId, input.storeName);
+
     const payload = {
       to: input.toEmail,
-      subject: `Booking Confirmed — ${input.serviceName}`,
+      subject: `Booking confirmed: ${input.serviceName}`,
       html: bookingConfirmedHtml({
         serviceName: input.serviceName,
         startAt: input.startAt,
         guestName: input.guestName,
         storeName: input.storeName,
+        brand,
         endAt: input.endAt,
         durationMinutes: input.durationMinutes,
         timezone: input.timezone,

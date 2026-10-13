@@ -1,31 +1,44 @@
 import { Injectable } from '@nestjs/common';
+import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { ResendProvider } from '../resend.provider';
 import {
   abandonedCartHtml,
   AbandonedCartTemplateData,
 } from '../templates/abandoned-cart.html';
 import { AbandonedCartEmailPayload } from '../../input/abandoned-cart-email.type';
+import { EmailBrandingService } from './email-branding.service';
+import { storeFrom } from './email-sender.service';
 
 @Injectable()
 export class AbandonedCartNotificationService {
-  constructor(private readonly resend: ResendProvider) {}
+  constructor(
+    private readonly resend: ResendProvider,
+    private readonly branding: EmailBrandingService,
+    private readonly stores: StoresService,
+  ) {}
 
   async sendRecoveryEmail(payload: AbandonedCartEmailPayload): Promise<void> {
+    const [brand, recoveryUrl] = await Promise.all([
+      this.branding.forStore(payload.storeId, payload.storeName),
+      this.recoveryUrlFor(payload),
+    ]);
+
     const data: AbandonedCartTemplateData = {
       storeName: payload.storeName,
+      brand,
       customerName: payload.customerName ?? null,
       cartTotal: payload.cartTotal,
       currency: payload.currency,
       items: payload.items,
-      recoveryUrl: payload.recoveryUrl,
+      recoveryUrl,
       abandonedAt: payload.abandonedAt ?? null,
     };
 
     try {
       await this.resend.client.emails.send({
         to: [payload.to],
-        from: `${payload.storeName} <hello@salescenta.com>`,
-        subject: `You left something in your cart`,
+        from: storeFrom(payload.storeName),
+        subject: `You left something in your cart at ${payload.storeName}`,
         html: abandonedCartHtml(data),
       });
     } catch (error: any) {
@@ -34,6 +47,27 @@ export class AbandonedCartNotificationService {
         error?.message,
       );
       throw error;
+    }
+  }
+
+  /**
+   * The cart lives on the store's own domain, so the link must too: a
+   * single storefront URL from the environment can only ever be right for
+   * one store (the same bug fixed for payment links and order emails).
+   */
+  private async recoveryUrlFor(payload: AbandonedCartEmailPayload) {
+    if (!payload.storeId || !payload.companyId || !payload.recoveryToken) {
+      return payload.recoveryUrl;
+    }
+    try {
+      const { url } = await this.stores.getPrimaryStoreUrl(
+        payload.companyId,
+        payload.storeId,
+      );
+      if (!url) return payload.recoveryUrl;
+      return `${url.replace(/\/+$/, '')}/cart/recover?token=${encodeURIComponent(payload.recoveryToken)}`;
+    } catch {
+      return payload.recoveryUrl;
     }
   }
 }

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { bookingRequestAdminHtml } from '../templates/booking-request-admin.html';
 import { SendBookingRequestAdminEmailInput } from '../../input/booking-request-admin.type';
+import { PLATFORM_FROM } from './email-sender.service';
 
 @Injectable()
 export class BookingRequestAdminNotificationService {
@@ -15,7 +16,7 @@ export class BookingRequestAdminNotificationService {
 
       await this.resend.client.emails.send({
         to: input.toEmail,
-        from: 'hello@salescenta.com',
+        from: PLATFORM_FROM,
         subject: input.requiresApproval
           ? `Booking Request — ${input.serviceName}`
           : `New Booking — ${input.serviceName}`,

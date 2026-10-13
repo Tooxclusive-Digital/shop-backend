@@ -7,6 +7,7 @@ import {
   RequestDispatchEmailInput,
   ConfirmDispatchEmailInput,
 } from '../../input/dispatch-notification.type';
+import { PLATFORM_FROM } from './email-sender.service';
 
 @Injectable()
 export class DispatchNotificationService {
@@ -16,7 +17,7 @@ export class DispatchNotificationService {
     try {
       await this.resend.client.emails.send({
         to: input.toEmail,
-        from: 'hello@salescenta.com',
+        from: PLATFORM_FROM,
         subject: `Dispatch Request — Order ${input.orderNumber}`,
         html: requestDispatchHtml({
           orderNumber: input.orderNumber,
@@ -40,7 +41,7 @@ export class DispatchNotificationService {
     try {
       await this.resend.client.emails.send({
         to: input.toEmail,
-        from: 'hello@salescenta.com',
+        from: PLATFORM_FROM,
         subject: `Order Dispatched — ${input.orderNumber}`,
         html: confirmDispatchHtml({
           orderNumber: input.orderNumber,

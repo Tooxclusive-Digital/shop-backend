@@ -31,6 +31,7 @@ import { orderPaidAdminHtml } from '../templates/order-paid-notification.html';
 import { orderPaymentConfirmedHtml } from '../templates/order-payment-confirmed.html';
 import { passwordResetHtml } from '../templates/password-reset.html';
 import { quoteNotificationHtml } from '../templates/quote-notification.html';
+import { quoteSentHtml } from '../templates/quote-sent.html';
 import { requestDispatchHtml } from '../templates/request-dispatch.html';
 import { subscriptionInvoiceHtml } from '../templates/subscription-invoice.html';
 import { subscriptionPastDueHtml } from '../templates/subscription-past-due.html';
@@ -327,6 +328,19 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
         { name: 'Silk pillowcase', variantLabel: 'Ivory', quantity: 50 },
         { name: 'Gift box', quantity: 50 },
       ],
+    }),
+
+  quoteSent: () =>
+    quoteSentHtml({
+      storeName: 'Ivory Lane',
+      brand: STORE,
+      quoteNumber: 'QT-000031',
+      customerName: 'Kemi Adebayo',
+      total: '₦2,400,000.00',
+      validUntil: '27 October 2026',
+      message:
+        'Thanks for asking. This covers 50 pillowcases in ivory with gift boxes.\nDelivery to Ikeja is included.',
+      pdfUrl: 'https://example.com/quote.pdf',
     }),
 
   requestDispatch: () =>

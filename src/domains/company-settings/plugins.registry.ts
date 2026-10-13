@@ -65,12 +65,6 @@ export type PluginDefinition = {
    * nothing to switch.
    */
   requiresAddon?: boolean;
-  /**
-   * Kept off the Plugins screen. For a plugin whose feature hasn't shipped
-   * yet: its key, gating and billing exist, but there is nothing to show a
-   * merchant who turns it on.
-   */
-  unlisted?: boolean;
   /** Shown on the Plugins screen. */
   label: string;
   /**
@@ -291,9 +285,6 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     description:
       'A sales pipeline for businesses that sell through quotes. Every enquiry becomes a deal on a board, every open deal has a dated next step, and the team gets a reminder each morning of who to follow up. Deals move by themselves when a quote is sent or a deposit is paid, and a website enquiry opens one on its own.',
     requiresAddon: true,
-    // Stage 0 of docs/follow-ups/stages.md: gating and billing first, the
-    // pipeline itself in stage 1.
-    unlisted: true,
     default: false,
     // No guard: turning it off hides the pipeline and stops reminders.
     // Deals are kept and come back when it is turned on again, and nothing

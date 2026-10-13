@@ -318,43 +318,28 @@ describe('plugins', () => {
       );
     });
 
-    it('stays off the Plugins screen while unlisted', async () => {
-      const { service } = makeService({ addons: ['follow_ups'] });
-
-      const rows = await service.getPluginsWithUsage(COMPANY);
-
-      expect(rows.map((r) => r.key)).not.toContain('follow_ups');
-    });
-
     it('shows as locked on the Plugins screen without the add-on', async () => {
-      const def = PLUGIN_REGISTRY.follow_ups;
-      const unlisted = def.unlisted;
-      def.unlisted = false;
-      try {
-        const without = await makeService({}).service.getPluginsWithUsage(
-          COMPANY,
-        );
-        const withAddon = await makeService({
-          addons: ['follow_ups'],
-        }).service.getPluginsWithUsage(COMPANY);
+      const without = await makeService({}).service.getPluginsWithUsage(
+        COMPANY,
+      );
+      const withAddon = await makeService({
+        addons: ['follow_ups'],
+      }).service.getPluginsWithUsage(COMPANY);
 
-        expect(without.find((r) => r.key === 'follow_ups')).toMatchObject({
-          requiresAddon: true,
-          available: false,
-          enabled: false,
-        });
-        expect(withAddon.find((r) => r.key === 'follow_ups')).toMatchObject({
-          requiresAddon: true,
-          available: true,
-        });
-        // Everything else is available as before.
-        expect(without.find((r) => r.key === 'barcodes')).toMatchObject({
-          requiresAddon: false,
-          available: true,
-        });
-      } finally {
-        def.unlisted = unlisted;
-      }
+      expect(without.find((r) => r.key === 'follow_ups')).toMatchObject({
+        requiresAddon: true,
+        available: false,
+        enabled: false,
+      });
+      expect(withAddon.find((r) => r.key === 'follow_ups')).toMatchObject({
+        requiresAddon: true,
+        available: true,
+      });
+      // Everything else is available as before.
+      expect(without.find((r) => r.key === 'barcodes')).toMatchObject({
+        requiresAddon: false,
+        available: true,
+      });
     });
   });
 });

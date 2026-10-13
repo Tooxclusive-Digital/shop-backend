@@ -465,31 +465,29 @@ export class CompanySettingsService {
     const addons = await this.getAddonPlugins(companyId);
 
     return Promise.all(
-      PLUGIN_KEYS.filter((key) => !PLUGIN_REGISTRY[key].unlisted).map(
-        async (key) => {
-          const def = PLUGIN_REGISTRY[key];
-          // Only worth counting for something currently on: a disabled
-          // plugin cannot be disabled again, and the count is a query per
-          // plugin we would otherwise run on every page load.
-          const inUseCount = enabled[key]
-            ? await def.countInUse(this.db, companyId)
-            : 0;
+      PLUGIN_KEYS.map(async (key) => {
+        const def = PLUGIN_REGISTRY[key];
+        // Only worth counting for something currently on: a disabled
+        // plugin cannot be disabled again, and the count is a query per
+        // plugin we would otherwise run on every page load.
+        const inUseCount = enabled[key]
+          ? await def.countInUse(this.db, companyId)
+          : 0;
 
-          return {
-            key,
-            label: def.label,
-            description: def.description,
-            enabled: enabled[key],
-            inUseCount,
-            canDisable: inUseCount === 0,
-            inUseReason: inUseCount > 0 ? def.inUseReason(inUseCount) : null,
-            // A paid add-on the company doesn't have: the screen shows it
-            // locked, with who to contact, instead of a working switch.
-            requiresAddon: def.requiresAddon === true,
-            available: !def.requiresAddon || addons.has(key),
-          };
-        },
-      ),
+        return {
+          key,
+          label: def.label,
+          description: def.description,
+          enabled: enabled[key],
+          inUseCount,
+          canDisable: inUseCount === 0,
+          inUseReason: inUseCount > 0 ? def.inUseReason(inUseCount) : null,
+          // A paid add-on the company doesn't have: the screen shows it
+          // locked, with who to contact, instead of a working switch.
+          requiresAddon: def.requiresAddon === true,
+          available: !def.requiresAddon || addons.has(key),
+        };
+      }),
     );
   }
 

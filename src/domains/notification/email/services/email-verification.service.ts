@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { emailVerificationHtml } from '../templates/email-verification.html';
 import { verifyLoginHtml } from '../templates/verify-login.html';
+import { PLATFORM_FROM } from './email-sender.service';
 
 @Injectable()
 export class EmailVerificationService {
@@ -11,7 +12,7 @@ export class EmailVerificationService {
     try {
       await this.resend.client.emails.send({
         to: email,
-        from: 'hello@salescenta.com',
+        from: PLATFORM_FROM,
         subject: 'Verify your email',
         html: emailVerificationHtml({
           verificationCode: token,
@@ -28,7 +29,7 @@ export class EmailVerificationService {
     try {
       await this.resend.client.emails.send({
         to: email,
-        from: 'hello@salescenta.com',
+        from: PLATFORM_FROM,
         subject: 'Your login verification code',
         html: verifyLoginHtml({
           verificationCode: token,

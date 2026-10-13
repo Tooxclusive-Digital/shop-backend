@@ -419,6 +419,8 @@ export class AbandonedCartService {
     try {
       await this.notifications.sendRecoveryEmail({
         to: detail.customerEmail,
+        companyId,
+        storeId: detail.storeId,
         storeName: detail.storeName ?? 'Store',
         customerName,
         cartTotal: formatMoney(totalMinor, detail.currency ?? 'NGN'),
@@ -432,6 +434,7 @@ export class AbandonedCartService {
           ),
         })),
         recoveryUrl,
+        recoveryToken: token,
         abandonedAt: detail.abandonedAt?.toISOString() ?? null,
       });
     } catch (err: any) {

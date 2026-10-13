@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { passwordResetHtml } from '../templates/password-reset.html';
+import { PLATFORM_FROM } from './email-sender.service';
 
 @Injectable()
 export class PasswordResetEmailService {
@@ -15,7 +16,7 @@ export class PasswordResetEmailService {
     try {
       await this.resend.client.emails.send({
         to: email,
-        from: 'hello@salescenta.com',
+        from: PLATFORM_FROM,
         subject: 'Reset your password',
         html: passwordResetHtml({ name, verifyLink: url, appLink }),
       });

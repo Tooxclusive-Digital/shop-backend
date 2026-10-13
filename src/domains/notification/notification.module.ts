@@ -1,12 +1,14 @@
 import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { StoresModule } from 'src/domains/commerce/stores/stores.module';
+import { StorefrontConfigModule } from 'src/domains/storefront-config/storefront-config.module';
 
 // Grouped by delivery channel — email/ (Resend + BullMQ queue + HTML
 // templates), in-app/ (the notifications table), push/ (Expo transport
 // and device tokens). See each folder's index.ts for its exports.
 import { ResendProvider } from './email/resend.provider';
 import { EmailSenderService } from './email/services/email-sender.service';
+import { EmailBrandingService } from './email/services/email-branding.service';
 import { EmailQueueProcessor } from './email/email-queue.processor';
 import { PasswordResetEmailService } from './email/services/password-reset.service';
 import { InvitationService } from './email/services/invitation.service';
@@ -43,6 +45,7 @@ import { RealtimeNotificationsService } from './realtime/realtime-notifications.
 const emailServices = [
   ResendProvider,
   EmailSenderService,
+  EmailBrandingService,
   EmailQueueProcessor,
   PasswordResetEmailService,
   InvitationService,
@@ -86,6 +89,7 @@ const preferenceServices = [NotificationPreferencesService];
       name: 'emailQueue',
     }),
     StoresModule,
+    StorefrontConfigModule,
   ],
   providers: [
     ...emailServices,

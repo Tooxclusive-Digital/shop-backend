@@ -1,3 +1,6 @@
+import { PLATFORM_BRAND, esc, renderEmail } from '../layout';
+import { formatAmount } from './format';
+
 export interface BankTransferEvidenceUploadedTemplateData {
   orderNumber: string;
   amount: number;
@@ -7,131 +10,37 @@ export interface BankTransferEvidenceUploadedTemplateData {
   orderUrl?: string;
 }
 
+/** To the store's team when a customer uploads proof of a transfer. */
 export const bankTransferEvidenceUploadedHtml = (
   d: BankTransferEvidenceUploadedTemplateData,
-): string => `
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Bank Transfer Proof Uploaded</title>
-  </head>
-
-  <body style="margin: 0; padding: 0; background-color: #f5f7f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, Helvetica, sans-serif; color: #0f172a;">
-
-    <div style="display: none; max-height: 0; overflow: hidden; opacity: 0; color: transparent;">
-      A customer uploaded bank transfer proof for order ${d.orderNumber} — review it to confirm payment.
-    </div>
-
-    <table width="100%" cellpadding="0" cellspacing="0" style="padding: 28px 16px">
-      <tr>
-        <td align="center">
-          <table width="640" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 640px; background-color: #ffffff; border-radius: 14px; overflow: hidden; border: 1px solid #eef2f6; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);">
-
-            <!-- Brand bar -->
-            <tr>
-              <td style="height: 6px; background-color: #f59e0b"></td>
-            </tr>
-
-            <!-- Header -->
-            <tr>
-              <td style="padding: 22px 26px 10px 26px">
-                <table width="100%">
-                  <tr>
-                    <td align="left" valign="middle" style="font-size: 15px; font-weight: 700; color: #0f172a;">
-                      ${d.storeName ?? 'Store'}
-                    </td>
-                    <td align="right" valign="middle" style="font-size: 12px; color: #64748b">
-                      Action Needed
-                    </td>
-                  </tr>
-                </table>
-              </td>
-            </tr>
-
-            <!-- Title -->
-            <tr>
-              <td style="padding: 6px 26px 0 26px">
-                <div style="font-size: 20px; font-weight: 700; letter-spacing: -0.2px;">Bank Transfer Proof Uploaded</div>
-                <div style="margin-top: 6px; font-size: 13px; color: #64748b; line-height: 1.6;">
-                  A customer uploaded proof of payment for order ${d.orderNumber}. Review it and confirm the payment so the order can proceed.
-                </div>
-              </td>
-            </tr>
-
-            <!-- Divider -->
-            <tr>
-              <td style="padding: 18px 26px 0 26px">
-                <div style="height: 1px; background-color: #eef2f6"></div>
-              </td>
-            </tr>
-
-            <!-- Details -->
-            <tr>
-              <td style="padding: 18px 26px 0 26px;">
-                <table width="100%" cellpadding="0" cellspacing="0" style="border: 1px solid #eef2f6; border-radius: 10px; overflow: hidden;">
-
-                  <tr>
-                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Order</td>
-                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 600; color: #0f172a;">${d.orderNumber}</td>
-                  </tr>
-
-                  <tr style="border-top: 1px solid #eef2f6; background-color: #f8fafc;">
-                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Amount</td>
-                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 700; color: #00626F;">${d.currency} ${Number(d.amount).toLocaleString('en-NG', { minimumFractionDigits: 2 })}</td>
-                  </tr>
-
-                  <tr style="border-top: 1px solid #eef2f6;">
-                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">File</td>
-                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 600; color: #0f172a;">${d.fileName}</td>
-                  </tr>
-
-                </table>
-              </td>
-            </tr>
-
-            ${
-              d.orderUrl
-                ? `<!-- CTA -->
-            <tr>
-              <td style="padding: 22px 26px 0 26px;" align="center">
-                <a href="${d.orderUrl}" style="display: inline-block; width: 100%; box-sizing: border-box; padding: 12px 20px; background-color: #f59e0b; color: #ffffff; font-size: 14px; font-weight: 700; text-decoration: none; border-radius: 8px; text-align: center;">
-                  Review Order
-                </a>
-              </td>
-            </tr>`
-                : ''
-            }
-
-            <!-- Footer -->
-            <tr>
-              <td style="padding: 22px 26px 26px 26px; font-size: 13px; line-height: 1.7; color: #334155;">
-                <div style="height: 1px; background-color: #eef2f6; margin-bottom: 18px;"></div>
-                <p style="margin: 0; font-size: 12px; color: #64748b;">
-                  Log in to your dashboard to view the file and confirm the payment.
-                </p>
-              </td>
-            </tr>
-
-          </table>
-
-          <table width="640" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 640px">
-            <tr>
-              <td style="padding: 14px 6px 0 6px; text-align: center; font-size: 12px; color: #94a3b8;">
-                This email was sent automatically. Please do not reply.
-              </td>
-            </tr>
-            <tr>
-              <td style="padding: 10px 6px 0 6px; text-align: center;">
-                <span style="font-size: 11px; color: #94a3b8; vertical-align: middle;">Powered by</span>
-                <img src="https://centa-hr.s3.eu-west-3.amazonaws.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png" alt="SalesCenta" style="height:14px; width:auto; vertical-align: middle; margin-left: 6px;" />
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>
-`;
+): string => {
+  const amount = formatAmount(d.amount, d.currency);
+  return renderEmail({
+    brand: PLATFORM_BRAND,
+    title: `Check the transfer for ${d.orderNumber}`,
+    preheader: `A customer sent proof of a ${amount} transfer for order ${d.orderNumber}.`,
+    eyebrow: d.storeName,
+    headline: 'Check a bank transfer',
+    intro: `A customer uploaded proof of payment for order ${esc(d.orderNumber)}. Check it against your bank account, then confirm the payment so the order can go ahead.`,
+    blocks: [
+      {
+        type: 'facts',
+        rows: [
+          { label: 'Order', value: esc(d.orderNumber) },
+          { label: 'Amount', value: esc(amount), strong: true },
+          { label: 'Proof', value: esc(d.fileName) },
+        ],
+      },
+      d.orderUrl && {
+        type: 'button',
+        label: 'Review the transfer',
+        href: d.orderUrl,
+      },
+      {
+        type: 'note',
+        html: 'Only confirm it once the money shows in your account. A screenshot alone isn’t proof that it arrived.',
+      },
+    ],
+    footerNote: `You’re getting this because you get payment alerts for ${esc(d.storeName ?? 'your store')}.`,
+  });
+};

@@ -3,12 +3,14 @@ import { ResendProvider } from '../resend.provider';
 import { depositReceivedHtml } from '../templates/deposit-received.html';
 import { SendDepositReceivedEmailInput } from '../../input/deposit-received.type';
 import { EmailSenderService } from './email-sender.service';
+import { EmailBrandingService } from './email-branding.service';
 
 @Injectable()
 export class DepositReceivedNotificationService {
   constructor(
     private readonly resend: ResendProvider,
     private readonly sender: EmailSenderService,
+    private readonly branding: EmailBrandingService,
   ) {}
 
   async sendDepositReceivedEmail(input: SendDepositReceivedEmailInput) {
@@ -22,14 +24,17 @@ export class DepositReceivedNotificationService {
       input.storeName ?? null,
     );
 
+    const brand = await this.branding.forStore(input.storeId, input.storeName);
+
     const payload = {
       to: input.toEmail,
-      subject: `Deposit Received — ${input.serviceName}`,
+      subject: `Deposit received for ${input.serviceName}`,
       html: depositReceivedHtml({
         serviceName: input.serviceName,
         startAt: input.startAt,
         guestName: input.guestName,
         storeName: input.storeName,
+        brand,
         timezone: input.timezone,
         locale: input.locale,
         currency: input.currency,

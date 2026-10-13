@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { invitationHtml } from '../templates/invitation.html';
+import { PLATFORM_FROM } from './email-sender.service';
 
 @Injectable()
 export class EmployeeInvitationService {
@@ -16,7 +17,7 @@ export class EmployeeInvitationService {
     try {
       await this.resend.client.emails.send({
         to: email,
-        from: 'hello@salescenta.com',
+        from: PLATFORM_FROM,
         subject: `Invitation to Join ${companyName} as ${role}`,
         html: invitationHtml({ name, companyName, verifyLink: url }),
       });

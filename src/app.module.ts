@@ -14,6 +14,7 @@ import { AuditModule } from './domains/audit/audit.module';
 import { AuditLogModule } from './infrastructure/audit/audit-log.module';
 import { AuditInterceptor } from './channels/admin/audit/audit.interceptor';
 import { scheduledJobsEnabled } from './infrastructure/schedule/scheduled-jobs';
+import { DomainEventsModule } from './infrastructure/events/domain-events.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { scheduledJobsEnabled } from './infrastructure/schedule/scheduled-jobs';
     DrizzleModule,
     LoggerModule,
     CacheModule,
+    DomainEventsModule,
     ConfigModule.forRoot({
       isGlobal: true,
       validationSchema: Joi.object({

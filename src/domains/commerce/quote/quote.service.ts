@@ -53,6 +53,7 @@ import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.servic
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { SalesChannel } from './input/sales-channel.type';
+import { DomainEvents } from 'src/infrastructure/events/domain-events';
 
 @Injectable()
 export class QuoteService {
@@ -67,6 +68,7 @@ export class QuoteService {
     private readonly stock: InventoryStockService,
     private readonly totals: InvoiceTotalsService,
     private readonly notificationPrefs: NotificationPreferencesService,
+    private readonly events: DomainEvents,
   ) {}
 
   // --------------------------------------------------------------------------
@@ -569,7 +571,7 @@ export class QuoteService {
       throw new NotFoundException('Store not found');
     }
 
-    return this.create(
+    const created = await this.create(
       store.companyId,
       {
         ...dto,
@@ -578,6 +580,14 @@ export class QuoteService {
       undefined,
       ip,
     );
+
+    this.events.emit('quote.requested', {
+      companyId: store.companyId,
+      storeId,
+      quoteId: created.id,
+    });
+
+    return created;
   }
 
   async addItems(
@@ -1843,6 +1853,13 @@ export class QuoteService {
         channel: 'both',
       })
       .catch(console.error);
+
+    this.events.emit('quote.converted', {
+      companyId,
+      storeId: result.quote.storeId,
+      quoteId,
+      orderId: result.orderId,
+    });
 
     return { orderId: result.orderId };
   }

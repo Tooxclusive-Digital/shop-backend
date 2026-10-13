@@ -133,6 +133,7 @@ export class QuoteSendService {
     await this.email.sendQuoteToCustomer({
       toEmail,
       replyTo: store?.storeEmail || actor.email,
+      storeId: quote.storeId,
       storeName: store?.name ?? 'Store',
       quoteNumber,
       customerName: billTo.attention || billTo.name,

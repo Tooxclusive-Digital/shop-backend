@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { marketingOptInHtml } from '../templates/marketing-opt-in.html';
+import { storeFrom } from './email-sender.service';
 
 @Injectable()
 export class MarketingOptInNotificationService {
@@ -16,7 +17,7 @@ export class MarketingOptInNotificationService {
     try {
       await this.resend.client.emails.send({
         to: email,
-        from: `${companyName} <hello@salescenta.com>`,
+        from: storeFrom(companyName),
         subject: `Would you like to hear from ${companyName}?`,
         html: marketingOptInHtml({ name, companyName, confirmLink, logoUrl }),
       });

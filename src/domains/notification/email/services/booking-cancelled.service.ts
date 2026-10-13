@@ -3,12 +3,14 @@ import { ResendProvider } from '../resend.provider';
 import { bookingCancelledHtml } from '../templates/booking-cancelled.html';
 import { SendBookingCancelledEmailInput } from '../../input/booking-cancelled.type';
 import { EmailSenderService } from './email-sender.service';
+import { EmailBrandingService } from './email-branding.service';
 
 @Injectable()
 export class BookingCancelledNotificationService {
   constructor(
     private readonly resend: ResendProvider,
     private readonly sender: EmailSenderService,
+    private readonly branding: EmailBrandingService,
   ) {}
 
   async sendBookingCancelledEmail(input: SendBookingCancelledEmailInput) {
@@ -22,14 +24,17 @@ export class BookingCancelledNotificationService {
       input.storeName ?? null,
     );
 
+    const brand = await this.branding.forStore(input.storeId, input.storeName);
+
     const payload = {
       to: input.toEmail,
-      subject: `Booking Cancelled — ${input.serviceName}`,
+      subject: `Your ${input.serviceName} booking is cancelled`,
       html: bookingCancelledHtml({
         serviceName: input.serviceName,
         startAt: input.startAt,
         guestName: input.guestName,
         storeName: input.storeName,
+        brand,
         endAt: input.endAt,
         timezone: input.timezone,
         locale: input.locale,

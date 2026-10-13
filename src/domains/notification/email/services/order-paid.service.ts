@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { orderPaidAdminHtml } from '../templates/order-paid-notification.html';
 import { SendOrderPaidAdminEmailInput } from '../../input/order-paid.type';
+import { PLATFORM_FROM } from './email-sender.service';
 
 @Injectable()
 export class OrderPaidAdminNotificationService {
@@ -15,7 +16,7 @@ export class OrderPaidAdminNotificationService {
 
       await this.resend.client.emails.send({
         to: input.toEmail,
-        from: 'hello@salescenta.com',
+        from: PLATFORM_FROM,
         subject: `Payment Confirmed — Order ${input.reference}`,
         html: orderPaidAdminHtml({
           orderId: input.orderId,

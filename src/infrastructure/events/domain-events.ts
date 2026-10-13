@@ -1,0 +1,65 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+
+/**
+ * Things that happened, announced after the code that made them happen has
+ * committed — so a listener reads the new state, and a listener that fails
+ * can never roll back a quote being sent or a payment being recorded.
+ *
+ * Payloads carry ids, not snapshots: a listener re-reads what it needs, so a
+ * late or repeated event still acts on the current row. Listeners must be
+ * idempotent for the same reason.
+ */
+export type DomainEventPayloads = {
+  /** A storefront in quote mode received a quote request. */
+  'quote.requested': { companyId: string; storeId: string; quoteId: string };
+  /** A quote went to the customer (today: emailed from the admin). */
+  'quote.sent': {
+    companyId: string;
+    storeId: string;
+    quoteId: string;
+    channel: 'email';
+  };
+  /** A quote became an order. */
+  'quote.converted': {
+    companyId: string;
+    storeId: string;
+    quoteId: string;
+    orderId: string;
+  };
+  /**
+   * A payment succeeded — on an order, an invoice, or both. Fired once per
+   * payment by the paths that confirm one on their own transaction: payments
+   * recorded on an order or invoice, Paystack, bank transfers and Zoho.
+   * Payments recorded inside a larger transaction (POS sales, bookings,
+   * offline checkout) don't fire it yet.
+   */
+  'payment.succeeded': {
+    companyId: string;
+    paymentId: string;
+    orderId: string | null;
+    invoiceId: string | null;
+  };
+};
+
+export type DomainEventName = keyof DomainEventPayloads;
+
+@Injectable()
+export class DomainEvents {
+  private readonly logger = new Logger(DomainEvents.name);
+
+  constructor(private readonly emitter: EventEmitter2) {}
+
+  /**
+   * Fire and forget. Call it only after the transaction that caused the
+   * event has committed. Never throws: a broken listener is logged, and the
+   * caller's work stands.
+   */
+  emit<K extends DomainEventName>(name: K, payload: DomainEventPayloads[K]) {
+    try {
+      this.emitter.emit(name, payload);
+    } catch (error) {
+      this.logger.error(`Listener for ${name} failed`, error as Error);
+    }
+  }
+}

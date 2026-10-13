@@ -14,6 +14,7 @@ import { EmailVerificationService } from './email/services/email-verification.se
 import { EmployeeInvitationService } from './email/services/employee-invitation.service';
 import { ContactNotificationService } from './email/services/contact-notification.service';
 import { QuoteNotificationService } from './email/services/quote-notification.service';
+import { QuoteSentNotificationService } from './email/services/quote-sent.service';
 import { OrderPaidAdminNotificationService } from './email/services/order-paid.service';
 import { DispatchNotificationService } from './email/services/dispatch-notification.service';
 import { FeedbackNotificationService } from './email/services/feedback-notification.service';
@@ -49,6 +50,7 @@ const emailServices = [
   EmployeeInvitationService,
   ContactNotificationService,
   QuoteNotificationService,
+  QuoteSentNotificationService,
   OrderPaidAdminNotificationService,
   DispatchNotificationService,
   FeedbackNotificationService,

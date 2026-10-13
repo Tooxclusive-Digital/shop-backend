@@ -34,6 +34,11 @@ export const SalesPermissions = [
   'quotes.update',
   'quotes.delete',
 
+  // Deals (Follow-ups): the ones they own or were added to
+  'deals.read',
+  'deals.create',
+  'deals.update',
+
   // Cart — for checkout flow
   'carts.create',
   'carts.read',

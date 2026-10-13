@@ -1,0 +1,2 @@
+ALTER TABLE "subscription_addons" ADD COLUMN "grants_plugin" varchar(40);--> statement-breakpoint
+CREATE INDEX "subscription_addons_company_plugin_idx" ON "subscription_addons" USING btree ("company_id","grants_plugin");

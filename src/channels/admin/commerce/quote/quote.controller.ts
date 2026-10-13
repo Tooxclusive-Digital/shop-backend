@@ -24,6 +24,8 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { QuotePdfService } from 'src/domains/commerce/quote/quote-pdf.service';
 import { QuoteBrandingService } from 'src/domains/commerce/quote/quote-branding.service';
 import { UpdateQuoteBrandingDto } from './dto/update-quote-branding.dto';
+import { QuoteSendService } from 'src/domains/commerce/quote/quote-send.service';
+import { SendQuoteDto } from './dto/send-quote.dto';
 
 @Controller('quotes')
 @UseGuards(JwtAuthGuard)
@@ -32,6 +34,7 @@ export class QuoteController extends BaseController {
     private readonly quoteService: QuoteService,
     private readonly quotePdfService: QuotePdfService,
     private readonly quoteBrandingService: QuoteBrandingService,
+    private readonly quoteSendService: QuoteSendService,
   ) {
     super();
   }
@@ -261,6 +264,24 @@ export class QuoteController extends BaseController {
     @Ip() ip: string,
   ) {
     return this.quoteService.sendToZoho(user.companyId, quoteId, user, ip);
+  }
+
+  /** Email the quote PDF to its customer and record when it went out. */
+  @Post(':quoteId/send')
+  @SetMetadata('permissions', ['quotes.update'])
+  sendToCustomer(
+    @CurrentUser() user: User,
+    @Param('quoteId') quoteId: string,
+    @Body() dto: SendQuoteDto,
+    @Ip() ip: string,
+  ) {
+    return this.quoteSendService.sendToCustomer(
+      user.companyId,
+      quoteId,
+      dto,
+      user,
+      ip,
+    );
   }
 
   @Post(':quoteId/pdf')

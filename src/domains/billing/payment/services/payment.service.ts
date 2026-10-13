@@ -53,6 +53,7 @@ import {
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
+import { DomainEvents } from 'src/infrastructure/events/domain-events';
 
 function sanitizeFileName(name: string) {
   return (name || 'upload')
@@ -86,6 +87,7 @@ export class PaymentService {
     private readonly companySettings: CompanySettingsService,
     private readonly stock: InventoryStockService,
     private readonly notificationPrefs: NotificationPreferencesService,
+    private readonly events: DomainEvents,
   ) {}
 
   /**
@@ -642,6 +644,13 @@ export class PaymentService {
 
     afterCommit();
 
+    this.events.emit('payment.succeeded', {
+      companyId,
+      paymentId: result.paymentId,
+      orderId: result.invoice?.orderId ?? null,
+      invoiceId: dto.invoiceId,
+    });
+
     // ✅ After transaction commits — safe to fire notification
     await this.auditService.logAction({
       action: 'create',
@@ -960,6 +969,16 @@ export class PaymentService {
     });
 
     afterCommit();
+
+    if (!result.alreadyProcessed) {
+      this.events.emit('payment.succeeded', {
+        companyId,
+        paymentId: result.paymentId,
+        orderId: dto.orderId,
+        invoiceId: result.invoice?.id ?? null,
+      });
+    }
+
     return result;
   }
 
@@ -1372,10 +1391,21 @@ export class PaymentService {
         receipt,
         alreadyConfirmed: false,
         storeId: inv.store_id ?? null,
+        invoiceId: inv.id as string,
+        orderId: (inv.order_id ?? null) as string | null,
       };
     });
 
     afterCommit();
+
+    if (!result.alreadyConfirmed) {
+      this.events.emit('payment.succeeded', {
+        companyId,
+        paymentId: result.paymentId,
+        orderId: result.orderId ?? null,
+        invoiceId: result.invoiceId ?? null,
+      });
+    }
 
     // ✅ After transaction commits
     if (!result.alreadyConfirmed) {
@@ -1586,6 +1616,15 @@ export class PaymentService {
     });
 
     afterCommit();
+
+    if (!result.alreadyConfirmed) {
+      this.events.emit('payment.succeeded', {
+        companyId,
+        paymentId: result.paymentId,
+        orderId: result.orderId ?? null,
+        invoiceId: null,
+      });
+    }
 
     // ✅ After transaction commits
     if (!result.alreadyConfirmed) {
@@ -1961,6 +2000,15 @@ export class PaymentService {
     });
 
     afterCommit();
+
+    if (!result.alreadyProcessed) {
+      this.events.emit('payment.succeeded', {
+        companyId,
+        paymentId: result.paymentId,
+        orderId: result.orderId ?? null,
+        invoiceId: null,
+      });
+    }
 
     // ✅ After transaction commits
     if (!result.alreadyProcessed) {
@@ -2490,6 +2538,18 @@ export class PaymentService {
       };
     };
 
-    return ctx?.tx ? run(ctx.tx) : this.db.transaction(run);
+    // Inside a caller's transaction (POS, bookings) nothing has committed
+    // yet, so there is nothing to announce; those payments don't fire
+    // payment.succeeded.
+    if (ctx?.tx) return run(ctx.tx);
+
+    const result = await this.db.transaction(run);
+    this.events.emit('payment.succeeded', {
+      companyId,
+      paymentId: result.paymentId,
+      orderId: dto.orderId,
+      invoiceId: null,
+    });
+    return result;
   }
 }

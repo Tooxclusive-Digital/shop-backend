@@ -6,6 +6,7 @@ import {
   text,
   timestamp,
   uuid,
+  varchar,
 } from 'drizzle-orm/pg-core';
 import { companies } from '../companies/companies.schema';
 
@@ -42,6 +43,12 @@ export const subscriptionAddons = pgTable(
     /** Why this exists, for whoever finds it later. */
     note: text('note'),
 
+    /**
+     * The plugin this add-on unlocks while it is active (a PluginKey, e.g.
+     * 'follow_ups'). Null for an add-on that is only a charge.
+     */
+    grantsPlugin: varchar('grants_plugin', { length: 40 }),
+
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -49,5 +56,11 @@ export const subscriptionAddons = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (t) => [index('subscription_addons_company_idx').on(t.companyId)],
+  (t) => [
+    index('subscription_addons_company_idx').on(t.companyId),
+    index('subscription_addons_company_plugin_idx').on(
+      t.companyId,
+      t.grantsPlugin,
+    ),
+  ],
 );

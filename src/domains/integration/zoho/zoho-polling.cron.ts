@@ -14,6 +14,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { ZohoService } from './zoho.service';
 import { getZohoApiBase } from './zoho.oauth';
+import { DomainEvents } from 'src/infrastructure/events/domain-events';
 
 type ZohoInvoiceGetResponse = {
   invoice?: {
@@ -36,6 +37,7 @@ export class ZohoPollingCron {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly zohoService: ZohoService,
+    private readonly events: DomainEvents,
   ) {}
 
   @Cron(CronExpression.EVERY_MINUTE)
@@ -139,6 +141,13 @@ export class ZohoPollingCron {
           const nextBalanceMinor =
             z.balance != null ? majorToMinor(Number(z.balance)) : null;
 
+          // Set inside the transaction, announced once it has committed.
+          let recorded = null as {
+            paymentId: string;
+            orderId: string | null;
+            invoiceId: string;
+          } | null;
+
           await this.db.transaction(async (tx) => {
             // lock invoice
             const [inv] = await tx
@@ -239,6 +248,12 @@ export class ZohoPollingCron {
                     amountMinor: remainingMinor,
                     createdByUserId: null,
                   } as any);
+
+                  recorded = {
+                    paymentId: p.id,
+                    orderId: inv.orderId ?? null,
+                    invoiceId: inv.id,
+                  };
                 }
               }
 
@@ -284,6 +299,10 @@ export class ZohoPollingCron {
               )
               .execute();
           });
+
+          if (recorded) {
+            this.events.emit('payment.succeeded', { companyId, ...recorded });
+          }
         } catch (e: any) {
           const msg =
             e?.response?.data?.message ??

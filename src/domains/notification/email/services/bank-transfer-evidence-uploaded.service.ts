@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { bankTransferEvidenceUploadedHtml } from '../templates/bank-transfer-evidence-uploaded.html';
 import { SendBankTransferEvidenceUploadedEmailInput } from '../../input/bank-transfer-evidence-uploaded.type';
+import { PLATFORM_FROM } from './email-sender.service';
 
 @Injectable()
 export class BankTransferEvidenceUploadedNotificationService {
@@ -17,7 +18,7 @@ export class BankTransferEvidenceUploadedNotificationService {
 
       await this.resend.client.emails.send({
         to: input.toEmail,
-        from: 'hello@salescenta.com',
+        from: PLATFORM_FROM,
         subject: `Action Needed — Bank Transfer Proof for Order ${input.orderNumber}`,
         html: bankTransferEvidenceUploadedHtml({
           orderNumber: input.orderNumber,

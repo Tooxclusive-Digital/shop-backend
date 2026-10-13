@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { newSignupAdminHtml } from '../templates/new-signup-notification.html';
+import { PLATFORM_FROM } from './email-sender.service';
 
 type SendNewSignupAdminEmailInput = {
   companyId: string;
@@ -22,7 +23,7 @@ export class NewSignupAdminNotificationService {
     try {
       await this.resend.client.emails.send({
         to: PLATFORM_ADMIN_EMAIL,
-        from: 'hello@salescenta.com',
+        from: PLATFORM_FROM,
         subject: `New signup — ${input.companyName}`,
         html: newSignupAdminHtml(input),
       });

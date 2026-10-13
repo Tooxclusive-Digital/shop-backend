@@ -1,0 +1,411 @@
+/**
+ * Every email, rendered with realistic sample data. Used by the template
+ * tests and by `npm run emails:preview`, which writes them all to
+ * .tmp/email-previews so they can be checked in a browser before shipping.
+ *
+ * Ivory Lane is a made-up store; keep real merchants out of fixtures.
+ */
+import { EmailBrand } from '../layout';
+import { abandonedCartHtml } from '../templates/abandoned-cart.html';
+import { bankTransferEvidenceUploadedHtml } from '../templates/bank-transfer-evidence-uploaded.html';
+import { bookingCancelledHtml } from '../templates/booking-cancelled.html';
+import { bookingConfirmedHtml } from '../templates/booking-confirmed.html';
+import { bookingEmailVerificationHtml } from '../templates/booking-email-verification.html';
+import { bookingRequestAdminHtml } from '../templates/booking-request-admin.html';
+import { bookingRequestReceivedHtml } from '../templates/booking-request-received.html';
+import { bookingTransferDueHtml } from '../templates/booking-transfer-due.html';
+import { confirmDispatchHtml } from '../templates/confirm-dispatch.html';
+import { contactNotificationHtml } from '../templates/contact-notification.html';
+import { depositReceivedHtml } from '../templates/deposit-received.html';
+import { emailVerificationHtml } from '../templates/email-verification.html';
+import { feedbackHtml } from '../templates/feedback.html';
+import { invitationHtml } from '../templates/invitation.html';
+import { lowCreditHtml } from '../templates/low-credit.html';
+import { marketingOptInHtml } from '../templates/marketing-opt-in.html';
+import { newSignupAdminHtml } from '../templates/new-signup-notification.html';
+import {
+  onboardingGettingStartedHtml,
+  onboardingWelcomeHtml,
+} from '../templates/onboarding.html';
+import { orderPaidAdminHtml } from '../templates/order-paid-notification.html';
+import { orderPaymentConfirmedHtml } from '../templates/order-payment-confirmed.html';
+import { passwordResetHtml } from '../templates/password-reset.html';
+import { quoteNotificationHtml } from '../templates/quote-notification.html';
+import { requestDispatchHtml } from '../templates/request-dispatch.html';
+import { subscriptionInvoiceHtml } from '../templates/subscription-invoice.html';
+import { subscriptionPastDueHtml } from '../templates/subscription-past-due.html';
+import { subscriptionTrialEndedHtml } from '../templates/subscription-trial-ended.html';
+import { subscriptionTrialEndingHtml } from '../templates/subscription-trial-ending.html';
+import { supportAccessConsentHtml } from '../templates/support-access-consent.html';
+import { supportAccessDecidedHtml } from '../templates/support-access-decided.html';
+import { verifyLoginHtml } from '../templates/verify-login.html';
+
+const STORE: EmailBrand = {
+  kind: 'store',
+  name: 'Ivory Lane',
+  accent: '#2f5d50',
+  address: '12 Admiralty Way, Lekki, Lagos',
+};
+
+const booking = {
+  serviceName: 'Silk press',
+  startAt: '2026-10-16T09:00:00.000Z',
+  endAt: '2026-10-16T11:00:00.000Z',
+  guestName: 'Ruth Adeyemi',
+  storeName: 'Ivory Lane',
+  brand: STORE,
+  timezone: 'Africa/Lagos',
+  locale: 'en-GB',
+  contactEmail: 'hello@ivorylane.example',
+  contactPhone: '+234 803 000 0000',
+  reference: 'BK-4F2A',
+};
+
+const bank = {
+  bankName: 'GTBank',
+  accountName: 'Ivory Lane Ltd',
+  accountNumber: '0123456789',
+};
+
+export const EMAIL_FIXTURES: Record<string, () => string> = {
+  abandonedCart: () =>
+    abandonedCartHtml({
+      storeName: 'Ivory Lane',
+      brand: STORE,
+      customerName: 'Amaka Obi',
+      cartTotal: '₦42,500.00',
+      currency: 'NGN',
+      items: [
+        {
+          name: 'Silk pillowcase, Ivory',
+          quantity: 2,
+          unitPrice: '₦15,000.00',
+        },
+        { name: 'Satin bonnet, Black', quantity: 1, unitPrice: '₦12,500.00' },
+      ],
+      recoveryUrl: 'https://ivorylane.example/cart/recover?token=abc',
+    }),
+
+  bankTransferEvidenceUploaded: () =>
+    bankTransferEvidenceUploadedHtml({
+      orderNumber: 'ORD-000214',
+      amount: 45000,
+      currency: 'NGN',
+      fileName: 'transfer-receipt.jpg',
+      storeName: 'Ivory Lane',
+      orderUrl: 'https://app.salescenta.com/sales/orders/1',
+    }),
+
+  bookingCancelled: () =>
+    bookingCancelledHtml({
+      ...booking,
+      cancellationReason: 'Our stylist is unwell today.',
+    }),
+
+  bookingConfirmed: () =>
+    bookingConfirmedHtml({
+      ...booking,
+      durationMinutes: 120,
+      priceMinor: 2000000,
+      currency: 'NGN',
+      depositPercent: 30,
+      depositMinor: 600000,
+      addons: [
+        {
+          name: 'Deep conditioning',
+          priceMinor: 500000,
+          response: 'Yes please',
+        },
+      ],
+      bankDetails: bank,
+      notes: 'Come with your hair washed and detangled.',
+      termsUrl: 'https://ivorylane.example/pages/booking-tos',
+    }),
+
+  bookingConfirmedPaid: () =>
+    bookingConfirmedHtml({
+      ...booking,
+      durationMinutes: 120,
+      priceMinor: 2000000,
+      currency: 'NGN',
+      paidMinor: 2000000,
+    }),
+
+  bookingEmailVerification: () =>
+    bookingEmailVerificationHtml({
+      code: '482913',
+      storeName: 'Ivory Lane',
+      brand: STORE,
+    }),
+
+  bookingRequestAdmin: () =>
+    bookingRequestAdminHtml({
+      serviceName: 'Silk press',
+      startAt: booking.startAt,
+      guestName: 'Ruth Adeyemi',
+      guestEmail: 'ruth@example.com',
+      guestPhone: '+234 803 000 0000',
+      priceMinor: 2000000,
+      currency: 'NGN',
+      addons: [{ name: 'Deep conditioning', priceMinor: 500000 }],
+      customerNote: 'Can I bring my daughter along?',
+      storeName: 'Ivory Lane',
+      scheduleUrl: 'https://app.salescenta.com/bookings',
+      timezone: 'Africa/Lagos',
+      requiresApproval: true,
+    }),
+
+  bookingRequestReceived: () => bookingRequestReceivedHtml(booking),
+
+  bookingTransferDue: () =>
+    bookingTransferDueHtml({
+      ...booking,
+      amountMinor: 600000,
+      currency: 'NGN',
+      kind: 'deposit',
+      totalMinor: 2000000,
+      holdExpiresAt: '2026-10-14T09:00:00.000Z',
+      bankDetails: bank,
+    }),
+
+  confirmDispatch: () =>
+    confirmDispatchHtml({
+      orderNumber: 'ORD-000214',
+      orderId: '1',
+      customerName: 'Amaka Obi',
+      itemCount: 3,
+      total: '45000',
+      currency: 'NGN',
+      confirmedBy: 'Tunde',
+      dispatchedAt: '2026-10-13T10:24:00.000Z',
+      storeName: 'Ivory Lane',
+      shippingAddress: { city: 'Ikeja', state: 'Lagos', country: 'Nigeria' },
+    }),
+
+  contactNotification: () =>
+    contactNotificationHtml({
+      storeName: 'Ivory Lane',
+      createdAt: 'Mon, 13 Oct 2026',
+      customerName: 'Tolu Bankole',
+      customerEmail: 'tolu@example.com',
+      phone: '+234 803 000 0000',
+      subject: 'Delivery to Abuja',
+      message:
+        'Hi, do you deliver silk pillowcases to Abuja?\nHow long does it take?',
+      adminUrl: 'https://app.salescenta.com/contact-emails',
+    }),
+
+  depositReceived: () =>
+    depositReceivedHtml({
+      ...booking,
+      currency: 'NGN',
+      depositPercent: 30,
+      depositMinor: 600000,
+      totalMinor: 2000000,
+    }),
+
+  emailVerification: () =>
+    emailVerificationHtml({
+      companyName: 'Ivory Lane',
+      verificationCode: '482913',
+    }),
+
+  feedback: () =>
+    feedbackHtml({
+      category: 'Idea',
+      message: 'It would help to print a packing slip from the order page.',
+      platform: 'iOS',
+      companyId: '019f-example',
+      submittedAt: '2026-10-13T10:24:00.000Z',
+      companyName: 'Ivory Lane',
+    }),
+
+  invitation: () =>
+    invitationHtml({
+      name: 'Tunde',
+      companyName: 'Ivory Lane',
+      verifyLink: 'https://app.salescenta.com/invite/abc',
+    }),
+
+  lowCredit: () =>
+    lowCreditHtml({
+      companyName: 'Ivory Lane',
+      ownerName: 'Amaka',
+      balance: 40,
+      depleted: false,
+      topUpUrl: 'https://app.salescenta.com/marketing/credits',
+    }),
+
+  lowCreditDepleted: () =>
+    lowCreditHtml({
+      companyName: 'Ivory Lane',
+      ownerName: 'Amaka',
+      balance: 0,
+      depleted: true,
+      topUpUrl: 'https://app.salescenta.com/marketing/credits',
+    }),
+
+  marketingOptIn: () =>
+    marketingOptInHtml({
+      name: 'Tolu',
+      companyName: 'Ivory Lane',
+      confirmLink: 'https://ivorylane.example/opt-in/abc',
+      brand: STORE,
+    }),
+
+  newSignupAdmin: () =>
+    newSignupAdminHtml({
+      companyId: '019f-example',
+      companyName: 'Ivory Lane',
+      ownerName: 'Amaka Obi',
+      ownerEmail: 'amaka@example.com',
+      signedUpAt: '2026-10-13T10:24:00.000Z',
+    }),
+
+  onboardingWelcome: () =>
+    onboardingWelcomeHtml({
+      firstName: 'Amaka',
+      dashboardUrl: 'https://app.salescenta.com',
+    }),
+
+  onboardingGettingStarted: () =>
+    onboardingGettingStartedHtml({
+      firstName: 'Amaka',
+      dashboardUrl: 'https://app.salescenta.com',
+    }),
+
+  orderPaidAdmin: () =>
+    orderPaidAdminHtml({
+      orderId: '1',
+      reference: 'ORD-000214',
+      amount: 45000,
+      currency: 'NGN',
+      channel: 'Bank transfer',
+      paidAt: '2026-10-13T10:24:00.000Z',
+      storeName: 'Ivory Lane',
+      orderUrl: 'https://app.salescenta.com/sales/orders/1',
+    }),
+
+  orderPaymentConfirmed: () =>
+    orderPaymentConfirmedHtml({
+      orderNumber: 'ORD-000214',
+      amount: 45000,
+      currency: 'NGN',
+      method: 'bank_transfer',
+      paidAt: '2026-10-13T10:24:00.000Z',
+      storeName: 'Ivory Lane',
+      brand: STORE,
+      orderUrl: 'https://ivorylane.example/order/1',
+      receiptPdfUrl: 'https://example.com/receipt.pdf',
+      items: [
+        { name: 'Silk pillowcase, Ivory', quantity: 2, total: '30000' },
+        { name: 'Satin bonnet, Black', quantity: 1, total: '12500' },
+      ],
+      shipping: '2500',
+      discount: '0',
+      orderTotal: '45000',
+    }),
+
+  passwordReset: () =>
+    passwordResetHtml({
+      name: 'Amaka',
+      verifyLink: 'https://app.salescenta.com/reset-password/abc',
+      appLink: 'salescenta://reset-password/abc',
+    }),
+
+  quoteNotification: () =>
+    quoteNotificationHtml({
+      storeName: 'Ivory Lane',
+      createdAt: 'Mon, 13 Oct 2026',
+      customerName: 'Kemi Adebayo',
+      customerEmail: 'kemi@example.com',
+      company: 'Adebayo Events',
+      customerNote: 'For a wedding on 20 December. Can you do 50?',
+      quoteId: 'QT-000031',
+      adminUrl: 'https://app.salescenta.com/sales/rfqs/1',
+      items: [
+        { name: 'Silk pillowcase', variantLabel: 'Ivory', quantity: 50 },
+        { name: 'Gift box', quantity: 50 },
+      ],
+    }),
+
+  requestDispatch: () =>
+    requestDispatchHtml({
+      orderNumber: 'ORD-000214',
+      orderId: '1',
+      customerName: 'Amaka Obi',
+      itemCount: 3,
+      total: '45000',
+      currency: 'NGN',
+      requestedBy: 'Tunde',
+      storeName: 'Ivory Lane',
+      shippingAddress: { city: 'Ikeja', state: 'Lagos', country: 'Nigeria' },
+    }),
+
+  subscriptionInvoice: () =>
+    subscriptionInvoiceHtml({
+      companyName: 'Ivory Lane',
+      ownerName: 'Amaka',
+      planName: 'Growth',
+      amountNGN: 19000,
+      period: 'November 2026',
+      daysUntilExpiry: 3,
+      billingUrl: 'https://app.salescenta.com/billing',
+    }),
+
+  subscriptionInvoiceEnterprise: () =>
+    subscriptionInvoiceHtml({
+      companyName: 'Ivory Lane',
+      ownerName: 'Amaka',
+      planName: 'Enterprise',
+      amountNGN: 450000,
+      period: 'November 2026',
+      daysUntilExpiry: 7,
+      billingUrl: 'https://app.salescenta.com/billing',
+    }),
+
+  subscriptionPastDue: () =>
+    subscriptionPastDueHtml({
+      companyName: 'Ivory Lane',
+      ownerName: 'Amaka',
+      planName: 'Growth',
+      fixPaymentUrl: 'https://app.salescenta.com/billing',
+      daysUntilExpiry: 3,
+    }),
+
+  subscriptionTrialEnded: () =>
+    subscriptionTrialEndedHtml({
+      companyName: 'Ivory Lane',
+      ownerName: 'Amaka',
+      storeUrl: 'https://ivorylane.salescenta.com',
+      upgradePlanUrl: 'https://app.salescenta.com/billing/plans',
+    }),
+
+  subscriptionTrialEnding: () =>
+    subscriptionTrialEndingHtml({
+      companyName: 'Ivory Lane',
+      ownerName: 'Amaka',
+      daysLeft: 3,
+      trialEndsAt: 'Oct 16, 2026',
+      upgradePlanUrl: 'https://app.salescenta.com/billing/plans',
+    }),
+
+  supportAccessConsent: () =>
+    supportAccessConsentHtml({
+      name: 'Amaka',
+      reason: 'Fix the delivery fees on your Lagos zone, which are showing ₦0.',
+      reviewUrl: 'https://app.salescenta.com/settings/support-access',
+    }),
+
+  supportAccessDecided: () =>
+    supportAccessDecidedHtml({
+      name: 'Chidi',
+      merchantName: 'Amaka',
+      storeName: 'Ivory Lane',
+      reason: 'Fix the delivery fees on your Lagos zone.',
+      approved: true,
+      expiresAt: '14 Oct 2026, 10:24',
+    }),
+
+  verifyLogin: () => verifyLoginHtml({ verificationCode: '482913' }),
+};

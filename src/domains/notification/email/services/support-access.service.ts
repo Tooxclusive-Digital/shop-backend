@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { supportAccessConsentHtml } from '../templates/support-access-consent.html';
 import { supportAccessDecidedHtml } from '../templates/support-access-decided.html';
+import { PLATFORM_FROM } from './email-sender.service';
 
 @Injectable()
 export class SupportAccessEmailService {
@@ -16,7 +17,7 @@ export class SupportAccessEmailService {
     try {
       await this.resend.client.emails.send({
         to: params.email,
-        from: 'hello@salescenta.com',
+        from: PLATFORM_FROM,
         // Named as a request rather than a notification: the merchant has
         // to do something, and a subject that reads as informational gets
         // left unopened.
@@ -52,7 +53,7 @@ export class SupportAccessEmailService {
     try {
       await this.resend.client.emails.send({
         to: params.email,
-        from: 'hello@salescenta.com',
+        from: PLATFORM_FROM,
         subject: params.approved
           ? `${params.merchantName} approved your access request`
           : `${params.merchantName} declined your access request`,

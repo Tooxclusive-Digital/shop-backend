@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { invitationHtml } from '../templates/invitation.html';
+import { formatFrom } from './email-sender.service';
 
 @Injectable()
 export class InvitationService {
@@ -16,8 +17,11 @@ export class InvitationService {
     try {
       await this.resend.client.emails.send({
         to: email,
-        from: `Invitation to Join as ${role} <hello@salescenta.com>`,
-        subject: `Invitation to Join ${companyName} as ${role}`,
+        from: formatFrom(
+          `${companyName} via SalesCenta`,
+          'hello@salescenta.com',
+        ),
+        subject: `Join ${companyName} on SalesCenta as ${role}`,
         html: invitationHtml({ name, companyName, verifyLink: url }),
       });
     } catch (error: any) {

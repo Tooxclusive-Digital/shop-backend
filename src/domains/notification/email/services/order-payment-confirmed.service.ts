@@ -1,16 +1,24 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+import { and, asc, eq } from 'drizzle-orm';
+import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { db } from 'src/infrastructure/drizzle/types/drizzle';
+import { orderItems, orders } from 'src/infrastructure/drizzle/schema';
 import { ConfigService } from '@nestjs/config';
 import { ResendProvider } from '../resend.provider';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { orderPaymentConfirmedHtml } from '../templates/order-payment-confirmed.html';
 import { SendOrderPaymentConfirmedEmailInput } from '../../input/order-payment-confirmed.type';
+import { storeFrom } from './email-sender.service';
+import { EmailBrandingService } from './email-branding.service';
 
 @Injectable()
 export class OrderPaymentConfirmedNotificationService {
   constructor(
+    @Inject(DRIZZLE) private readonly db: db,
     private readonly resend: ResendProvider,
     private readonly config: ConfigService,
     private readonly stores: StoresService,
+    private readonly branding: EmailBrandingService,
   ) {}
 
   async sendOrderPaymentConfirmedEmail(
@@ -28,11 +36,15 @@ export class OrderPaymentConfirmedNotificationService {
         this.config.get<string>('NEXT_STOREFRONT_URL') ??
         'https://lsahome.co';
       const orderUrl = `${storefrontUrl}/order/${input.orderId}`;
+      const [brand, receipt] = await Promise.all([
+        this.branding.forStore(input.storeId, input.storeName),
+        this.receiptLines(input.companyId, input.orderId),
+      ]);
 
       await this.resend.client.emails.send({
         to: input.toEmail,
-        from: 'hello@salescenta.com',
-        subject: `Payment Confirmed — Order ${input.orderNumber}`,
+        from: storeFrom(input.storeName),
+        subject: `Payment received for order ${input.orderNumber}`,
         html: orderPaymentConfirmedHtml({
           orderNumber: input.orderNumber,
           amount: input.amount ?? 0,
@@ -40,6 +52,8 @@ export class OrderPaymentConfirmedNotificationService {
           method: input.method,
           paidAt: input.paidAt,
           storeName: input.storeName,
+          brand,
+          ...receipt,
           orderUrl,
           receiptPdfUrl: input.receiptPdfUrl,
         }),
@@ -55,6 +69,50 @@ export class OrderPaymentConfirmedNotificationService {
     } catch (error: any) {
       console.error('Failed to send order payment confirmed email:', error);
       throw error;
+    }
+  }
+
+  /**
+   * What was bought, for the receipt in the email. Amounts are the numeric
+   * columns, in major units (naira); the *_minor columns aren't reliable on
+   * older order lines.
+   */
+  private async receiptLines(companyId: string, orderId: string) {
+    try {
+      const [order] = await this.db
+        .select({
+          total: orders.total,
+          shipping: orders.shippingTotal,
+          discount: orders.discountTotal,
+        })
+        .from(orders)
+        .where(and(eq(orders.id, orderId), eq(orders.companyId, companyId)))
+        .limit(1)
+        .execute();
+      if (!order) return {};
+
+      const lines = await this.db
+        .select({
+          name: orderItems.name,
+          quantity: orderItems.quantity,
+          total: orderItems.lineTotal,
+        })
+        .from(orderItems)
+        .where(eq(orderItems.orderId, orderId))
+        .orderBy(asc(orderItems.createdAt))
+        .execute();
+      if (!lines.length) return {};
+
+      return {
+        items: lines,
+        shipping: order.shipping,
+        discount: order.discount,
+        orderTotal: order.total,
+      };
+    } catch (error: any) {
+      // The receipt is a nice-to-have; the payment email still goes.
+      console.error('Could not load receipt lines:', error?.message);
+      return {};
     }
   }
 }

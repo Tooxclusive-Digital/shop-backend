@@ -1,3 +1,6 @@
+import { EmailBrand, esc, renderEmail, storeBrand } from '../layout';
+import { formatAmount, formatDateTime } from './format';
+
 export interface OrderPaymentConfirmedTemplateData {
   orderNumber: string;
   amount: number;
@@ -5,14 +8,25 @@ export interface OrderPaymentConfirmedTemplateData {
   method: 'bank_transfer' | 'gateway' | 'cash' | 'card_manual' | 'other';
   paidAt: string | null;
   storeName?: string;
+  brand?: EmailBrand;
   orderUrl: string;
   /** When set, a "Download receipt" link is shown alongside the order
    * link — the PDF is also attached directly to this email. */
   receiptPdfUrl?: string | null;
+  /** What was bought, in major units. Shown as a receipt when present. */
+  items?: {
+    name: string;
+    variant?: string | null;
+    quantity: number;
+    total: number | string;
+  }[];
+  shipping?: number | string | null;
+  discount?: number | string | null;
+  orderTotal?: number | string | null;
 }
 
 const METHOD_LABEL: Record<string, string> = {
-  bank_transfer: 'Bank Transfer',
+  bank_transfer: 'Bank transfer',
   gateway: 'Card',
   cash: 'Cash',
   card_manual: 'Card',
@@ -21,139 +35,64 @@ const METHOD_LABEL: Record<string, string> = {
 
 export const orderPaymentConfirmedHtml = (
   d: OrderPaymentConfirmedTemplateData,
-): string => `
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Payment Confirmed</title>
-  </head>
+): string => {
+  const paid = formatAmount(d.amount, d.currency);
+  const money = (v: number | string | null | undefined) =>
+    formatAmount(v, d.currency);
+  const items = d.items ?? [];
+  const store = d.storeName ?? 'the store';
 
-  <body style="margin: 0; padding: 0; background-color: #f5f7f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, Helvetica, sans-serif; color: #0f172a;">
-
-    <div style="display: none; max-height: 0; overflow: hidden; opacity: 0; color: transparent;">
-      Your payment for order ${d.orderNumber} has been confirmed.
-    </div>
-
-    <table width="100%" cellpadding="0" cellspacing="0" style="padding: 28px 16px">
-      <tr>
-        <td align="center">
-          <table width="640" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 640px; background-color: #ffffff; border-radius: 14px; overflow: hidden; border: 1px solid #eef2f6; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);">
-
-            <!-- Brand bar -->
-            <tr>
-              <td style="height: 6px; background-color: #00626F"></td>
-            </tr>
-
-            <!-- Header -->
-            <tr>
-              <td style="padding: 22px 26px 10px 26px">
-                <table width="100%">
-                  <tr>
-                    <td align="left" valign="middle" style="font-size: 15px; font-weight: 700; color: #0f172a;">
-                      ${d.storeName ?? 'Store'}
-                    </td>
-                    <td align="right" valign="middle" style="font-size: 12px; color: #64748b">
-                      Order ${d.orderNumber}
-                    </td>
-                  </tr>
-                </table>
-              </td>
-            </tr>
-
-            <!-- Title -->
-            <tr>
-              <td style="padding: 6px 26px 0 26px">
-                <div style="font-size: 20px; font-weight: 700; letter-spacing: -0.2px;">Payment Confirmed</div>
-                <div style="margin-top: 6px; font-size: 13px; color: #64748b; line-height: 1.6;">
-                  We've received your payment for order ${d.orderNumber}. Thank you for your order — we're getting it ready.
-                </div>
-              </td>
-            </tr>
-
-            <!-- Divider -->
-            <tr>
-              <td style="padding: 18px 26px 0 26px">
-                <div style="height: 1px; background-color: #eef2f6"></div>
-              </td>
-            </tr>
-
-            <!-- Payment Details -->
-            <tr>
-              <td style="padding: 18px 26px 0 26px;">
-                <table width="100%" cellpadding="0" cellspacing="0" style="border: 1px solid #eef2f6; border-radius: 10px; overflow: hidden;">
-
-                  <tr>
-                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Order</td>
-                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 600; color: #0f172a;">${d.orderNumber}</td>
-                  </tr>
-
-                  <tr style="border-top: 1px solid #eef2f6; background-color: #f8fafc;">
-                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Amount Paid</td>
-                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 700; color: #00626F;">${d.currency} ${Number(d.amount).toLocaleString('en-NG', { minimumFractionDigits: 2 })}</td>
-                  </tr>
-
-                  <tr style="border-top: 1px solid #eef2f6;">
-                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Method</td>
-                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 600; color: #0f172a;">${METHOD_LABEL[d.method] ?? d.method}</td>
-                  </tr>
-
-                  <tr style="border-top: 1px solid #eef2f6; background-color: #f8fafc;">
-                    <td style="padding: 12px 16px; font-size: 13px; color: #64748b;">Confirmed At</td>
-                    <td style="padding: 12px 16px; font-size: 13px; font-weight: 600; color: #0f172a;">${d.paidAt ? new Date(d.paidAt).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}</td>
-                  </tr>
-
-                </table>
-              </td>
-            </tr>
-
-            <!-- CTA -->
-            <tr>
-              <td style="padding: 22px 26px 0 26px;" align="center">
-                <a href="${d.orderUrl}" style="display: inline-block; padding: 12px 28px; background-color: #00626F; color: #ffffff; font-size: 13px; font-weight: 600; text-decoration: none; border-radius: 8px;">
-                  View your order
-                </a>
-                ${
-                  d.receiptPdfUrl
-                    ? `<div style="margin-top: 12px;">
-                  <a href="${d.receiptPdfUrl}" style="font-size: 12px; color: #00626F; text-decoration: underline;">
-                    Download receipt (also attached)
-                  </a>
-                </div>`
-                    : ''
-                }
-              </td>
-            </tr>
-
-            <!-- Footer -->
-            <tr>
-              <td style="padding: 22px 26px 26px 26px; font-size: 13px; line-height: 1.7; color: #334155;">
-                <div style="height: 1px; background-color: #eef2f6; margin-bottom: 18px;"></div>
-                <p style="margin: 0; font-size: 12px; color: #64748b;">
-                  If you have any questions about your order, just reply to this email.
-                </p>
-              </td>
-            </tr>
-
-          </table>
-
-          <table width="640" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 640px">
-            <tr>
-              <td style="padding: 14px 6px 0 6px; text-align: center; font-size: 12px; color: #94a3b8;">
-                This email was sent automatically. Please do not reply unless you have a question.
-              </td>
-            </tr>
-            <tr>
-              <td style="padding: 10px 6px 0 6px; text-align: center;">
-                <span style="font-size: 11px; color: #94a3b8; vertical-align: middle;">Powered by</span>
-                <img src="https://centa-hr.s3.eu-west-3.amazonaws.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png" alt="SalesCenta" style="height:14px; width:auto; vertical-align: middle; margin-left: 6px;" />
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>
-`;
+  return renderEmail({
+    brand: d.brand ?? storeBrand(d.storeName),
+    title: 'Payment received',
+    preheader: `We've received ${paid} for order ${d.orderNumber}.`,
+    eyebrow: `Order ${d.orderNumber}`,
+    headline: 'Payment received',
+    intro:
+      'Thanks for your order. We’ve received your payment and we’re getting it ready.',
+    blocks: [
+      items.length > 0 && {
+        type: 'items',
+        lines: items.map((i) => ({
+          name: esc(i.name),
+          detail: [i.variant ? esc(i.variant) : '', `× ${i.quantity}`]
+            .filter(Boolean)
+            .join(' &middot; '),
+          amount: money(i.total),
+        })),
+        summary: [
+          Number(d.discount) > 0 && {
+            label: 'Discount',
+            amount: `−${money(d.discount)}`,
+          },
+          d.shipping != null &&
+            d.shipping !== '' && {
+              label: 'Delivery',
+              amount: Number(d.shipping) > 0 ? money(d.shipping) : 'Free',
+            },
+        ],
+        total: { label: 'Total', amount: money(d.orderTotal ?? d.amount) },
+      },
+      {
+        type: 'facts',
+        rows: [
+          { label: 'Amount paid', value: esc(paid), strong: true },
+          { label: 'Paid by', value: esc(METHOD_LABEL[d.method] ?? d.method) },
+          { label: 'Paid on', value: esc(formatDateTime(d.paidAt)) },
+        ],
+      },
+      { type: 'button', label: 'View your order', href: d.orderUrl },
+      {
+        type: 'note',
+        html: d.receiptPdfUrl
+          ? `Your receipt is attached as a PDF. You can also <a href="${esc(d.receiptPdfUrl)}" target="_blank" style="color:inherit;text-decoration:underline">download it here</a>.`
+          : 'Questions about your order? Reply to this email.',
+      },
+      d.receiptPdfUrl && {
+        type: 'note',
+        html: 'Questions about your order? Reply to this email.',
+      },
+    ],
+    footerNote: `You’re getting this because you ordered from ${esc(store)}.`,
+  });
+};

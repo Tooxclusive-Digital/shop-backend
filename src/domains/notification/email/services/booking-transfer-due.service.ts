@@ -3,6 +3,7 @@ import { ResendProvider } from '../resend.provider';
 import { bookingTransferDueHtml } from '../templates/booking-transfer-due.html';
 import { SendBookingTransferDueEmailInput } from '../../input/booking-transfer-due.type';
 import { EmailSenderService } from './email-sender.service';
+import { EmailBrandingService } from './email-branding.service';
 
 /**
  * The guest's record of a booking held for a bank transfer: what to send,
@@ -14,6 +15,7 @@ export class BookingTransferDueNotificationService {
   constructor(
     private readonly resend: ResendProvider,
     private readonly sender: EmailSenderService,
+    private readonly branding: EmailBrandingService,
   ) {}
 
   async sendBookingTransferDueEmail(input: SendBookingTransferDueEmailInput) {
@@ -24,15 +26,18 @@ export class BookingTransferDueNotificationService {
       input.storeName ?? null,
     );
 
+    const brand = await this.branding.forStore(input.storeId, input.storeName);
+
     const payload = {
       to: input.toEmail,
-      subject: `Your time is held — ${input.serviceName}`,
+      subject: `Transfer to confirm your ${input.serviceName} booking`,
       html: bookingTransferDueHtml({
         serviceName: input.serviceName,
         startAt: input.startAt,
         endAt: input.endAt,
         guestName: input.guestName,
         storeName: input.storeName,
+        brand,
         timezone: input.timezone,
         locale: input.locale,
         amountMinor: input.amountMinor,

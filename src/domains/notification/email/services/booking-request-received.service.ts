@@ -3,12 +3,14 @@ import { ResendProvider } from '../resend.provider';
 import { bookingRequestReceivedHtml } from '../templates/booking-request-received.html';
 import { SendBookingRequestReceivedEmailInput } from '../../input/booking-request-received.type';
 import { EmailSenderService } from './email-sender.service';
+import { EmailBrandingService } from './email-branding.service';
 
 @Injectable()
 export class BookingRequestReceivedNotificationService {
   constructor(
     private readonly resend: ResendProvider,
     private readonly sender: EmailSenderService,
+    private readonly branding: EmailBrandingService,
   ) {}
 
   async sendBookingRequestReceivedEmail(
@@ -21,14 +23,17 @@ export class BookingRequestReceivedNotificationService {
       input.storeName ?? null,
     );
 
+    const brand = await this.branding.forStore(input.storeId, input.storeName);
+
     const payload = {
       to: input.toEmail,
-      subject: `Request Received — ${input.serviceName}`,
+      subject: `We’ve got your booking request for ${input.serviceName}`,
       html: bookingRequestReceivedHtml({
         serviceName: input.serviceName,
         startAt: input.startAt,
         guestName: input.guestName,
         storeName: input.storeName,
+        brand,
         endAt: input.endAt,
         timezone: input.timezone,
         locale: input.locale,

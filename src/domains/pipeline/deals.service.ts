@@ -28,6 +28,7 @@ import {
   companyRolePermissions,
   customers,
   dealActivities,
+  dealProducts,
   deals,
   invoices,
   orders,
@@ -58,6 +59,11 @@ import {
   syncNextFollowUp,
 } from './deal-follow-ups';
 import { STALE_DEAL_MESSAGE } from './deal-moves.service';
+import {
+  DealProductsService,
+  linesTotal,
+  titleFromLines,
+} from './deal-products.service';
 import {
   BoardQueryInput,
   BoardSort,
@@ -122,6 +128,7 @@ export class DealsService {
     private readonly access: DealAccessService,
     private readonly pipeline: PipelineService,
     private readonly customersService: AdminCustomersService,
+    private readonly products: DealProductsService,
     private readonly cache: CacheService,
     private readonly auditService: AuditLogService,
   ) {}
@@ -431,47 +438,49 @@ export class DealsService {
   async getDetail(actor: DealActor, dealId: string) {
     const deal = await this.access.getVisibleDeal(actor, dealId);
 
-    const [stages, owner, customer, nextFollowUp, stats] = await Promise.all([
-      this.pipeline.listStages(actor.companyId, deal.storeId),
-      deal.ownerUserId ? this.userSummary(deal.ownerUserId) : null,
-      this.db
-        .select({
-          id: customers.id,
-          displayName: customers.displayName,
-          companyName: customers.companyName,
-          phone: customers.phone,
-          email: customers.billingEmail,
-          isActive: customers.isActive,
-        })
-        .from(customers)
-        .where(eq(customers.id, deal.customerId))
-        .limit(1)
-        .execute()
-        .then((r) => r[0] ?? null),
-      this.db
-        .select({
-          id: dealActivities.id,
-          body: dealActivities.body,
-          dueAt: dealActivities.dueAt,
-          assignedToUserId: dealActivities.assignedToUserId,
-          assigneeName: ownerName,
-        })
-        .from(dealActivities)
-        .leftJoin(users, eq(users.id, dealActivities.assignedToUserId))
-        .where(
-          and(
-            eq(dealActivities.dealId, deal.id),
-            eq(dealActivities.type, 'follow_up'),
-            isNull(dealActivities.doneAt),
-            isNull(dealActivities.cancelledAt),
-          ),
-        )
-        .orderBy(asc(dealActivities.dueAt))
-        .limit(1)
-        .execute()
-        .then((r) => r[0] ?? null),
-      this.customerStats(actor.companyId, deal.customerId, deal.storeId),
-    ]);
+    const [stages, owner, customer, nextFollowUp, stats, lines] =
+      await Promise.all([
+        this.pipeline.listStages(actor.companyId, deal.storeId),
+        deal.ownerUserId ? this.userSummary(deal.ownerUserId) : null,
+        this.db
+          .select({
+            id: customers.id,
+            displayName: customers.displayName,
+            companyName: customers.companyName,
+            phone: customers.phone,
+            email: customers.billingEmail,
+            isActive: customers.isActive,
+          })
+          .from(customers)
+          .where(eq(customers.id, deal.customerId))
+          .limit(1)
+          .execute()
+          .then((r) => r[0] ?? null),
+        this.db
+          .select({
+            id: dealActivities.id,
+            body: dealActivities.body,
+            dueAt: dealActivities.dueAt,
+            assignedToUserId: dealActivities.assignedToUserId,
+            assigneeName: ownerName,
+          })
+          .from(dealActivities)
+          .leftJoin(users, eq(users.id, dealActivities.assignedToUserId))
+          .where(
+            and(
+              eq(dealActivities.dealId, deal.id),
+              eq(dealActivities.type, 'follow_up'),
+              isNull(dealActivities.doneAt),
+              isNull(dealActivities.cancelledAt),
+            ),
+          )
+          .orderBy(asc(dealActivities.dueAt))
+          .limit(1)
+          .execute()
+          .then((r) => r[0] ?? null),
+        this.customerStats(actor.companyId, deal.customerId, deal.storeId),
+        this.products.listForDeal(deal.id, deal.storeId),
+      ]);
 
     // A closed deal can sit in a stage archived since; the stage bar
     // still needs its name.
@@ -499,6 +508,7 @@ export class DealsService {
         title: deal.title,
         productInterest: deal.productInterest,
         valueMinor: Number(deal.valueMinor),
+        valueFollowsProducts: deal.valueFollowsProducts,
         currency: deal.currency,
         source: deal.source,
         neededBy: deal.neededBy,
@@ -517,6 +527,7 @@ export class DealsService {
       },
       stage: stage ?? null,
       stages,
+      products: lines,
       customer,
       customerStats: stats,
       nextFollowUp: nextFollowUp
@@ -661,8 +672,10 @@ export class DealsService {
     ip?: string,
   ) {
     await this.access.assertStoreAccess(actor, input.storeId);
-    const title = this.cleanTitle(input.title);
-    const valueMinor = this.cleanValue(input.valueMinor ?? 0);
+    const typedValue =
+      input.valueMinor === undefined || input.valueMinor === null
+        ? null
+        : this.cleanValue(input.valueMinor);
     if (input.neededBy && !isDay(input.neededBy)) {
       throw new BadRequestException('The needed-by date is not a valid date');
     }
@@ -701,9 +714,25 @@ export class DealsService {
 
     const currency = await this.storeCurrency(input.storeId);
 
-    const { dealId, createdCustomer } = await this.db.transaction(
+    const { dealId, createdCustomer, title } = await this.db.transaction(
       async (tx) => {
         const customer = await this.resolveCustomer(tx, actor, input);
+        const lines = await this.products.buildLines(
+          tx,
+          actor.companyId,
+          input.storeId,
+          input.products ?? [],
+        );
+        // Named after what's in it when nobody typed a name; valued at
+        // the products' total, and kept in step with them, unless a value
+        // was typed.
+        const title = this.cleanTitle(
+          input.title?.trim() || titleFromLines(lines) || '',
+        );
+        const followsProducts = typedValue === null && lines.length > 0;
+        const valueMinor = followsProducts
+          ? linesTotal(lines)
+          : (typedValue ?? 0);
 
         const [deal] = await tx
           .insert(deals)
@@ -715,6 +744,7 @@ export class DealsService {
             title,
             productInterest: input.productInterest?.trim() || null,
             valueMinor,
+            valueFollowsProducts: followsProducts,
             currency,
             ownerUserId,
             source: input.source ?? 'other',
@@ -723,6 +753,7 @@ export class DealsService {
           })
           .returning({ id: deals.id })
           .execute();
+        await this.products.insertLines(tx, actor.companyId, deal.id, lines);
 
         await tx
           .insert(dealActivities)
@@ -749,7 +780,11 @@ export class DealsService {
           });
         }
         await syncNextFollowUp(tx, deal.id);
-        return { dealId: deal.id as string, createdCustomer: customer.created };
+        return {
+          dealId: deal.id as string,
+          createdCustomer: customer.created,
+          title,
+        };
       },
     );
 
@@ -1006,7 +1041,20 @@ export class DealsService {
         next.productInterest = input.productInterest?.trim() || null;
       }
       if (input.valueMinor !== undefined) {
+        // A typed value is the deal's value from now on, whatever the
+        // products add up to.
         next.valueMinor = this.cleanValue(input.valueMinor);
+        next.valueFollowsProducts = false;
+      } else if (input.valueFollowsProducts) {
+        const [sum] = await tx
+          .select({
+            total: sql<string>`coalesce(sum(${dealProducts.quantity} * ${dealProducts.unitPriceMinor}), 0)`,
+          })
+          .from(dealProducts)
+          .where(eq(dealProducts.dealId, deal.id))
+          .execute();
+        next.valueMinor = Number(sum?.total ?? 0);
+        next.valueFollowsProducts = true;
       }
       if (input.source !== undefined) next.source = input.source;
       if (input.neededBy !== undefined) {
@@ -1065,25 +1113,27 @@ export class DealsService {
           .execute();
       }
 
-      await tx
-        .insert(dealActivities)
-        .values(
-          changed.map((field) => ({
-            companyId: deal.companyId,
-            dealId: deal.id,
-            type: 'field_change' as const,
-            occurredAt: now,
-            createdByUserId: actor.id,
-            meta: {
-              field,
-              from: (deal as any)[field] ?? null,
-              to: next[field] ?? null,
-            },
-          })),
-        )
-        .execute();
+      const logged = changed.filter((f) => f !== 'valueFollowsProducts');
+      if (logged.length)
+        await tx
+          .insert(dealActivities)
+          .values(
+            logged.map((field) => ({
+              companyId: deal.companyId,
+              dealId: deal.id,
+              type: 'field_change' as const,
+              occurredAt: now,
+              createdByUserId: actor.id,
+              meta: {
+                field,
+                from: (deal as any)[field] ?? null,
+                to: next[field] ?? null,
+              },
+            })),
+          )
+          .execute();
 
-      return changed.map((field) => ({
+      return logged.map((field) => ({
         field,
         from: (deal as any)[field] ?? null,
         to: next[field] ?? null,

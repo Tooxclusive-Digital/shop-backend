@@ -22,6 +22,7 @@ import { PipelineService } from 'src/domains/pipeline/pipeline.service';
 import { DealsService } from 'src/domains/pipeline/deals.service';
 import { DealMovesService } from 'src/domains/pipeline/deal-moves.service';
 import { DealActivitiesService } from 'src/domains/pipeline/deal-activities.service';
+import { DealProductsService } from 'src/domains/pipeline/deal-products.service';
 import {
   addDays,
   lagosDayStart,
@@ -45,6 +46,7 @@ describe('follow-ups pipeline', () => {
   let deals: DealsService;
   let moves: DealMovesService;
   let activities: DealActivitiesService;
+  let productsService: DealProductsService;
 
   const companyId = randomUUID();
   const storeId = randomUUID();
@@ -159,11 +161,13 @@ describe('follow-ups pipeline', () => {
 
     const access = new DealAccessService(db);
     pipeline = new PipelineService(db, access, audit);
+    productsService = new DealProductsService(db, access, audit);
     deals = new DealsService(
       db,
       access,
       pipeline,
       customersService,
+      productsService,
       cache,
       audit,
     );
@@ -553,6 +557,147 @@ describe('follow-ups pipeline', () => {
 
       await deals.restore(owner, dealId, undefined);
       expect((await nextFollowUp(dealId)).next_follow_up_at).not.toBeNull();
+    });
+  });
+
+  describe('products on a deal', () => {
+    const bed = randomUUID();
+    const pillow = randomUUID();
+    const elsewhere = randomUUID();
+    let dealId: string;
+
+    beforeAll(async () => {
+      const product = randomUUID();
+      const otherProduct = randomUUID();
+      await pool.query(
+        `INSERT INTO products (id, company_id, store_id, name, slug)
+         VALUES ($1, $3, $4, 'Oak king bed', $6),
+                ($2, $3, $5, 'Abuja-only stool', $7)`,
+        [
+          product,
+          otherProduct,
+          companyId,
+          storeId,
+          otherStoreId,
+          `bed-${product.slice(0, 8)}`,
+          `stool-${otherProduct.slice(0, 8)}`,
+        ],
+      );
+      // Catalogue prices are naira; the pillow is on sale.
+      await pool.query(
+        `INSERT INTO product_variants (id, company_id, product_id, store_id, title, sku, regular_price, sale_price)
+         VALUES ($1, $4, $5, $6, 'Queen', 'BED-Q', 250000, NULL),
+                ($2, $4, $5, $6, 'Pillow pair', 'PIL-2', 20000, 18000),
+                ($3, $4, $7, $8, 'Default Title', NULL, 15000, NULL)`,
+        [
+          bed,
+          pillow,
+          elsewhere,
+          companyId,
+          product,
+          storeId,
+          otherProduct,
+          otherStoreId,
+        ],
+      );
+      const location = randomUUID();
+      await pool.query(
+        `INSERT INTO inventory_locations (id, company_id, store_id, name)
+         VALUES ($1, $2, $3, 'Lekki showroom')`,
+        [location, companyId, storeId],
+      );
+      await pool.query(
+        `INSERT INTO inventory_items (id, company_id, store_id, product_variant_id, location_id, available, reserved, safety_stock)
+         VALUES ($1, $3, $4, $5, $6, 5, 1, 0), ($2, $3, $4, $7, $6, 0, 0, 0)`,
+        [randomUUID(), randomUUID(), companyId, storeId, bed, location, pillow],
+      );
+    });
+
+    it('prices from the catalogue in kobo, and names and values the deal from its products', async () => {
+      const d = await newDeal(repA, {
+        title: undefined,
+        valueMinor: undefined,
+        customer: { name: 'Cedar Court Hotel', phone: '0803 555 0142' },
+        products: [
+          { variantId: bed, quantity: 2 },
+          { variantId: pillow, quantity: 4 },
+          { name: 'Delivery to Ikoyi', quantity: 1, unitPriceMinor: 1_500_000 },
+        ],
+      });
+      dealId = d.deal.id;
+      expect(d.deal.title).toBe('Oak king bed — Queen and 2 more');
+      expect(d.deal.valueFollowsProducts).toBe(true);
+      // 2 × ₦250,000 + 4 × ₦18,000 (sale) + ₦15,000
+      expect(d.deal.valueMinor).toBe(
+        2 * 25_000_000 + 4 * 1_800_000 + 1_500_000,
+      );
+      expect(d.products.map((p) => [p.name, p.inStock])).toEqual([
+        ['Oak king bed — Queen', 4],
+        ['Oak king bed — Pillow pair', 0],
+        ['Delivery to Ikoyi', null],
+      ]);
+    });
+
+    it("won't take another store's product", async () => {
+      await expect(
+        newDeal(repA, { products: [{ variantId: elsewhere, quantity: 1 }] }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('keeps the value in step with the products until someone types one', async () => {
+      let v = (await nextFollowUp(dealId)).version;
+      await productsService.replace(repA, dealId, {
+        version: v,
+        items: [{ variantId: bed, quantity: 3 }],
+      });
+      let d = await deals.getDetail(repA, dealId);
+      expect(d.deal.valueMinor).toBe(3 * 25_000_000);
+
+      await deals.update(repA, dealId, {
+        version: d.deal.version,
+        valueMinor: 70_000_000,
+      });
+      v = (await nextFollowUp(dealId)).version;
+      await productsService.replace(repA, dealId, {
+        version: v,
+        items: [{ variantId: bed, quantity: 1 }],
+      });
+      d = await deals.getDetail(repA, dealId);
+      expect(d.deal.valueFollowsProducts).toBe(false);
+      expect(d.deal.valueMinor).toBe(70_000_000);
+
+      await deals.update(repA, dealId, {
+        version: d.deal.version,
+        valueFollowsProducts: true,
+      });
+      d = await deals.getDetail(repA, dealId);
+      expect(d.deal.valueMinor).toBe(25_000_000);
+    });
+
+    it('refreshes catalogue prices when they move', async () => {
+      await pool.query(
+        `UPDATE product_variants SET regular_price = 260000 WHERE id = $1`,
+        [bed],
+      );
+      let d = await deals.getDetail(repA, dealId);
+      expect(d.products[0].currentPriceMinor).toBe(26_000_000);
+      expect(d.products[0].unitPriceMinor).toBe(25_000_000);
+
+      const r = await productsService.refreshPrices(
+        repA,
+        dealId,
+        d.deal.version,
+      );
+      expect(r.changed).toBe(1);
+      d = await deals.getDetail(repA, dealId);
+      expect(d.products[0].unitPriceMinor).toBe(26_000_000);
+      expect(d.deal.valueMinor).toBe(26_000_000);
+    });
+
+    it('refuses a product edit made against an older version', async () => {
+      await expect(
+        productsService.replace(repA, dealId, { version: 1, items: [] }),
+      ).rejects.toThrow(ConflictException);
     });
   });
 

@@ -6,6 +6,7 @@ import { PipelineService } from './pipeline.service';
 import { DealsService } from './deals.service';
 import { DealMovesService } from './deal-moves.service';
 import { DealActivitiesService } from './deal-activities.service';
+import { DealProductsService } from './deal-products.service';
 
 @Module({
   imports: [AuditModule],
@@ -17,6 +18,7 @@ import { DealActivitiesService } from './deal-activities.service';
     DealsService,
     DealMovesService,
     DealActivitiesService,
+    DealProductsService,
     AwsService,
   ],
   exports: [
@@ -25,6 +27,7 @@ import { DealActivitiesService } from './deal-activities.service';
     DealsService,
     DealMovesService,
     DealActivitiesService,
+    DealProductsService,
   ],
 })
 export class PipelineModule {}

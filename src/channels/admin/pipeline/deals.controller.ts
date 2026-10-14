@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   SetMetadata,
   UseGuards,
@@ -16,6 +17,7 @@ import { User } from 'src/domains/iam/types/user.type';
 import { DealsService } from 'src/domains/pipeline/deals.service';
 import { DealMovesService } from 'src/domains/pipeline/deal-moves.service';
 import { DealActivitiesService } from 'src/domains/pipeline/deal-activities.service';
+import { DealProductsService } from 'src/domains/pipeline/deal-products.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { FollowUpsEnabledGuard } from './follow-ups-enabled.guard';
@@ -28,6 +30,7 @@ import {
   CreateDealDto,
   CustomerMatchQueryDto,
   MoveDealDto,
+  ReplaceDealProductsDto,
   RestoreDealDto,
   SnoozeFollowUpDto,
   StageColumnQueryDto,
@@ -35,6 +38,7 @@ import {
   UndoMoveDto,
   UpdateDealDto,
   UploadUrlDto,
+  VersionDto,
 } from './dto/pipeline.dto';
 
 @Controller('deals')
@@ -44,6 +48,7 @@ export class DealsController extends BaseController {
     private readonly deals: DealsService,
     private readonly moves: DealMovesService,
     private readonly activities: DealActivitiesService,
+    private readonly products: DealProductsService,
   ) {
     super();
   }
@@ -150,6 +155,31 @@ export class DealsController extends BaseController {
     @Body() dto: RestoreDealDto,
   ) {
     return this.deals.restore(user, dealId, dto.nextFollowUpOn, user, ip);
+  }
+
+  // ---------------- Products ----------------
+
+  /** The deal's whole product list, as the editor shows it. */
+  @Put(':dealId/products')
+  @SetMetadata('permissions', ['deals.update'])
+  replaceProducts(
+    @CurrentUser() user: User,
+    @Ip() ip: string,
+    @Param('dealId', ParseUUIDPipe) dealId: string,
+    @Body() dto: ReplaceDealProductsDto,
+  ) {
+    return this.products.replace(user, dealId, dto, user, ip);
+  }
+
+  @Post(':dealId/products/refresh-prices')
+  @SetMetadata('permissions', ['deals.update'])
+  refreshPrices(
+    @CurrentUser() user: User,
+    @Ip() ip: string,
+    @Param('dealId', ParseUUIDPipe) dealId: string,
+    @Body() dto: VersionDto,
+  ) {
+    return this.products.refreshPrices(user, dealId, dto.version, user, ip);
   }
 
   // ---------------- Timeline ----------------

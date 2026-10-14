@@ -21,6 +21,8 @@ import { companies } from '../companies/companies.schema';
 import { stores } from '../commerce/stores/stores.schema';
 import { users } from '../iam/users.schema';
 import { customers } from '../customers/customers.schema';
+import { products } from '../catalogs/products.schema';
+import { productVariants } from '../catalogs/variants.schema';
 import {
   dealActivityTypeEnum,
   dealLostReasonEnum,
@@ -167,6 +169,12 @@ export const deals = pgTable(
     valueMinor: bigint('value_minor', { mode: 'number' }).notNull().default(0),
     currency: varchar('currency', { length: 3 }).notNull(),
 
+    // True while the value is the products' total and moves with them;
+    // typing a value by hand turns it off.
+    valueFollowsProducts: boolean('value_follows_products')
+      .notNull()
+      .default(false),
+
     // Null only for a website lead nobody has picked up yet.
     ownerUserId: uuid('owner_user_id').references(() => users.id, {
       onDelete: 'set null',
@@ -288,4 +296,50 @@ export const dealActivities = pgTable(
         sql`${t.type} = 'follow_up' AND ${t.doneAt} IS NULL AND ${t.cancelledAt} IS NULL`,
       ),
   ],
+);
+
+/**
+ * What the customer wants, from the catalogue or written in. The price is
+ * copied in when the line is added, so a deal keeps the figure it was
+ * discussed at; "refresh prices" brings catalogue lines up to date.
+ */
+export const dealProducts = pgTable(
+  'deal_products',
+  {
+    id: uuid('id').primaryKey().$defaultFn(defaultId),
+
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+
+    dealId: uuid('deal_id')
+      .notNull()
+      .references(() => deals.id, { onDelete: 'cascade' }),
+
+    // Both null for a written-in line. Set null if the product goes, so
+    // the line keeps its name and price.
+    productId: uuid('product_id').references(() => products.id, {
+      onDelete: 'set null',
+    }),
+    variantId: uuid('variant_id').references(() => productVariants.id, {
+      onDelete: 'set null',
+    }),
+
+    name: text('name').notNull(),
+    sku: varchar('sku', { length: 64 }),
+    quantity: integer('quantity').notNull().default(1),
+    // True minor units (kobo), converted from the naira catalogue price.
+    unitPriceMinor: bigint('unit_price_minor', { mode: 'number' })
+      .notNull()
+      .default(0),
+    position: integer('position').notNull().default(0),
+
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [index('deal_products_deal_idx').on(t.dealId, t.position)],
 );

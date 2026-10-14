@@ -209,6 +209,29 @@ export class NewCustomerDto {
   email?: string | null;
 }
 
+/** A catalogue variant, or a written-in line with a name. */
+export class DealProductDto {
+  @IsOptional()
+  @IsUUID()
+  variantId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 200)
+  name?: string | null;
+
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  quantity!: number;
+
+  // Minor units. Left out, a catalogue line copies today's price.
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  unitPriceMinor?: number | null;
+}
+
 export class CreateDealDto {
   @IsUUID()
   storeId!: string;
@@ -222,20 +245,29 @@ export class CreateDealDto {
   @Type(() => NewCustomerDto)
   customer?: NewCustomerDto | null;
 
+  // Left out, the deal is named after its products.
+  @IsOptional()
   @IsString()
-  @Length(1, 160)
-  title!: string;
+  @Length(0, 160)
+  title?: string | null;
 
   @IsOptional()
   @IsString()
   @Length(0, 2000)
   productInterest?: string | null;
 
-  // Minor units (kobo for NGN).
+  // Minor units (kobo for NGN). Left out, the value follows the products.
   @IsOptional()
   @IsInt()
   @Min(0)
   valueMinor?: number | null;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => DealProductDto)
+  products?: DealProductDto[];
 
   @IsOptional()
   @IsIn(dealSourceEnum.enumValues)
@@ -279,6 +311,10 @@ export class UpdateDealDto {
   valueMinor?: number;
 
   @IsOptional()
+  @IsBoolean()
+  valueFollowsProducts?: boolean;
+
+  @IsOptional()
   @IsIn(dealSourceEnum.enumValues)
   source?: DealSource;
 
@@ -317,6 +353,24 @@ export class MoveDealDto {
   @IsString()
   @Length(0, 1000)
   lostNote?: string | null;
+}
+
+export class ReplaceDealProductsDto {
+  @IsInt()
+  @Min(1)
+  version!: number;
+
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => DealProductDto)
+  items!: DealProductDto[];
+}
+
+export class VersionDto {
+  @IsInt()
+  @Min(1)
+  version!: number;
 }
 
 export class UndoMoveDto {

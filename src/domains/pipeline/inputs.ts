@@ -53,14 +53,26 @@ export interface NewCustomerInput {
   email?: string | null;
 }
 
+/** A catalogue variant, or a written-in line with a name. */
+export interface DealProductInput {
+  variantId?: string | null;
+  name?: string | null;
+  quantity: number;
+  /** Minor units. Catalogue lines copy today's price when this is left out. */
+  unitPriceMinor?: number | null;
+}
+
 export interface CreateDealInput {
   storeId: string;
   /** An existing customer, or the details to find or create one. */
   customerId?: string | null;
   customer?: NewCustomerInput | null;
-  title: string;
+  /** Falls back to the products' names when left out. */
+  title?: string | null;
   productInterest?: string | null;
+  /** Left out, the value follows the products' total. */
   valueMinor?: number | null;
+  products?: DealProductInput[];
   source?: DealSource;
   stageId?: string | null;
   ownerUserId?: string | null;
@@ -73,7 +85,10 @@ export interface UpdateDealInput {
   version: number;
   title?: string;
   productInterest?: string | null;
+  /** A value typed by hand stops following the products. */
   valueMinor?: number;
+  /** True puts the value back on the products' total. */
+  valueFollowsProducts?: boolean;
   source?: DealSource;
   ownerUserId?: string | null;
   neededBy?: string | null;

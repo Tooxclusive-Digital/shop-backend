@@ -217,3 +217,6 @@ export * from './schema/expenses/expenses.schema';
 
 // Exchange rates (display-only currency conversion)
 export * from './schema/fx/exchange-rates.schema';
+
+// Follow-ups (sales pipeline)
+export * from './schema/pipeline/pipeline.schema';

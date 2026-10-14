@@ -362,7 +362,9 @@ export class DealMovesService {
       const now = new Date();
       await tx
         .update(dealActivities)
-        .set({ doneAt: now, updatedAt: now })
+        // occurred_at moves to the moment it was done, so the timeline
+        // shows it where it happened rather than where it was planned.
+        .set({ doneAt: now, occurredAt: now, updatedAt: now })
         .where(eq(dealActivities.id, followUp.id))
         .execute();
 

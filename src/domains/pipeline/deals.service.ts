@@ -1,0 +1,1268 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  ilike,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  or,
+  SQL,
+  sql,
+} from 'drizzle-orm';
+import { parsePhoneNumberFromString } from 'libphonenumber-js';
+import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { db } from 'src/infrastructure/drizzle/types/drizzle';
+import {
+  companyRolePermissions,
+  customers,
+  dealActivities,
+  deals,
+  invoices,
+  orders,
+  permissions,
+  pipelineStages,
+  stores,
+  userStoreAccess,
+  users,
+} from 'src/infrastructure/drizzle/schema';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
+import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { User } from 'src/domains/iam/types/user.type';
+import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
+import { normalizeGuestPhone } from 'src/domains/customers/guest-phone';
+import { DealAccessService, DealActor, TxOrDb } from './deal-access.service';
+import { PipelineService, StageRow } from './pipeline.service';
+import {
+  addDays,
+  decideFollowUp,
+  isDay,
+  lagosDayStart,
+  lagosToday,
+  needsFollowUp,
+} from './follow-up-rules';
+import {
+  cancelOpenFollowUps,
+  createFollowUp,
+  syncNextFollowUp,
+} from './deal-follow-ups';
+import { STALE_DEAL_MESSAGE } from './deal-moves.service';
+import {
+  BoardQueryInput,
+  BoardSort,
+  CreateDealInput,
+  StageColumnQueryInput,
+  UpdateDealInput,
+} from './inputs';
+
+const DEFAULT_PER_STAGE = 25;
+const MAX_PER_STAGE = 100;
+
+// Orders that count as money the customer has spent with the store.
+const SPENT_ORDER_STATUSES = [
+  'paid',
+  'awaiting_dispatch',
+  'fulfilled',
+  'partially_refunded',
+];
+
+const ownerName = sql<
+  string | null
+>`nullif(trim(concat_ws(' ', ${users.firstName}, ${users.lastName})), '')`;
+
+/** The fields a board card shows. */
+const cardFields = {
+  id: deals.id,
+  stageId: deals.stageId,
+  title: deals.title,
+  valueMinor: deals.valueMinor,
+  currency: deals.currency,
+  customerId: deals.customerId,
+  customerName: customers.displayName,
+  ownerUserId: deals.ownerUserId,
+  ownerName: ownerName.as('owner_name'),
+  ownerEmail: sql<string | null>`${users.email}`.as('owner_email'),
+  nextFollowUpAt: deals.nextFollowUpAt,
+  neededBy: deals.neededBy,
+  stageEnteredAt: deals.stageEnteredAt,
+  onHoldReason: deals.onHoldReason,
+  source: deals.source,
+  version: deals.version,
+  createdAt: deals.createdAt,
+};
+
+function orderFor(sort: BoardSort = 'next_follow_up'): SQL {
+  switch (sort) {
+    case 'value':
+      return sql`${deals.valueMinor} DESC, ${deals.createdAt} DESC`;
+    case 'newest':
+      return sql`${deals.createdAt} DESC`;
+    case 'needed_by':
+      return sql`${deals.neededBy} ASC NULLS LAST, ${deals.createdAt} DESC`;
+    default:
+      return sql`${deals.nextFollowUpAt} ASC NULLS LAST, ${deals.createdAt} DESC`;
+  }
+}
+
+@Injectable()
+export class DealsService {
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly access: DealAccessService,
+    private readonly pipeline: PipelineService,
+    private readonly customersService: AdminCustomersService,
+    private readonly cache: CacheService,
+    private readonly auditService: AuditLogService,
+  ) {}
+
+  // ---------------- Board ----------------
+
+  /**
+   * The board for one store: its columns with counts and totals, the
+   * first page of cards in each, and the figures above it. Everything
+   * respects the same filters, so the numbers describe what's on screen.
+   */
+  async board(actor: DealActor, query: BoardQueryInput) {
+    await this.access.assertStoreAccess(actor, query.storeId);
+    const stages = await this.pipeline.listStages(
+      actor.companyId,
+      query.storeId,
+    );
+    if (!stages.length) {
+      return { storeId: query.storeId, isSetUp: false as const };
+    }
+
+    const live = stages.filter((s) => needsFollowUp(s.type));
+    const closed = stages.filter((s) => !needsFollowUp(s.type));
+    const shown = query.closed ? closed : live;
+    const perStage = Math.min(
+      query.perStage ?? DEFAULT_PER_STAGE,
+      MAX_PER_STAGE,
+    );
+    const where = this.filters(actor, query);
+
+    const [counts, cards, summary, currency] = await Promise.all([
+      this.columnCounts(where, shown),
+      this.firstCards(where, shown, perStage, query.sort),
+      this.summary(where, live, closed),
+      this.storeCurrency(query.storeId),
+    ]);
+
+    return {
+      storeId: query.storeId,
+      isSetUp: true as const,
+      currency,
+      whose: this.whose(actor, query),
+      canReadAll: this.access.canReadAll(actor),
+      summary,
+      // Won and lost stages, for the drop zones and the deal page's
+      // Mark won / Mark lost.
+      closedStages: closed.map(({ id, name, type }) => ({ id, name, type })),
+      stages: shown.map((s) => {
+        const c = counts.get(s.id) ?? { count: 0, totalMinor: 0 };
+        const stageCards = cards.filter((d) => d.stageId === s.id);
+        return {
+          ...s,
+          count: c.count,
+          totalMinor: c.totalMinor,
+          deals: stageCards.map((d) => this.toCard(d)),
+          hasMore: c.count > stageCards.length,
+        };
+      }),
+    };
+  }
+
+  /** The next page of one column. */
+  async column(actor: DealActor, query: StageColumnQueryInput) {
+    await this.access.assertStoreAccess(actor, query.storeId);
+    const limit = Math.min(query.limit ?? DEFAULT_PER_STAGE, MAX_PER_STAGE);
+    const offset = Math.max(query.offset ?? 0, 0);
+
+    const rows = await this.db
+      .select(cardFields)
+      .from(deals)
+      .innerJoin(customers, eq(customers.id, deals.customerId))
+      .leftJoin(users, eq(users.id, deals.ownerUserId))
+      .where(and(this.filters(actor, query), eq(deals.stageId, query.stageId)))
+      .orderBy(orderFor(query.sort))
+      .limit(limit + 1)
+      .offset(offset)
+      .execute();
+
+    return {
+      deals: rows.slice(0, limit).map((d) => this.toCard(d)),
+      hasMore: rows.length > limit,
+    };
+  }
+
+  private whose(actor: DealActor, query: BoardQueryInput) {
+    // Without deals.read_all the scope already narrows to their own deals;
+    // "everyone" would only be a label that lies.
+    if (!this.access.canReadAll(actor)) return 'mine' as const;
+    return query.whose ?? 'everyone';
+  }
+
+  private filters(actor: DealActor, query: BoardQueryInput): SQL {
+    const clauses: SQL[] = [
+      this.access.scope(actor),
+      eq(deals.storeId, query.storeId),
+      isNull(deals.archivedAt),
+    ];
+    if (this.whose(actor, query) === 'mine') {
+      clauses.push(eq(deals.ownerUserId, actor.id));
+    }
+    if (query.source) clauses.push(eq(deals.source, query.source));
+
+    const q = query.q?.trim();
+    if (q) {
+      const like = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+      clauses.push(
+        or(ilike(deals.title, like), ilike(customers.displayName, like))!,
+      );
+    }
+
+    if (query.followUp) {
+      const today = lagosToday();
+      const start = lagosDayStart(today);
+      const end = lagosDayStart(addDays(today, 1));
+      if (query.followUp === 'overdue') {
+        clauses.push(lt(deals.nextFollowUpAt, start));
+      } else if (query.followUp === 'today') {
+        clauses.push(
+          gte(deals.nextFollowUpAt, start),
+          lt(deals.nextFollowUpAt, end),
+        );
+      } else {
+        clauses.push(gte(deals.nextFollowUpAt, end));
+      }
+    }
+    return and(...clauses)!;
+  }
+
+  private async columnCounts(where: SQL, stages: StageRow[]) {
+    const out = new Map<string, { count: number; totalMinor: number }>();
+    if (!stages.length) return out;
+    const rows = await this.db
+      .select({
+        stageId: deals.stageId,
+        count: sql<number>`count(*)::int`,
+        totalMinor: sql<string>`coalesce(sum(${deals.valueMinor}), 0)`,
+      })
+      .from(deals)
+      .innerJoin(customers, eq(customers.id, deals.customerId))
+      .where(
+        and(
+          where,
+          inArray(
+            deals.stageId,
+            stages.map((s) => s.id),
+          ),
+        ),
+      )
+      .groupBy(deals.stageId)
+      .execute();
+    for (const r of rows) {
+      out.set(r.stageId, {
+        count: Number(r.count),
+        totalMinor: Number(r.totalMinor),
+      });
+    }
+    return out;
+  }
+
+  /** The first N cards of every column in one query, ranked per stage. */
+  private async firstCards(
+    where: SQL,
+    stages: StageRow[],
+    perStage: number,
+    sort?: BoardSort,
+  ) {
+    if (!stages.length) return [];
+    const ranked = this.db
+      .select({
+        ...cardFields,
+        rank: sql<number>`row_number() over (partition by ${deals.stageId} order by ${orderFor(sort)})`.as(
+          'rank',
+        ),
+      })
+      .from(deals)
+      .innerJoin(customers, eq(customers.id, deals.customerId))
+      .leftJoin(users, eq(users.id, deals.ownerUserId))
+      .where(
+        and(
+          where,
+          inArray(
+            deals.stageId,
+            stages.map((s) => s.id),
+          ),
+        ),
+      )
+      .as('ranked');
+
+    return this.db
+      .select()
+      .from(ranked)
+      .where(lte(ranked.rank, perStage))
+      .orderBy(asc(ranked.rank))
+      .execute();
+  }
+
+  private async summary(where: SQL, live: StageRow[], closed: StageRow[]) {
+    const today = lagosToday();
+    const start = lagosDayStart(today).toISOString();
+    const end = lagosDayStart(addDays(today, 1)).toISOString();
+    const monthStart = lagosDayStart(`${today.slice(0, 7)}-01`).toISOString();
+
+    const [open] = live.length
+      ? await this.db
+          .select({
+            count: sql<number>`count(*)::int`,
+            totalMinor: sql<string>`coalesce(sum(${deals.valueMinor}), 0)`,
+            weightedMinor: sql<string>`coalesce(round(sum(${deals.valueMinor} * ${pipelineStages.winProbability} / 100.0)), 0)`,
+            dueToday: sql<number>`(count(*) filter (where ${deals.nextFollowUpAt} >= ${start}::timestamptz and ${deals.nextFollowUpAt} < ${end}::timestamptz))::int`,
+            overdue: sql<number>`(count(*) filter (where ${deals.nextFollowUpAt} < ${start}::timestamptz))::int`,
+          })
+          .from(deals)
+          .innerJoin(customers, eq(customers.id, deals.customerId))
+          .innerJoin(pipelineStages, eq(pipelineStages.id, deals.stageId))
+          .where(
+            and(
+              where,
+              inArray(
+                deals.stageId,
+                live.map((s) => s.id),
+              ),
+            ),
+          )
+          .execute()
+      : [];
+
+    const wonStageIds = closed.filter((s) => s.type === 'won').map((s) => s.id);
+    const [won] = wonStageIds.length
+      ? await this.db
+          .select({
+            count: sql<number>`count(*)::int`,
+            totalMinor: sql<string>`coalesce(sum(${deals.valueMinor}), 0)`,
+          })
+          .from(deals)
+          .innerJoin(customers, eq(customers.id, deals.customerId))
+          .where(
+            and(
+              where,
+              inArray(deals.stageId, wonStageIds),
+              sql`${deals.wonAt} >= ${monthStart}::timestamptz`,
+            ),
+          )
+          .execute()
+      : [];
+
+    return {
+      openCount: Number(open?.count ?? 0),
+      openTotalMinor: Number(open?.totalMinor ?? 0),
+      weightedMinor: Number(open?.weightedMinor ?? 0),
+      dueToday: Number(open?.dueToday ?? 0),
+      overdue: Number(open?.overdue ?? 0),
+      wonThisMonthCount: Number(won?.count ?? 0),
+      wonThisMonthMinor: Number(won?.totalMinor ?? 0),
+    };
+  }
+
+  private toCard(d: {
+    id: string;
+    stageId: string;
+    title: string;
+    valueMinor: number;
+    currency: string;
+    customerId: string;
+    customerName: string;
+    ownerUserId: string | null;
+    ownerName: string | null;
+    ownerEmail: string | null;
+    nextFollowUpAt: Date | null;
+    neededBy: string | null;
+    stageEnteredAt: Date;
+    onHoldReason: string | null;
+    source: string;
+    version: number;
+    createdAt: Date;
+  }) {
+    return {
+      id: d.id,
+      stageId: d.stageId,
+      title: d.title,
+      valueMinor: Number(d.valueMinor),
+      currency: d.currency,
+      customer: { id: d.customerId, name: d.customerName },
+      owner: d.ownerUserId
+        ? { id: d.ownerUserId, name: d.ownerName ?? d.ownerEmail ?? '' }
+        : null,
+      nextFollowUpAt: d.nextFollowUpAt,
+      neededBy: d.neededBy,
+      stageEnteredAt: d.stageEnteredAt,
+      onHoldReason: d.onHoldReason,
+      source: d.source,
+      version: d.version,
+    };
+  }
+
+  private async storeCurrency(storeId: string) {
+    const [store] = await this.db
+      .select({ currency: stores.defaultCurrency })
+      .from(stores)
+      .where(eq(stores.id, storeId))
+      .limit(1)
+      .execute();
+    return store?.currency ?? 'NGN';
+  }
+
+  // ---------------- One deal ----------------
+
+  async getDetail(actor: DealActor, dealId: string) {
+    const deal = await this.access.getVisibleDeal(actor, dealId);
+
+    const [stages, owner, customer, nextFollowUp, stats] = await Promise.all([
+      this.pipeline.listStages(actor.companyId, deal.storeId),
+      deal.ownerUserId ? this.userSummary(deal.ownerUserId) : null,
+      this.db
+        .select({
+          id: customers.id,
+          displayName: customers.displayName,
+          companyName: customers.companyName,
+          phone: customers.phone,
+          email: customers.billingEmail,
+          isActive: customers.isActive,
+        })
+        .from(customers)
+        .where(eq(customers.id, deal.customerId))
+        .limit(1)
+        .execute()
+        .then((r) => r[0] ?? null),
+      this.db
+        .select({
+          id: dealActivities.id,
+          body: dealActivities.body,
+          dueAt: dealActivities.dueAt,
+          assignedToUserId: dealActivities.assignedToUserId,
+          assigneeName: ownerName,
+        })
+        .from(dealActivities)
+        .leftJoin(users, eq(users.id, dealActivities.assignedToUserId))
+        .where(
+          and(
+            eq(dealActivities.dealId, deal.id),
+            eq(dealActivities.type, 'follow_up'),
+            isNull(dealActivities.doneAt),
+            isNull(dealActivities.cancelledAt),
+          ),
+        )
+        .orderBy(asc(dealActivities.dueAt))
+        .limit(1)
+        .execute()
+        .then((r) => r[0] ?? null),
+      this.customerStats(actor.companyId, deal.customerId, deal.storeId),
+    ]);
+
+    // A closed deal can sit in a stage archived since; the stage bar
+    // still needs its name.
+    let stage: Pick<StageRow, 'id' | 'name' | 'type'> | undefined = stages.find(
+      (s) => s.id === deal.stageId,
+    );
+    if (!stage) {
+      const [archived] = await this.db
+        .select({
+          id: pipelineStages.id,
+          name: pipelineStages.name,
+          type: pipelineStages.type,
+        })
+        .from(pipelineStages)
+        .where(eq(pipelineStages.id, deal.stageId))
+        .limit(1)
+        .execute();
+      stage = archived;
+    }
+
+    return {
+      deal: {
+        id: deal.id,
+        storeId: deal.storeId,
+        title: deal.title,
+        productInterest: deal.productInterest,
+        valueMinor: Number(deal.valueMinor),
+        currency: deal.currency,
+        source: deal.source,
+        neededBy: deal.neededBy,
+        nextFollowUpAt: deal.nextFollowUpAt,
+        stageId: deal.stageId,
+        stageEnteredAt: deal.stageEnteredAt,
+        onHoldReason: deal.onHoldReason,
+        lostReason: deal.lostReason,
+        lostNote: deal.lostNote,
+        wonAt: deal.wonAt,
+        lostAt: deal.lostAt,
+        archivedAt: deal.archivedAt,
+        createdAt: deal.createdAt,
+        version: deal.version,
+        owner,
+      },
+      stage: stage ?? null,
+      stages,
+      customer,
+      customerStats: stats,
+      nextFollowUp: nextFollowUp
+        ? {
+            id: nextFollowUp.id,
+            body: nextFollowUp.body,
+            dueAt: nextFollowUp.dueAt,
+            assignee: nextFollowUp.assignedToUserId
+              ? {
+                  id: nextFollowUp.assignedToUserId,
+                  name: nextFollowUp.assigneeName ?? '',
+                }
+              : null,
+          }
+        : null,
+      can: {
+        update: actor.permissions.includes('deals.update'),
+        changeOwner: this.access.canReadAll(actor),
+      },
+    };
+  }
+
+  /**
+   * What the customer has already bought: the part of a deal page a
+   * standalone CRM can't show. All amounts in minor units; order totals
+   * are stored in naira and converted here.
+   */
+  async customerStats(companyId: string, customerId: string, storeId: string) {
+    const [ordersAgg, unpaid, recentOrders, openInvoices, currency] =
+      await Promise.all([
+        this.db
+          .select({
+            count: sql<number>`(count(*) filter (where ${orders.status} not in ('draft', 'cancelled')))::int`,
+            spentMinor: sql<string>`coalesce(round(sum(${orders.total}) filter (where ${inArray(orders.status, SPENT_ORDER_STATUSES)}) * 100), 0)`,
+            lastOrderAt: sql<Date | null>`max(${orders.createdAt}) filter (where ${orders.status} not in ('draft', 'cancelled'))`,
+          })
+          .from(orders)
+          .where(
+            and(
+              eq(orders.companyId, companyId),
+              eq(orders.customerId, customerId),
+            ),
+          )
+          .execute()
+          .then((r) => r[0]),
+        this.db
+          .select({
+            balanceMinor: sql<string>`coalesce(sum(${invoices.balanceMinor}), 0)`,
+          })
+          .from(invoices)
+          .where(this.openInvoiceWhere(companyId, customerId))
+          .execute()
+          .then((r) => r[0]),
+        this.db
+          .select({
+            id: orders.id,
+            orderNumber: orders.orderNumber,
+            total: orders.total,
+            status: orders.status,
+            createdAt: orders.createdAt,
+          })
+          .from(orders)
+          .where(
+            and(
+              eq(orders.companyId, companyId),
+              eq(orders.customerId, customerId),
+              sql`${orders.status} not in ('draft', 'cancelled')`,
+            ),
+          )
+          .orderBy(desc(orders.createdAt))
+          .limit(3)
+          .execute(),
+        this.db
+          .select({
+            id: invoices.id,
+            number: invoices.number,
+            totalMinor: invoices.totalMinor,
+            balanceMinor: invoices.balanceMinor,
+            status: invoices.status,
+            issuedAt: invoices.issuedAt,
+          })
+          .from(invoices)
+          .where(this.openInvoiceWhere(companyId, customerId))
+          .orderBy(desc(invoices.issuedAt))
+          .limit(3)
+          .execute(),
+        this.storeCurrency(storeId),
+      ]);
+
+    return {
+      currency,
+      ordersCount: Number(ordersAgg?.count ?? 0),
+      spentMinor: Number(ordersAgg?.spentMinor ?? 0),
+      lastOrderAt: ordersAgg?.lastOrderAt ?? null,
+      unpaidMinor: Number(unpaid?.balanceMinor ?? 0),
+      recentOrders: recentOrders.map((o) => ({
+        id: o.id,
+        orderNumber: o.orderNumber,
+        totalMinor: Math.round(Number(o.total) * 100),
+        status: o.status,
+        createdAt: o.createdAt,
+      })),
+      openInvoices: openInvoices.map((i) => ({
+        ...i,
+        totalMinor: Number(i.totalMinor),
+        balanceMinor: Number(i.balanceMinor),
+      })),
+    };
+  }
+
+  private openInvoiceWhere(companyId: string, customerId: string) {
+    return and(
+      eq(invoices.companyId, companyId),
+      eq(invoices.customerId, customerId),
+      eq(invoices.type, 'invoice'),
+      inArray(invoices.status, ['issued', 'partially_paid']),
+      sql`${invoices.balanceMinor} > 0`,
+    );
+  }
+
+  private async userSummary(userId: string) {
+    const [row] = await this.db
+      .select({ id: users.id, name: ownerName, email: users.email })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1)
+      .execute();
+    return row ? { id: row.id, name: row.name ?? row.email } : null;
+  }
+
+  // ---------------- Quick-add ----------------
+
+  /**
+   * A new deal from the quick-add: who, what they want, where it starts.
+   * The customer is found by phone, then email, or created — never
+   * overwritten — and the deal opens with its first follow-up.
+   */
+  async create(
+    actor: DealActor,
+    input: CreateDealInput,
+    user?: User,
+    ip?: string,
+  ) {
+    await this.access.assertStoreAccess(actor, input.storeId);
+    const title = this.cleanTitle(input.title);
+    const valueMinor = this.cleanValue(input.valueMinor ?? 0);
+    if (input.neededBy && !isDay(input.neededBy)) {
+      throw new BadRequestException('The needed-by date is not a valid date');
+    }
+
+    const stages = await this.pipeline.listStages(
+      actor.companyId,
+      input.storeId,
+    );
+    if (!stages.length) {
+      throw new BadRequestException('Set up the pipeline for this store first');
+    }
+    const stage = input.stageId
+      ? stages.find((s) => s.id === input.stageId)
+      : stages.find((s) => s.type === 'open');
+    if (!stage)
+      throw new BadRequestException("That stage isn't in this pipeline");
+    if (stage.type !== 'open') {
+      throw new BadRequestException('A new deal starts in an open stage');
+    }
+
+    const ownerUserId = input.ownerUserId ?? actor.id;
+    if (ownerUserId !== actor.id && !this.access.canReadAll(actor)) {
+      throw new ForbiddenException('You can only add deals for yourself');
+    }
+    await this.assertAssignable(actor.companyId, input.storeId, ownerUserId);
+
+    const decision = decideFollowUp({
+      stage,
+      today: lagosToday(),
+      given: input.nextFollowUpOn,
+      neededBy: input.neededBy ?? null,
+    });
+    if (decision.kind === 'required') {
+      throw new BadRequestException('Pick a date for the first follow-up');
+    }
+
+    const currency = await this.storeCurrency(input.storeId);
+
+    const { dealId, createdCustomer } = await this.db.transaction(
+      async (tx) => {
+        const customer = await this.resolveCustomer(tx, actor, input);
+
+        const [deal] = await tx
+          .insert(deals)
+          .values({
+            companyId: actor.companyId,
+            storeId: input.storeId,
+            customerId: customer.id,
+            stageId: stage.id,
+            title,
+            productInterest: input.productInterest?.trim() || null,
+            valueMinor,
+            currency,
+            ownerUserId,
+            source: input.source ?? 'other',
+            neededBy: input.neededBy ?? null,
+            createdByUserId: actor.id,
+          })
+          .returning({ id: deals.id })
+          .execute();
+
+        await tx
+          .insert(dealActivities)
+          .values({
+            companyId: actor.companyId,
+            dealId: deal.id,
+            type: 'created',
+            createdByUserId: actor.id,
+            meta: {
+              source: input.source ?? 'other',
+              stageId: stage.id,
+              stageName: stage.name,
+            },
+          })
+          .execute();
+
+        if (decision.kind === 'date') {
+          await createFollowUp(tx, {
+            companyId: actor.companyId,
+            dealId: deal.id,
+            day: decision.day,
+            assignedToUserId: ownerUserId,
+            createdByUserId: actor.id,
+          });
+        }
+        await syncNextFollowUp(tx, deal.id);
+        return { dealId: deal.id as string, createdCustomer: customer.created };
+      },
+    );
+
+    // The customer was written inside the transaction; the cached
+    // customer lists only learn of it once the company version moves.
+    if (createdCustomer) await this.cache.bumpCompanyVersion(actor.companyId);
+
+    if (user && ip) {
+      await this.auditService.logAction({
+        action: 'create',
+        entity: 'deal',
+        entityId: dealId,
+        userId: user.id,
+        ipAddress: ip,
+        details: `Added the deal ${title}`,
+        changes: { companyId: actor.companyId, dealId, ...input },
+      });
+    }
+
+    return this.getDetail(actor, dealId);
+  }
+
+  private async resolveCustomer(
+    tx: TxOrDb,
+    actor: DealActor,
+    input: CreateDealInput,
+  ): Promise<{ id: string; created: boolean }> {
+    if (input.customerId) {
+      const [row] = await tx
+        .select({ id: customers.id })
+        .from(customers)
+        .where(
+          and(
+            eq(customers.id, input.customerId),
+            eq(customers.companyId, actor.companyId),
+            or(eq(customers.storeId, input.storeId), isNull(customers.storeId)),
+          ),
+        )
+        .limit(1)
+        .execute();
+      if (!row) throw new NotFoundException('Customer not found');
+      return { id: row.id, created: false };
+    }
+
+    const name = input.customer?.name?.trim();
+    if (!name) throw new BadRequestException("Add the customer's name");
+    const email = input.customer?.email?.trim().toLowerCase() || null;
+    const phone = input.customer?.phone?.trim() || null;
+
+    if (phone) {
+      if (!parsePhoneNumberFromString(phone, 'NG')?.isPossible()) {
+        throw new BadRequestException("That phone number doesn't look right");
+      }
+      return this.customersService.findOrCreateForGuestCheckout(
+        tx,
+        actor.companyId,
+        input.storeId,
+        { name, phone, email },
+      );
+    }
+
+    if (email) {
+      const [existing] = await tx
+        .select({ id: customers.id })
+        .from(customers)
+        .where(
+          and(
+            eq(customers.companyId, actor.companyId),
+            eq(customers.storeId, input.storeId),
+            sql`lower(${customers.billingEmail}) = ${email}`,
+          ),
+        )
+        .limit(1)
+        .execute();
+      if (existing) return { id: existing.id, created: false };
+    }
+
+    const [firstName, ...rest] = name.split(/\s+/);
+    const [created] = await tx
+      .insert(customers)
+      .values({
+        companyId: actor.companyId,
+        storeId: input.storeId,
+        displayName: name,
+        type: 'individual',
+        firstName: firstName || name,
+        lastName: rest.length ? rest.join(' ') : null,
+        billingEmail: email,
+        phone: null,
+        marketingOptIn: false,
+        isActive: true,
+      })
+      .returning({ id: customers.id })
+      .execute();
+    return { id: created.id, created: true };
+  }
+
+  /**
+   * The quick-add's "is this someone we know?" as the number is typed:
+   * the customer, what they've bought, and any deal already open with
+   * them, so nobody opens a second one.
+   */
+  async matchCustomer(actor: DealActor, storeId: string, phone: string) {
+    await this.access.assertStoreAccess(actor, storeId);
+    if ((phone ?? '').replace(/\D/g, '').length < 7) return { customer: null };
+
+    const { matchDigits } = normalizeGuestPhone(phone);
+    const [customer] = await this.db
+      .select({
+        id: customers.id,
+        displayName: customers.displayName,
+        phone: customers.phone,
+      })
+      .from(customers)
+      .where(
+        and(
+          eq(customers.companyId, actor.companyId),
+          eq(customers.storeId, storeId),
+          eq(customers.isActive, true),
+          inArray(
+            sql`regexp_replace(${customers.phone}, '[^0-9]', '', 'g')`,
+            matchDigits,
+          ),
+        ),
+      )
+      .orderBy(asc(customers.createdAt))
+      .limit(1)
+      .execute();
+    if (!customer) return { customer: null };
+
+    const [stats, openDeal] = await Promise.all([
+      this.customerStats(actor.companyId, customer.id, storeId),
+      this.db
+        .select({
+          id: deals.id,
+          title: deals.title,
+          stageName: pipelineStages.name,
+        })
+        .from(deals)
+        .innerJoin(pipelineStages, eq(pipelineStages.id, deals.stageId))
+        .where(
+          and(
+            this.access.scope(actor),
+            eq(deals.customerId, customer.id),
+            isNull(deals.archivedAt),
+            inArray(pipelineStages.type, ['open', 'on_hold']),
+          ),
+        )
+        .orderBy(desc(deals.createdAt))
+        .limit(1)
+        .execute()
+        .then((r) => r[0] ?? null),
+    ]);
+
+    return {
+      customer,
+      stats: {
+        ordersCount: stats.ordersCount,
+        spentMinor: stats.spentMinor,
+        lastOrderAt: stats.lastOrderAt,
+        currency: stats.currency,
+      },
+      openDeal,
+    };
+  }
+
+  /** People a deal can be given to: they work in the store and can see deals. */
+  async assignableUsers(actor: DealActor, storeId: string) {
+    await this.access.assertStoreAccess(actor, storeId);
+    const rows = await this.assignableQuery(actor.companyId, storeId).execute();
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name ?? r.email,
+      email: r.email,
+      avatar: r.avatar,
+      isYou: r.id === actor.id,
+    }));
+  }
+
+  private assignableQuery(companyId: string, storeId: string) {
+    return this.db
+      .selectDistinct({
+        id: users.id,
+        name: ownerName,
+        email: users.email,
+        avatar: users.avatar,
+      })
+      .from(users)
+      .innerJoin(
+        companyRolePermissions,
+        eq(companyRolePermissions.companyRoleId, users.companyRoleId),
+      )
+      .innerJoin(
+        permissions,
+        and(
+          eq(permissions.id, companyRolePermissions.permissionId),
+          eq(permissions.key, 'deals.read'),
+        ),
+      )
+      .innerJoin(
+        userStoreAccess,
+        and(
+          eq(userStoreAccess.userId, users.id),
+          eq(userStoreAccess.storeId, storeId),
+          eq(userStoreAccess.isActive, true),
+        ),
+      )
+      .where(and(eq(users.companyId, companyId), eq(users.isActive, true)));
+  }
+
+  private async assertAssignable(
+    companyId: string,
+    storeId: string,
+    userId: string,
+  ) {
+    const rows = await this.assignableQuery(companyId, storeId)
+      .execute()
+      .then((r) => r.filter((u) => u.id === userId));
+    if (!rows.length) {
+      throw new BadRequestException(
+        "That person can't take deals in this store. Check their role and store access.",
+      );
+    }
+  }
+
+  // ---------------- Edits ----------------
+
+  /**
+   * Saves the deal's details. Every changed field leaves a line on the
+   * timeline, and an edit made against an older version is refused.
+   */
+  async update(
+    actor: DealActor,
+    dealId: string,
+    input: UpdateDealInput,
+    user?: User,
+    ip?: string,
+  ) {
+    const changes = await this.db.transaction(async (tx) => {
+      const deal = await this.access.getVisibleDeal(actor, dealId, {
+        tx,
+        forUpdate: true,
+      });
+      if (deal.archivedAt) {
+        throw new BadRequestException('Restore this deal to change it');
+      }
+      if (input.version !== deal.version) {
+        throw new ConflictException(STALE_DEAL_MESSAGE);
+      }
+
+      const next: Partial<typeof deals.$inferInsert> = {};
+      if (input.title !== undefined) next.title = this.cleanTitle(input.title);
+      if (input.productInterest !== undefined) {
+        next.productInterest = input.productInterest?.trim() || null;
+      }
+      if (input.valueMinor !== undefined) {
+        next.valueMinor = this.cleanValue(input.valueMinor);
+      }
+      if (input.source !== undefined) next.source = input.source;
+      if (input.neededBy !== undefined) {
+        if (input.neededBy !== null && !isDay(input.neededBy)) {
+          throw new BadRequestException(
+            'The needed-by date is not a valid date',
+          );
+        }
+        next.neededBy = input.neededBy;
+      }
+      if (
+        input.ownerUserId !== undefined &&
+        input.ownerUserId !== deal.ownerUserId
+      ) {
+        if (!this.access.canReadAll(actor)) {
+          throw new ForbiddenException(
+            'Only someone who sees every deal can hand one over',
+          );
+        }
+        if (input.ownerUserId) {
+          await this.assertAssignable(
+            actor.companyId,
+            deal.storeId,
+            input.ownerUserId,
+          );
+        }
+        next.ownerUserId = input.ownerUserId;
+      }
+
+      const changed = (Object.keys(next) as (keyof typeof next)[]).filter(
+        (k) => String(next[k] ?? '') !== String((deal as any)[k] ?? ''),
+      );
+      if (!changed.length) return [];
+
+      const now = new Date();
+      await tx
+        .update(deals)
+        .set({ ...next, version: deal.version + 1, updatedAt: now })
+        .where(eq(deals.id, deal.id))
+        .execute();
+
+      // The new owner takes over the follow-ups the old one held.
+      if (changed.includes('ownerUserId') && deal.ownerUserId) {
+        await tx
+          .update(dealActivities)
+          .set({ assignedToUserId: next.ownerUserId ?? null, updatedAt: now })
+          .where(
+            and(
+              eq(dealActivities.dealId, deal.id),
+              eq(dealActivities.type, 'follow_up'),
+              eq(dealActivities.assignedToUserId, deal.ownerUserId),
+              isNull(dealActivities.doneAt),
+              isNull(dealActivities.cancelledAt),
+            ),
+          )
+          .execute();
+      }
+
+      await tx
+        .insert(dealActivities)
+        .values(
+          changed.map((field) => ({
+            companyId: deal.companyId,
+            dealId: deal.id,
+            type: 'field_change' as const,
+            occurredAt: now,
+            createdByUserId: actor.id,
+            meta: {
+              field,
+              from: (deal as any)[field] ?? null,
+              to: next[field] ?? null,
+            },
+          })),
+        )
+        .execute();
+
+      return changed.map((field) => ({
+        field,
+        from: (deal as any)[field] ?? null,
+        to: next[field] ?? null,
+      }));
+    });
+
+    if (changes.length && user && ip) {
+      await this.auditService.logAction({
+        action: 'update',
+        entity: 'deal',
+        entityId: dealId,
+        userId: user.id,
+        ipAddress: ip,
+        details: 'Updated a deal',
+        changes: { companyId: actor.companyId, dealId, changes },
+      });
+    }
+
+    return this.getDetail(actor, dealId);
+  }
+
+  /**
+   * Takes a deal off the board without calling it won or lost. Its open
+   * follow-ups close with it, so nobody is reminded about it.
+   */
+  async archive(
+    actor: DealActor,
+    dealId: string,
+    version: number | undefined,
+    user?: User,
+    ip?: string,
+  ) {
+    await this.db.transaction(async (tx) => {
+      const deal = await this.access.getVisibleDeal(actor, dealId, {
+        tx,
+        forUpdate: true,
+      });
+      if (deal.archivedAt) return;
+      if (version !== undefined && version !== deal.version) {
+        throw new ConflictException(STALE_DEAL_MESSAGE);
+      }
+      const now = new Date();
+      await cancelOpenFollowUps(tx, deal, now, 'all');
+      await tx
+        .update(deals)
+        .set({ archivedAt: now, version: deal.version + 1, updatedAt: now })
+        .where(eq(deals.id, deal.id))
+        .execute();
+      await syncNextFollowUp(tx, deal.id);
+      await tx
+        .insert(dealActivities)
+        .values({
+          companyId: deal.companyId,
+          dealId: deal.id,
+          type: 'field_change',
+          occurredAt: now,
+          createdByUserId: actor.id,
+          meta: { field: 'archivedAt', from: null, to: now.toISOString() },
+        })
+        .execute();
+    });
+
+    if (user && ip) {
+      await this.auditService.logAction({
+        action: 'update',
+        entity: 'deal',
+        entityId: dealId,
+        userId: user.id,
+        ipAddress: ip,
+        details: 'Archived a deal',
+        changes: { companyId: actor.companyId, dealId },
+      });
+    }
+    return this.getDetail(actor, dealId);
+  }
+
+  /** Back onto the board, with a next follow-up if its stage needs one. */
+  async restore(
+    actor: DealActor,
+    dealId: string,
+    nextFollowUpOn: string | null | undefined,
+    user?: User,
+    ip?: string,
+  ) {
+    await this.db.transaction(async (tx) => {
+      const deal = await this.access.getVisibleDeal(actor, dealId, {
+        tx,
+        forUpdate: true,
+      });
+      if (!deal.archivedAt) return;
+
+      const [stage] = await tx
+        .select()
+        .from(pipelineStages)
+        .where(
+          and(
+            eq(pipelineStages.id, deal.stageId),
+            isNull(pipelineStages.archivedAt),
+          ),
+        )
+        .limit(1)
+        .execute();
+      if (!stage) {
+        throw new BadRequestException(
+          "This deal's stage was removed. Move it to another stage instead.",
+        );
+      }
+
+      const decision = decideFollowUp({
+        stage,
+        today: lagosToday(),
+        given: nextFollowUpOn,
+        onHoldReason: deal.onHoldReason,
+        neededBy: deal.neededBy,
+      });
+      if (decision.kind === 'required') {
+        throw new BadRequestException('Pick a date for the next follow-up');
+      }
+
+      const now = new Date();
+      await tx
+        .update(deals)
+        .set({ archivedAt: null, version: deal.version + 1, updatedAt: now })
+        .where(eq(deals.id, deal.id))
+        .execute();
+      if (decision.kind === 'date') {
+        await createFollowUp(tx, {
+          companyId: deal.companyId,
+          dealId: deal.id,
+          day: decision.day,
+          assignedToUserId: deal.ownerUserId,
+          createdByUserId: actor.id,
+        });
+      }
+      await syncNextFollowUp(tx, deal.id);
+      await tx
+        .insert(dealActivities)
+        .values({
+          companyId: deal.companyId,
+          dealId: deal.id,
+          type: 'field_change',
+          occurredAt: now,
+          createdByUserId: actor.id,
+          meta: {
+            field: 'archivedAt',
+            from: deal.archivedAt.toISOString(),
+            to: null,
+          },
+        })
+        .execute();
+    });
+
+    if (user && ip) {
+      await this.auditService.logAction({
+        action: 'update',
+        entity: 'deal',
+        entityId: dealId,
+        userId: user.id,
+        ipAddress: ip,
+        details: 'Restored an archived deal',
+        changes: { companyId: actor.companyId, dealId },
+      });
+    }
+    return this.getDetail(actor, dealId);
+  }
+
+  private cleanTitle(raw: string) {
+    const title = (raw ?? '').trim().replace(/\s+/g, ' ');
+    if (!title) throw new BadRequestException('Say what the deal is for');
+    if (title.length > 160) {
+      throw new BadRequestException('Keep it under 160 characters');
+    }
+    return title;
+  }
+
+  private cleanValue(value: number) {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new BadRequestException('The value must be zero or more');
+    }
+    return value;
+  }
+}

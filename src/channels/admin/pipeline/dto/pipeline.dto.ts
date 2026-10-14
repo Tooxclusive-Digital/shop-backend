@@ -1,0 +1,443 @@
+import { Transform, Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsISO8601,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Length,
+  Matches,
+  Max,
+  Min,
+  ValidateIf,
+  ValidateNested,
+} from 'class-validator';
+import {
+  dealLostReasonEnum,
+  dealOnHoldReasonEnum,
+  dealSourceEnum,
+  pipelineStageTriggerEnum,
+  pipelineStageTypeEnum,
+} from 'src/infrastructure/drizzle/schema/enum.schema';
+import type {
+  DealLostReason,
+  DealOnHoldReason,
+  DealSource,
+  PipelineStageTrigger,
+  PipelineStageType,
+} from 'src/infrastructure/drizzle/schema/enum.schema';
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_MESSAGE = 'must be a date like 2026-10-14';
+
+// ---------------- Pipeline ----------------
+
+export class SetupPipelineDto {
+  // Bare @IsUUID, matching every other storeId in the codebase.
+  @IsUUID()
+  storeId!: string;
+
+  @IsString()
+  @Length(1, 40)
+  templateKey!: string;
+}
+
+export class CreateStageDto {
+  @IsUUID()
+  storeId!: string;
+
+  @IsString()
+  @Length(1, 60)
+  name!: string;
+
+  @IsIn(pipelineStageTypeEnum.enumValues)
+  type!: PipelineStageType;
+
+  @ValidateIf((o) => o.followUpDays !== null && o.followUpDays !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(365)
+  followUpDays?: number | null;
+
+  @IsOptional()
+  @IsBoolean()
+  followUpOnNeededBy?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  winProbability?: number;
+}
+
+export class UpdateStageDto {
+  @IsOptional()
+  @IsString()
+  @Length(1, 60)
+  name?: string;
+
+  @IsOptional()
+  @IsIn(pipelineStageTypeEnum.enumValues)
+  type?: PipelineStageType;
+
+  // Null clears it, so @ValidateIf rather than @IsOptional.
+  @ValidateIf((o) => o.trigger !== null && o.trigger !== undefined)
+  @IsIn(pipelineStageTriggerEnum.enumValues)
+  trigger?: PipelineStageTrigger | null;
+
+  @ValidateIf((o) => o.followUpDays !== null && o.followUpDays !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(365)
+  followUpDays?: number | null;
+
+  @IsOptional()
+  @IsBoolean()
+  followUpOnNeededBy?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  winProbability?: number;
+}
+
+export class ReorderStagesDto {
+  @IsUUID()
+  storeId!: string;
+
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID(undefined, { each: true })
+  stageIds!: string[];
+}
+
+// ---------------- Board ----------------
+
+const toBool = ({ value }: { value: unknown }) =>
+  value === true || value === 'true' || value === '1';
+
+export class BoardQueryDto {
+  @IsUUID()
+  storeId!: string;
+
+  @IsOptional()
+  @IsIn(['mine', 'everyone'])
+  whose?: 'mine' | 'everyone';
+
+  @IsOptional()
+  @IsIn(dealSourceEnum.enumValues)
+  source?: DealSource;
+
+  @IsOptional()
+  @IsIn(['overdue', 'today', 'upcoming'])
+  followUp?: 'overdue' | 'today' | 'upcoming';
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 100)
+  q?: string;
+
+  @IsOptional()
+  @IsIn(['next_follow_up', 'value', 'newest', 'needed_by'])
+  sort?: 'next_follow_up' | 'value' | 'newest' | 'needed_by';
+
+  @IsOptional()
+  @Transform(toBool)
+  @IsBoolean()
+  closed?: boolean;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  perStage?: number;
+}
+
+export class StageColumnQueryDto extends BoardQueryDto {
+  @IsUUID()
+  stageId!: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  offset?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}
+
+export class StoreQueryDto {
+  @IsUUID()
+  storeId!: string;
+}
+
+export class CustomerMatchQueryDto {
+  @IsUUID()
+  storeId!: string;
+
+  @IsString()
+  @Length(1, 40)
+  phone!: string;
+}
+
+// ---------------- Deals ----------------
+
+export class NewCustomerDto {
+  @IsString()
+  @Length(1, 255)
+  name!: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 40)
+  phone?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 255)
+  email?: string | null;
+}
+
+export class CreateDealDto {
+  @IsUUID()
+  storeId!: string;
+
+  @IsOptional()
+  @IsUUID()
+  customerId?: string | null;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => NewCustomerDto)
+  customer?: NewCustomerDto | null;
+
+  @IsString()
+  @Length(1, 160)
+  title!: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 2000)
+  productInterest?: string | null;
+
+  // Minor units (kobo for NGN).
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  valueMinor?: number | null;
+
+  @IsOptional()
+  @IsIn(dealSourceEnum.enumValues)
+  source?: DealSource;
+
+  @IsOptional()
+  @IsUUID()
+  stageId?: string | null;
+
+  @IsOptional()
+  @IsUUID()
+  ownerUserId?: string | null;
+
+  @IsOptional()
+  @Matches(DAY, { message: `nextFollowUpOn ${DAY_MESSAGE}` })
+  nextFollowUpOn?: string | null;
+
+  @IsOptional()
+  @Matches(DAY, { message: `neededBy ${DAY_MESSAGE}` })
+  neededBy?: string | null;
+}
+
+export class UpdateDealDto {
+  @IsInt()
+  @Min(1)
+  version!: number;
+
+  @IsOptional()
+  @IsString()
+  @Length(1, 160)
+  title?: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 2000)
+  productInterest?: string | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  valueMinor?: number;
+
+  @IsOptional()
+  @IsIn(dealSourceEnum.enumValues)
+  source?: DealSource;
+
+  // Null leaves the deal unassigned, so @ValidateIf rather than @IsOptional.
+  @ValidateIf((o) => o.ownerUserId !== null && o.ownerUserId !== undefined)
+  @IsUUID()
+  ownerUserId?: string | null;
+
+  @ValidateIf((o) => o.neededBy !== null && o.neededBy !== undefined)
+  @Matches(DAY, { message: `neededBy ${DAY_MESSAGE}` })
+  neededBy?: string | null;
+}
+
+export class MoveDealDto {
+  @IsUUID()
+  stageId!: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  version?: number;
+
+  @IsOptional()
+  @Matches(DAY, { message: `nextFollowUpOn ${DAY_MESSAGE}` })
+  nextFollowUpOn?: string | null;
+
+  @IsOptional()
+  @IsIn(dealOnHoldReasonEnum.enumValues)
+  onHoldReason?: DealOnHoldReason | null;
+
+  @IsOptional()
+  @IsIn(dealLostReasonEnum.enumValues)
+  lostReason?: DealLostReason | null;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 1000)
+  lostNote?: string | null;
+}
+
+export class UndoMoveDto {
+  @IsUUID()
+  moveId!: string;
+}
+
+export class ArchiveDealDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  version?: number;
+}
+
+export class RestoreDealDto {
+  @IsOptional()
+  @Matches(DAY, { message: `nextFollowUpOn ${DAY_MESSAGE}` })
+  nextFollowUpOn?: string | null;
+}
+
+// ---------------- Timeline ----------------
+
+export class AttachmentDto {
+  @IsString()
+  @Length(1, 400)
+  key!: string;
+
+  @IsString()
+  @Length(0, 200)
+  name!: string;
+
+  @IsString()
+  @Length(1, 100)
+  contentType!: string;
+}
+
+export class CreateActivityDto {
+  @IsIn([
+    'note',
+    'call',
+    'whatsapp',
+    'instagram',
+    'email',
+    'visit',
+    'follow_up',
+  ])
+  type!:
+    | 'note'
+    | 'call'
+    | 'whatsapp'
+    | 'instagram'
+    | 'email'
+    | 'visit'
+    | 'follow_up';
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 5000)
+  body?: string | null;
+
+  @IsOptional()
+  @IsISO8601()
+  occurredAt?: string | null;
+
+  @IsOptional()
+  @Matches(DAY, { message: `dueOn ${DAY_MESSAGE}` })
+  dueOn?: string | null;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => AttachmentDto)
+  attachments?: AttachmentDto[];
+}
+
+export class ActivitiesQueryDto {
+  @IsOptional()
+  @IsISO8601()
+  before?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}
+
+export class UploadUrlDto {
+  @IsString()
+  @Length(1, 200)
+  fileName!: string;
+
+  @IsString()
+  @Length(1, 100)
+  contentType!: string;
+
+  @IsInt()
+  @Min(1)
+  size!: number;
+}
+
+export class NextFollowUpDto {
+  @Matches(DAY, { message: `dueOn ${DAY_MESSAGE}` })
+  dueOn!: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 1000)
+  body?: string | null;
+}
+
+export class CompleteFollowUpDto {
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => NextFollowUpDto)
+  next?: NextFollowUpDto | null;
+}
+
+export class SnoozeFollowUpDto {
+  @Matches(DAY, { message: `dueOn ${DAY_MESSAGE}` })
+  dueOn!: string;
+}

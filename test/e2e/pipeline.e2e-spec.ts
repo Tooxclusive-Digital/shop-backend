@@ -1,0 +1,603 @@
+/**
+ * Follow-ups pipeline, against a real database.
+ *
+ * The services lean on SQL a mocked chain can't check: the per-stage
+ * ranking on the board, the filtered aggregates in its figures, the
+ * (store_id, stage_id) foreign key, row locks and the follow-up mirror.
+ * So they run here for real, with only audit, cache and S3 stubbed.
+ */
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import { Pool } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import * as schema from 'src/infrastructure/drizzle/schema';
+import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
+import { DealAccessService } from 'src/domains/pipeline/deal-access.service';
+import { PipelineService } from 'src/domains/pipeline/pipeline.service';
+import { DealsService } from 'src/domains/pipeline/deals.service';
+import { DealMovesService } from 'src/domains/pipeline/deal-moves.service';
+import { DealActivitiesService } from 'src/domains/pipeline/deal-activities.service';
+import {
+  addDays,
+  lagosDayStart,
+  lagosToday,
+} from 'src/domains/pipeline/follow-up-rules';
+import { closePool, getPool } from './harness';
+import { cleanupTenants, E2E_MARKER } from './fixtures';
+
+const MANAGER_PERMS = [
+  'deals.read',
+  'deals.read_all',
+  'deals.create',
+  'deals.update',
+  'deals.settings',
+];
+const SALES_PERMS = ['deals.read', 'deals.create', 'deals.update'];
+
+describe('follow-ups pipeline', () => {
+  let pool: Pool;
+  let pipeline: PipelineService;
+  let deals: DealsService;
+  let moves: DealMovesService;
+  let activities: DealActivitiesService;
+
+  const companyId = randomUUID();
+  const storeId = randomUUID();
+  const otherStoreId = randomUUID();
+  const ids = {
+    owner: randomUUID(),
+    repA: randomUUID(),
+    repB: randomUUID(),
+    outsider: randomUUID(),
+  };
+  const owner = { id: ids.owner, companyId, permissions: MANAGER_PERMS };
+  const repA = { id: ids.repA, companyId, permissions: SALES_PERMS };
+  const repB = { id: ids.repB, companyId, permissions: SALES_PERMS };
+  const outsider = { id: ids.outsider, companyId, permissions: SALES_PERMS };
+
+  const today = lagosToday();
+  const dayStart = (d: string) => lagosDayStart(d).toISOString();
+
+  let stageIds: Record<string, string>;
+  let otherStoreStageId: string;
+
+  // Invoices (and orders) restrict deleting their company, so they go
+  // first, for this run and any earlier one that stopped half way.
+  const clearMoney = async (p: Pool) => {
+    for (const table of ['invoices', 'orders']) {
+      await p.query(
+        `DELETE FROM ${table} WHERE company_id IN
+           (SELECT id FROM companies WHERE name LIKE $1)`,
+        [`${E2E_MARKER}-pipeline-%`],
+      );
+    }
+  };
+
+  beforeAll(async () => {
+    pool = getPool();
+    await clearMoney(pool);
+    await cleanupTenants(pool);
+    const db = drizzle(pool, { schema }) as any;
+
+    const suffix = randomUUID().slice(0, 8);
+    const name = `${E2E_MARKER}-pipeline-${suffix}`;
+    await pool.query(
+      `INSERT INTO companies (id, name, slug, is_active, industry)
+       VALUES ($1, $2, $2, true, 'home')`,
+      [companyId, name],
+    );
+
+    const managerRole = randomUUID();
+    const salesRole = randomUUID();
+    await pool.query(
+      `INSERT INTO company_roles (id, company_id, name, is_system)
+       VALUES ($1, $3, 'owner', true), ($2, $3, 'sales', true)`,
+      [managerRole, salesRole, companyId],
+    );
+    await pool.query(
+      `INSERT INTO permissions (id, key) VALUES ($1, 'deals.read')
+       ON CONFLICT (key) DO NOTHING`,
+      [randomUUID()],
+    );
+    await pool.query(
+      `INSERT INTO company_role_permissions (id, company_role_id, permission_id)
+       SELECT gen_random_uuid(), r, p.id
+       FROM unnest($1::uuid[]) AS r, permissions p WHERE p.key = 'deals.read'`,
+      [[managerRole, salesRole]],
+    );
+
+    const userRows: [string, string, string][] = [
+      [ids.owner, 'Amaka', managerRole],
+      [ids.repA, 'Funmi', salesRole],
+      [ids.repB, 'Kunle', salesRole],
+      [ids.outsider, 'Tobi', salesRole],
+    ];
+    for (const [id, first, role] of userRows) {
+      await pool.query(
+        `INSERT INTO users (id, email, password, first_name, company_id, company_role_id, is_verified, is_active)
+         VALUES ($1, $2, 'x', $3, $4, $5, true, true)`,
+        [
+          id,
+          `${name}-${first}@example.test`.toLowerCase(),
+          first,
+          companyId,
+          role,
+        ],
+      );
+    }
+
+    await pool.query(
+      `INSERT INTO stores (id, company_id, name, slug, default_currency)
+       VALUES ($1, $3, 'Ivory Lane', $4, 'NGN'), ($2, $3, 'Ivory Lane Abuja', $5, 'NGN')`,
+      [storeId, otherStoreId, companyId, `${name}-a`, `${name}-b`],
+    );
+    // The outsider works in the company but not in either store.
+    await pool.query(
+      `INSERT INTO user_store_access (id, user_id, store_id)
+       VALUES (gen_random_uuid(), $1, $4), (gen_random_uuid(), $1, $5),
+              (gen_random_uuid(), $2, $4), (gen_random_uuid(), $3, $4)`,
+      [ids.owner, ids.repA, ids.repB, storeId, otherStoreId],
+    );
+
+    const audit = { logAction: jest.fn(async () => undefined) } as any;
+    const cache = { bumpCompanyVersion: jest.fn(async () => 1) } as any;
+    const aws = {
+      headObject: jest.fn(),
+      getSignedUrl: jest.fn(async () => 'https://signed.test'),
+      createPresignedPutUrl: jest.fn(),
+    } as any;
+    // The guest-checkout matcher only uses the transaction it's handed.
+    const customersService = {
+      findOrCreateForGuestCheckout:
+        AdminCustomersService.prototype.findOrCreateForGuestCheckout,
+    } as any;
+
+    const access = new DealAccessService(db);
+    pipeline = new PipelineService(db, access, audit);
+    deals = new DealsService(
+      db,
+      access,
+      pipeline,
+      customersService,
+      cache,
+      audit,
+    );
+    moves = new DealMovesService(db, access, audit);
+    activities = new DealActivitiesService(db, access, aws);
+  });
+
+  afterAll(async () => {
+    await clearMoney(pool);
+    await pool.query(`DELETE FROM companies WHERE id = $1`, [companyId]);
+    await cleanupTenants(pool);
+    await closePool();
+  });
+
+  const nextFollowUp = async (dealId: string) => {
+    const r = await pool.query(
+      `SELECT next_follow_up_at, version, stage_id FROM deals WHERE id = $1`,
+      [dealId],
+    );
+    return r.rows[0] as {
+      next_follow_up_at: Date | null;
+      version: number;
+      stage_id: string;
+    };
+  };
+
+  const newDeal = (actor = repA, extra: Record<string, unknown> = {}) =>
+    deals.create(actor, {
+      storeId,
+      title: 'Dining set and rug',
+      valueMinor: 148_000_000,
+      source: 'whatsapp',
+      customer: { name: 'Adaeze Okafor', phone: '0803 456 7812' },
+      ...extra,
+    });
+
+  describe('setting up', () => {
+    it('offers the template that matches the industry', async () => {
+      const p = await pipeline.getPipeline(owner, storeId);
+      expect(p.isSetUp).toBe(false);
+      expect((p as any).suggestedTemplateKey).toBe('home_furnishings');
+    });
+
+    it('creates the stages once, and only once', async () => {
+      const p = await pipeline.setupFromTemplate(
+        owner,
+        storeId,
+        'home_furnishings',
+      );
+      expect(p.isSetUp).toBe(true);
+      expect(p.stages.map((s) => s.name)).toEqual([
+        'Enquiry',
+        'Consultation',
+        'Quote sent',
+        'Deciding',
+        'Confirmed',
+        'On hold',
+        'Delivered',
+        'Lost',
+      ]);
+      stageIds = Object.fromEntries(p.stages.map((s) => [s.name, s.id]));
+
+      await expect(
+        pipeline.setupFromTemplate(owner, storeId, 'general'),
+      ).rejects.toThrow(ConflictException);
+
+      const other = await pipeline.setupFromTemplate(
+        owner,
+        otherStoreId,
+        'general',
+      );
+      otherStoreStageId = other.stages[0].id;
+    });
+
+    it('refuses someone who does not work in the store', async () => {
+      await expect(pipeline.getPipeline(outsider, storeId)).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+  });
+
+  describe('quick-add', () => {
+    let first: Awaited<ReturnType<DealsService['create']>>;
+
+    it('creates the customer and the first follow-up', async () => {
+      first = await newDeal();
+      expect(first.stage?.name).toBe('Enquiry');
+      expect(first.customer?.displayName).toBe('Adaeze Okafor');
+      expect(first.deal.owner?.id).toBe(ids.repA);
+      // Enquiry follows up after one day.
+      expect(new Date(first.deal.nextFollowUpAt!).toISOString()).toBe(
+        dayStart(addDays(today, 1)),
+      );
+      expect(first.nextFollowUp?.assignee?.id).toBe(ids.repA);
+    });
+
+    it('shows what the customer has bought, in minor units', async () => {
+      const customerId = first.customer!.id;
+      // Order totals are stored in naira; invoice amounts in kobo.
+      await pool.query(
+        `INSERT INTO orders (id, order_number, company_id, store_id, customer_id, status, channel, currency,
+                             subtotal, discount_total, tax_total, shipping_total, total)
+         VALUES ($1, 'ORD-E2E-1', $2, $3, $4, 'fulfilled', 'pos', 'NGN', 250000, 0, 0, 0, 250000),
+                ($5, 'ORD-E2E-2', $2, $3, $4, 'cancelled', 'pos', 'NGN', 90000, 0, 0, 0, 90000)`,
+        [randomUUID(), companyId, storeId, customerId, randomUUID()],
+      );
+      await pool.query(
+        `INSERT INTO invoices (id, company_id, store_id, customer_id, status, number, currency,
+                               total_minor, paid_minor, balance_minor, issued_at)
+         VALUES ($1, $2, $3, $4, 'partially_paid', 'INV-E2E-1', 'NGN', 64000000, 30000000, 34000000, now())`,
+        [randomUUID(), companyId, storeId, customerId],
+      );
+
+      const d = await deals.getDetail(repA, first.deal.id);
+      expect(d.customerStats.ordersCount).toBe(1);
+      expect(d.customerStats.spentMinor).toBe(25_000_000);
+      expect(d.customerStats.unpaidMinor).toBe(34_000_000);
+      expect(d.customerStats.recentOrders[0].totalMinor).toBe(25_000_000);
+      expect(d.customerStats.openInvoices[0].number).toBe('INV-E2E-1');
+    });
+
+    it('finds the customer however the number is typed', async () => {
+      const match = await deals.matchCustomer(
+        repA,
+        storeId,
+        '+234 803 456 7812',
+      );
+      expect(match.customer?.id).toBe(first.customer?.id);
+      expect((match as any).openDeal?.id).toBe(first.deal.id);
+    });
+
+    it('reuses the customer instead of creating a second', async () => {
+      const second = await newDeal(repA, { title: 'Bedside tables' });
+      expect(second.customer?.id).toBe(first.customer?.id);
+      const r = await pool.query(
+        `SELECT count(*)::int AS n FROM customers WHERE company_id = $1`,
+        [companyId],
+      );
+      expect(r.rows[0].n).toBe(1);
+    });
+
+    it("won't let a rep add a deal for someone else", async () => {
+      await expect(newDeal(repA, { ownerUserId: ids.repB })).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+
+    it('lists only people who can take deals in the store', async () => {
+      const people = await deals.assignableUsers(owner, storeId);
+      expect(people.map((p) => p.id).sort()).toEqual(
+        [ids.owner, ids.repA, ids.repB].sort(),
+      );
+    });
+  });
+
+  describe('who sees what', () => {
+    it('shows a rep their own deals and nobody else', async () => {
+      const mine = await deals.board(repA, { storeId, whose: 'everyone' });
+      expect((mine as any).whose).toBe('mine');
+      expect((mine as any).summary.openCount).toBe(2);
+
+      const theirs = await deals.board(repB, { storeId });
+      expect((theirs as any).summary.openCount).toBe(0);
+    });
+
+    it("hides another rep's deal as if it didn't exist", async () => {
+      const board = await deals.board(owner, { storeId });
+      const dealId = (board as any).stages[0].deals[0].id;
+      await expect(deals.getDetail(repB, dealId)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('shows a manager everyone', async () => {
+      const board: any = await deals.board(owner, { storeId });
+      const enquiry = board.stages.find((s: any) => s.name === 'Enquiry');
+      expect(enquiry.count).toBe(2);
+      expect(enquiry.totalMinor).toBe(2 * 148_000_000);
+      expect(board.summary.dueToday).toBe(0);
+      // Live columns only; Delivered and Lost are drop zones.
+      expect(board.stages.map((s: any) => s.type)).not.toContain('won');
+      expect(board.closedStages.map((s: any) => s.name)).toEqual([
+        'Delivered',
+        'Lost',
+      ]);
+    });
+
+    it('pages a long column', async () => {
+      const board: any = await deals.board(owner, { storeId, perStage: 1 });
+      const enquiry = board.stages.find((s: any) => s.name === 'Enquiry');
+      expect(enquiry.deals).toHaveLength(1);
+      expect(enquiry.hasMore).toBe(true);
+
+      const rest = await deals.column(owner, {
+        storeId,
+        stageId: enquiry.id,
+        offset: 1,
+        limit: 1,
+      });
+      expect(rest.deals).toHaveLength(1);
+      expect(rest.deals[0].id).not.toBe(enquiry.deals[0].id);
+      expect(rest.hasMore).toBe(false);
+    });
+  });
+
+  describe('moving a deal', () => {
+    let dealId: string;
+
+    beforeAll(async () => {
+      const d = await newDeal(repA, { title: 'Lobby refit' });
+      dealId = d.deal.id;
+    });
+
+    it("applies the stage's default follow-up and logs the move", async () => {
+      const before = await nextFollowUp(dealId);
+      const r = await moves.move(repA, dealId, {
+        stageId: stageIds['Quote sent'],
+        version: before.version,
+      });
+      const after = await nextFollowUp(dealId);
+      expect(after.stage_id).toBe(stageIds['Quote sent']);
+      expect(after.version).toBe(before.version + 1);
+      expect(new Date(after.next_follow_up_at!).toISOString()).toBe(
+        dayStart(addDays(today, 3)),
+      );
+      expect(r.moveId).toBeTruthy();
+
+      // The Enquiry follow-up was replaced, not left behind.
+      const open = await pool.query(
+        `SELECT count(*)::int AS n FROM deal_activities
+         WHERE deal_id = $1 AND type = 'follow_up'
+           AND done_at IS NULL AND cancelled_at IS NULL`,
+        [dealId],
+      );
+      expect(open.rows[0].n).toBe(1);
+    });
+
+    it('refuses a move made from a stale board', async () => {
+      await expect(
+        moves.move(repA, dealId, { stageId: stageIds['Deciding'], version: 1 }),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it("refuses a stage from another store's pipeline", async () => {
+      await expect(
+        moves.move(owner, dealId, { stageId: otherStoreStageId }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('needs a reason to go on hold, and takes the date from it', async () => {
+      await expect(
+        moves.move(repA, dealId, { stageId: stageIds['On hold'] }),
+      ).rejects.toThrow(BadRequestException);
+
+      await moves.move(repA, dealId, {
+        stageId: stageIds['On hold'],
+        onHoldReason: 'not_ready',
+      });
+      const after = await nextFollowUp(dealId);
+      expect(new Date(after.next_follow_up_at!).toISOString()).toBe(
+        dayStart(addDays(today, 30)),
+      );
+    });
+
+    it('undoes the latest move exactly', async () => {
+      const r = await moves.move(repA, dealId, {
+        stageId: stageIds['Deciding'],
+        nextFollowUpOn: addDays(today, 5),
+      });
+      await moves.undoMove(repA, dealId, r.moveId!);
+
+      const after = await nextFollowUp(dealId);
+      expect(after.stage_id).toBe(stageIds['On hold']);
+      expect(new Date(after.next_follow_up_at!).toISOString()).toBe(
+        dayStart(addDays(today, 30)),
+      );
+      const d = await deals.getDetail(repA, dealId);
+      expect(d.deal.onHoldReason).toBe('not_ready');
+
+      // The move is gone from the timeline, and can't be undone twice.
+      await expect(moves.undoMove(repA, dealId, r.moveId!)).rejects.toThrow(
+        ConflictException,
+      );
+    });
+
+    it('closes every follow-up when the deal is lost', async () => {
+      await expect(
+        moves.move(repA, dealId, { stageId: stageIds['Lost'] }),
+      ).rejects.toThrow(BadRequestException);
+
+      await moves.move(repA, dealId, {
+        stageId: stageIds['Lost'],
+        lostReason: 'price',
+        lostNote: 'Went with a cheaper store',
+      });
+      const after = await nextFollowUp(dealId);
+      expect(after.next_follow_up_at).toBeNull();
+      const d = await deals.getDetail(repA, dealId);
+      expect(d.deal.lostReason).toBe('price');
+      expect(d.deal.lostAt).toBeTruthy();
+    });
+  });
+
+  describe('editing and the timeline', () => {
+    let dealId: string;
+
+    beforeAll(async () => {
+      dealId = (await newDeal(repA, { title: 'Curtains' })).deal.id;
+    });
+
+    it('records each changed field, and refuses a stale edit', async () => {
+      const before = await nextFollowUp(dealId);
+      await deals.update(repA, dealId, {
+        version: before.version,
+        title: 'Curtains for three rooms',
+        valueMinor: 65_000_000,
+      });
+
+      const changes = await pool.query(
+        `SELECT meta->>'field' AS field FROM deal_activities
+         WHERE deal_id = $1 AND type = 'field_change' ORDER BY meta->>'field'`,
+        [dealId],
+      );
+      expect(changes.rows.map((r) => r.field)).toEqual(['title', 'valueMinor']);
+
+      await expect(
+        deals.update(repA, dealId, { version: before.version, title: 'Old' }),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('only lets a manager hand a deal over', async () => {
+      const v = (await nextFollowUp(dealId)).version;
+      await expect(
+        deals.update(repA, dealId, { version: v, ownerUserId: ids.repB }),
+      ).rejects.toThrow(ForbiddenException);
+
+      await deals.update(owner, dealId, { version: v, ownerUserId: ids.repB });
+      const d = await deals.getDetail(owner, dealId);
+      expect(d.deal.owner?.id).toBe(ids.repB);
+      // The follow-up went with the deal.
+      expect(d.nextFollowUp?.assignee?.id).toBe(ids.repB);
+    });
+
+    it('logs a note and keeps it on the timeline', async () => {
+      await activities.create(owner, dealId, {
+        type: 'whatsapp',
+        body: 'Wants a darker fabric',
+      });
+      const t = await activities.list(owner, dealId);
+      expect(t.activities[0].type).toBe('whatsapp');
+      expect(t.activities.map((a) => a.type)).toContain('created');
+    });
+
+    it("won't tick off the last follow-up without the next one", async () => {
+      const d = await deals.getDetail(owner, dealId);
+      const fu = d.nextFollowUp!.id;
+      await expect(
+        moves.completeFollowUp(owner, dealId, fu, {}),
+      ).rejects.toThrow(BadRequestException);
+
+      const r = await moves.completeFollowUp(owner, dealId, fu, {
+        next: { dueOn: addDays(today, 7), body: 'Send swatches' },
+      });
+      expect(new Date(r.nextFollowUpAt!).toISOString()).toBe(
+        dayStart(addDays(today, 7)),
+      );
+    });
+
+    it('snoozes a follow-up', async () => {
+      const d = await deals.getDetail(owner, dealId);
+      const r = await moves.snoozeFollowUp(owner, dealId, d.nextFollowUp!.id, {
+        dueOn: addDays(today, 2),
+      });
+      expect(new Date(r.nextFollowUpAt!).toISOString()).toBe(
+        dayStart(addDays(today, 2)),
+      );
+    });
+
+    it('archives off the board and restores with a follow-up', async () => {
+      await deals.archive(owner, dealId, undefined);
+      const board: any = await deals.board(owner, { storeId });
+      const ids = board.stages.flatMap((s: any) =>
+        s.deals.map((x: any) => x.id),
+      );
+      expect(ids).not.toContain(dealId);
+      expect((await nextFollowUp(dealId)).next_follow_up_at).toBeNull();
+
+      await deals.restore(owner, dealId, undefined);
+      expect((await nextFollowUp(dealId)).next_follow_up_at).not.toBeNull();
+    });
+  });
+
+  describe('stage settings', () => {
+    it("won't archive a stage that still holds deals", async () => {
+      await expect(
+        pipeline.archiveStage(owner, stageIds['Enquiry']),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it("won't archive the only lost stage", async () => {
+      await expect(
+        pipeline.archiveStage(owner, stageIds['Lost']),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('adds an open stage inside the flow, before On hold', async () => {
+      const stages = await pipeline.createStage(owner, {
+        storeId,
+        name: 'Samples sent',
+        type: 'open',
+        followUpDays: 5,
+      });
+      const names = stages.map((s) => s.name);
+      expect(names.indexOf('Samples sent')).toBe(names.indexOf('On hold') - 1);
+    });
+
+    it('archives an empty stage', async () => {
+      const stages = await pipeline.archiveStage(owner, stageIds['Deciding']);
+      expect(stages.map((s) => s.name)).not.toContain('Deciding');
+    });
+
+    it('reorders only with the full list', async () => {
+      const stages = await pipeline.listStages(companyId, storeId);
+      await expect(
+        pipeline.reorderStages(owner, storeId, [stages[0].id]),
+      ).rejects.toThrow(BadRequestException);
+
+      const flipped = [
+        stages[1].id,
+        stages[0].id,
+        ...stages.slice(2).map((s) => s.id),
+      ];
+      const after = await pipeline.reorderStages(owner, storeId, flipped);
+      expect(after[0].id).toBe(stages[1].id);
+    });
+  });
+});

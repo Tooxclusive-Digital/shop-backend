@@ -149,6 +149,12 @@ describe('follow-ups lists and reminders', () => {
         AdminCustomersService.prototype.findOrCreateForGuestCheckout,
     } as any;
 
+    // Who's told about what is checked in deal-people.e2e-spec.ts.
+    const notifier = {
+      addedToDeal: jest.fn(async () => undefined),
+      handedOver: jest.fn(async () => undefined),
+      followUpAssigned: jest.fn(async () => undefined),
+    } as any;
     const access = new DealAccessService(db);
     pipeline = new PipelineService(db, access, audit);
     const products = new DealProductsService(db, access, audit);
@@ -160,6 +166,7 @@ describe('follow-ups lists and reminders', () => {
       products,
       cache,
       audit,
+      notifier,
     );
     moves = new DealMovesService(db, access, audit);
     followUps = new FollowUpsService(db, access);

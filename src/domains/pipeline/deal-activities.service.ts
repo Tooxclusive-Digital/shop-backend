@@ -1,4 +1,9 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+} from '@nestjs/common';
 import { AnyColumn, and, desc, eq, isNull, lt, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
@@ -12,6 +17,13 @@ import type { DealAttachment } from 'src/infrastructure/drizzle/schema/pipeline/
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { DealAccessService, DealActor } from './deal-access.service';
 import { createFollowUp, syncNextFollowUp } from './deal-follow-ups';
+import {
+  addCollaborator,
+  isCollaborator,
+  logPeopleChange,
+  personNames,
+} from './deal-collaborators';
+import { DealNotifier } from './deal-notifier.service';
 import { isDay, lagosToday } from './follow-up-rules';
 import { CreateActivityInput } from './inputs';
 
@@ -44,6 +56,7 @@ export class DealActivitiesService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly access: DealAccessService,
     private readonly aws: AwsService,
+    private readonly notifier: DealNotifier,
   ) {}
 
   private prefix(companyId: string, dealId: string) {
@@ -150,7 +163,7 @@ export class DealActivitiesService {
       files,
     );
 
-    return this.db.transaction(async (tx) => {
+    const created = await this.db.transaction(async (tx) => {
       const deal = await this.access.getVisibleDeal(actor, dealId, {
         tx,
         forUpdate: true,
@@ -160,13 +173,15 @@ export class DealActivitiesService {
       }
 
       let id: string;
+      let assignee: string | null = null;
       if (input.type === 'follow_up') {
+        assignee = await this.followUpFor(tx, actor, deal, input);
         const row = await createFollowUp(tx, {
           companyId: deal.companyId,
           dealId: deal.id,
           day: input.dueOn!,
           body,
-          assignedToUserId: deal.ownerUserId,
+          assignedToUserId: assignee,
           createdByUserId: actor.id,
         });
         id = row.id;
@@ -200,8 +215,58 @@ export class DealActivitiesService {
         .where(eq(deals.id, deal.id))
         .returning({ version: deals.version })
         .execute();
-      return { id, version: bumped.version as number };
+      return { id, version: bumped.version as number, assignee };
     });
+
+    // Handing out a follow-up tells the person it's for.
+    if (input.type === 'follow_up' && created.assignee) {
+      await this.notifier.followUpAssigned(actor, {
+        dealId,
+        userId: created.assignee,
+        dueOn: input.dueOn!,
+        body,
+      });
+    }
+    return { id: created.id, version: created.version };
+  }
+
+  /**
+   * Who a new follow-up is for: the owner unless someone is named. Anyone
+   * already on the deal can be named; naming someone who isn't adds them,
+   * which only the owner or a manager can do.
+   */
+  private async followUpFor(
+    tx: any,
+    actor: DealActor,
+    deal: typeof deals.$inferSelect,
+    input: CreateActivityInput,
+  ): Promise<string | null> {
+    const target = input.assignedToUserId;
+    if (!target || target === deal.ownerUserId) return deal.ownerUserId;
+    if (await isCollaborator(tx, deal.id, target)) return target;
+
+    if (!this.access.canManagePeople(actor, deal)) {
+      throw new ForbiddenException(
+        "Only the deal's owner or a manager can give a follow-up to someone who isn't on the deal",
+      );
+    }
+    await this.access.assertAssignable(deal.companyId, deal.storeId, target);
+    await addCollaborator(tx, {
+      dealId: deal.id,
+      userId: target,
+      addedByUserId: actor.id,
+    });
+    await logPeopleChange(tx, {
+      companyId: deal.companyId,
+      dealId: deal.id,
+      actorId: actor.id,
+      change: 'added',
+      person: {
+        id: target,
+        name: (await personNames(tx, [target])).get(target) ?? '',
+      },
+    });
+    return target;
   }
 
   /**

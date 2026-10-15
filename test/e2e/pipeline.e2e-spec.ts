@@ -163,6 +163,12 @@ describe('follow-ups pipeline', () => {
         AdminCustomersService.prototype.findOrCreateForGuestCheckout,
     } as any;
 
+    // Who's told about what is checked in deal-people.e2e-spec.ts.
+    const notifier = {
+      addedToDeal: jest.fn(async () => undefined),
+      handedOver: jest.fn(async () => undefined),
+      followUpAssigned: jest.fn(async () => undefined),
+    } as any;
     const access = new DealAccessService(db);
     pipeline = new PipelineService(db, access, audit);
     productsService = new DealProductsService(db, access, audit);
@@ -174,10 +180,11 @@ describe('follow-ups pipeline', () => {
       productsService,
       cache,
       audit,
+      notifier,
     );
     moves = new DealMovesService(db, access, audit);
-    activities = new DealActivitiesService(db, access, aws);
-    bulk = new DealBulkService(deals, moves);
+    activities = new DealActivitiesService(db, access, aws, notifier);
+    bulk = new DealBulkService(deals, moves, notifier);
   });
 
   afterAll(async () => {

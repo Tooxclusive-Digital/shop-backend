@@ -26,17 +26,14 @@ import { parsePhoneNumberFromString } from 'libphonenumber-js';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
-  companyRolePermissions,
   customers,
   dealActivities,
   dealProducts,
   deals,
   invoices,
   orders,
-  permissions,
   pipelineStages,
   stores,
-  userStoreAccess,
   users,
 } from 'src/infrastructure/drizzle/schema';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
@@ -44,7 +41,12 @@ import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
 import { normalizeGuestPhone } from 'src/domains/customers/guest-phone';
-import { DealAccessService, DealActor, TxOrDb } from './deal-access.service';
+import {
+  DealAccessService,
+  DealActor,
+  onDeal,
+  TxOrDb,
+} from './deal-access.service';
 import { PipelineService, StageRow } from './pipeline.service';
 import {
   addDays,
@@ -60,6 +62,13 @@ import {
   syncNextFollowUp,
 } from './deal-follow-ups';
 import { STALE_DEAL_MESSAGE } from './deal-moves.service';
+import {
+  addCollaborator,
+  listCollaborators,
+  personNames,
+  removeCollaborator,
+} from './deal-collaborators';
+import { DealNotifier } from './deal-notifier.service';
 import {
   DealProductsService,
   linesTotal,
@@ -183,6 +192,7 @@ export class DealsService {
     private readonly products: DealProductsService,
     private readonly cache: CacheService,
     private readonly auditService: AuditLogService,
+    private readonly notifier: DealNotifier,
   ) {}
 
   // ---------------- Board ----------------
@@ -403,8 +413,9 @@ export class DealsService {
       query.archived ? isNotNull(deals.archivedAt) : isNull(deals.archivedAt),
     ];
     if (query.pipelineId) clauses.push(eq(deals.pipelineId, query.pipelineId));
+    // Mine is what you own and what you've been added to.
     if (this.whose(actor, query) === 'mine') {
-      clauses.push(eq(deals.ownerUserId, actor.id));
+      clauses.push(or(eq(deals.ownerUserId, actor.id), onDeal(actor.id))!);
     }
     if (query.source) clauses.push(eq(deals.source, query.source));
 
@@ -646,7 +657,7 @@ export class DealsService {
   async getDetail(actor: DealActor, dealId: string) {
     const deal = await this.access.getVisibleDeal(actor, dealId);
 
-    const [stages, owner, customer, nextFollowUp, stats, lines] =
+    const [stages, owner, customer, nextFollowUp, stats, lines, people] =
       await Promise.all([
         this.pipeline.listStages(actor.companyId, deal.pipelineId),
         deal.ownerUserId ? this.userSummary(deal.ownerUserId) : null,
@@ -688,6 +699,7 @@ export class DealsService {
           .then((r) => r[0] ?? null),
         this.customerStats(actor.companyId, deal.customerId, deal.storeId),
         this.products.listForDeal(deal.id, deal.storeId),
+        listCollaborators(this.db, deal.id),
       ]);
 
     // A closed deal can sit in a stage archived since; the stage bar
@@ -734,6 +746,8 @@ export class DealsService {
         version: deal.version,
         owner,
       },
+      // Everyone else on the deal, in the order they were added.
+      collaborators: people,
       stage: stage ?? null,
       stages,
       products: lines,
@@ -755,6 +769,8 @@ export class DealsService {
       can: {
         update: actor.permissions.includes('deals.update'),
         changeOwner: this.access.canReadAll(actor),
+        managePeople:
+          !deal.archivedAt && this.access.canManagePeople(actor, deal),
       },
     };
   }
@@ -919,7 +935,11 @@ export class DealsService {
     if (ownerUserId !== actor.id && !this.access.canReadAll(actor)) {
       throw new ForbiddenException('You can only add deals for yourself');
     }
-    await this.assertAssignable(actor.companyId, input.storeId, ownerUserId);
+    await this.access.assertAssignable(
+      actor.companyId,
+      input.storeId,
+      ownerUserId,
+    );
 
     const decision = decideFollowUp({
       stage,
@@ -1012,6 +1032,9 @@ export class DealsService {
     // The customer was written inside the transaction; the cached
     // customer lists only learn of it once the company version moves.
     if (createdCustomer) await this.cache.bumpCompanyVersion(actor.companyId);
+    if (ownerUserId !== actor.id) {
+      await this.notifier.handedOver(actor, [dealId], ownerUserId);
+    }
 
     if (user && ip) {
       await this.auditService.logAction({
@@ -1175,7 +1198,9 @@ export class DealsService {
   /** People a deal can be given to: they work in the store and can see deals. */
   async assignableUsers(actor: DealActor, storeId: string) {
     await this.access.assertStoreAccess(actor, storeId);
-    const rows = await this.assignableQuery(actor.companyId, storeId).execute();
+    const rows = await this.access
+      .assignableQuery(actor.companyId, storeId)
+      .execute();
     return rows.map((r) => ({
       id: r.id,
       name: r.name ?? r.email,
@@ -1183,52 +1208,6 @@ export class DealsService {
       avatar: r.avatar,
       isYou: r.id === actor.id,
     }));
-  }
-
-  private assignableQuery(companyId: string, storeId: string) {
-    return this.db
-      .selectDistinct({
-        id: users.id,
-        name: ownerName,
-        email: users.email,
-        avatar: users.avatar,
-      })
-      .from(users)
-      .innerJoin(
-        companyRolePermissions,
-        eq(companyRolePermissions.companyRoleId, users.companyRoleId),
-      )
-      .innerJoin(
-        permissions,
-        and(
-          eq(permissions.id, companyRolePermissions.permissionId),
-          eq(permissions.key, 'deals.read'),
-        ),
-      )
-      .innerJoin(
-        userStoreAccess,
-        and(
-          eq(userStoreAccess.userId, users.id),
-          eq(userStoreAccess.storeId, storeId),
-          eq(userStoreAccess.isActive, true),
-        ),
-      )
-      .where(and(eq(users.companyId, companyId), eq(users.isActive, true)));
-  }
-
-  private async assertAssignable(
-    companyId: string,
-    storeId: string,
-    userId: string,
-  ) {
-    const rows = await this.assignableQuery(companyId, storeId)
-      .execute()
-      .then((r) => r.filter((u) => u.id === userId));
-    if (!rows.length) {
-      throw new BadRequestException(
-        "That person can't take deals in this store. Check their role and store access.",
-      );
-    }
   }
 
   // ---------------- Edits ----------------
@@ -1244,7 +1223,11 @@ export class DealsService {
     user?: User,
     ip?: string,
   ) {
-    await this.applyUpdate(actor, dealId, input, user, ip);
+    const changes = await this.applyUpdate(actor, dealId, input, user, ip);
+    const owner = changes.find((c) => c.field === 'ownerUserId');
+    if (owner?.to) {
+      await this.notifier.handedOver(actor, [dealId], String(owner.to));
+    }
     return this.getDetail(actor, dealId);
   }
 
@@ -1308,7 +1291,7 @@ export class DealsService {
           );
         }
         if (input.ownerUserId) {
-          await this.assertAssignable(
+          await this.access.assertAssignable(
             actor.companyId,
             deal.storeId,
             input.ownerUserId,
@@ -1328,6 +1311,27 @@ export class DealsService {
         .set({ ...next, version: deal.version + 1, updatedAt: now })
         .where(eq(deals.id, deal.id))
         .execute();
+
+      // A hand-over keeps the previous owner on the deal, so they can
+      // still see what they started; the new owner isn't also listed as
+      // a collaborator.
+      let ownerNames = new Map<string, string>();
+      if (changed.includes('ownerUserId')) {
+        if (deal.ownerUserId) {
+          await addCollaborator(tx, {
+            dealId: deal.id,
+            userId: deal.ownerUserId,
+            addedByUserId: actor.id,
+          });
+        }
+        if (next.ownerUserId) {
+          await removeCollaborator(tx, deal.id, next.ownerUserId);
+        }
+        ownerNames = await personNames(tx, [
+          deal.ownerUserId,
+          next.ownerUserId,
+        ]);
+      }
 
       // The new owner takes over the follow-ups the old one held.
       if (changed.includes('ownerUserId') && deal.ownerUserId) {
@@ -1361,6 +1365,13 @@ export class DealsService {
                 field,
                 from: (deal as any)[field] ?? null,
                 to: next[field] ?? null,
+                // Names as they were, for "handed this deal to Funmi".
+                ...(field === 'ownerUserId'
+                  ? {
+                      fromName: ownerNames.get(deal.ownerUserId ?? '') ?? null,
+                      toName: ownerNames.get(next.ownerUserId ?? '') ?? null,
+                    }
+                  : {}),
               },
             })),
           )
@@ -1384,6 +1395,7 @@ export class DealsService {
         changes: { companyId: actor.companyId, dealId, changes },
       });
     }
+    return changes;
   }
 
   /**

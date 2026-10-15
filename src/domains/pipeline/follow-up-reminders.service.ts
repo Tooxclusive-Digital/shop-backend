@@ -17,6 +17,7 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   companyRolePermissions,
   customers,
+  dealCollaborators,
   dealActivities,
   deals,
   notifications,
@@ -80,7 +81,14 @@ const canOpenDeal: SQL = sql`(
       AND usa.is_active = true
   )
   AND ${hasPermission('deals.read')}
-  AND (${deals.ownerUserId} = ${users.id} OR ${hasPermission('deals.read_all')})
+  AND (
+    ${deals.ownerUserId} = ${users.id}
+    OR ${hasPermission('deals.read_all')}
+    OR EXISTS (
+      SELECT 1 FROM ${dealCollaborators} AS dc
+      WHERE dc.deal_id = ${deals.id} AND dc.user_id = ${users.id}
+    )
+  )
 )`;
 
 type Person = {

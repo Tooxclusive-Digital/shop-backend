@@ -197,3 +197,16 @@ export interface SnoozeDealInput {
   dueOn: string;
   version?: number;
 }
+
+export type FollowUpTab = 'due' | 'upcoming' | 'done';
+
+export interface FollowUpListQueryInput {
+  /** Due is overdue and today; done is ticked off since Monday. */
+  tab?: FollowUpTab;
+  /** Left out, every store the person works in. */
+  storeId?: string;
+  whose?: 'mine' | 'everyone';
+  q?: string;
+  offset?: number;
+  limit?: number;
+}

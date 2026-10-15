@@ -19,6 +19,7 @@ import { contactNotificationHtml } from '../templates/contact-notification.html'
 import { depositReceivedHtml } from '../templates/deposit-received.html';
 import { emailVerificationHtml } from '../templates/email-verification.html';
 import { feedbackHtml } from '../templates/feedback.html';
+import { followUpsDigestHtml } from '../templates/follow-ups-digest.html';
 import { invitationHtml } from '../templates/invitation.html';
 import { lowCreditHtml } from '../templates/low-credit.html';
 import { marketingOptInHtml } from '../templates/marketing-opt-in.html';
@@ -157,6 +158,88 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
     }),
 
   bookingRequestReceived: () => bookingRequestReceivedHtml(booking),
+
+  followUpsDigest: () =>
+    followUpsDigestHtml({
+      firstName: 'Funmi',
+      storeNames: ['Ivory Lane', 'Ivory Lane Abuja'],
+      overdueCount: 2,
+      todayCount: 14,
+      overdue: [
+        {
+          customerName: 'Adaeze Okafor',
+          dealTitle: 'Dining set and rug',
+          note: 'Chase the quote: she was comparing two shops',
+          storeName: 'Ivory Lane',
+          stageName: 'Quote sent',
+          daysOverdue: 2,
+          url: 'https://app.salescenta.com/sales/pipeline/1',
+        },
+        {
+          customerName: 'Tunde Bakare',
+          dealTitle: 'Living room set',
+          note: 'Send the fabric swatches',
+          storeName: 'Ivory Lane',
+          stageName: 'Consultation',
+          daysOverdue: 1,
+          url: 'https://app.salescenta.com/sales/pipeline/2',
+        },
+      ],
+      today: [
+        {
+          customerName: 'Palmgrove Suites',
+          dealTitle: 'Bedding for 24 rooms',
+          storeName: 'Ivory Lane Abuja',
+          stageName: 'Enquiry',
+          url: 'https://app.salescenta.com/sales/pipeline/3',
+        },
+        {
+          customerName: 'Kemi Lawal',
+          dealTitle: 'King bed and mattress',
+          note: 'Send the delivery quote',
+          storeName: 'Ivory Lane',
+          stageName: 'Enquiry',
+          url: 'https://app.salescenta.com/sales/pipeline/4',
+        },
+      ],
+      neededSoon: [
+        {
+          customerName: 'Banjo Design Studio',
+          dealTitle: 'Show flat styling',
+          neededBy: 'Tue 20 Oct',
+          stageName: 'Consultation',
+          url: 'https://app.salescenta.com/sales/pipeline/5',
+        },
+      ],
+      followUpsUrl: 'https://app.salescenta.com/sales/follow-ups',
+      settingsUrl: 'https://app.salescenta.com/profile',
+    }),
+
+  followUpsDigestNeededSoon: () =>
+    followUpsDigestHtml({
+      firstName: null,
+      storeNames: ['Ivory Lane'],
+      overdueCount: 0,
+      todayCount: 0,
+      overdue: [],
+      today: [],
+      neededSoon: [
+        {
+          customerName: 'Cedar Court Hotel',
+          dealTitle: 'Lobby refit',
+          neededBy: 'Mon 19 Oct',
+          stageName: 'Deciding',
+        },
+        {
+          customerName: 'Banjo Design Studio',
+          dealTitle: 'Show flat styling',
+          neededBy: 'Tue 20 Oct',
+          stageName: 'Consultation',
+        },
+      ],
+      followUpsUrl: 'https://app.salescenta.com/sales/follow-ups',
+      settingsUrl: 'https://app.salescenta.com/profile',
+    }),
 
   bookingTransferDue: () =>
     bookingTransferDueHtml({

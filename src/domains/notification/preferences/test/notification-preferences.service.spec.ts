@@ -51,6 +51,7 @@ describe('NotificationPreferencesService', () => {
         'orders',
         'dispatch',
         'bookings',
+        'follow_ups',
         'billing',
         'news',
       ]);
@@ -62,6 +63,16 @@ describe('NotificationPreferencesService', () => {
         email: false,
         push: true,
       });
+    });
+
+    it('leaves out categories the company does not use', async () => {
+      const db = makeDb([[{ allowMarketingEmails: false }], []]);
+      const svc = new NotificationPreferencesService(db as never);
+
+      const prefs = await svc.getForUser(OWNER_A, { hide: ['follow_ups'] });
+
+      expect(prefs.map((p) => p.category)).not.toContain('follow_ups');
+      expect(prefs).toHaveLength(5);
     });
 
     it('uses a saved choice over the default', async () => {

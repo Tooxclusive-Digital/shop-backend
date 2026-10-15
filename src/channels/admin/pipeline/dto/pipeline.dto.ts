@@ -706,3 +706,38 @@ export class BulkDealsDto {
   @Matches(DAY, { message: `dueOn ${DAY_MESSAGE}` })
   dueOn?: string;
 }
+
+// ---------------- Follow-ups ----------------
+
+export class FollowUpListQueryDto {
+  @IsOptional()
+  @IsIn(['due', 'upcoming', 'done'])
+  tab?: 'due' | 'upcoming' | 'done';
+
+  /** Left out, every store the person works in. */
+  @IsOptional()
+  @IsUUID()
+  storeId?: string;
+
+  @IsOptional()
+  @IsIn(['mine', 'everyone'])
+  whose?: 'mine' | 'everyone';
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 100)
+  q?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  offset?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}

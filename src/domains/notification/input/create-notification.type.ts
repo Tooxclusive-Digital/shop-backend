@@ -10,7 +10,10 @@ export type NotificationType =
   | 'new_booking'
   | 'booking_cancelled'
   | 'deposit_received'
-  | 'stock_oversold';
+  | 'stock_oversold'
+  // Follow-ups, the 8:00 summary and its needed-by warning.
+  | 'follow_ups_due'
+  | 'deals_needed_soon';
 
 export type NotificationChannel = 'in_app' | 'push' | 'both';
 

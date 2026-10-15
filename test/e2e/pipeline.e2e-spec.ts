@@ -648,6 +648,23 @@ describe('follow-ups pipeline', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
+    it('values a deal added with nothing from the products added later', async () => {
+      const added = await deals.create(repA, {
+        storeId,
+        title: 'Just a name so far',
+        customer: { name: 'Ngozi Eze', phone: '0805 111 2233' },
+      });
+      expect(added.deal.valueMinor).toBe(0);
+      expect(added.deal.valueFollowsProducts).toBe(true);
+
+      await productsService.replace(repA, added.deal.id, {
+        version: added.deal.version,
+        items: [{ variantId: bed, quantity: 2 }],
+      });
+      const d = await deals.getDetail(repA, added.deal.id);
+      expect(d.deal.valueMinor).toBe(2 * 25_000_000);
+    });
+
     it('keeps the value in step with the products until someone types one', async () => {
       let v = (await nextFollowUp(dealId)).version;
       await productsService.replace(repA, dealId, {

@@ -914,11 +914,12 @@ export class DealsService {
         );
         // Named after what's in it when nobody typed a name; valued at
         // the products' total, and kept in step with them, unless a value
-        // was typed.
+        // was typed. That holds with no products yet: the value starts at
+        // nothing and moves with the first ones added.
         const title = this.cleanTitle(
           input.title?.trim() || titleFromLines(lines) || '',
         );
-        const followsProducts = typedValue === null && lines.length > 0;
+        const followsProducts = typedValue === null;
         const valueMinor = followsProducts
           ? linesTotal(lines)
           : (typedValue ?? 0);

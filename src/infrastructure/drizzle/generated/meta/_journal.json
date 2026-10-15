@@ -1079,6 +1079,13 @@
       "when": 1792021541593,
       "tag": "0153_add_deal_products",
       "breakpoints": true
+    },
+    {
+      "idx": 154,
+      "version": "7",
+      "when": 1792053062089,
+      "tag": "0154_fix_deal_value_follows_products",
+      "breakpoints": true
     }
   ]
 }

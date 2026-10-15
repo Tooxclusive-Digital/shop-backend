@@ -69,6 +69,7 @@ describe('follow-ups pipeline', () => {
   const dayStart = (d: string) => lagosDayStart(d).toISOString();
 
   let stageIds: Record<string, string>;
+  let pipelineId: string;
   let otherStoreStageId: string;
 
   // Invoices (and orders) restrict deleting their company, so they go
@@ -233,6 +234,8 @@ describe('follow-ups pipeline', () => {
         'Lost',
       ]);
       stageIds = Object.fromEntries(p.stages.map((s) => [s.name, s.id]));
+      pipelineId = (p as any).pipelineId;
+      expect((p as any).pipelines.map((x: any) => x.name)).toEqual(['Sales']);
 
       await expect(
         pipeline.setupFromTemplate(owner, storeId, 'general'),
@@ -874,7 +877,7 @@ describe('follow-ups pipeline', () => {
 
     it('adds an open stage inside the flow, before On hold', async () => {
       const stages = await pipeline.createStage(owner, {
-        storeId,
+        pipelineId,
         name: 'Samples sent',
         type: 'open',
         followUpDays: 5,
@@ -889,9 +892,9 @@ describe('follow-ups pipeline', () => {
     });
 
     it('reorders only with the full list', async () => {
-      const stages = await pipeline.listStages(companyId, storeId);
+      const stages = await pipeline.listStages(companyId, pipelineId);
       await expect(
-        pipeline.reorderStages(owner, storeId, [stages[0].id]),
+        pipeline.reorderStages(owner, pipelineId, [stages[0].id]),
       ).rejects.toThrow(BadRequestException);
 
       const flipped = [
@@ -899,8 +902,267 @@ describe('follow-ups pipeline', () => {
         stages[0].id,
         ...stages.slice(2).map((s) => s.id),
       ];
-      const after = await pipeline.reorderStages(owner, storeId, flipped);
+      const after = await pipeline.reorderStages(owner, pipelineId, flipped);
       expect(after[0].id).toBe(stages[1].id);
+    });
+  });
+
+  describe('pipelines, and stages changed where you work', () => {
+    let hotels: string;
+    let hotelStages: Record<string, string>;
+    const names = (rows: { name: string }[]) => rows.map((r) => r.name);
+    const stagesOf = async (id: string) =>
+      Object.fromEntries(
+        (await pipeline.listStages(companyId, id)).map((s) => [s.name, s.id]),
+      );
+
+    it('adds a pipeline from any template, under a name of its own', async () => {
+      const p: any = await pipeline.createPipeline(owner, {
+        storeId,
+        name: 'Hotels and corporate',
+        templateKey: 'hotel_supplies',
+      });
+      hotels = p.pipelineId;
+      expect(names(p.pipelines)).toEqual(['Sales', 'Hotels and corporate']);
+      expect(names(p.stages)).toEqual([
+        'Enquiry',
+        'Needs assessed',
+        'Samples sent',
+        'Quote sent',
+        'Awaiting approval',
+        'Confirmed',
+        'On hold',
+        'Delivered',
+        'Lost',
+      ]);
+      hotelStages = await stagesOf(hotels);
+
+      await expect(
+        pipeline.createPipeline(owner, {
+          storeId,
+          name: 'hotels AND corporate',
+          templateKey: 'general',
+        }),
+      ).rejects.toThrow(BadRequestException);
+      // The first-open picker only makes the first.
+      await expect(
+        pipeline.setupFromTemplate(owner, storeId, 'general'),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it("copies a pipeline's stages without its deals", async () => {
+      const p: any = await pipeline.createPipeline(owner, {
+        storeId,
+        name: 'Copy of Sales',
+        copyFromPipelineId: pipelineId,
+      });
+      const source = await pipeline.listStages(companyId, pipelineId);
+      expect(names(p.stages)).toEqual(names(source));
+      expect(p.stages.every((s: any) => s.dealCount === 0)).toBe(true);
+      const copy = p.pipelines.find((x: any) => x.name === 'Copy of Sales');
+      expect(copy.liveDealCount).toBe(0);
+    });
+
+    it("keeps each pipeline's deals on its own board and list", async () => {
+      const d = await newDeal(owner, {
+        title: 'Linen for 40 rooms',
+        pipelineId: hotels,
+      });
+      expect((await nextFollowUp(d.deal.id)).stage_id).toBe(
+        hotelStages['Enquiry'],
+      );
+
+      const board: any = await deals.board(owner, {
+        storeId,
+        pipelineId: hotels,
+      });
+      expect(board.pipelineId).toBe(hotels);
+      const ids = board.stages.flatMap((s: any) =>
+        s.deals.map((x: any) => x.id),
+      );
+      expect(ids).toEqual([d.deal.id]);
+      expect(board.summary.openCount).toBe(1);
+
+      const first: any = await deals.board(owner, { storeId });
+      expect(first.pipelineId).toBe(pipelineId);
+      expect(
+        first.stages.some((s: any) =>
+          s.deals.some((x: any) => x.id === d.deal.id),
+        ),
+      ).toBe(false);
+
+      const listed = await deals.list(owner, {
+        storeId,
+        pipelineId: hotels,
+      });
+      expect(listed.deals.map((x) => x.id)).toEqual([d.deal.id]);
+    });
+
+    it('moves a deal to another pipeline, and undoes it', async () => {
+      const d = await newDeal(owner, { title: 'Bar stools' });
+      const r = await moves.move(owner, d.deal.id, {
+        stageId: hotelStages['Quote sent'],
+      });
+      let row = await pool.query(
+        `SELECT pipeline_id, stage_id FROM deals WHERE id = $1`,
+        [d.deal.id],
+      );
+      expect(row.rows[0]).toEqual({
+        pipeline_id: hotels,
+        stage_id: hotelStages['Quote sent'],
+      });
+
+      await moves.undoMove(owner, d.deal.id, r.moveId!);
+      row = await pool.query(
+        `SELECT pipeline_id, stage_id FROM deals WHERE id = $1`,
+        [d.deal.id],
+      );
+      expect(row.rows[0].pipeline_id).toBe(pipelineId);
+    });
+
+    it('adds a stage right after another', async () => {
+      const stages = await pipeline.createStage(owner, {
+        pipelineId: hotels,
+        name: 'Site visit',
+        type: 'open',
+        followUpDays: 2,
+        afterStageId: hotelStages['Enquiry'],
+      });
+      expect(names(stages).slice(0, 3)).toEqual([
+        'Enquiry',
+        'Site visit',
+        'Needs assessed',
+      ]);
+      hotelStages = await stagesOf(hotels);
+    });
+
+    it('removes a stage with deals by moving them first, keeping their follow-ups', async () => {
+      const d = await newDeal(owner, {
+        title: 'Room survey',
+        pipelineId: hotels,
+        stageId: hotelStages['Site visit'],
+      });
+      const before = await nextFollowUp(d.deal.id);
+
+      await expect(
+        pipeline.archiveStage(owner, hotelStages['Site visit']),
+      ).rejects.toThrow(BadRequestException);
+      // Not into won or lost: those need a close, not a tidy-up.
+      await expect(
+        pipeline.archiveStage(owner, hotelStages['Site visit'], {
+          moveDealsTo: hotelStages['Delivered'],
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      const stages = await pipeline.archiveStage(
+        owner,
+        hotelStages['Site visit'],
+        { moveDealsTo: hotelStages['Needs assessed'] },
+      );
+      expect(names(stages)).not.toContain('Site visit');
+      const after = await nextFollowUp(d.deal.id);
+      expect(after.stage_id).toBe(hotelStages['Needs assessed']);
+      expect(after.next_follow_up_at).toEqual(before.next_follow_up_at);
+
+      const removed = await pipeline.listRemovedStages(owner, hotels);
+      expect(removed.map((s) => [s.name, s.archivedBy])).toEqual([
+        ['Site visit', 'Amaka'],
+      ]);
+    });
+
+    it('restores a removed stage where it was, empty', async () => {
+      const stages = await pipeline.restoreStage(
+        owner,
+        hotelStages['Site visit'],
+      );
+      expect(names(stages).slice(0, 3)).toEqual([
+        'Enquiry',
+        'Site visit',
+        'Needs assessed',
+      ]);
+      expect(stages.find((s) => s.name === 'Site visit')!.dealCount).toBe(0);
+      expect(await pipeline.listRemovedStages(owner, hotels)).toEqual([]);
+    });
+
+    it("changes template, keeping same-name stages and moving the rest's deals", async () => {
+      const d = await newDeal(owner, {
+        title: 'Sample towels',
+        pipelineId: hotels,
+        stageId: hotelStages['Samples sent'],
+      });
+
+      await expect(
+        pipeline.applyTemplate(owner, hotels, {
+          templateKey: 'home_furnishings',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      const p: any = await pipeline.applyTemplate(owner, hotels, {
+        templateKey: 'home_furnishings',
+        moves: [
+          {
+            fromStageId: hotelStages['Samples sent'],
+            toStageName: 'Consultation',
+          },
+          {
+            fromStageId: hotelStages['Needs assessed'],
+            toStageName: 'Consultation',
+          },
+          {
+            fromStageId: hotelStages['Site visit'],
+            toStageName: 'Consultation',
+          },
+        ],
+      });
+      expect(names(p.stages)).toEqual([
+        'Enquiry',
+        'Consultation',
+        'Quote sent',
+        'Deciding',
+        'Confirmed',
+        'On hold',
+        'Delivered',
+        'Lost',
+      ]);
+      expect(p.templateKey).toBe('home_furnishings');
+      const now = await stagesOf(hotels);
+      // Same name, same stage: its deals never moved.
+      expect(now['Enquiry']).toBe(hotelStages['Enquiry']);
+      expect(now['Confirmed']).toBe(hotelStages['Confirmed']);
+      expect((await nextFollowUp(d.deal.id)).stage_id).toBe(
+        now['Consultation'],
+      );
+
+      const removed = names(await pipeline.listRemovedStages(owner, hotels));
+      expect(removed.sort()).toEqual(
+        [
+          'Awaiting approval',
+          'Needs assessed',
+          'Samples sent',
+          'Site visit',
+        ].sort(),
+      );
+    });
+
+    it('archives a pipeline only once its live deals are gone, and keeps one', async () => {
+      await expect(pipeline.archivePipeline(owner, hotels)).rejects.toThrow(
+        BadRequestException,
+      );
+
+      const p: any = await pipeline.getPipeline(owner, storeId);
+      const copy = p.pipelines.find((x: any) => x.name === 'Copy of Sales');
+      const after: any = await pipeline.archivePipeline(owner, copy.id);
+      expect(names(after.pipelines)).toEqual(['Sales', 'Hotels and corporate']);
+
+      await expect(
+        pipeline.renamePipeline(owner, hotels, 'sales'),
+      ).rejects.toThrow(BadRequestException);
+      const renamed: any = await pipeline.renamePipeline(
+        owner,
+        hotels,
+        'Hotels',
+      );
+      expect(names(renamed.pipelines)).toEqual(['Sales', 'Hotels']);
     });
   });
 });

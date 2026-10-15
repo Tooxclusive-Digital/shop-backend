@@ -40,6 +40,7 @@ describe('deals connected to sales', () => {
   let triggers: DealTriggers;
   let pipeline: PipelineService;
   let quoteService: QuoteService;
+  let products: DealProductsService;
   let dealQuotes: DealQuotesService;
   let pluginOn = true;
   const quotes = {
@@ -127,7 +128,7 @@ describe('deals connected to sales', () => {
 
     const access = new DealAccessService(db);
     pipeline = new PipelineService(db, access, audit);
-    const products = new DealProductsService(db, access, audit);
+    products = new DealProductsService(db, access, audit);
     deals = new DealsService(
       db,
       access,
@@ -517,9 +518,44 @@ describe('deals connected to sales', () => {
         taxMinor: 9_000_000,
       });
 
-      // The quote deleted: back to the products.
+      // The deal's products are the quote's lines now.
+      const lines = async () =>
+        (
+          await pool.query(
+            `SELECT name, quantity, unit_price_minor::bigint AS price
+             FROM deal_products WHERE deal_id = $1 ORDER BY position`,
+            [deal],
+          )
+        ).rows.map((r) => ({ ...r, price: Number(r.price) }));
+      expect(await lines()).toEqual([
+        { name: 'Delivery', quantity: 1, price: 120_000_000 },
+      ]);
+
+      // Three on the quote: three on the deal, and the value with them.
+      await quoteService.updateItems(companyId, quoteId, [
+        { itemId: rows[0].id, quantity: 3 },
+      ]);
+      expect(await lines()).toEqual([
+        { name: 'Delivery', quantity: 3, price: 120_000_000 },
+      ]);
+      expect(await valueOf(deal)).toBe(387_000_000);
+
+      // While the quote is current, the deal's products are its lines:
+      // edited on the quote, not on the deal.
+      const { version } = (await deals.getDetail(rep, deal)).deal;
+      await expect(
+        products.replace(rep, deal, {
+          version,
+          items: [{ name: 'Something else', quantity: 1, unitPriceMinor: 1 }],
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // The quote deleted: the lines stay, and the value is theirs.
       await quoteService.remove(companyId, quoteId);
-      expect(await valueOf(deal)).toBe(100_000_000);
+      expect(await lines()).toEqual([
+        { name: 'Delivery', quantity: 3, price: 120_000_000 },
+      ]);
+      expect(await valueOf(deal)).toBe(360_000_000);
     });
 
     it('leaves a typed value alone', async () => {

@@ -17,7 +17,8 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
-import { automaticValue } from './deal-value';
+import { automaticValue, valueQuote } from './deal-value';
+import { lineName } from './deal-line-name';
 import { DealAccessService, DealActor, TxOrDb } from './deal-access.service';
 import { DealProductInput } from './inputs';
 import { STALE_DEAL_MESSAGE } from './deal-moves.service';
@@ -50,14 +51,7 @@ export function catalogPriceMinor(variant: {
 }
 
 /** "Oak king bed — Queen" for a variant, the product name for a simple one. */
-export function lineName(productName: string | null, title: string | null) {
-  const product = productName?.trim() || 'Product';
-  const variant = title?.trim();
-  if (!variant || variant === product || /^default( title)?$/i.test(variant)) {
-    return product;
-  }
-  return `${product} — ${variant}`;
-}
+export { lineName } from './deal-line-name';
 
 export function linesTotal(
   lines: Pick<DealLine, 'quantity' | 'unitPriceMinor'>[],
@@ -438,6 +432,14 @@ export class DealProductsService {
     }
     if (deal.version !== version) {
       throw new ConflictException(STALE_DEAL_MESSAGE);
+    }
+    // With a quote, the quote is the list: its lines, quantities and
+    // prices flow to the deal (deal-value.ts), never the other way.
+    const quote = await valueQuote(tx, deal.id);
+    if (quote) {
+      throw new BadRequestException(
+        `This deal's products come from ${quote.quoteNumber ?? 'its quote'}. Change them on the quote.`,
+      );
     }
     return deal;
   }

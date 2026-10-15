@@ -1,10 +1,13 @@
-import { and, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
 import {
   dealProducts,
   deals,
+  productVariants,
+  quoteRequestItems,
   quoteRequests,
 } from 'src/infrastructure/drizzle/schema';
 import type { TxOrDb } from './deal-access.service';
+import { lineName } from './deal-line-name';
 
 /**
  * A deal's value, when nobody has typed one: its current quote's total,
@@ -70,26 +73,151 @@ export async function automaticValue(tx: TxOrDb, dealId: string) {
   return Number(sum?.total ?? 0);
 }
 
+type Line = {
+  productId: string | null;
+  variantId: string | null;
+  name: string;
+  sku: string | null;
+  quantity: number;
+  unitPriceMinor: number;
+  position: number;
+};
+
+/** The quote's lines as deal lines: quote prices are naira, deals kobo. */
+async function quoteLines(tx: TxOrDb, quoteId: string): Promise<Line[]> {
+  const rows = (await tx
+    .select({
+      productId: quoteRequestItems.productId,
+      variantId: quoteRequestItems.variantId,
+      name: quoteRequestItems.nameSnapshot,
+      variant: quoteRequestItems.variantSnapshot,
+      sku: productVariants.sku,
+      quantity: quoteRequestItems.quantity,
+      unitPrice: quoteRequestItems.unitPriceMinor,
+    })
+    .from(quoteRequestItems)
+    .leftJoin(
+      productVariants,
+      eq(productVariants.id, quoteRequestItems.variantId),
+    )
+    .where(
+      and(
+        eq(quoteRequestItems.quoteRequestId, quoteId),
+        isNull(quoteRequestItems.deletedAt),
+      ),
+    )
+    .orderBy(asc(quoteRequestItems.position))
+    .execute()) as {
+    productId: string | null;
+    variantId: string | null;
+    name: string;
+    variant: string | null;
+    sku: string | null;
+    quantity: number;
+    unitPrice: number | null;
+  }[];
+  return rows.map((r, position) => ({
+    productId: r.productId,
+    variantId: r.variantId,
+    name: lineName(r.name, r.variant).slice(0, 200),
+    sku: r.sku ?? null,
+    quantity: Number(r.quantity),
+    unitPriceMinor: Math.round(Number(r.unitPrice ?? 0) * 100),
+    position,
+  }));
+}
+
+const sameLines = (a: Line[], b: Line[]) =>
+  a.length === b.length &&
+  a.every(
+    (l, i) =>
+      l.productId === b[i].productId &&
+      l.variantId === b[i].variantId &&
+      l.name === b[i].name &&
+      l.quantity === b[i].quantity &&
+      l.unitPriceMinor === b[i].unitPriceMinor,
+  );
+
 /**
- * Brings a following deal's value back in step, after its quote changes
- * (lines, VAT, discount, shipping), is archived or deleted, or a new one
- * is priced. A typed value stays. The version moves with the value, as
- * for any change to a deal.
+ * Brings a deal in step with its current quote, whenever the quote is
+ * recalculated (lines, quantities, VAT, discount, shipping), archived,
+ * restored or deleted:
+ *
+ * - its products become the quote's lines, so the deal shows what the
+ *   customer was actually quoted. While a quote is current the deal's
+ *   products are read-only (DealProductsService), so the two can't
+ *   drift. With no current quote they're left as they were;
+ * - its value, if it follows, becomes the quote's total, else the
+ *   products'. A typed value stays.
+ *
+ * The version moves once if anything changed, as for any change to a deal.
  */
-export async function syncDealValue(tx: TxOrDb, dealId: string) {
+export async function syncDealWithQuote(tx: TxOrDb, dealId: string) {
   const [deal] = (await tx
     .select({
+      companyId: deals.companyId,
       valueMinor: deals.valueMinor,
       follows: deals.valueFollowsProducts,
     })
     .from(deals)
     .where(eq(deals.id, dealId))
     .limit(1)
-    .execute()) as { valueMinor: number; follows: boolean }[];
-  if (!deal || !deal.follows) return;
+    .execute()) as {
+    companyId: string;
+    valueMinor: number;
+    follows: boolean;
+  }[];
+  if (!deal) return;
 
-  const value = await automaticValue(tx, dealId);
-  if (value === Number(deal.valueMinor)) return;
+  let changed = false;
+  const quote = await valueQuote(tx, dealId);
+  if (quote) {
+    const next = await quoteLines(tx, quote.id);
+    const current = (await tx
+      .select({
+        productId: dealProducts.productId,
+        variantId: dealProducts.variantId,
+        name: dealProducts.name,
+        sku: dealProducts.sku,
+        quantity: dealProducts.quantity,
+        unitPriceMinor: dealProducts.unitPriceMinor,
+        position: dealProducts.position,
+      })
+      .from(dealProducts)
+      .where(eq(dealProducts.dealId, dealId))
+      .orderBy(asc(dealProducts.position))
+      .execute()) as Line[];
+    if (
+      !sameLines(
+        current.map((l) => ({
+          ...l,
+          unitPriceMinor: Number(l.unitPriceMinor),
+        })),
+        next,
+      )
+    ) {
+      await tx
+        .delete(dealProducts)
+        .where(eq(dealProducts.dealId, dealId))
+        .execute();
+      if (next.length) {
+        await tx
+          .insert(dealProducts)
+          .values(
+            next.map((l) => ({ ...l, companyId: deal.companyId, dealId })),
+          )
+          .execute();
+      }
+      changed = true;
+    }
+  }
+
+  const value = deal.follows
+    ? await automaticValue(tx, dealId)
+    : Number(deal.valueMinor);
+  if (value !== Number(deal.valueMinor)) changed = true;
+
+  if (!changed) return;
   await tx
     .update(deals)
     .set({

@@ -52,8 +52,10 @@ import {
   decideFollowUp,
   isDay,
   lagosDayStart,
+  lagosMonthStart,
   lagosToday,
   needsFollowUp,
+  nextMonth,
 } from './follow-up-rules';
 import {
   cancelOpenFollowUps,
@@ -93,7 +95,7 @@ const MAX_LIST_PAGE = 100;
 /** What narrows the board and the list alike. */
 type DealFilters = Pick<
   BoardQueryInput,
-  'storeId' | 'pipelineId' | 'whose' | 'source' | 'followUp' | 'q'
+  'storeId' | 'pipelineId' | 'whose' | 'source' | 'followUp' | 'q' | 'month'
 > & { archived?: boolean };
 
 // Orders that count as money the customer has spent with the store.
@@ -235,14 +237,16 @@ export class DealsService {
       archived,
       summary,
       currency,
+      otherMonthsOpen,
     ] = await Promise.all([
       this.columnCounts(where, shown),
       this.columnCounts(where, closed),
       this.firstCards(where, shown, perStage, orderFor(query.sort)),
       this.firstCards(where, closed, perStage, closedOrder),
       this.archivedColumn(archivedWhere, perStage),
-      this.summary(where, live, closed),
+      this.summary(where, live, closed, !!query.month),
       this.storeCurrency(query.storeId),
+      this.otherMonthsOpen(actor, query, live),
     ]);
 
     return {
@@ -252,6 +256,10 @@ export class DealsService {
       currency,
       whose: this.whose(actor, query),
       canReadAll: this.access.canReadAll(actor),
+      month: query.month ?? null,
+      // Open and on-hold deals the month leaves out, under the same
+      // filters: at the start of a month, most of the live work.
+      otherMonthsOpen,
       summary,
       // Won and lost, as the board's last columns: the latest closed
       // first.
@@ -419,6 +427,12 @@ export class DealsService {
       clauses.push(or(eq(deals.ownerUserId, actor.id), onDeal(actor.id))!);
     }
     if (query.source) clauses.push(eq(deals.source, query.source));
+    if (query.month) {
+      clauses.push(
+        gte(deals.createdAt, lagosMonthStart(query.month)),
+        lt(deals.createdAt, lagosMonthStart(nextMonth(query.month))),
+      );
+    }
 
     const q = query.q?.trim();
     if (q) {
@@ -545,7 +559,45 @@ export class DealsService {
     };
   }
 
-  private async summary(where: SQL, live: StageRow[], closed: StageRow[]) {
+  /** Live deals opened outside the month asked for, or 0 without one. */
+  private async otherMonthsOpen(
+    actor: DealActor,
+    query: BoardQueryInput,
+    live: StageRow[],
+  ) {
+    if (!query.month || !live.length) return 0;
+    const [row] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(deals)
+      .innerJoin(customers, eq(customers.id, deals.customerId))
+      .where(
+        and(
+          this.filters(actor, { ...query, month: undefined }),
+          inArray(
+            deals.stageId,
+            live.map((s) => s.id),
+          ),
+          or(
+            lt(deals.createdAt, lagosMonthStart(query.month)),
+            gte(deals.createdAt, lagosMonthStart(nextMonth(query.month))),
+          ),
+        ),
+      )
+      .execute();
+    return Number(row?.n ?? 0);
+  }
+
+  /**
+   * The footer's figures. For a month, they describe that month's deals:
+   * how many came in, and what they're worth now, won included. Without
+   * one, "won" is this calendar month's.
+   */
+  private async summary(
+    where: SQL,
+    live: StageRow[],
+    closed: StageRow[],
+    forMonth: boolean,
+  ) {
     const today = lagosToday();
     const start = lagosDayStart(today).toISOString();
     const end = lagosDayStart(addDays(today, 1)).toISOString();
@@ -588,13 +640,25 @@ export class DealsService {
             and(
               where,
               inArray(deals.stageId, wonStageIds),
-              sql`${deals.wonAt} >= ${monthStart}::timestamptz`,
+              forMonth
+                ? undefined
+                : sql`${deals.wonAt} >= ${monthStart}::timestamptz`,
             ),
           )
           .execute()
       : [];
 
+    const [opened] = forMonth
+      ? await this.db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(deals)
+          .innerJoin(customers, eq(customers.id, deals.customerId))
+          .where(where)
+          .execute()
+      : [];
+
     return {
+      openedCount: forMonth ? Number(opened?.count ?? 0) : null,
       openCount: Number(open?.count ?? 0),
       openTotalMinor: Number(open?.totalMinor ?? 0),
       weightedMinor: Number(open?.weightedMinor ?? 0),

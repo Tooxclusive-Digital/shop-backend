@@ -58,6 +58,8 @@ export interface BoardQueryInput {
   source?: DealSource;
   followUp?: FollowUpFilter;
   q?: string;
+  /** YYYY-MM: only deals opened that month (Lagos). Left out, every deal. */
+  month?: string;
   sort?: BoardSort;
   /** Won and lost columns instead of the live ones. */
   closed?: boolean;

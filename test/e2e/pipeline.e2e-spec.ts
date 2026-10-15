@@ -28,7 +28,9 @@ import { STALE_DEAL_MESSAGE } from 'src/domains/pipeline/deal-moves.service';
 import {
   addDays,
   lagosDayStart,
+  lagosMonthStart,
   lagosToday,
+  nextMonth,
 } from 'src/domains/pipeline/follow-up-rules';
 import { closePool, getPool } from './harness';
 import { cleanupTenants, E2E_MARKER } from './fixtures';
@@ -866,6 +868,111 @@ describe('follow-ups pipeline', () => {
         stageId: delivered.id,
       });
       expect(titles(deliveredPage.deals)).toEqual(['Listed A']);
+    });
+  });
+
+  describe('by month', () => {
+    const titles = (rows: { title: string }[]) => rows.map((r) => r.title);
+    const thisMonth = today.slice(0, 7);
+    // The month before this one, from the day before this month began.
+    const lastMonth = addDays(`${thisMonth}-01`, -1).slice(0, 7);
+    const board = (extra: Record<string, unknown> = {}): Promise<any> =>
+      deals.board(owner, { storeId, q: 'Monthly', ...extra });
+
+    beforeAll(async () => {
+      for (const title of [
+        'Monthly new',
+        'Monthly won',
+        'Monthly carried over',
+        'Monthly won last month',
+      ]) {
+        await newDeal(owner, { title });
+      }
+      const id = async (title: string) =>
+        (await pool.query(`SELECT id FROM deals WHERE title = $1`, [title]))
+          .rows[0].id as string;
+      await moves.move(owner, await id('Monthly won'), {
+        stageId: stageIds['Delivered'],
+      });
+      await moves.move(owner, await id('Monthly won last month'), {
+        stageId: stageIds['Delivered'],
+      });
+      // Two of them came in last month.
+      await pool.query(
+        `UPDATE deals SET created_at = $2 WHERE title = ANY($1)`,
+        [
+          ['Monthly carried over', 'Monthly won last month'],
+          new Date(lagosMonthStart(lastMonth).getTime() + 86_400_000),
+        ],
+      );
+    });
+
+    it('shows the deals opened in the month, in every column', async () => {
+      const b = await board({ month: thisMonth });
+      expect(b.month).toBe(thisMonth);
+      expect(b.stages.flatMap((s: any) => titles(s.deals))).toEqual([
+        'Monthly new',
+      ]);
+      expect(b.closedStages.flatMap((s: any) => titles(s.deals))).toEqual([
+        'Monthly won',
+      ]);
+      // Last month's deal still open, left out here.
+      expect(b.otherMonthsOpen).toBe(1);
+      expect(b.summary).toMatchObject({
+        openedCount: 2,
+        openCount: 1,
+        wonThisMonthCount: 1,
+      });
+    });
+
+    it("counts a month's deals won whenever they were won", async () => {
+      const b = await board({ month: lastMonth });
+      expect(b.stages.flatMap((s: any) => titles(s.deals))).toEqual([
+        'Monthly carried over',
+      ]);
+      // Won this month, opened last month: last month's figures.
+      expect(b.summary).toMatchObject({
+        openedCount: 2,
+        wonThisMonthCount: 1,
+      });
+      expect(b.otherMonthsOpen).toBe(1);
+    });
+
+    it('applies to the list and to each column page', async () => {
+      const listed = await deals.list(owner, {
+        storeId,
+        q: 'Monthly',
+        month: lastMonth,
+      });
+      expect(titles(listed.deals)).toEqual(['Monthly carried over']);
+
+      const b = await board({ month: thisMonth });
+      const column = b.stages.find((s: any) => s.deals.length);
+      const page = await deals.column(owner, {
+        storeId,
+        q: 'Monthly',
+        month: thisMonth,
+        stageId: column.id,
+      });
+      expect(titles(page.deals)).toEqual(['Monthly new']);
+    });
+
+    it('shows every deal without a month', async () => {
+      const b = await board();
+      expect(b.month).toBeNull();
+      expect(b.otherMonthsOpen).toBe(0);
+      expect(b.summary.openedCount).toBeNull();
+      expect(b.stages.flatMap((s: any) => titles(s.deals)).sort()).toEqual([
+        'Monthly carried over',
+        'Monthly new',
+      ]);
+      // Without a month, "won" is this calendar month's, both included.
+      expect(b.summary.wonThisMonthCount).toBe(2);
+    });
+
+    it('steps from December into January', () => {
+      expect(nextMonth('2026-12')).toBe('2027-01');
+      expect(nextMonth('2026-09')).toBe('2026-10');
     });
   });
 

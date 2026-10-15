@@ -248,6 +248,11 @@ class DealFiltersDto {
   @Length(0, 100)
   q?: string;
 
+  /** Deals opened in this month (Lagos), as 2026-10. */
+  @IsOptional()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be like 2026-10' })
+  month?: string;
+
   @IsOptional()
   @Transform(toBool)
   @IsBoolean()

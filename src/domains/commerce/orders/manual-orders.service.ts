@@ -1,3 +1,4 @@
+import { LineTax, quoteLineTaxes } from './quote-line-taxes';
 import {
   BadRequestException,
   Inject,
@@ -2121,15 +2122,34 @@ export class ManualOrdersService {
       .orderBy(desc(invoices.createdAt))
       .limit(1)
       .execute();
-    const taxMinor = Number(inv?.taxMinor ?? 0);
-    const taxNum = taxMinor / 100;
+    let taxMinor = Number(inv?.taxMinor ?? 0);
 
     const subtotalNum = Number(subtotal ?? '0') + Number(customSubtotal ?? '0');
     const shippingNum = Number(ord.shippingTotal ?? '0');
     const discountNum = Number(ord.discountTotal ?? '0');
-    const totalMinorExact = inv
+    let totalMinorExact = inv
       ? Number(inv.totalMinor)
       : this.toMinor(Math.max(subtotalNum + shippingNum - discountNum, 0));
+
+    // An order made from a quote, with no invoice to carry its tax (the
+    // Invoicing plugin off): each line is taxed as the quote taxed it,
+    // totalled the way an invoice is. Without this the order came to less
+    // than its quote, and "submit for payment" dropped any tax set at
+    // conversion.
+    if (!inv) {
+      const taxed = await this.quoteTaxedTotals(
+        tx,
+        companyId,
+        orderId,
+        this.toMinor(discountNum),
+        this.toMinor(shippingNum),
+      );
+      if (taxed) {
+        taxMinor = taxed.taxMinor;
+        totalMinorExact = taxed.totalMinor;
+      }
+    }
+    const taxNum = taxMinor / 100;
     const totalNum = totalMinorExact / 100;
 
     // Every order-creation path (checkout, manual, POS) must populate the
@@ -2157,12 +2177,92 @@ export class ManualOrdersService {
       .execute();
   }
 
+  /**
+   * Totals for an order made from a quote, each line taxed as the quote
+   * taxed it. Null when the order has no quote, or the quote no tax.
+   */
+  private async quoteTaxedTotals(
+    tx: TxOrDb,
+    companyId: string,
+    orderId: string,
+    discountMinor: number,
+    shippingMinor: number,
+  ) {
+    const taxes = await quoteLineTaxes(tx, companyId, orderId);
+    if (!taxes) return null;
+
+    const [items, customItems] = await Promise.all([
+      tx
+        .select({
+          variantId: orderItems.variantId,
+          quantity: orderItems.quantity,
+          unitPrice: orderItems.unitPrice,
+          unitPriceMinor: orderItems.unitPriceMinor,
+        })
+        .from(orderItems)
+        .where(
+          and(
+            eq(orderItems.companyId, companyId),
+            eq(orderItems.orderId, orderId),
+          ),
+        )
+        .execute(),
+      tx
+        .select({
+          name: orderCustomItems.name,
+          quantity: orderCustomItems.quantity,
+          unitPrice: orderCustomItems.unitPrice,
+          unitPriceMinor: orderCustomItems.unitPriceMinor,
+        })
+        .from(orderCustomItems)
+        .where(
+          and(
+            eq(orderCustomItems.companyId, companyId),
+            eq(orderCustomItems.orderId, orderId),
+          ),
+        )
+        .execute(),
+    ]);
+
+    const pickMinor = (minor: unknown, major: unknown) =>
+      Number(minor ?? 0) > 0 ? Number(minor) : this.toMinor(Number(major ?? 0));
+    const line = (
+      l: { quantity: unknown; unitPrice: unknown; unitPriceMinor: unknown },
+      tax: LineTax | null,
+    ) => ({
+      quantity: Number(l.quantity ?? 1),
+      unitPriceMinor: pickMinor(l.unitPriceMinor, l.unitPrice),
+      tax: {
+        taxRateBps: tax?.rateBps ?? 0,
+        taxInclusive: tax?.inclusive ?? false,
+        taxExempt: !tax,
+      },
+    });
+
+    return this.invoiceTotals.calcDiscountedTotals(
+      [
+        ...items.map((i: any) => line(i, taxes.forVariant(i.variantId))),
+        ...customItems.map((c: any) => line(c, taxes.forCustom(c.name))),
+      ],
+      discountMinor,
+      shippingMinor,
+    );
+  }
+
   /** Public, non-transactional entry point to recalculateTotalsInTx —
    * for callers outside this service (POSService, after applyStoreTax
    * writes tax onto the invoice) that need the order row's own totals
    * resynced but aren't already inside one of this service's own
    * transactions. */
-  async recalculateTotals(companyId: string, orderId: string) {
+  async recalculateTotals(
+    companyId: string,
+    orderId: string,
+    ctx?: { tx?: TxOrDb },
+  ) {
+    if (ctx?.tx) {
+      await this.recalculateTotalsInTx(ctx.tx, companyId, orderId);
+      return;
+    }
     await this.db.transaction(async (tx) => {
       await this.recalculateTotalsInTx(tx, companyId, orderId);
     });

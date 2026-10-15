@@ -57,6 +57,7 @@ function convert(answers: unknown[][], input: Record<string, any> = {}) {
     addItem: jest.fn(),
     addCustomItem: jest.fn(),
     syncInvoiceAfterItems: jest.fn(),
+    recalculateTotals: jest.fn(),
   };
   const self = {
     manualOrdersService,
@@ -78,6 +79,8 @@ function convert(answers: unknown[][], input: Record<string, any> = {}) {
     run,
     created: () => manualOrdersService.createManualOrder.mock,
     synced: manualOrdersService.syncInvoiceAfterItems,
+    orders: manualOrdersService,
+    tx,
   };
 }
 
@@ -154,4 +157,111 @@ describe('QuoteService.convertToManualOrderTx invoice', () => {
       });
     },
   );
+});
+
+// Conversion dropped the quote's own discount, shipping, adjustment and
+// each line's discount, so the order (and the payment asked for on it)
+// came to less than the quote the customer agreed to.
+describe('QuoteService.convertToManualOrderTx totals', () => {
+  const priced = (over: Record<string, any> = {}) => ({
+    ...quote(null),
+    discountMinor: 0,
+    shippingMinor: 0,
+    adjustmentMinor: 0,
+    ...over,
+  });
+
+  it("puts the quote's discount and shipping on the order", async () => {
+    const { run, tx } = convert([
+      [priced({ discountMinor: 10_000, shippingMinor: 5_000 })],
+      [item],
+    ]);
+    await run;
+
+    expect(tx.set).toHaveBeenCalledWith(
+      expect.objectContaining({
+        discountTotal: '10000.00',
+        discountTotalMinor: 1_000_000,
+        shippingTotal: '5000.00',
+        shippingTotalMinor: 500_000,
+      }),
+    );
+  });
+
+  it("takes a line's discount off its unit price, as the quote does", async () => {
+    const { run, orders } = convert([
+      [priced()],
+      [
+        {
+          variantId: 'variant-1',
+          quantity: 2,
+          unitPriceMinor: 5_000,
+          discountMinor: 1_000,
+        },
+        {
+          variantId: null,
+          nameSnapshot: 'Fitting',
+          quantity: 4,
+          unitPriceMinor: 2_000,
+          discountMinor: 400,
+        },
+      ],
+    ]);
+    await run;
+
+    expect(orders.addItem.mock.calls[0][1].unitPrice).toBe(4_500);
+    expect(orders.addCustomItem.mock.calls[0][1].unitPrice).toBe(1_900);
+  });
+
+  it('adds an adjustment that adds as its own line', async () => {
+    const { run, orders } = convert([
+      [priced({ adjustmentMinor: 2_500 })],
+      [item],
+    ]);
+    await run;
+
+    expect(orders.addCustomItem).toHaveBeenCalledWith(
+      'company-1',
+      expect.objectContaining({
+        name: 'Adjustment',
+        unitPrice: 2_500,
+        quantity: 1,
+      }),
+      undefined,
+      undefined,
+      expect.anything(),
+    );
+  });
+
+  it('folds an adjustment that takes off into the discount', async () => {
+    const { run, tx, orders } = convert([
+      [priced({ discountMinor: 1_000, adjustmentMinor: -500 })],
+      [item],
+    ]);
+    await run;
+
+    expect(orders.addCustomItem).not.toHaveBeenCalled();
+    expect(tx.set).toHaveBeenCalledWith(
+      expect.objectContaining({
+        discountTotal: '1500.00',
+        discountTotalMinor: 150_000,
+      }),
+    );
+  });
+
+  it('totals the order after its invoice, for when there is none', async () => {
+    const { run, orders } = convert([[priced()], [item]]);
+    await run;
+
+    expect(orders.recalculateTotals).toHaveBeenCalledWith(
+      'company-1',
+      'order-1',
+      {
+        tx: expect.anything(),
+      },
+    );
+    expect(
+      orders.syncInvoiceAfterItems.mock.invocationCallOrder[0],
+    ).toBeLessThan(orders.recalculateTotals.mock.invocationCallOrder[0]);
+  });
 });

@@ -48,6 +48,21 @@ export class SetupPipelineDto {
   templateKey!: string;
 }
 
+export class WebsiteLeadsDto {
+  @IsUUID()
+  storeId!: string;
+
+  /** Null turns website leads off. */
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID()
+  pipelineId!: string | null;
+
+  /** Null: nobody, for a manager to hand out. */
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID()
+  ownerUserId!: string | null;
+}
+
 export class PipelineQueryDto {
   @IsUUID()
   storeId!: string;

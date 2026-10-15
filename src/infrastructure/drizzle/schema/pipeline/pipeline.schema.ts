@@ -70,6 +70,14 @@ export const pipelines = pgTable(
     templateKey: varchar('template_key', { length: 40 }).notNull(),
     position: integer('position').notNull().default(0),
 
+    // Where the store's website enquiries and quote requests open deals:
+    // one pipeline per store at most, the first by default. Leads go to
+    // the owner named here, or nobody, for a manager to hand out.
+    websiteLeads: boolean('website_leads').notNull().default(false),
+    leadOwnerUserId: uuid('lead_owner_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+
     archivedAt: timestamp('archived_at', { withTimezone: true }),
 
     createdAt: timestamp('created_at', { withTimezone: true })
@@ -81,6 +89,9 @@ export const pipelines = pgTable(
   },
   (t) => [
     index('pipelines_store_position_idx').on(t.storeId, t.position),
+    uniqueIndex('pipelines_store_website_leads_uq')
+      .on(t.storeId)
+      .where(sql`${t.websiteLeads} AND ${t.archivedAt} IS NULL`),
     // Target of stages' (store_id, pipeline_id) foreign key, which stops
     // a stage sitting in another store's pipeline.
     unique('pipelines_store_id_uq').on(t.storeId, t.id),

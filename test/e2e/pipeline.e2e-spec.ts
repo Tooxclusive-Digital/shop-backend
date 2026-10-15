@@ -970,6 +970,41 @@ describe('follow-ups pipeline', () => {
       expect(b.summary.wonThisMonthCount).toBe(2);
     });
 
+    it('adds a deal to an earlier month', async () => {
+      const day = `${lastMonth}-28`;
+      const created = await newDeal(owner, {
+        title: 'Monthly added late',
+        openedOn: day,
+        nextFollowUpOn: addDays(today, 1),
+      });
+      const b = await board({ month: lastMonth });
+      expect(b.stages.flatMap((s: any) => titles(s.deals)).sort()).toEqual([
+        'Monthly added late',
+        'Monthly carried over',
+      ]);
+      const { rows } = await pool.query(
+        `SELECT to_char(d.created_at AT TIME ZONE 'Africa/Lagos', 'YYYY-MM-DD') AS opened,
+                to_char(a.occurred_at AT TIME ZONE 'Africa/Lagos', 'YYYY-MM-DD') AS logged
+         FROM deals d JOIN deal_activities a ON a.deal_id = d.id AND a.type = 'created'
+         WHERE d.id = $1`,
+        [created.deal.id],
+      );
+      expect(rows[0]).toEqual({ opened: day, logged: day });
+      // Its first follow-up is still from today.
+      expect(
+        (await nextFollowUp(created.deal.id)).next_follow_up_at?.toISOString(),
+      ).toBe(dayStart(addDays(today, 1)));
+    });
+
+    it('refuses a deal opened on a later day', async () => {
+      await expect(
+        newDeal(owner, {
+          title: 'Monthly from the future',
+          openedOn: addDays(today, 1),
+        }),
+      ).rejects.toThrow("A deal can't be opened on a later day");
+    });
+
     it('steps from December into January', () => {
       expect(nextMonth('2026-12')).toBe('2027-01');
       expect(nextMonth('2026-09')).toBe('2026-10');

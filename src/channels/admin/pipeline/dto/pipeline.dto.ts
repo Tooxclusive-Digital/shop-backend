@@ -457,6 +457,11 @@ export class CreateDealDto {
   @IsOptional()
   @Matches(DAY, { message: `neededBy ${DAY_MESSAGE}` })
   neededBy?: string | null;
+
+  /** The day it came in, when that was before today. */
+  @IsOptional()
+  @Matches(DAY, { message: `openedOn ${DAY_MESSAGE}` })
+  openedOn?: string | null;
 }
 
 export class UpdateDealDto {

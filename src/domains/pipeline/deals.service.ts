@@ -985,6 +985,7 @@ export class DealsService {
     if (input.neededBy && !isDay(input.neededBy)) {
       throw new BadRequestException('The needed-by date is not a valid date');
     }
+    const openedAt = this.openedAt(input.openedOn);
 
     // A named stage decides the pipeline; otherwise the one named, or the
     // store's first.
@@ -1072,6 +1073,7 @@ export class DealsService {
             source: input.source ?? 'other',
             neededBy: input.neededBy ?? null,
             createdByUserId: actor.id,
+            createdAt: openedAt,
           })
           .returning({ id: deals.id })
           .execute();
@@ -1083,6 +1085,7 @@ export class DealsService {
             companyId: actor.companyId,
             dealId: deal.id,
             type: 'created',
+            occurredAt: openedAt,
             createdByUserId: actor.id,
             meta: {
               source: input.source ?? 'other',
@@ -1130,6 +1133,22 @@ export class DealsService {
     }
 
     return this.getDetail(actor, dealId);
+  }
+
+  /**
+   * When a deal came in: now, or midday on an earlier day it's being
+   * added for. Never in the future: a month's figures would count it
+   * before it happened.
+   */
+  private openedAt(openedOn?: string | null): Date {
+    if (!openedOn || openedOn === lagosToday()) return new Date();
+    if (!isDay(openedOn)) {
+      throw new BadRequestException('The opened date is not a valid date');
+    }
+    if (openedOn > lagosToday()) {
+      throw new BadRequestException("A deal can't be opened on a later day");
+    }
+    return new Date(`${openedOn}T12:00:00+01:00`);
   }
 
   /**

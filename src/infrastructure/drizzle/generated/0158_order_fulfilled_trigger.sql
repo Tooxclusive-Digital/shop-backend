@@ -1,0 +1,1 @@
+ALTER TYPE "public"."pipeline_stage_trigger" ADD VALUE 'order_fulfilled';

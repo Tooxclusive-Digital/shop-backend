@@ -3,7 +3,11 @@ import { OnEvent } from '@nestjs/event-emitter';
 import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { invoices, quoteRequests } from 'src/infrastructure/drizzle/schema';
+import {
+  invoices,
+  orders,
+  quoteRequests,
+} from 'src/infrastructure/drizzle/schema';
 import type { PipelineStageTrigger } from 'src/infrastructure/drizzle/schema/enum.schema';
 import type { DomainEventPayloads } from 'src/infrastructure/events/domain-events';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
@@ -56,6 +60,27 @@ export class DealTriggers {
           quoteNumber: l.quoteNumber,
           orderId: e.orderId,
         }),
+      );
+    });
+  }
+
+  @OnEvent('order.fulfilled', { async: true })
+  async onOrderFulfilled(e: DomainEventPayloads['order.fulfilled']) {
+    await this.safely('order.fulfilled', async () => {
+      const linked = await this.forPayment(e.companyId, e.orderId, null);
+      if (!linked.length) return;
+      const [order] = await this.db
+        .select({ orderNumber: orders.orderNumber })
+        .from(orders)
+        .where(and(eq(orders.companyId, e.companyId), eq(orders.id, e.orderId)))
+        .limit(1)
+        .execute();
+      await this.advance(
+        e.companyId,
+        linked,
+        'order_fulfilled',
+        e.orderId,
+        () => ({ orderId: e.orderId, orderNumber: order?.orderNumber ?? null }),
       );
     });
   }

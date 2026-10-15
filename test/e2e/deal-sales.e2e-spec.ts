@@ -305,7 +305,8 @@ describe('deals connected to sales', () => {
     });
 
     it('moves on to the invoice-paid stage once the invoice is paid', async () => {
-      // No template uses invoice_paid; a merchant can put it on a stage.
+      // No template uses invoice_paid; a merchant can put it on a stage
+      // (here, in place of Delivered's order_fulfilled, put back after).
       await pool.query(
         `UPDATE pipeline_stages SET trigger = 'invoice_paid' WHERE id = $1`,
         [stageIds.Delivered],
@@ -330,9 +331,43 @@ describe('deals connected to sales', () => {
       });
       expect(await stageOf(deal)).toBe('Delivered');
       await pool.query(
-        `UPDATE pipeline_stages SET trigger = NULL WHERE id = $1`,
+        `UPDATE pipeline_stages SET trigger = 'order_fulfilled' WHERE id = $1`,
         [stageIds.Delivered],
       );
+    });
+
+    it('moves a deal to won when its order is fulfilled', async () => {
+      const orderId = randomUUID();
+      const deal = await newDeal('Confirmed');
+      await quoteFor(deal, { convertedOrderId: orderId });
+      await pool.query(
+        `INSERT INTO orders (id, order_number, company_id, store_id, status, channel, currency, subtotal, discount_total, tax_total, shipping_total, total)
+         VALUES ($1, 'ORD-000777', $2, $3, 'fulfilled', 'manual', 'NGN', 0, 0, 0, 0, 0)`,
+        [orderId, companyId, storeId],
+      );
+      await triggers.onOrderFulfilled({ companyId, storeId, orderId });
+      expect(await stageOf(deal)).toBe('Delivered');
+
+      const { rows } = await pool.query(
+        `SELECT meta FROM deal_activities
+         WHERE deal_id = $1 AND type = 'stage_change'`,
+        [deal],
+      );
+      expect(rows[0].meta).toMatchObject({
+        trigger: 'order_fulfilled',
+        source: { orderNumber: 'ORD-000777' },
+      });
+      // Won: the after-sale follow-ups are set.
+      const { rows: after } = await pool.query(
+        `SELECT body FROM deal_activities
+         WHERE deal_id = $1 AND type = 'follow_up' AND done_at IS NULL
+           AND cancelled_at IS NULL`,
+        [deal],
+      );
+      expect(after.map((r) => r.body).sort()).toEqual([
+        'Ask for a review',
+        'Check in',
+      ]);
     });
 
     it('leaves won and archived deals, and companies without Follow-ups', async () => {

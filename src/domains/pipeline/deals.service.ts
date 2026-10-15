@@ -159,8 +159,9 @@ export class DealsService {
     );
     const where = this.filters(actor, query);
 
-    const [counts, cards, summary, currency] = await Promise.all([
+    const [counts, closedCounts, cards, summary, currency] = await Promise.all([
       this.columnCounts(where, shown),
+      this.columnCounts(where, closed),
       this.firstCards(where, shown, perStage, query.sort),
       this.summary(where, live, closed),
       this.storeCurrency(query.storeId),
@@ -175,7 +176,13 @@ export class DealsService {
       summary,
       // Won and lost stages, for the drop zones and the deal page's
       // Mark won / Mark lost.
-      closedStages: closed.map(({ id, name, type }) => ({ id, name, type })),
+      closedStages: closed.map(({ id, name, type }) => ({
+        id,
+        name,
+        type,
+        count: closedCounts.get(id)?.count ?? 0,
+        totalMinor: closedCounts.get(id)?.totalMinor ?? 0,
+      })),
       stages: shown.map((s) => {
         const c = counts.get(s.id) ?? { count: 0, totalMinor: 0 };
         const stageCards = cards.filter((d) => d.stageId === s.id);

@@ -349,9 +349,9 @@ describe('follow-ups pipeline', () => {
       expect(board.summary.dueToday).toBe(0);
       // Live columns only; Delivered and Lost are drop zones.
       expect(board.stages.map((s: any) => s.type)).not.toContain('won');
-      expect(board.closedStages.map((s: any) => s.name)).toEqual([
-        'Delivered',
-        'Lost',
+      expect(board.closedStages.map((s: any) => [s.name, s.count])).toEqual([
+        ['Delivered', 0],
+        ['Lost', 0],
       ]);
     });
 

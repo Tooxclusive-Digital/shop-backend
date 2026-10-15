@@ -17,6 +17,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
+import { automaticValue } from './deal-value';
 import { DealAccessService, DealActor, TxOrDb } from './deal-access.service';
 import { DealProductInput } from './inputs';
 import { STALE_DEAL_MESSAGE } from './deal-moves.service';
@@ -300,8 +301,10 @@ export class DealProductsService {
       const [updated] = await tx
         .update(deals)
         .set({
+          // Lines are written by now, so this sees them; a priced quote
+          // still wins over them (deal-value.ts).
           ...(deal.valueFollowsProducts
-            ? { valueMinor: linesTotal(lines) }
+            ? { valueMinor: await automaticValue(tx, deal.id) }
             : {}),
           version: deal.version + 1,
           updatedAt: now,
@@ -380,7 +383,7 @@ export class DealProductsService {
         .update(deals)
         .set({
           ...(deal.valueFollowsProducts
-            ? { valueMinor: linesTotal(fresh) }
+            ? { valueMinor: await automaticValue(tx, deal.id) }
             : {}),
           version: deal.version + 1,
           updatedAt: now,

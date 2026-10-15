@@ -1,3 +1,4 @@
+import { syncDealValue } from 'src/domains/pipeline/deal-value';
 import {
   BadRequestException,
   Inject,
@@ -314,6 +315,9 @@ export class QuoteService {
       })
       .where(eq(quoteRequests.id, quoteId))
       .execute();
+
+    // A Follow-ups deal follows its quote's total (VAT and all).
+    if (quote.dealId) await syncDealValue(tx, quote.dealId);
   }
 
   // The customer id comes from the client: it must be one of this store's own customers, or a company-wide one.
@@ -1464,6 +1468,11 @@ export class QuoteService {
 
     if (!updated) throw new NotFoundException('Quote not found');
 
+    // Archiving or restoring changes which quote a deal's value follows.
+    if (updated.dealId && updated.status !== existing.status) {
+      await syncDealValue(this.db, updated.dealId);
+    }
+
     await this.bumpCompany(companyId);
 
     if (user && ip) {
@@ -1526,6 +1535,9 @@ export class QuoteService {
       .execute();
 
     if (!deleted) throw new NotFoundException('Quote not found');
+
+    // The deal goes back to its previous quote, or its products.
+    if (deleted.dealId) await syncDealValue(this.db, deleted.dealId);
 
     await this.bumpCompany(companyId);
 

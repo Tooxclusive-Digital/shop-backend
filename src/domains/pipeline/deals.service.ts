@@ -28,7 +28,6 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   customers,
   dealActivities,
-  dealProducts,
   deals,
   invoices,
   orders,
@@ -70,6 +69,7 @@ import {
 } from './deal-collaborators';
 import { DealNotifier } from './deal-notifier.service';
 import { dealSales } from './deal-sales';
+import { automaticValue, valueQuote } from './deal-value';
 import {
   DealProductsService,
   linesTotal,
@@ -658,51 +658,61 @@ export class DealsService {
   async getDetail(actor: DealActor, dealId: string) {
     const deal = await this.access.getVisibleDeal(actor, dealId);
 
-    const [stages, owner, customer, nextFollowUp, stats, lines, people, sales] =
-      await Promise.all([
-        this.pipeline.listStages(actor.companyId, deal.pipelineId),
-        deal.ownerUserId ? this.userSummary(deal.ownerUserId) : null,
-        this.db
-          .select({
-            id: customers.id,
-            displayName: customers.displayName,
-            companyName: customers.companyName,
-            phone: customers.phone,
-            email: customers.billingEmail,
-            isActive: customers.isActive,
-          })
-          .from(customers)
-          .where(eq(customers.id, deal.customerId))
-          .limit(1)
-          .execute()
-          .then((r) => r[0] ?? null),
-        this.db
-          .select({
-            id: dealActivities.id,
-            body: dealActivities.body,
-            dueAt: dealActivities.dueAt,
-            assignedToUserId: dealActivities.assignedToUserId,
-            assigneeName: ownerName,
-          })
-          .from(dealActivities)
-          .leftJoin(users, eq(users.id, dealActivities.assignedToUserId))
-          .where(
-            and(
-              eq(dealActivities.dealId, deal.id),
-              eq(dealActivities.type, 'follow_up'),
-              isNull(dealActivities.doneAt),
-              isNull(dealActivities.cancelledAt),
-            ),
-          )
-          .orderBy(asc(dealActivities.dueAt))
-          .limit(1)
-          .execute()
-          .then((r) => r[0] ?? null),
-        this.customerStats(actor.companyId, deal.customerId, deal.storeId),
-        this.products.listForDeal(deal.id, deal.storeId),
-        listCollaborators(this.db, deal.id),
-        dealSales(this.db, deal.companyId, deal.id),
-      ]);
+    const [
+      stages,
+      owner,
+      customer,
+      nextFollowUp,
+      stats,
+      lines,
+      people,
+      sales,
+      fromQuote,
+    ] = await Promise.all([
+      this.pipeline.listStages(actor.companyId, deal.pipelineId),
+      deal.ownerUserId ? this.userSummary(deal.ownerUserId) : null,
+      this.db
+        .select({
+          id: customers.id,
+          displayName: customers.displayName,
+          companyName: customers.companyName,
+          phone: customers.phone,
+          email: customers.billingEmail,
+          isActive: customers.isActive,
+        })
+        .from(customers)
+        .where(eq(customers.id, deal.customerId))
+        .limit(1)
+        .execute()
+        .then((r) => r[0] ?? null),
+      this.db
+        .select({
+          id: dealActivities.id,
+          body: dealActivities.body,
+          dueAt: dealActivities.dueAt,
+          assignedToUserId: dealActivities.assignedToUserId,
+          assigneeName: ownerName,
+        })
+        .from(dealActivities)
+        .leftJoin(users, eq(users.id, dealActivities.assignedToUserId))
+        .where(
+          and(
+            eq(dealActivities.dealId, deal.id),
+            eq(dealActivities.type, 'follow_up'),
+            isNull(dealActivities.doneAt),
+            isNull(dealActivities.cancelledAt),
+          ),
+        )
+        .orderBy(asc(dealActivities.dueAt))
+        .limit(1)
+        .execute()
+        .then((r) => r[0] ?? null),
+      this.customerStats(actor.companyId, deal.customerId, deal.storeId),
+      this.products.listForDeal(deal.id, deal.storeId),
+      listCollaborators(this.db, deal.id),
+      dealSales(this.db, deal.companyId, deal.id),
+      valueQuote(this.db, deal.id),
+    ]);
 
     // A closed deal can sit in a stage archived since; the stage bar
     // still needs its name.
@@ -732,6 +742,9 @@ export class DealsService {
         productInterest: deal.productInterest,
         valueMinor: Number(deal.valueMinor),
         valueFollowsProducts: deal.valueFollowsProducts,
+        // The quote the value follows (or would, if it was typed): its
+        // total has the tax, discount and shipping in.
+        valueQuote: fromQuote,
         currency: deal.currency,
         source: deal.source,
         neededBy: deal.neededBy,
@@ -1266,14 +1279,9 @@ export class DealsService {
         next.valueMinor = this.cleanValue(input.valueMinor);
         next.valueFollowsProducts = false;
       } else if (input.valueFollowsProducts) {
-        const [sum] = await tx
-          .select({
-            total: sql<string>`coalesce(sum(${dealProducts.quantity} * ${dealProducts.unitPriceMinor}), 0)`,
-          })
-          .from(dealProducts)
-          .where(eq(dealProducts.dealId, deal.id))
-          .execute();
-        next.valueMinor = Number(sum?.total ?? 0);
+        // Back on the automatic figure: the quote's total, else the
+        // products'.
+        next.valueMinor = await automaticValue(tx, deal.id);
         next.valueFollowsProducts = true;
       }
       if (input.source !== undefined) next.source = input.source;

@@ -20,6 +20,8 @@ import { DealMovesService } from 'src/domains/pipeline/deal-moves.service';
 import { DealProductsService } from 'src/domains/pipeline/deal-products.service';
 import { DealQuotesService } from 'src/domains/pipeline/deal-quotes.service';
 import { DealTriggers } from 'src/domains/pipeline/deal-triggers.listener';
+import { QuoteService } from 'src/domains/commerce/quote/quote.service';
+import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
 import { addDays, lagosToday } from 'src/domains/pipeline/follow-up-rules';
 import { closePool, getPool } from './harness';
 import { cleanupTenants, E2E_MARKER } from './fixtures';
@@ -37,6 +39,7 @@ describe('deals connected to sales', () => {
   let moves: DealMovesService;
   let triggers: DealTriggers;
   let pipeline: PipelineService;
+  let quoteService: QuoteService;
   let dealQuotes: DealQuotesService;
   let pluginOn = true;
   const quotes = {
@@ -142,6 +145,21 @@ describe('deals connected to sales', () => {
       ),
     } as any);
     dealQuotes = new DealQuotesService(db, access, quotes as any);
+    // The real quote maths (lines, VAT, totals); everything around it is
+    // stubbed.
+    quoteService = new QuoteService(
+      db,
+      cache,
+      audit,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      new InvoiceTotalsService(),
+      {} as any,
+      { emit: jest.fn() } as any,
+    );
 
     // Home furnishings: Quote sent carries quote_sent, Confirmed carries
     // deposit_paid, Delivered (won) has two after-sale follow-ups.
@@ -429,6 +447,90 @@ describe('deals connected to sales', () => {
           trigger: 'deposit_paid',
         }),
       ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe("the deal's value follows its quote", () => {
+    const valueOf = async (dealId: string) =>
+      Number(
+        (
+          await pool.query(`SELECT value_minor FROM deals WHERE id = $1`, [
+            dealId,
+          ])
+        ).rows[0].value_minor,
+      );
+
+    it('takes the quote total, VAT and all, and falls back when it goes', async () => {
+      // A deal valued from its products: one line at ₦1,000,000.
+      const created = await deals.create(rep, {
+        storeId,
+        source: 'whatsapp',
+        title: 'Lobby refit',
+        customer: { name: 'Cedar Court Hotel', phone: '0803 456 7990' },
+        nextFollowUpOn: addDays(today, 1),
+      });
+      const deal = created.deal.id;
+      await pool.query(
+        `INSERT INTO deal_products (id, company_id, deal_id, name, quantity, unit_price_minor, position)
+         VALUES (gen_random_uuid(), $1, $2, 'Lobby sofa', 1, 100000000, 0)`,
+        [companyId, deal],
+      );
+      await deals.update(rep, deal, {
+        version: (await deals.getDetail(rep, deal)).deal.version,
+        valueFollowsProducts: true,
+      });
+      expect(await valueOf(deal)).toBe(100_000_000);
+
+      // A quote with no lines yet leaves the value alone.
+      const quoteId = await quoteFor(deal);
+      await quoteService.addCustomItem(companyId, quoteId, {
+        name: 'Delivery',
+        unitPrice: 0,
+        quantity: 1,
+      });
+      expect(await valueOf(deal)).toBe(100_000_000);
+
+      // Priced at ₦1,200,000 on the quote: the deal follows the quote.
+      const { rows } = await pool.query(
+        `SELECT id FROM quote_request_items WHERE quote_request_id = $1`,
+        [quoteId],
+      );
+      await quoteService.updateItems(companyId, quoteId, [
+        { itemId: rows[0].id, unitPriceMinor: 1_200_000 },
+      ]);
+      expect(await valueOf(deal)).toBe(120_000_000);
+
+      // VAT at 7.5% on the line: the deal knows.
+      const taxId = randomUUID();
+      await pool.query(
+        `INSERT INTO taxes (id, company_id, name, rate_bps) VALUES ($1, $2, 'VAT', 750)`,
+        [taxId, companyId],
+      );
+      await quoteService.updateItems(companyId, quoteId, [
+        { itemId: rows[0].id, taxId },
+      ]);
+      expect(await valueOf(deal)).toBe(129_000_000);
+      const detail = await deals.getDetail(rep, deal);
+      expect(detail.deal.valueQuote).toMatchObject({
+        id: quoteId,
+        totalMinor: 129_000_000,
+        taxMinor: 9_000_000,
+      });
+
+      // The quote deleted: back to the products.
+      await quoteService.remove(companyId, quoteId);
+      expect(await valueOf(deal)).toBe(100_000_000);
+    });
+
+    it('leaves a typed value alone', async () => {
+      const deal = await newDeal();
+      const quoteId = await quoteFor(deal);
+      await quoteService.addCustomItem(companyId, quoteId, {
+        name: 'Dining set',
+        unitPrice: 2_000_000,
+        quantity: 1,
+      });
+      expect(await valueOf(deal)).toBe(148_000_000);
     });
   });
 

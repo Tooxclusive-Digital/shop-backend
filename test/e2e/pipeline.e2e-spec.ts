@@ -23,6 +23,8 @@ import { DealsService } from 'src/domains/pipeline/deals.service';
 import { DealMovesService } from 'src/domains/pipeline/deal-moves.service';
 import { DealActivitiesService } from 'src/domains/pipeline/deal-activities.service';
 import { DealProductsService } from 'src/domains/pipeline/deal-products.service';
+import { DealBulkService } from 'src/domains/pipeline/deal-bulk.service';
+import { STALE_DEAL_MESSAGE } from 'src/domains/pipeline/deal-moves.service';
 import {
   addDays,
   lagosDayStart,
@@ -47,6 +49,7 @@ describe('follow-ups pipeline', () => {
   let moves: DealMovesService;
   let activities: DealActivitiesService;
   let productsService: DealProductsService;
+  let bulk: DealBulkService;
 
   const companyId = randomUUID();
   const storeId = randomUUID();
@@ -173,6 +176,7 @@ describe('follow-ups pipeline', () => {
     );
     moves = new DealMovesService(db, access, audit);
     activities = new DealActivitiesService(db, access, aws);
+    bulk = new DealBulkService(deals, moves);
   });
 
   afterAll(async () => {
@@ -698,6 +702,143 @@ describe('follow-ups pipeline', () => {
       await expect(
         productsService.replace(repA, dealId, { version: 1, items: [] }),
       ).rejects.toThrow(ConflictException);
+    });
+  });
+
+  describe('the list and bulk actions', () => {
+    const titles = (rows: { title: string }[]) => rows.map((r) => r.title);
+    const listed = (actor = owner, extra: Record<string, unknown> = {}) =>
+      deals.list(actor, { storeId, q: 'Listed', ...extra });
+
+    beforeAll(async () => {
+      for (const [title, valueMinor] of [
+        ['Listed A', 100_000],
+        ['Listed B', 300_000],
+        ['Listed C', 200_000],
+      ] as const) {
+        await newDeal(owner, { title, valueMinor });
+      }
+    });
+
+    it('lists live deals across stages, sorted either way and paged', async () => {
+      const byValue = await listed(owner, { sort: 'value' });
+      expect(titles(byValue.deals)).toEqual([
+        'Listed B',
+        'Listed C',
+        'Listed A',
+      ]);
+      expect(byValue.total).toBe(3);
+
+      const cheapest = await listed(owner, { sort: 'value', dir: 'asc' });
+      expect(titles(cheapest.deals)[0]).toBe('Listed A');
+
+      const first = await listed(owner, { sort: 'value', limit: 2 });
+      expect(first.deals).toHaveLength(2);
+      expect(first.hasMore).toBe(true);
+      const rest = await listed(owner, {
+        sort: 'value',
+        limit: 2,
+        offset: 2,
+      });
+      expect(titles(rest.deals)).toEqual(['Listed A']);
+      expect(rest.hasMore).toBe(false);
+    });
+
+    it('moves the ticked deals and skips one someone else changed', async () => {
+      const { deals: rows } = await listed();
+      const a = rows.find((r) => r.title === 'Listed A')!;
+      const r = await bulk.run(owner, {
+        action: 'move',
+        stageId: stageIds['Consultation'],
+        deals: rows.map((d) => ({
+          id: d.id,
+          version: d.id === a.id ? d.version + 5 : d.version,
+        })),
+      });
+      expect(r.done).toHaveLength(2);
+      expect(r.done.every((d) => d.moveId)).toBe(true);
+      expect(r.failed).toEqual([{ id: a.id, message: STALE_DEAL_MESSAGE }]);
+
+      const there = await listed(owner, {
+        stageId: stageIds['Consultation'],
+        sort: 'customer',
+      });
+      expect(titles(there.deals).sort()).toEqual(['Listed B', 'Listed C']);
+    });
+
+    it('snoozes, hands over and archives in bulk', async () => {
+      const ref = async (title: string) => {
+        const d = (await listed()).deals.find((x) => x.title === title)!;
+        return { id: d.id, version: d.version };
+      };
+
+      const b = await ref('Listed B');
+      const snoozed = await bulk.run(owner, {
+        action: 'snooze',
+        dueOn: addDays(today, 9),
+        deals: [b],
+      });
+      expect(snoozed.failed).toEqual([]);
+      expect(
+        new Date((await nextFollowUp(b.id)).next_follow_up_at!).toISOString(),
+      ).toBe(dayStart(addDays(today, 9)));
+
+      await bulk.run(owner, {
+        action: 'owner',
+        ownerUserId: ids.repB,
+        deals: [await ref('Listed B')],
+      });
+      expect(titles((await listed(repB)).deals)).toEqual(['Listed B']);
+
+      // A rep can't hand deals over; each is refused, not the batch.
+      const handOver = await bulk.run(repB, {
+        action: 'owner',
+        ownerUserId: ids.repA,
+        deals: [await ref('Listed B')],
+      });
+      expect(handOver.done).toEqual([]);
+      expect(handOver.failed).toHaveLength(1);
+
+      const c = await ref('Listed C');
+      await bulk.run(owner, { action: 'archive', deals: [c] });
+      expect(titles((await listed()).deals)).not.toContain('Listed C');
+      expect(titles((await listed(owner, { archived: true })).deals)).toEqual([
+        'Listed C',
+      ]);
+    });
+
+    it('lists won deals apart from the live ones', async () => {
+      const a = (await listed()).deals.find((x) => x.title === 'Listed A')!;
+      await moves.move(owner, a.id, { stageId: stageIds['Delivered'] });
+      expect(titles((await listed()).deals)).not.toContain('Listed A');
+      expect(titles((await listed(owner, { closed: true })).deals)).toEqual([
+        'Listed A',
+      ]);
+    });
+
+    it('ends the board with won, lost and archived columns', async () => {
+      const board: any = await deals.board(owner, { storeId, q: 'Listed' });
+      const delivered = board.closedStages.find(
+        (s: any) => s.name === 'Delivered',
+      );
+      expect(titles(delivered.deals)).toEqual(['Listed A']);
+      expect(delivered.hasMore).toBe(false);
+      expect(titles(board.archived.deals)).toEqual(['Listed C']);
+      expect(board.archived.count).toBe(1);
+
+      const archivedPage = await deals.column(owner, {
+        storeId,
+        q: 'Listed',
+        archived: true,
+        offset: 0,
+      });
+      expect(titles(archivedPage.deals)).toEqual(['Listed C']);
+      const deliveredPage = await deals.column(owner, {
+        storeId,
+        q: 'Listed',
+        stageId: delivered.id,
+      });
+      expect(titles(deliveredPage.deals)).toEqual(['Listed A']);
     });
   });
 

@@ -18,6 +18,7 @@ import { DealsService } from 'src/domains/pipeline/deals.service';
 import { DealMovesService } from 'src/domains/pipeline/deal-moves.service';
 import { DealActivitiesService } from 'src/domains/pipeline/deal-activities.service';
 import { DealProductsService } from 'src/domains/pipeline/deal-products.service';
+import { DealBulkService } from 'src/domains/pipeline/deal-bulk.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { FollowUpsEnabledGuard } from './follow-ups-enabled.guard';
@@ -25,13 +26,16 @@ import {
   ActivitiesQueryDto,
   ArchiveDealDto,
   BoardQueryDto,
+  BulkDealsDto,
   CompleteFollowUpDto,
   CreateActivityDto,
   CreateDealDto,
   CustomerMatchQueryDto,
+  DealListQueryDto,
   MoveDealDto,
   ReplaceDealProductsDto,
   RestoreDealDto,
+  SnoozeDealDto,
   SnoozeFollowUpDto,
   StageColumnQueryDto,
   StoreQueryDto,
@@ -49,6 +53,7 @@ export class DealsController extends BaseController {
     private readonly moves: DealMovesService,
     private readonly activities: DealActivitiesService,
     private readonly products: DealProductsService,
+    private readonly bulk: DealBulkService,
   ) {
     super();
   }
@@ -66,6 +71,24 @@ export class DealsController extends BaseController {
   @SetMetadata('permissions', ['deals.read'])
   column(@CurrentUser() user: User, @Query() query: StageColumnQueryDto) {
     return this.deals.column(user, query);
+  }
+
+  /** The list view: every matching deal across stages, sorted, paged. */
+  @Get('list')
+  @SetMetadata('permissions', ['deals.read'])
+  list(@CurrentUser() user: User, @Query() query: DealListQueryDto) {
+    return this.deals.list(user, query);
+  }
+
+  /** One action over the deals ticked in the list. */
+  @Post('bulk')
+  @SetMetadata('permissions', ['deals.update'])
+  runBulk(
+    @CurrentUser() user: User,
+    @Ip() ip: string,
+    @Body() dto: BulkDealsDto,
+  ) {
+    return this.bulk.run(user, dto, user, ip);
   }
 
   @Get('customer-match')
@@ -155,6 +178,17 @@ export class DealsController extends BaseController {
     @Body() dto: RestoreDealDto,
   ) {
     return this.deals.restore(user, dealId, dto.nextFollowUpOn, user, ip);
+  }
+
+  /** Puts off the next follow-up, whichever one it is. */
+  @Post(':dealId/snooze')
+  @SetMetadata('permissions', ['deals.update'])
+  snooze(
+    @CurrentUser() user: User,
+    @Param('dealId', ParseUUIDPipe) dealId: string,
+    @Body() dto: SnoozeDealDto,
+  ) {
+    return this.moves.snoozeDeal(user, dealId, dto);
   }
 
   // ---------------- Products ----------------

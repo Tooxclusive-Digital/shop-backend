@@ -14,6 +14,7 @@ import {
   gte,
   ilike,
   inArray,
+  isNotNull,
   isNull,
   lt,
   lte,
@@ -68,12 +69,22 @@ import {
   BoardQueryInput,
   BoardSort,
   CreateDealInput,
+  DealListQueryInput,
+  DealListSort,
   StageColumnQueryInput,
   UpdateDealInput,
 } from './inputs';
 
 const DEFAULT_PER_STAGE = 25;
 const MAX_PER_STAGE = 100;
+const DEFAULT_LIST_PAGE = 50;
+const MAX_LIST_PAGE = 100;
+
+/** What narrows the board and the list alike. */
+type DealFilters = Pick<
+  BoardQueryInput,
+  'storeId' | 'whose' | 'source' | 'followUp' | 'q'
+> & { archived?: boolean };
 
 // Orders that count as money the customer has spent with the store.
 const SPENT_ORDER_STATUSES = [
@@ -108,6 +119,10 @@ const cardFields = {
   createdAt: deals.createdAt,
 };
 
+/** Won, lost and archived columns: the latest to get there first. */
+const closedOrder = sql`${deals.stageEnteredAt} DESC, ${deals.createdAt} DESC`;
+const archivedOrder = sql`${deals.archivedAt} DESC, ${deals.createdAt} DESC`;
+
 function orderFor(sort: BoardSort = 'next_follow_up'): SQL {
   switch (sort) {
     case 'value':
@@ -118,6 +133,43 @@ function orderFor(sort: BoardSort = 'next_follow_up'): SQL {
       return sql`${deals.neededBy} ASC NULLS LAST, ${deals.createdAt} DESC`;
     default:
       return sql`${deals.nextFollowUpAt} ASC NULLS LAST, ${deals.createdAt} DESC`;
+  }
+}
+
+/**
+ * The list's order. Empty values sit at the end whichever way it runs, and
+ * "in stage" runs by days in the stage, not by the date it arrived.
+ */
+function listOrderFor(
+  sort: DealListSort = 'next_follow_up',
+  dir?: 'asc' | 'desc',
+) {
+  const by = (column: SQL | typeof deals.valueMinor, natural: 'asc' | 'desc') =>
+    sql`${column} ${sql.raw((dir ?? natural) === 'asc' ? 'ASC' : 'DESC')} NULLS LAST`;
+  const then = sql`${deals.createdAt} DESC, ${deals.id} DESC`;
+
+  switch (sort) {
+    case 'customer':
+      return sql`${by(sql`lower(${customers.displayName})`, 'asc')}, ${then}`;
+    case 'stage':
+      return sql`${by(sql`${pipelineStages.position}`, 'asc')}, ${deals.nextFollowUpAt} ASC NULLS LAST, ${then}`;
+    case 'owner':
+      return sql`${by(sql`lower(${ownerName})`, 'asc')}, ${then}`;
+    case 'source':
+      return sql`${by(sql`${deals.source}`, 'asc')}, ${then}`;
+    case 'in_stage': {
+      // Most days first unless asked otherwise: the earliest arrival.
+      const days = dir ?? 'desc';
+      return sql`${deals.stageEnteredAt} ${sql.raw(days === 'asc' ? 'DESC' : 'ASC')}, ${then}`;
+    }
+    case 'value':
+      return sql`${by(deals.valueMinor, 'desc')}, ${then}`;
+    case 'newest':
+      return sql`${by(sql`${deals.createdAt}`, 'desc')}, ${deals.id} DESC`;
+    case 'needed_by':
+      return sql`${by(sql`${deals.neededBy}`, 'asc')}, ${then}`;
+    default:
+      return sql`${by(sql`${deals.nextFollowUpAt}`, 'asc')}, ${then}`;
   }
 }
 
@@ -158,11 +210,22 @@ export class DealsService {
       MAX_PER_STAGE,
     );
     const where = this.filters(actor, query);
+    const archivedWhere = this.filters(actor, { ...query, archived: true });
 
-    const [counts, closedCounts, cards, summary, currency] = await Promise.all([
+    const [
+      counts,
+      closedCounts,
+      cards,
+      closedCards,
+      archived,
+      summary,
+      currency,
+    ] = await Promise.all([
       this.columnCounts(where, shown),
       this.columnCounts(where, closed),
-      this.firstCards(where, shown, perStage, query.sort),
+      this.firstCards(where, shown, perStage, orderFor(query.sort)),
+      this.firstCards(where, closed, perStage, closedOrder),
+      this.archivedColumn(archivedWhere, perStage),
       this.summary(where, live, closed),
       this.storeCurrency(query.storeId),
     ]);
@@ -174,15 +237,23 @@ export class DealsService {
       whose: this.whose(actor, query),
       canReadAll: this.access.canReadAll(actor),
       summary,
-      // Won and lost stages, for the drop zones and the deal page's
-      // Mark won / Mark lost.
-      closedStages: closed.map(({ id, name, type }) => ({
-        id,
-        name,
-        type,
-        count: closedCounts.get(id)?.count ?? 0,
-        totalMinor: closedCounts.get(id)?.totalMinor ?? 0,
-      })),
+      // Won and lost, as the board's last columns: the latest closed
+      // first.
+      closedStages: closed.map(({ id, name, type }) => {
+        const c = closedCounts.get(id) ?? { count: 0, totalMinor: 0 };
+        const stageCards = closedCards.filter((d) => d.stageId === id);
+        return {
+          id,
+          name,
+          type,
+          count: c.count,
+          totalMinor: c.totalMinor,
+          deals: stageCards.map((d) => this.toCard(d)),
+          hasMore: c.count > stageCards.length,
+        };
+      }),
+      // Archived deals, whatever their stage, after those.
+      archived,
       stages: shown.map((s) => {
         const c = counts.get(s.id) ?? { count: 0, totalMinor: 0 };
         const stageCards = cards.filter((d) => d.stageId === s.id);
@@ -197,19 +268,44 @@ export class DealsService {
     };
   }
 
-  /** The next page of one column. */
+  /** The next page of one column, or of the archived one. */
   async column(actor: DealActor, query: StageColumnQueryInput) {
     await this.access.assertStoreAccess(actor, query.storeId);
     const limit = Math.min(query.limit ?? DEFAULT_PER_STAGE, MAX_PER_STAGE);
     const offset = Math.max(query.offset ?? 0, 0);
+
+    let where: SQL;
+    let order: SQL;
+    if (query.archived) {
+      where = this.filters(actor, { ...query, archived: true });
+      order = archivedOrder;
+    } else {
+      const [stage] = await this.db
+        .select({ type: pipelineStages.type })
+        .from(pipelineStages)
+        .where(
+          and(
+            eq(pipelineStages.id, query.stageId!),
+            eq(pipelineStages.storeId, query.storeId),
+          ),
+        )
+        .limit(1)
+        .execute();
+      if (!stage) return { deals: [], hasMore: false };
+      where = and(
+        this.filters(actor, query),
+        eq(deals.stageId, query.stageId!),
+      )!;
+      order = needsFollowUp(stage.type) ? orderFor(query.sort) : closedOrder;
+    }
 
     const rows = await this.db
       .select(cardFields)
       .from(deals)
       .innerJoin(customers, eq(customers.id, deals.customerId))
       .leftJoin(users, eq(users.id, deals.ownerUserId))
-      .where(and(this.filters(actor, query), eq(deals.stageId, query.stageId)))
-      .orderBy(orderFor(query.sort))
+      .where(where)
+      .orderBy(order)
       .limit(limit + 1)
       .offset(offset)
       .execute();
@@ -220,18 +316,73 @@ export class DealsService {
     };
   }
 
-  private whose(actor: DealActor, query: BoardQueryInput) {
+  /**
+   * Every deal that matches, across stages, a page at a time: the live
+   * ones by default, the won and lost with `closed`, one stage of any
+   * kind with `stageId`, or what's been archived.
+   */
+  async list(actor: DealActor, query: DealListQueryInput) {
+    await this.access.assertStoreAccess(actor, query.storeId);
+    const limit = Math.min(query.limit ?? DEFAULT_LIST_PAGE, MAX_LIST_PAGE);
+    const offset = Math.max(query.offset ?? 0, 0);
+
+    const stages = await this.pipeline.listStages(
+      actor.companyId,
+      query.storeId,
+    );
+    const stageIds = query.stageId
+      ? stages.filter((s) => s.id === query.stageId).map((s) => s.id)
+      : query.archived
+        ? stages.map((s) => s.id)
+        : stages
+            .filter((s) => needsFollowUp(s.type) === !query.closed)
+            .map((s) => s.id);
+    if (!stageIds.length) return { deals: [], total: 0, hasMore: false };
+
+    const where = and(
+      this.filters(actor, query),
+      inArray(deals.stageId, stageIds),
+    );
+    const [rows, [counted]] = await Promise.all([
+      this.db
+        .select(cardFields)
+        .from(deals)
+        .innerJoin(customers, eq(customers.id, deals.customerId))
+        .innerJoin(pipelineStages, eq(pipelineStages.id, deals.stageId))
+        .leftJoin(users, eq(users.id, deals.ownerUserId))
+        .where(where)
+        .orderBy(listOrderFor(query.sort, query.dir))
+        .limit(limit)
+        .offset(offset)
+        .execute(),
+      this.db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(deals)
+        .innerJoin(customers, eq(customers.id, deals.customerId))
+        .where(where)
+        .execute(),
+    ]);
+
+    const total = Number(counted?.total ?? 0);
+    return {
+      deals: rows.map((d) => this.toCard(d)),
+      total,
+      hasMore: offset + rows.length < total,
+    };
+  }
+
+  private whose(actor: DealActor, query: Pick<BoardQueryInput, 'whose'>) {
     // Without deals.read_all the scope already narrows to their own deals;
     // "everyone" would only be a label that lies.
     if (!this.access.canReadAll(actor)) return 'mine' as const;
     return query.whose ?? 'everyone';
   }
 
-  private filters(actor: DealActor, query: BoardQueryInput): SQL {
+  private filters(actor: DealActor, query: DealFilters): SQL {
     const clauses: SQL[] = [
       this.access.scope(actor),
       eq(deals.storeId, query.storeId),
-      isNull(deals.archivedAt),
+      query.archived ? isNotNull(deals.archivedAt) : isNull(deals.archivedAt),
     ];
     if (this.whose(actor, query) === 'mine') {
       clauses.push(eq(deals.ownerUserId, actor.id));
@@ -300,13 +451,13 @@ export class DealsService {
     where: SQL,
     stages: StageRow[],
     perStage: number,
-    sort?: BoardSort,
+    order: SQL,
   ) {
     if (!stages.length) return [];
     const ranked = this.db
       .select({
         ...cardFields,
-        rank: sql<number>`row_number() over (partition by ${deals.stageId} order by ${orderFor(sort)})`.as(
+        rank: sql<number>`row_number() over (partition by ${deals.stageId} order by ${order})`.as(
           'rank',
         ),
       })
@@ -330,6 +481,37 @@ export class DealsService {
       .where(lte(ranked.rank, perStage))
       .orderBy(asc(ranked.rank))
       .execute();
+  }
+
+  /** The archived column: its count and total, and its first page. */
+  private async archivedColumn(where: SQL, perStage: number) {
+    const [[counted], rows] = await Promise.all([
+      this.db
+        .select({
+          count: sql<number>`count(*)::int`,
+          totalMinor: sql<string>`coalesce(sum(${deals.valueMinor}), 0)`,
+        })
+        .from(deals)
+        .innerJoin(customers, eq(customers.id, deals.customerId))
+        .where(where)
+        .execute(),
+      this.db
+        .select(cardFields)
+        .from(deals)
+        .innerJoin(customers, eq(customers.id, deals.customerId))
+        .leftJoin(users, eq(users.id, deals.ownerUserId))
+        .where(where)
+        .orderBy(archivedOrder)
+        .limit(perStage)
+        .execute(),
+    ]);
+    const count = Number(counted?.count ?? 0);
+    return {
+      count,
+      totalMinor: Number(counted?.totalMinor ?? 0),
+      deals: rows.map((d) => this.toCard(d)),
+      hasMore: count > rows.length,
+    };
   }
 
   private async summary(where: SQL, live: StageRow[], closed: StageRow[]) {
@@ -1030,6 +1212,18 @@ export class DealsService {
     user?: User,
     ip?: string,
   ) {
+    await this.applyUpdate(actor, dealId, input, user, ip);
+    return this.getDetail(actor, dealId);
+  }
+
+  /** The edit itself, for callers (bulk) that don't need the deal back. */
+  async applyUpdate(
+    actor: DealActor,
+    dealId: string,
+    input: UpdateDealInput,
+    user?: User,
+    ip?: string,
+  ) {
     const changes = await this.db.transaction(async (tx) => {
       const deal = await this.access.getVisibleDeal(actor, dealId, {
         tx,
@@ -1158,8 +1352,6 @@ export class DealsService {
         changes: { companyId: actor.companyId, dealId, changes },
       });
     }
-
-    return this.getDetail(actor, dealId);
   }
 
   /**
@@ -1167,6 +1359,17 @@ export class DealsService {
    * follow-ups close with it, so nobody is reminded about it.
    */
   async archive(
+    actor: DealActor,
+    dealId: string,
+    version: number | undefined,
+    user?: User,
+    ip?: string,
+  ) {
+    await this.applyArchive(actor, dealId, version, user, ip);
+    return this.getDetail(actor, dealId);
+  }
+
+  async applyArchive(
     actor: DealActor,
     dealId: string,
     version: number | undefined,
@@ -1214,7 +1417,6 @@ export class DealsService {
         changes: { companyId: actor.companyId, dealId },
       });
     }
-    return this.getDetail(actor, dealId);
   }
 
   /** Back onto the board, with a next follow-up if its stage needs one. */

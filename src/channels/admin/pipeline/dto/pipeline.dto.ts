@@ -1,6 +1,7 @@
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsBoolean,
   IsIn,
@@ -121,7 +122,8 @@ export class ReorderStagesDto {
 const toBool = ({ value }: { value: unknown }) =>
   value === true || value === 'true' || value === '1';
 
-export class BoardQueryDto {
+/** What narrows the board and the list alike. */
+class DealFiltersDto {
   @IsUUID()
   storeId!: string;
 
@@ -143,13 +145,15 @@ export class BoardQueryDto {
   q?: string;
 
   @IsOptional()
-  @IsIn(['next_follow_up', 'value', 'newest', 'needed_by'])
-  sort?: 'next_follow_up' | 'value' | 'newest' | 'needed_by';
-
-  @IsOptional()
   @Transform(toBool)
   @IsBoolean()
   closed?: boolean;
+}
+
+export class BoardQueryDto extends DealFiltersDto {
+  @IsOptional()
+  @IsIn(['next_follow_up', 'value', 'newest', 'needed_by'])
+  sort?: 'next_follow_up' | 'value' | 'newest' | 'needed_by';
 
   @IsOptional()
   @Type(() => Number)
@@ -159,9 +163,60 @@ export class BoardQueryDto {
   perStage?: number;
 }
 
-export class StageColumnQueryDto extends BoardQueryDto {
+const LIST_SORTS = [
+  'next_follow_up',
+  'value',
+  'newest',
+  'needed_by',
+  'customer',
+  'stage',
+  'owner',
+  'source',
+  'in_stage',
+] as const;
+
+export class DealListQueryDto extends DealFiltersDto {
+  @IsOptional()
   @IsUUID()
-  stageId!: string;
+  stageId?: string;
+
+  @IsOptional()
+  @Transform(toBool)
+  @IsBoolean()
+  archived?: boolean;
+
+  @IsOptional()
+  @IsIn(LIST_SORTS)
+  sort?: (typeof LIST_SORTS)[number];
+
+  @IsOptional()
+  @IsIn(['asc', 'desc'])
+  dir?: 'asc' | 'desc';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  offset?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}
+
+export class StageColumnQueryDto extends BoardQueryDto {
+  @ValidateIf((o) => !o.archived)
+  @IsUUID()
+  stageId?: string;
+
+  /** The archived column, which has no one stage. */
+  @IsOptional()
+  @Transform(toBool)
+  @IsBoolean()
+  archived?: boolean;
 
   @IsOptional()
   @Type(() => Number)
@@ -494,4 +549,67 @@ export class CompleteFollowUpDto {
 export class SnoozeFollowUpDto {
   @Matches(DAY, { message: `dueOn ${DAY_MESSAGE}` })
   dueOn!: string;
+}
+
+export class SnoozeDealDto {
+  @Matches(DAY, { message: `dueOn ${DAY_MESSAGE}` })
+  dueOn!: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  version?: number;
+}
+
+// ---------------- Bulk ----------------
+
+export class BulkDealRefDto {
+  @IsUUID()
+  id!: string;
+
+  @IsInt()
+  @Min(1)
+  version!: number;
+}
+
+export class BulkDealsDto {
+  @IsIn(['move', 'owner', 'snooze', 'archive'])
+  action!: 'move' | 'owner' | 'snooze' | 'archive';
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => BulkDealRefDto)
+  deals!: BulkDealRefDto[];
+
+  @ValidateIf((o) => o.action === 'move')
+  @IsUUID()
+  stageId?: string;
+
+  @IsOptional()
+  @Matches(DAY, { message: `nextFollowUpOn ${DAY_MESSAGE}` })
+  nextFollowUpOn?: string | null;
+
+  @IsOptional()
+  @IsIn(dealOnHoldReasonEnum.enumValues)
+  onHoldReason?: DealOnHoldReason | null;
+
+  @IsOptional()
+  @IsIn(dealLostReasonEnum.enumValues)
+  lostReason?: DealLostReason | null;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 1000)
+  lostNote?: string | null;
+
+  // Null hands the deals to nobody.
+  @ValidateIf((o) => o.action === 'owner' && o.ownerUserId !== null)
+  @IsUUID()
+  ownerUserId?: string | null;
+
+  @ValidateIf((o) => o.action === 'snooze')
+  @Matches(DAY, { message: `dueOn ${DAY_MESSAGE}` })
+  dueOn?: string;
 }

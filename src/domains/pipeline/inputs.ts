@@ -42,9 +42,52 @@ export interface BoardQueryInput {
 }
 
 export interface StageColumnQueryInput extends BoardQueryInput {
-  stageId: string;
+  /** Required unless it's the archived column. */
+  stageId?: string;
+  archived?: boolean;
   offset?: number;
   limit?: number;
+}
+
+export type DealListSort =
+  | BoardSort
+  | 'customer'
+  | 'stage'
+  | 'owner'
+  | 'source'
+  | 'in_stage';
+
+/** Every deal in one table, across stages, a page at a time. */
+export interface DealListQueryInput extends Omit<
+  BoardQueryInput,
+  'sort' | 'perStage'
+> {
+  /** One stage, of any type. Left out, the live stages (or the closed). */
+  stageId?: string;
+  /** Archived deals instead, whatever their stage. */
+  archived?: boolean;
+  sort?: DealListSort;
+  dir?: 'asc' | 'desc';
+  offset?: number;
+  limit?: number;
+}
+
+export type BulkDealAction = 'move' | 'owner' | 'snooze' | 'archive';
+
+export interface BulkDealsInput {
+  action: BulkDealAction;
+  /** Each with the version the person saw; changed ones are skipped. */
+  deals: { id: string; version: number }[];
+  /** move */
+  stageId?: string;
+  nextFollowUpOn?: string | null;
+  onHoldReason?: DealOnHoldReason | null;
+  lostReason?: DealLostReason | null;
+  lostNote?: string | null;
+  /** owner */
+  ownerUserId?: string | null;
+  /** snooze */
+  dueOn?: string;
 }
 
 export interface NewCustomerInput {
@@ -123,4 +166,9 @@ export interface CompleteFollowUpInput {
 
 export interface SnoozeFollowUpInput {
   dueOn: string;
+}
+
+export interface SnoozeDealInput {
+  dueOn: string;
+  version?: number;
 }

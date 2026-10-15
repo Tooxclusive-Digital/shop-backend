@@ -34,6 +34,7 @@ import {
 import {
   CompleteFollowUpInput,
   MoveDealInput,
+  SnoozeDealInput,
   SnoozeFollowUpInput,
 } from './inputs';
 
@@ -411,6 +412,57 @@ export class DealMovesService {
         })
         .where(eq(dealActivities.id, followUp.id))
         .execute();
+
+      return this.bump(tx, deal);
+    });
+  }
+
+  /**
+   * Puts the deal's next follow-up off to a later day, for the board's
+   * card menu and the list, which don't point at one follow-up. A live
+   * deal with nothing open gets one on that day.
+   */
+  async snoozeDeal(actor: DealActor, dealId: string, input: SnoozeDealInput) {
+    if (!isDay(input.dueOn) || input.dueOn < lagosToday()) {
+      throw new BadRequestException('Pick today or a later day');
+    }
+
+    return this.db.transaction(async (tx) => {
+      const deal = await this.access.getVisibleDeal(actor, dealId, {
+        tx,
+        forUpdate: true,
+      });
+      this.assertLive(deal);
+      this.assertVersion(deal, input.version);
+
+      const [next] = await openFollowUps(tx, deal.id);
+      if (next) {
+        await tx
+          .update(dealActivities)
+          .set({
+            dueAt: lagosDayStart(input.dueOn),
+            meta: sql`coalesce(${dealActivities.meta}, '{}'::jsonb) || ${JSON.stringify(
+              { snoozedFrom: next.dueAt?.toISOString() ?? null },
+            )}::jsonb`,
+            updatedAt: new Date(),
+          })
+          .where(eq(dealActivities.id, next.id))
+          .execute();
+      } else {
+        const stage = await this.stageById(tx, deal.stageId);
+        if (stage && !needsFollowUp(stage.type)) {
+          throw new BadRequestException(
+            `${stage.name} deals have no follow-ups to snooze`,
+          );
+        }
+        await createFollowUp(tx, {
+          companyId: deal.companyId,
+          dealId: deal.id,
+          day: input.dueOn,
+          assignedToUserId: deal.ownerUserId,
+          createdByUserId: actor.id,
+        });
+      }
 
       return this.bump(tx, deal);
     });

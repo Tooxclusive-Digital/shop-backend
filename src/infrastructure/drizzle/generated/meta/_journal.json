@@ -1100,6 +1100,13 @@
       "when": 1792065822771,
       "tag": "0156_deal_collaborators",
       "breakpoints": true
+    },
+    {
+      "idx": 157,
+      "version": "7",
+      "when": 1792068960648,
+      "tag": "0157_deals_connected_to_sales",
+      "breakpoints": true
     }
   ]
 }

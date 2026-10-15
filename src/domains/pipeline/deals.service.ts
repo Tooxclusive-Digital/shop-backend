@@ -69,6 +69,7 @@ import {
   removeCollaborator,
 } from './deal-collaborators';
 import { DealNotifier } from './deal-notifier.service';
+import { dealSales } from './deal-sales';
 import {
   DealProductsService,
   linesTotal,
@@ -657,7 +658,7 @@ export class DealsService {
   async getDetail(actor: DealActor, dealId: string) {
     const deal = await this.access.getVisibleDeal(actor, dealId);
 
-    const [stages, owner, customer, nextFollowUp, stats, lines, people] =
+    const [stages, owner, customer, nextFollowUp, stats, lines, people, sales] =
       await Promise.all([
         this.pipeline.listStages(actor.companyId, deal.pipelineId),
         deal.ownerUserId ? this.userSummary(deal.ownerUserId) : null,
@@ -700,6 +701,7 @@ export class DealsService {
         this.customerStats(actor.companyId, deal.customerId, deal.storeId),
         this.products.listForDeal(deal.id, deal.storeId),
         listCollaborators(this.db, deal.id),
+        dealSales(this.db, deal.companyId, deal.id),
       ]);
 
     // A closed deal can sit in a stage archived since; the stage bar
@@ -748,6 +750,8 @@ export class DealsService {
       },
       // Everyone else on the deal, in the order they were added.
       collaborators: people,
+      // Its quotes, and the order and invoices they became.
+      sales,
       stage: stage ?? null,
       stages,
       products: lines,

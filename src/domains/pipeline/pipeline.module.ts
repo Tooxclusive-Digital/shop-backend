@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { AuditModule } from 'src/domains/audit/audit.module';
+import { QuoteModule } from 'src/domains/commerce/quote/quote.module';
 import { DealAccessService } from './deal-access.service';
 import { PipelineService } from './pipeline.service';
 import { DealsService } from './deals.service';
@@ -12,9 +13,11 @@ import { FollowUpsService } from './follow-ups.service';
 import { FollowUpRemindersService } from './follow-up-reminders.service';
 import { DealNotifier } from './deal-notifier.service';
 import { DealPeopleService } from './deal-people.service';
+import { DealQuotesService } from './deal-quotes.service';
+import { DealTriggers } from './deal-triggers.listener';
 
 @Module({
-  imports: [AuditModule],
+  imports: [AuditModule, QuoteModule],
   // AwsService is provided rather than imported, like every other domain
   // module that touches S3: there is no AwsModule.
   providers: [
@@ -29,6 +32,8 @@ import { DealPeopleService } from './deal-people.service';
     FollowUpRemindersService,
     DealNotifier,
     DealPeopleService,
+    DealQuotesService,
+    DealTriggers,
     AwsService,
   ],
   exports: [
@@ -43,6 +48,7 @@ import { DealPeopleService } from './deal-people.service';
     FollowUpRemindersService,
     DealNotifier,
     DealPeopleService,
+    DealQuotesService,
   ],
 })
 export class PipelineModule {}

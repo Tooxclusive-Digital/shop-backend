@@ -31,4 +31,6 @@ export type CreateQuoteInput = {
   meta?: Record<string, unknown>;
   expiresAt?: Date;
   items?: CreateQuoteItemInput[];
+  /** The Follow-ups deal it's for. Checked by the caller (DealQuotesService). */
+  dealId?: string;
 };

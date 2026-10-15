@@ -366,6 +366,7 @@ export class QuoteService {
       expiresAt,
       customerName,
       paymentTerms,
+      dealId,
     } = dto;
     const items = dto.items ?? [];
 
@@ -401,6 +402,7 @@ export class QuoteService {
           expiresAt,
           status: 'new',
           currency,
+          dealId: dealId ?? null,
         })
         .returning()
         .execute();

@@ -36,6 +36,7 @@ describe('deals connected to sales', () => {
   let deals: DealsService;
   let moves: DealMovesService;
   let triggers: DealTriggers;
+  let pipeline: PipelineService;
   let dealQuotes: DealQuotesService;
   let pluginOn = true;
   const quotes = {
@@ -122,7 +123,7 @@ describe('deals connected to sales', () => {
     } as any;
 
     const access = new DealAccessService(db);
-    const pipeline = new PipelineService(db, access, audit);
+    pipeline = new PipelineService(db, access, audit);
     const products = new DealProductsService(db, access, audit);
     deals = new DealsService(
       db,
@@ -405,6 +406,29 @@ describe('deals connected to sales', () => {
           channel: 'email',
         }),
       ).resolves.toBeUndefined();
+    });
+  });
+
+  describe('triggers in settings', () => {
+    const settings = {
+      ...rep,
+      permissions: [...SALES_PERMS, 'deals.settings'],
+    };
+
+    it('lets a won stage move deals in by itself, but not on hold', async () => {
+      await pipeline.updateStage(settings, stageIds.Delivered, {
+        trigger: 'order_fulfilled',
+      });
+      const { rows } = await pool.query(
+        `SELECT trigger FROM pipeline_stages WHERE id = $1`,
+        [stageIds.Delivered],
+      );
+      expect(rows[0].trigger).toBe('order_fulfilled');
+      await expect(
+        pipeline.updateStage(settings, stageIds['On hold'], {
+          trigger: 'deposit_paid',
+        }),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 

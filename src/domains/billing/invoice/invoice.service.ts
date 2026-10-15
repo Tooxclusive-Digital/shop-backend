@@ -1,3 +1,7 @@
+import {
+  lineTaxFields,
+  quoteLineTaxes,
+} from 'src/domains/commerce/orders/quote-line-taxes';
 // src/modules/billing/invoice/services/invoice.service.ts
 import {
   BadRequestException,
@@ -184,6 +188,9 @@ export class InvoiceService {
       return toMinorFromMajor(major);
     };
 
+    // An order made from a quote takes each line's tax from the quote.
+    const quoteTaxes = await quoteLineTaxes(tx, companyId, orderId);
+
     // --- build invoice lines from order items ---
     const lineRows: any[] = items.map((it: any, idx: number) => {
       const quantity = Number(it.quantity ?? 1);
@@ -205,10 +212,7 @@ export class InvoiceService {
         lineNetMinor,
         taxMinor: 0,
         lineTotalMinor: lineNetMinor,
-        taxId: null,
-        taxName: null,
-        taxRateBps: 0,
-        taxInclusive: false,
+        ...lineTaxFields(quoteTaxes?.forVariant(it.variantId)),
         taxExempt: false,
         taxExemptReason: null,
         meta: {
@@ -240,10 +244,7 @@ export class InvoiceService {
         lineNetMinor,
         taxMinor: 0,
         lineTotalMinor: lineNetMinor,
-        taxId: null,
-        taxName: null,
-        taxRateBps: 0,
-        taxInclusive: false,
+        ...lineTaxFields(quoteTaxes?.forCustom(ci.name)),
         taxExempt: false,
         taxExemptReason: null,
         meta: {
@@ -507,6 +508,9 @@ export class InvoiceService {
     const existingVariantIds = new Set(existingVariantRows.map((r) => r.id));
     const existingProductIds = new Set(existingProductRows.map((r) => r.id));
 
+    // An order made from a quote takes each line's tax from the quote.
+    const quoteTaxes = await quoteLineTaxes(tx, companyId, orderId);
+
     // ✅ Build all lines with sequential positions from 0
     const lineRows: any[] = items.map((item: any, idx: number) => {
       const quantity = Number(item.quantity ?? 1);
@@ -536,10 +540,7 @@ export class InvoiceService {
         lineNetMinor,
         taxMinor: 0,
         lineTotalMinor: lineNetMinor,
-        taxId: null,
-        taxName: null,
-        taxRateBps: 0,
-        taxInclusive: false,
+        ...lineTaxFields(quoteTaxes?.forVariant(item.variantId)),
         taxExempt: false,
         taxExemptReason: null,
         meta: {
@@ -571,10 +572,7 @@ export class InvoiceService {
         lineNetMinor,
         taxMinor: 0,
         lineTotalMinor: lineNetMinor,
-        taxId: null,
-        taxName: null,
-        taxRateBps: 0,
-        taxInclusive: false,
+        ...lineTaxFields(quoteTaxes?.forCustom(ci.name)),
         taxExempt: false,
         taxExemptReason: null,
         meta: {

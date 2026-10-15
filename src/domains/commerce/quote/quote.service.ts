@@ -36,6 +36,7 @@ import {
   customerAddresses,
   customers,
   inventoryItems,
+  orders,
   productImages,
   products,
   productVariants,
@@ -1720,6 +1721,16 @@ export class QuoteService {
       { tx },
     );
 
+    // A line's own discount, taken off its unit price exactly as the
+    // quote's totals take it (quoteTotals: per unit, rounded), so the
+    // order's lines come to what the quote's did.
+    const unitAfterDiscount = (it: (typeof items)[number]) =>
+      Math.max(
+        Number(it.unitPriceMinor ?? 0) -
+          Math.round(Number(it.discountMinor ?? 0) / Number(it.quantity || 1)),
+        0,
+      );
+
     // addItem() handles stock_first reservation internally per item.
     // For payment_first it skips reservation — handled below after all items added.
     for (const it of items) {
@@ -1735,7 +1746,7 @@ export class QuoteService {
             orderId: order.id,
             storeId: quote.storeId,
             name: it.nameSnapshot?.trim() || 'Custom item',
-            unitPrice: Number(it.unitPriceMinor ?? 0),
+            unitPrice: unitAfterDiscount(it),
             quantity: Number(it.quantity ?? 1),
             note: it.lineNote ?? null,
             currency: input.currency,
@@ -1755,7 +1766,7 @@ export class QuoteService {
       // (naira), which is what addItem's unitPrice expects.
       const quotedUnitPrice =
         it.unitPriceMinor != null && Number(it.unitPriceMinor) > 0
-          ? Number(it.unitPriceMinor)
+          ? unitAfterDiscount(it)
           : undefined;
 
       await this.manualOrdersService.addItem(
@@ -1779,11 +1790,58 @@ export class QuoteService {
     // checked later, at fulfillment. addItem() above already skips
     // reservation for non-stock_first orders.
 
+    // The quote's own discount, shipping and adjustment. Conversion used
+    // to drop them (and the tax), so the order, its invoice and the
+    // payment asked for came to less than the quote the customer agreed
+    // to. Quote amounts are whole naira; orders keep naira and kobo.
+    //
+    // Orders have no adjustment: one that adds goes on as its own
+    // untaxed line; one that takes off joins the discount.
+    const adjustment = Number(quote.adjustmentMinor ?? 0);
+    if (adjustment > 0) {
+      await this.manualOrdersService.addCustomItem(
+        companyId,
+        {
+          orderId: order.id,
+          storeId: quote.storeId,
+          name: 'Adjustment',
+          unitPrice: adjustment,
+          quantity: 1,
+          note: null,
+          currency: input.currency,
+        },
+        actor,
+        ip,
+        { tx },
+      );
+    }
+    const discount =
+      Number(quote.discountMinor ?? 0) + (adjustment < 0 ? -adjustment : 0);
+    const shipping = Number(quote.shippingMinor ?? 0);
+    if (discount > 0 || shipping > 0) {
+      await tx
+        .update(orders)
+        .set({
+          discountTotal: discount.toFixed(2),
+          discountTotalMinor: Math.round(discount * 100),
+          shippingTotal: shipping.toFixed(2),
+          shippingTotalMinor: Math.round(shipping * 100),
+          updatedAt: new Date(),
+        } as any)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, order.id)))
+        .execute();
+    }
+
     // Now that items exist, create the invoice with its lines, as adding items
     // to a manual order does. This used to run only for "Ready to invoice"
     // (skipDraft), so a quote's draft order had no invoice even with
     // invoicing on. It does nothing when the company has invoicing off.
     await this.manualOrdersService.syncInvoiceAfterItems(companyId, order.id, {
+      tx,
+    });
+    // With invoicing off there's no invoice to total the order: total it
+    // here, each line taxed as the quote taxed it (quoteLineTaxes).
+    await this.manualOrdersService.recalculateTotals(companyId, order.id, {
       tx,
     });
 

@@ -37,7 +37,7 @@ import { AddManualOrderServiceItemInput } from './input/add-manual-order-service
 import { UpdateManualOrderItemInput } from './input/update-manual-order-item.type';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
-import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
+import { effectiveFulfillmentModel } from './fulfillment-model';
 import {
   isInvoicingEnabled,
   INVOICING_ENABLED_SETTING_KEY,
@@ -182,7 +182,7 @@ export class ManualOrdersService {
 
       const isFromQuote = !!input.quoteRequestId;
 
-      // Only Custom plan may use payment_first; everyone else is always stock_first
+      // Only Enterprise picks the fulfilment model; everyone else is stock first.
       const [sub] = await tx
         .select({ planName: subscriptionPlans.name })
         .from(companySubscriptions)
@@ -193,14 +193,11 @@ export class ManualOrdersService {
         .where(eq(companySubscriptions.companyId, companyId))
         .limit(1)
         .execute();
-      // Quote-derived orders may use payment_first regardless of plan —
-      // quotes are a deliberate "agree now, procure later" workflow, not
-      // gated to Enterprise like the manual-order form's fulfillment
-      // model picker.
-      const effectiveFulfillmentModel =
-        isEnterprisePlan(sub?.planName) || isFromQuote
-          ? (input.fulfillmentModel ?? 'stock_first')
-          : 'stock_first';
+      // Quote conversions follow the same rule as any manual order.
+      const fulfillmentModel = effectiveFulfillmentModel(
+        sub?.planName,
+        input.fulfillmentModel,
+      );
 
       // Store addresses in the shape the order page writes when a customer is
       // attached there, with the customer's email and phone filled in.
@@ -242,7 +239,7 @@ export class ManualOrdersService {
             contact ?? null,
           ),
           originInventoryLocationId: input.originInventoryLocationId,
-          fulfillmentModel: effectiveFulfillmentModel,
+          fulfillmentModel,
           ...(isFromQuote
             ? {
                 quoteRequestId: input.quoteRequestId ?? null,

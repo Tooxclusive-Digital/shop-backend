@@ -181,6 +181,11 @@ export interface CreateActivityInput {
   occurredAt?: string | null;
   /** Follow-ups only: the day it's due. */
   dueOn?: string | null;
+  /**
+   * Follow-ups only: who it's for, when not the owner. Someone not on the
+   * deal is added to it, which only the owner or a manager can do.
+   */
+  assignedToUserId?: string | null;
   attachments?: { key: string; name: string; contentType: string }[];
 }
 

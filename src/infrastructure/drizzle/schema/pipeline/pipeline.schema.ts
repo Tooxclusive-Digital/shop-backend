@@ -14,6 +14,7 @@ import {
   uniqueIndex,
   unique,
   foreignKey,
+  primaryKey,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { defaultId } from 'src/infrastructure/drizzle/id';
@@ -378,4 +379,33 @@ export const dealProducts = pgTable(
       .notNull(),
   },
   (t) => [index('deal_products_deal_idx').on(t.dealId, t.position)],
+);
+
+/**
+ * People on a deal besides its owner. A collaborator sees the deal as
+ * the owner does and works on it within their role's deals.update: logs,
+ * follow-ups, moves. Only the owner or someone with deals.read_all adds
+ * people; handing a deal over keeps the previous owner on it here.
+ */
+export const dealCollaborators = pgTable(
+  'deal_collaborators',
+  {
+    dealId: uuid('deal_id')
+      .notNull()
+      .references(() => deals.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    addedByUserId: uuid('added_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.dealId, t.userId] }),
+    // "Deals I'm on", for the access check and the Mine filter.
+    index('deal_collaborators_user_idx').on(t.userId),
+  ],
 );

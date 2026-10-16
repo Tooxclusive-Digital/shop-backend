@@ -10,6 +10,8 @@ import { DealProductsService } from './deal-products.service';
 import { DealBulkService } from './deal-bulk.service';
 import { FollowUpsService } from './follow-ups.service';
 import { FollowUpRemindersService } from './follow-up-reminders.service';
+import { DealNotifier } from './deal-notifier.service';
+import { DealPeopleService } from './deal-people.service';
 
 @Module({
   imports: [AuditModule],
@@ -25,6 +27,8 @@ import { FollowUpRemindersService } from './follow-up-reminders.service';
     DealBulkService,
     FollowUpsService,
     FollowUpRemindersService,
+    DealNotifier,
+    DealPeopleService,
     AwsService,
   ],
   exports: [
@@ -37,6 +41,8 @@ import { FollowUpRemindersService } from './follow-up-reminders.service';
     DealBulkService,
     FollowUpsService,
     FollowUpRemindersService,
+    DealNotifier,
+    DealPeopleService,
   ],
 })
 export class PipelineModule {}

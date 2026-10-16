@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Ip,
   Param,
@@ -19,11 +20,13 @@ import { DealMovesService } from 'src/domains/pipeline/deal-moves.service';
 import { DealActivitiesService } from 'src/domains/pipeline/deal-activities.service';
 import { DealProductsService } from 'src/domains/pipeline/deal-products.service';
 import { DealBulkService } from 'src/domains/pipeline/deal-bulk.service';
+import { DealPeopleService } from 'src/domains/pipeline/deal-people.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { FollowUpsEnabledGuard } from './follow-ups-enabled.guard';
 import {
   ActivitiesQueryDto,
+  AddCollaboratorDto,
   ArchiveDealDto,
   BoardQueryDto,
   BulkDealsDto,
@@ -54,6 +57,7 @@ export class DealsController extends BaseController {
     private readonly activities: DealActivitiesService,
     private readonly products: DealProductsService,
     private readonly bulk: DealBulkService,
+    private readonly people: DealPeopleService,
   ) {
     super();
   }
@@ -214,6 +218,39 @@ export class DealsController extends BaseController {
     @Body() dto: VersionDto,
   ) {
     return this.products.refreshPrices(user, dealId, dto.version, user, ip);
+  }
+
+  // ---------------- People ----------------
+
+  @Get(':dealId/collaborators')
+  @SetMetadata('permissions', ['deals.read'])
+  listCollaborators(
+    @CurrentUser() user: User,
+    @Param('dealId', ParseUUIDPipe) dealId: string,
+  ) {
+    return this.people.list(user, dealId);
+  }
+
+  /** The owner or a manager adds someone who works on deals here. */
+  @Post(':dealId/collaborators')
+  @SetMetadata('permissions', ['deals.update'])
+  addCollaborator(
+    @CurrentUser() user: User,
+    @Param('dealId', ParseUUIDPipe) dealId: string,
+    @Body() dto: AddCollaboratorDto,
+  ) {
+    return this.people.add(user, dealId, dto.userId);
+  }
+
+  /** The owner or a manager takes someone off; anyone can leave. */
+  @Delete(':dealId/collaborators/:userId')
+  @SetMetadata('permissions', ['deals.read'])
+  removeCollaborator(
+    @CurrentUser() user: User,
+    @Param('dealId', ParseUUIDPipe) dealId: string,
+    @Param('userId', ParseUUIDPipe) userId: string,
+  ) {
+    return this.people.remove(user, dealId, userId);
   }
 
   // ---------------- Timeline ----------------

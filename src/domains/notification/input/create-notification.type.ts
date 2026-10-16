@@ -13,7 +13,10 @@ export type NotificationType =
   | 'stock_oversold'
   // Follow-ups, the 8:00 summary and its needed-by warning.
   | 'follow_ups_due'
-  | 'deals_needed_soon';
+  | 'deals_needed_soon'
+  // Follow-ups, working together: a deal or a follow-up made yours.
+  | 'added_to_deal'
+  | 'follow_up_assigned';
 
 export type NotificationChannel = 'in_app' | 'push' | 'both';
 

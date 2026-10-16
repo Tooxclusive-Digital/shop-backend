@@ -1,3 +1,4 @@
+import { DomainEvents } from 'src/infrastructure/events/domain-events';
 import {
   BadRequestException,
   Inject,
@@ -68,6 +69,7 @@ export class OrdersService {
     private readonly loyalty: LoyaltyService,
     private readonly audit: AuditLogService,
     private readonly invoiceService: InvoiceService,
+    private readonly events: DomainEvents,
   ) {}
 
   // -----------------------
@@ -1038,6 +1040,12 @@ export class OrdersService {
     });
 
     await this.cache.bumpCompanyVersion(companyId);
+
+    this.events.emit('order.fulfilled', {
+      companyId,
+      storeId: (result as any).storeId,
+      orderId,
+    });
 
     this.notifications
       .create({

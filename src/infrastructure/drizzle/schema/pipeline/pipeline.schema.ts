@@ -409,3 +409,24 @@ export const dealCollaborators = pgTable(
     index('deal_collaborators_user_idx').on(t.userId),
   ],
 );
+
+/**
+ * Events that have already moved a deal: one row per deal, kind of event
+ * and the thing it came from (a quote, a payment, an invoice). Written in
+ * the same transaction as the move, so a repeated event never moves a
+ * deal twice and a move that failed isn't marked done.
+ */
+export const dealEventsProcessed = pgTable(
+  'deal_events_processed',
+  {
+    dealId: uuid('deal_id')
+      .notNull()
+      .references(() => deals.id, { onDelete: 'cascade' }),
+    eventType: varchar('event_type', { length: 40 }).notNull(),
+    sourceId: uuid('source_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.dealId, t.eventType, t.sourceId] })],
+);

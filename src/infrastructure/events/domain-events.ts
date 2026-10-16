@@ -20,6 +20,8 @@ export type DomainEventPayloads = {
     quoteId: string;
     channel: 'email';
   };
+  /** An order was fulfilled: marked so, or its dispatch confirmed. */
+  'order.fulfilled': { companyId: string; storeId: string; orderId: string };
   /** A quote became an order. */
   'quote.converted': {
     companyId: string;

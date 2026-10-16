@@ -733,8 +733,12 @@ export class PipelineService {
       this.assertKeepsRequiredTypes(stages, before.type, stageId);
     }
 
-    if (input.trigger && type !== 'open') {
-      throw new BadRequestException('Only an open stage can move deals in');
+    // An event can bring a deal into an open stage or win it (an order
+    // fulfilled), but can't say why one is on hold or lost.
+    if (input.trigger && type !== 'open' && type !== 'won') {
+      throw new BadRequestException(
+        'Only an open or won stage can move deals in by itself',
+      );
     }
 
     const [updated] = await this.db

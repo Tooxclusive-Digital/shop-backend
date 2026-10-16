@@ -21,12 +21,14 @@ import { DealActivitiesService } from 'src/domains/pipeline/deal-activities.serv
 import { DealProductsService } from 'src/domains/pipeline/deal-products.service';
 import { DealBulkService } from 'src/domains/pipeline/deal-bulk.service';
 import { DealPeopleService } from 'src/domains/pipeline/deal-people.service';
+import { DealQuotesService } from 'src/domains/pipeline/deal-quotes.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { FollowUpsEnabledGuard } from './follow-ups-enabled.guard';
 import {
   ActivitiesQueryDto,
   AddCollaboratorDto,
+  CreateDealQuoteDto,
   ArchiveDealDto,
   BoardQueryDto,
   BulkDealsDto,
@@ -58,6 +60,7 @@ export class DealsController extends BaseController {
     private readonly products: DealProductsService,
     private readonly bulk: DealBulkService,
     private readonly people: DealPeopleService,
+    private readonly dealQuotes: DealQuotesService,
   ) {
     super();
   }
@@ -218,6 +221,20 @@ export class DealsController extends BaseController {
     @Body() dto: VersionDto,
   ) {
     return this.products.refreshPrices(user, dealId, dto.version, user, ip);
+  }
+
+  // ---------------- Quotes ----------------
+
+  /** A quote for the deal's customer and products, linked to the deal. */
+  @Post(':dealId/quotes')
+  @SetMetadata('permissions', ['deals.update', 'quotes.create'])
+  createQuote(
+    @CurrentUser() user: User,
+    @Ip() ip: string,
+    @Param('dealId', ParseUUIDPipe) dealId: string,
+    @Body() dto: CreateDealQuoteDto,
+  ) {
+    return this.dealQuotes.create(user, dealId, dto, user, ip);
   }
 
   // ---------------- People ----------------

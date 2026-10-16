@@ -4,6 +4,7 @@ import {
   ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsEmail,
   IsIn,
   IsInt,
   IsISO8601,
@@ -710,6 +711,30 @@ export class BulkDealsDto {
   @ValidateIf((o) => o.action === 'snooze')
   @Matches(DAY, { message: `dueOn ${DAY_MESSAGE}` })
   dueOn?: string;
+}
+
+// ---------------- Quotes from a deal ----------------
+
+export class CreateDealQuoteDto {
+  /** Needed when the customer has no email on file. */
+  @IsOptional()
+  @IsEmail()
+  customerEmail?: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 160)
+  customerName?: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 2000)
+  paymentTerms?: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 2000)
+  customerNote?: string;
 }
 
 // ---------------- People on a deal ----------------

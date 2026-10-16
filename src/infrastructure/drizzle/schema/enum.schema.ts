@@ -181,6 +181,7 @@ export const pipelineStageTriggerEnum = pgEnum('pipeline_stage_trigger', [
   'quote_converted',
   'deposit_paid',
   'invoice_paid',
+  'order_fulfilled',
 ]);
 
 export const dealSourceEnum = pgEnum('deal_source', [

@@ -34,11 +34,13 @@ const LOST: TemplateStage = {
   followUpDays: null,
   winProbability: 0,
 };
+// A deal is won when its order is fulfilled: delivered, installed, done.
 const won = (name: string, after: AfterWonFollowUp[] = []): TemplateStage => ({
   name,
   type: 'won',
   followUpDays: null,
   winProbability: 100,
+  trigger: 'order_fulfilled',
   afterWonFollowUps: after,
 });
 const open = (

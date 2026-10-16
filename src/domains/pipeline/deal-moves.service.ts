@@ -11,6 +11,7 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   dealActivities,
   deals,
+  pipelines,
   pipelineStages,
 } from 'src/infrastructure/drizzle/schema';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
@@ -87,6 +88,8 @@ export class DealMovesService {
       this.assertLive(deal);
       this.assertVersion(deal, input.version);
 
+      // Any live stage of the deal's store: another pipeline's moves the
+      // deal there.
       const target = await this.stageInStore(tx, input.stageId, deal.storeId);
       if (target.id === deal.stageId) {
         return { deal, moveId: null as string | null, unchanged: true };
@@ -144,6 +147,7 @@ export class DealMovesService {
       const [moved] = await tx
         .update(deals)
         .set({
+          pipelineId: target.pipelineId,
           stageId: target.id,
           stageEnteredAt: now,
           onHoldReason:
@@ -176,6 +180,16 @@ export class DealMovesService {
             toStageId: target.id,
             toStageName: target.name,
             toStageType: target.type,
+            ...(target.pipelineId !== deal.pipelineId
+              ? {
+                  fromPipelineId: deal.pipelineId,
+                  toPipelineId: target.pipelineId,
+                  toPipelineName: await this.pipelineName(
+                    tx,
+                    target.pipelineId,
+                  ),
+                }
+              : {}),
             onHoldReason: moved.onHoldReason,
             lostReason: moved.lostReason,
             lostNote: moved.lostNote,
@@ -270,10 +284,13 @@ export class DealMovesService {
       const { before } = undo;
       const now = new Date();
       const restored = deal.version + 1;
+      // Back to the stage's pipeline too, for a move between pipelines.
+      const beforeStage = await this.stageById(tx, before.stageId);
 
       await tx
         .update(deals)
         .set({
+          pipelineId: beforeStage?.pipelineId ?? deal.pipelineId,
           stageId: before.stageId,
           stageEnteredAt: new Date(before.stageEnteredAt),
           onHoldReason: before.onHoldReason,
@@ -530,6 +547,16 @@ export class DealMovesService {
       throw new BadRequestException("That stage isn't in this pipeline");
     }
     return stage as typeof pipelineStages.$inferSelect;
+  }
+
+  private async pipelineName(tx: TxOrDb, pipelineId: string) {
+    const [row] = await tx
+      .select({ name: pipelines.name })
+      .from(pipelines)
+      .where(eq(pipelines.id, pipelineId))
+      .limit(1)
+      .execute();
+    return (row?.name as string | undefined) ?? null;
   }
 
   private async stageById(tx: TxOrDb, stageId: string) {

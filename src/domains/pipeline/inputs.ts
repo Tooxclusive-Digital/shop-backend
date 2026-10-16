@@ -7,10 +7,31 @@ import type {
   PipelineStageType,
 } from 'src/infrastructure/drizzle/schema/enum.schema';
 
-export interface CreateStageInput {
+export interface CreatePipelineInput {
   storeId: string;
   name: string;
+  /** One of the two: a template's stages, or a copy of another pipeline's. */
+  templateKey?: string | null;
+  copyFromPipelineId?: string | null;
+}
+
+export interface ApplyTemplateInput {
+  templateKey: string;
+  /**
+   * Where the deals of each stage the template doesn't keep go, by the
+   * name of a stage in the template. Needed for every such stage that
+   * holds live deals.
+   */
+  moves?: { fromStageId: string; toStageName: string }[];
+}
+
+export interface CreateStageInput {
+  pipelineId: string;
+  name: string;
   type: PipelineStageType;
+  /** Where it goes: right after or right before a stage of the pipeline. */
+  afterStageId?: string | null;
+  beforeStageId?: string | null;
   followUpDays?: number | null;
   followUpOnNeededBy?: boolean;
   winProbability?: number;
@@ -30,6 +51,8 @@ export type FollowUpFilter = 'overdue' | 'today' | 'upcoming';
 
 export interface BoardQueryInput {
   storeId: string;
+  /** The store's first pipeline when left out. */
+  pipelineId?: string;
   /** 'mine' is the default for anyone without deals.read_all. */
   whose?: 'mine' | 'everyone';
   source?: DealSource;
@@ -107,6 +130,8 @@ export interface DealProductInput {
 
 export interface CreateDealInput {
   storeId: string;
+  /** Left out, the stage's pipeline, or the store's first. */
+  pipelineId?: string | null;
   /** An existing customer, or the details to find or create one. */
   customerId?: string | null;
   customer?: NewCustomerInput | null;

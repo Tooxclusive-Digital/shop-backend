@@ -83,7 +83,7 @@ const MAX_LIST_PAGE = 100;
 /** What narrows the board and the list alike. */
 type DealFilters = Pick<
   BoardQueryInput,
-  'storeId' | 'whose' | 'source' | 'followUp' | 'q'
+  'storeId' | 'pipelineId' | 'whose' | 'source' | 'followUp' | 'q'
 > & { archived?: boolean };
 
 // Orders that count as money the customer has spent with the store.
@@ -188,19 +188,23 @@ export class DealsService {
   // ---------------- Board ----------------
 
   /**
-   * The board for one store: its columns with counts and totals, the
-   * first page of cards in each, and the figures above it. Everything
-   * respects the same filters, so the numbers describe what's on screen.
+   * The board for one pipeline of a store (its first when none is named):
+   * its columns with counts and totals, the first page of cards in each,
+   * and the figures. Everything respects the same filters, so the numbers
+   * describe what's on screen.
    */
-  async board(actor: DealActor, query: BoardQueryInput) {
-    await this.access.assertStoreAccess(actor, query.storeId);
-    const stages = await this.pipeline.listStages(
+  async board(actor: DealActor, rawQuery: BoardQueryInput) {
+    await this.access.assertStoreAccess(actor, rawQuery.storeId);
+    const pipeline = await this.pipeline.resolvePipeline(
       actor.companyId,
-      query.storeId,
+      rawQuery.storeId,
+      rawQuery.pipelineId,
     );
-    if (!stages.length) {
-      return { storeId: query.storeId, isSetUp: false as const };
+    if (!pipeline) {
+      return { storeId: rawQuery.storeId, isSetUp: false as const };
     }
+    const query = { ...rawQuery, pipelineId: pipeline.id };
+    const stages = await this.pipeline.listStages(actor.companyId, pipeline.id);
 
     const live = stages.filter((s) => needsFollowUp(s.type));
     const closed = stages.filter((s) => !needsFollowUp(s.type));
@@ -233,6 +237,7 @@ export class DealsService {
     return {
       storeId: query.storeId,
       isSetUp: true as const,
+      pipelineId: pipeline.id,
       currency,
       whose: this.whose(actor, query),
       canReadAll: this.access.canReadAll(actor),
@@ -277,7 +282,17 @@ export class DealsService {
     let where: SQL;
     let order: SQL;
     if (query.archived) {
-      where = this.filters(actor, { ...query, archived: true });
+      const pipeline = await this.pipeline.resolvePipeline(
+        actor.companyId,
+        query.storeId,
+        query.pipelineId,
+      );
+      if (!pipeline) return { deals: [], hasMore: false };
+      where = this.filters(actor, {
+        ...query,
+        pipelineId: pipeline.id,
+        archived: true,
+      });
       order = archivedOrder;
     } else {
       const [stage] = await this.db
@@ -326,10 +341,13 @@ export class DealsService {
     const limit = Math.min(query.limit ?? DEFAULT_LIST_PAGE, MAX_LIST_PAGE);
     const offset = Math.max(query.offset ?? 0, 0);
 
-    const stages = await this.pipeline.listStages(
+    const pipeline = await this.pipeline.resolvePipeline(
       actor.companyId,
       query.storeId,
+      query.pipelineId,
     );
+    if (!pipeline) return { deals: [], total: 0, hasMore: false };
+    const stages = await this.pipeline.listStages(actor.companyId, pipeline.id);
     const stageIds = query.stageId
       ? stages.filter((s) => s.id === query.stageId).map((s) => s.id)
       : query.archived
@@ -340,7 +358,7 @@ export class DealsService {
     if (!stageIds.length) return { deals: [], total: 0, hasMore: false };
 
     const where = and(
-      this.filters(actor, query),
+      this.filters(actor, { ...query, pipelineId: pipeline.id }),
       inArray(deals.stageId, stageIds),
     );
     const [rows, [counted]] = await Promise.all([
@@ -384,6 +402,7 @@ export class DealsService {
       eq(deals.storeId, query.storeId),
       query.archived ? isNotNull(deals.archivedAt) : isNull(deals.archivedAt),
     ];
+    if (query.pipelineId) clauses.push(eq(deals.pipelineId, query.pipelineId));
     if (this.whose(actor, query) === 'mine') {
       clauses.push(eq(deals.ownerUserId, actor.id));
     }
@@ -629,7 +648,7 @@ export class DealsService {
 
     const [stages, owner, customer, nextFollowUp, stats, lines] =
       await Promise.all([
-        this.pipeline.listStages(actor.companyId, deal.storeId),
+        this.pipeline.listStages(actor.companyId, deal.pipelineId),
         deal.ownerUserId ? this.userSummary(deal.ownerUserId) : null,
         this.db
           .select({
@@ -694,6 +713,7 @@ export class DealsService {
       deal: {
         id: deal.id,
         storeId: deal.storeId,
+        pipelineId: deal.pipelineId,
         title: deal.title,
         productInterest: deal.productInterest,
         valueMinor: Number(deal.valueMinor),
@@ -869,13 +889,23 @@ export class DealsService {
       throw new BadRequestException('The needed-by date is not a valid date');
     }
 
-    const stages = await this.pipeline.listStages(
+    // A named stage decides the pipeline; otherwise the one named, or the
+    // store's first.
+    const named = input.stageId
+      ? await this.pipeline.getStage(actor, input.stageId)
+      : null;
+    if (named && named.storeId !== input.storeId) {
+      throw new BadRequestException("That stage isn't in this store");
+    }
+    const pipeline = await this.pipeline.resolvePipeline(
       actor.companyId,
       input.storeId,
+      named?.pipelineId ?? input.pipelineId,
     );
-    if (!stages.length) {
+    if (!pipeline) {
       throw new BadRequestException('Set up the pipeline for this store first');
     }
+    const stages = await this.pipeline.listStages(actor.companyId, pipeline.id);
     const stage = input.stageId
       ? stages.find((s) => s.id === input.stageId)
       : stages.find((s) => s.type === 'open');
@@ -930,6 +960,7 @@ export class DealsService {
             companyId: actor.companyId,
             storeId: input.storeId,
             customerId: customer.id,
+            pipelineId: pipeline.id,
             stageId: stage.id,
             title,
             productInterest: input.productInterest?.trim() || null,

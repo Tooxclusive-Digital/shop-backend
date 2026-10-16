@@ -47,7 +47,17 @@ export class SetupPipelineDto {
   templateKey!: string;
 }
 
-export class CreateStageDto {
+export class PipelineQueryDto {
+  @IsUUID()
+  storeId!: string;
+
+  /** Left out, the store's first pipeline. */
+  @IsOptional()
+  @IsUUID()
+  pipelineId?: string;
+}
+
+export class CreatePipelineDto {
   @IsUUID()
   storeId!: string;
 
@@ -55,8 +65,74 @@ export class CreateStageDto {
   @Length(1, 60)
   name!: string;
 
+  /** One of the two: a template, or a copy of another pipeline's stages. */
+  @IsOptional()
+  @IsString()
+  @Length(1, 40)
+  templateKey?: string;
+
+  @IsOptional()
+  @IsUUID()
+  copyFromPipelineId?: string;
+}
+
+export class RenamePipelineDto {
+  @IsString()
+  @Length(1, 60)
+  name!: string;
+}
+
+export class ReorderPipelinesDto {
+  @IsUUID()
+  storeId!: string;
+
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID(undefined, { each: true })
+  pipelineIds!: string[];
+}
+
+export class StageMoveDto {
+  @IsUUID()
+  fromStageId!: string;
+
+  @IsString()
+  @Length(1, 60)
+  toStageName!: string;
+}
+
+export class ApplyTemplateDto {
+  @IsString()
+  @Length(1, 40)
+  templateKey!: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => StageMoveDto)
+  moves?: StageMoveDto[];
+}
+
+export class CreateStageDto {
+  @IsUUID()
+  pipelineId!: string;
+
+  @IsString()
+  @Length(1, 60)
+  name!: string;
+
   @IsIn(pipelineStageTypeEnum.enumValues)
   type!: PipelineStageType;
+
+  /** Where it goes: right after, or right before, one of the stages. */
+  @IsOptional()
+  @IsUUID()
+  afterStageId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  beforeStageId?: string;
 
   @ValidateIf((o) => o.followUpDays !== null && o.followUpDays !== undefined)
   @IsInt()
@@ -109,7 +185,7 @@ export class UpdateStageDto {
 
 export class ReorderStagesDto {
   @IsUUID()
-  storeId!: string;
+  pipelineId!: string;
 
   @IsArray()
   @ArrayMaxSize(50)
@@ -122,10 +198,22 @@ export class ReorderStagesDto {
 const toBool = ({ value }: { value: unknown }) =>
   value === true || value === 'true' || value === '1';
 
+export class ArchiveStageQueryDto {
+  /** Where the stage's deals go, when it has any. */
+  @IsOptional()
+  @IsUUID()
+  moveDealsTo?: string;
+}
+
 /** What narrows the board and the list alike. */
 class DealFiltersDto {
   @IsUUID()
   storeId!: string;
+
+  /** Left out, the store's first pipeline. */
+  @IsOptional()
+  @IsUUID()
+  pipelineId?: string;
 
   @IsOptional()
   @IsIn(['mine', 'everyone'])
@@ -290,6 +378,11 @@ export class DealProductDto {
 export class CreateDealDto {
   @IsUUID()
   storeId!: string;
+
+  /** Left out, the stage's pipeline, or the store's first. */
+  @IsOptional()
+  @IsUUID()
+  pipelineId?: string | null;
 
   @IsOptional()
   @IsUUID()

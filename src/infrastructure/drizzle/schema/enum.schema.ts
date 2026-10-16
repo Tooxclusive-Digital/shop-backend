@@ -164,7 +164,78 @@ export const subscriptionInvoiceStatusEnum = pgEnum(
   ['open', 'paid', 'failed', 'refunded'],
 );
 
+// ── Follow-ups (sales pipeline) ───────────────────────────────
+
+// What a stage means, whatever the merchant calls it. Reports, reminders
+// and the follow-up rule all read this, never the stage's name.
+export const pipelineStageTypeEnum = pgEnum('pipeline_stage_type', [
+  'open',
+  'on_hold',
+  'won',
+  'lost',
+]);
+
+// The SalesCenta event that moves a deal into the stage by itself.
+export const pipelineStageTriggerEnum = pgEnum('pipeline_stage_trigger', [
+  'quote_sent',
+  'quote_converted',
+  'deposit_paid',
+  'invoice_paid',
+]);
+
+export const dealSourceEnum = pgEnum('deal_source', [
+  'website',
+  'instagram',
+  'whatsapp',
+  'referral',
+  'exhibition',
+  'returning',
+  'walk_in',
+  'other',
+]);
+
+export const dealOnHoldReasonEnum = pgEnum('deal_on_hold_reason', [
+  'price',
+  'approval',
+  'sample',
+  'not_ready',
+  'has_stock',
+  'other',
+]);
+
+export const dealLostReasonEnum = pgEnum('deal_lost_reason', [
+  'price',
+  'competitor',
+  'no_budget',
+  'no_response',
+  'bought_elsewhere',
+  'deadline',
+  'cancelled',
+  'other',
+]);
+
+export const dealActivityTypeEnum = pgEnum('deal_activity_type', [
+  'created',
+  'note',
+  'call',
+  'whatsapp',
+  'instagram',
+  'email',
+  'visit',
+  'stage_change',
+  'field_change',
+  'follow_up',
+]);
+
 // ── Types ─────────────────────────────────────────────────────
+export type PipelineStageType =
+  (typeof pipelineStageTypeEnum.enumValues)[number];
+export type PipelineStageTrigger =
+  (typeof pipelineStageTriggerEnum.enumValues)[number];
+export type DealSource = (typeof dealSourceEnum.enumValues)[number];
+export type DealOnHoldReason = (typeof dealOnHoldReasonEnum.enumValues)[number];
+export type DealLostReason = (typeof dealLostReasonEnum.enumValues)[number];
+export type DealActivityType = (typeof dealActivityTypeEnum.enumValues)[number];
 export type ProductLinkType = (typeof productLinkTypeEnum.enumValues)[number];
 export type ProductType = (typeof productTypeEnum.enumValues)[number];
 export type ProductStatus = (typeof productStatusEnum.enumValues)[number];

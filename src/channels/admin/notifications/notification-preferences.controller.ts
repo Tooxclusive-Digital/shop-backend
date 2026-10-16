@@ -17,6 +17,7 @@ import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { User } from 'src/domains/iam/types/user.type';
 import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import { isNotificationCategory } from 'src/domains/notification/preferences/notification-categories';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { UpdateNotificationPreferenceDto } from './dto/update-notification-preference.dto';
 import { AddStoreRecipientDto } from './dto/add-store-recipient.dto';
 
@@ -27,14 +28,26 @@ import { AddStoreRecipientDto } from './dto/add-store-recipient.dto';
 @Controller('notifications')
 @UseGuards(JwtAuthGuard)
 export class NotificationPreferencesController extends BaseController {
-  constructor(private readonly prefs: NotificationPreferencesService) {
+  constructor(
+    private readonly prefs: NotificationPreferencesService,
+    private readonly companySettings: CompanySettingsService,
+  ) {
     super();
   }
 
-  /** Your email and push choices, per category. */
+  /**
+   * Your email and push choices, per category. Follow-ups only shows
+   * while the company has the plugin.
+   */
   @Get('preferences')
-  getMine(@CurrentUser() user: User) {
-    return this.prefs.getForUser(user.id);
+  async getMine(@CurrentUser() user: User) {
+    const followUps = await this.companySettings.isPluginEnabled(
+      user.companyId,
+      'follow_ups',
+    );
+    return this.prefs.getForUser(user.id, {
+      hide: followUps ? [] : ['follow_ups'],
+    });
   }
 
   @Patch('preferences/:category')

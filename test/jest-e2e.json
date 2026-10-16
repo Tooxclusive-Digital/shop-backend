@@ -4,7 +4,10 @@
   "testEnvironment": "node",
   "testRegex": ".e2e-spec\\.ts$",
   "transform": { "^.+\\.(t|j)s$": "ts-jest" },
-  "moduleNameMapper": { "^src/(.*)$": "<rootDir>/../src/$1" },
+  "moduleNameMapper": {
+    "^src/(.*)$": "<rootDir>/../src/$1",
+    "^expo-server-sdk$": "<rootDir>/stubs/expo-server-sdk.js"
+  },
   "testTimeout": 30000,
   "maxWorkers": 1
 }

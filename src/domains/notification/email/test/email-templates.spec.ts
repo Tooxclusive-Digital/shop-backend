@@ -43,6 +43,31 @@ describe('email templates', () => {
     expect(platform).not.toContain('Sent with SalesCenta');
   });
 
+  it('the follow-ups email leads with the count and lists the rest as more', () => {
+    const { html, text } = extractPlainText(EMAIL_FIXTURES.followUpsDigest());
+    expect(html).toContain('16 follow-ups today, 2 of them overdue');
+    expect(text).toContain('Good morning, Funmi.');
+    expect(text).toContain('across Ivory Lane and Ivory Lane Abuja');
+    expect(text).toContain('2 days overdue');
+    // Palmgrove has no note, so it reads as the plain next step.
+    expect(text).toMatch(/Palmgrove Suites[^\n]*Follow up/);
+    expect(text).toContain('And 12 more in Follow-ups.');
+    expect(text).toContain('Needed soon, not confirmed yet');
+    expect(html).toContain('/sales/follow-ups');
+  });
+
+  it('the follow-ups email can be only the needed-soon warning', () => {
+    const { html, text } = extractPlainText(
+      EMAIL_FIXTURES.followUpsDigestNeededSoon(),
+    );
+    expect(html).toContain('2 deals needed soon aren&#39;t confirmed yet');
+    expect(text).toContain('Good morning.');
+    expect(text).not.toMatch(/Overdue|OVERDUE/);
+    expect(text).toContain(
+      'Cedar Court Hotel, Lobby refit: wanted by Mon 19 Oct',
+    );
+  });
+
   it('the sign-in code email says how long the code lasts', () => {
     const { html, text } = extractPlainText(EMAIL_FIXTURES.verifyLogin());
     expect(html).toContain('482913');

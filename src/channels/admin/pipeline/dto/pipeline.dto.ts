@@ -248,6 +248,11 @@ class DealFiltersDto {
   @Length(0, 100)
   q?: string;
 
+  /** Deals opened in this month (Lagos), as 2026-10. */
+  @IsOptional()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be like 2026-10' })
+  month?: string;
+
   @IsOptional()
   @Transform(toBool)
   @IsBoolean()
@@ -452,6 +457,11 @@ export class CreateDealDto {
   @IsOptional()
   @Matches(DAY, { message: `neededBy ${DAY_MESSAGE}` })
   neededBy?: string | null;
+
+  /** The day it came in, when that was before today. */
+  @IsOptional()
+  @Matches(DAY, { message: `openedOn ${DAY_MESSAGE}` })
+  openedOn?: string | null;
 }
 
 export class UpdateDealDto {

@@ -44,7 +44,7 @@ export const CATEGORY_META: Record<
   follow_ups: {
     label: 'Follow-ups',
     description:
-      "At 8:00, the follow-ups you have due and overdue, and any deal whose needed-by date is close but isn't confirmed. Only on days you have some.",
+      "When someone gives you a deal or a follow-up, and at 8:00 on days you have follow-ups due or a deal needed soon that isn't confirmed.",
   },
   billing: {
     label: 'Billing',
@@ -89,6 +89,8 @@ const TYPE_CATEGORY: Record<string, NotificationCategory> = {
 
   follow_ups_due: 'follow_ups',
   deals_needed_soon: 'follow_ups',
+  added_to_deal: 'follow_ups',
+  follow_up_assigned: 'follow_ups',
 };
 
 export function categoryForType(

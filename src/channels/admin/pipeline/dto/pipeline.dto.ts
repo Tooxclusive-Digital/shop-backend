@@ -587,6 +587,11 @@ export class CreateActivityDto {
   @Matches(DAY, { message: `dueOn ${DAY_MESSAGE}` })
   dueOn?: string | null;
 
+  /** Follow-ups only: who it's for, when not the deal's owner. */
+  @IsOptional()
+  @IsUUID()
+  assignedToUserId?: string | null;
+
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(10)
@@ -705,6 +710,13 @@ export class BulkDealsDto {
   @ValidateIf((o) => o.action === 'snooze')
   @Matches(DAY, { message: `dueOn ${DAY_MESSAGE}` })
   dueOn?: string;
+}
+
+// ---------------- People on a deal ----------------
+
+export class AddCollaboratorDto {
+  @IsUUID()
+  userId!: string;
 }
 
 // ---------------- Follow-ups ----------------

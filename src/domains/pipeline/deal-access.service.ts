@@ -1,13 +1,21 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, inArray, SQL } from 'drizzle-orm';
+import { and, eq, inArray, or, SQL, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { deals, userStoreAccess } from 'src/infrastructure/drizzle/schema';
+import {
+  companyRolePermissions,
+  dealCollaborators,
+  deals,
+  permissions,
+  userStoreAccess,
+  users,
+} from 'src/infrastructure/drizzle/schema';
 import { User } from 'src/domains/iam/types/user.type';
 
 export type DealActor = Pick<User, 'id' | 'companyId' | 'permissions'>;
@@ -15,13 +23,27 @@ export type DealActor = Pick<User, 'id' | 'companyId' | 'permissions'>;
 // A transaction or the pool, as elsewhere in the codebase.
 export type TxOrDb = db | any;
 
+/** Whether this person has been added to the deal in the query. */
+export function onDeal(userId: string): SQL {
+  // Aliased, with only the outer deal's id unqualified-safe: the table
+  // has no "id" of its own for it to be mistaken for.
+  return sql`EXISTS (
+    SELECT 1 FROM ${dealCollaborators} AS dc
+    WHERE dc.deal_id = ${deals.id} AND dc.user_id = ${userId}
+  )`;
+}
+
+const personName = sql<
+  string | null
+>`nullif(trim(concat_ws(' ', ${users.firstName}, ${users.lastName})), '')`;
+
 /**
- * Who can see a deal. One scope, used by every deal query, list and (from
- * stage 2) reminder, so no screen can show a deal another would hide.
+ * Who can see a deal. One scope, used by every deal query, list and
+ * reminder, so no screen can show a deal another would hide.
  *
  * A person sees a deal when they work in its store (an active row in
- * user_store_access) and either their role has deals.read_all or they
- * own the deal. Stage 3 adds a third way in: being a collaborator.
+ * user_store_access) and one of: their role has deals.read_all, they own
+ * the deal, or they've been added to it.
  */
 @Injectable()
 export class DealAccessService {
@@ -50,9 +72,64 @@ export class DealAccessService {
       inArray(deals.storeId, this.activeStoreIds(actor)),
     ];
     if (!this.canReadAll(actor)) {
-      clauses.push(eq(deals.ownerUserId, actor.id));
+      clauses.push(or(eq(deals.ownerUserId, actor.id), onDeal(actor.id))!);
     }
     return and(...clauses)!;
+  }
+
+  /** Adding and removing people: the deal's owner, or a manager. */
+  canManagePeople(
+    actor: DealActor,
+    deal: Pick<typeof deals.$inferSelect, 'ownerUserId'>,
+  ) {
+    return this.canReadAll(actor) || deal.ownerUserId === actor.id;
+  }
+
+  /**
+   * People who can work on deals in a store: active, a role with
+   * deals.read, and access to the store. Who a deal can be handed to,
+   * and who can be added to one.
+   */
+  assignableQuery(companyId: string, storeId: string) {
+    return this.db
+      .selectDistinct({
+        id: users.id,
+        name: personName,
+        email: users.email,
+        avatar: users.avatar,
+      })
+      .from(users)
+      .innerJoin(
+        companyRolePermissions,
+        eq(companyRolePermissions.companyRoleId, users.companyRoleId),
+      )
+      .innerJoin(
+        permissions,
+        and(
+          eq(permissions.id, companyRolePermissions.permissionId),
+          eq(permissions.key, 'deals.read'),
+        ),
+      )
+      .innerJoin(
+        userStoreAccess,
+        and(
+          eq(userStoreAccess.userId, users.id),
+          eq(userStoreAccess.storeId, storeId),
+          eq(userStoreAccess.isActive, true),
+        ),
+      )
+      .where(and(eq(users.companyId, companyId), eq(users.isActive, true)));
+  }
+
+  async assertAssignable(companyId: string, storeId: string, userId: string) {
+    const rows = await this.assignableQuery(companyId, storeId)
+      .execute()
+      .then((r) => r.filter((u) => u.id === userId));
+    if (!rows.length) {
+      throw new BadRequestException(
+        "That person can't work on deals in this store. Check their role and store access.",
+      );
+    }
   }
 
   async hasStoreAccess(actor: DealActor, storeId: string) {

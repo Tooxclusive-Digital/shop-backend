@@ -87,6 +87,7 @@ export class FollowUpsService {
           dueAt: dealActivities.dueAt,
           doneAt: dealActivities.doneAt,
           dealTitle: deals.title,
+          customerId: deals.customerId,
           customerName: customers.displayName,
           storeId: deals.storeId,
           storeName: stores.name,

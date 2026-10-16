@@ -39,6 +39,7 @@ function makeService(
     {} as never, // loyalty
     {} as never, // audit
     invoiceService as never,
+    { emit: jest.fn() } as never, // events
   );
 
   return { svc, invoiceService, paymentService, dbSelectChain };

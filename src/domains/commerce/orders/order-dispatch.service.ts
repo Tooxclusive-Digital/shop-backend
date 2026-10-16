@@ -1,3 +1,4 @@
+import { DomainEvents } from 'src/infrastructure/events/domain-events';
 import {
   BadRequestException,
   Inject,
@@ -41,6 +42,7 @@ export class OrderDispatchService {
     private readonly dispatchNotification: DispatchNotificationService,
     private readonly notifications: NotificationsService,
     private readonly notificationPrefs: NotificationPreferencesService,
+    private readonly events: DomainEvents,
   ) {}
 
   // ─────────────────────────────────────────────
@@ -378,6 +380,9 @@ export class OrderDispatchService {
     });
 
     await this.cache.bumpCompanyVersion(companyId);
+
+    // Committed: a Follow-ups deal for this order can move to won.
+    this.events.emit('order.fulfilled', { companyId, storeId, orderId });
 
     // ✅ notify owners + accountants — inventory_manager is the one who just
     // performed the dispatch, so they don't need to notify themselves.

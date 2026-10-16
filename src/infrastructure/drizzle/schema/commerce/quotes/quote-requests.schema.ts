@@ -18,6 +18,7 @@ import { products } from '../../catalogs/products.schema';
 import { productVariants } from '../../catalogs/variants.schema';
 import { customers } from '../../customers/customers.schema';
 import { taxes } from '../../billing/tax/taxes.schema';
+import { deals } from '../../pipeline/pipeline.schema';
 
 export const quoteRequests = pgTable(
   'quote_requests',
@@ -62,6 +63,13 @@ export const quoteRequests = pgTable(
     // Optional links to downstream objects
     convertedInvoiceId: uuid('converted_invoice_id'),
     convertedOrderId: uuid('converted_order_id'),
+
+    // The Follow-ups deal this quote was made for. A deal can have several;
+    // its current one is the latest not archived. Sending, converting and
+    // paying move the deal along (DealTriggers).
+    dealId: uuid('deal_id').references(() => deals.id, {
+      onDelete: 'set null',
+    }),
 
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { mode: 'date' }).notNull().defaultNow(),
@@ -136,6 +144,7 @@ export const quoteRequests = pgTable(
     ),
     index('idx_quote_requests_expires').on(table.expiresAt),
     index('idx_quote_requests_zoho_estimate_id').on(table.zohoEstimateId),
+    index('idx_quote_requests_deal').on(table.dealId),
     // Same store-scoped numbering gap as orders' order_number_unique —
     // quote_series is scoped by companyId+storeId (per the "Move
     // order/quote numbering to per-store series" migration), so two

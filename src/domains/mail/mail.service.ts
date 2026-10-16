@@ -1,5 +1,6 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
+import { DomainEvents } from 'src/infrastructure/events/domain-events';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { and, desc, eq, ilike, or, sql } from 'drizzle-orm';
@@ -23,6 +24,7 @@ export class MailService {
     @InjectQueue('emailQueue') private readonly emailQueue: Queue,
     private readonly contactNotificationService: ContactNotificationService,
     private readonly notificationPrefs: NotificationPreferencesService,
+    private readonly events: DomainEvents,
   ) {}
 
   // --------------------------------------------------------------------------
@@ -330,6 +332,15 @@ export class MailService {
         removeOnFail: 5000,
       },
     );
+
+    // Follow-ups opens a deal for it, when the store takes website leads.
+    if (created.storeId) {
+      this.events.emit('enquiry.received', {
+        companyId,
+        storeId: created.storeId,
+        contactMessageId: created.id,
+      });
+    }
 
     return created;
   }

@@ -30,6 +30,7 @@ import {
   ReorderStagesDto,
   SetupPipelineDto,
   UpdateStageDto,
+  WebsiteLeadsDto,
 } from './dto/pipeline.dto';
 
 @Controller('pipeline')
@@ -135,6 +136,20 @@ export class PipelineController extends BaseController {
     @Param('pipelineId', ParseUUIDPipe) pipelineId: string,
   ) {
     return this.pipeline.listRemovedStages(user, pipelineId);
+  }
+
+  /**
+   * Which pipeline the store's website enquiries and quote requests open
+   * deals in (null: none), and who owns them (null: nobody).
+   */
+  @Put('website-leads')
+  @SetMetadata('permissions', ['deals.settings'])
+  setWebsiteLeads(
+    @CurrentUser() user: User,
+    @Ip() ip: string,
+    @Body() dto: WebsiteLeadsDto,
+  ) {
+    return this.pipeline.setWebsiteLeads(user, dto, user, ip);
   }
 
   // ---------------- Stages ----------------

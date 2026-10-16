@@ -15,6 +15,7 @@ import { DealNotifier } from './deal-notifier.service';
 import { DealPeopleService } from './deal-people.service';
 import { DealQuotesService } from './deal-quotes.service';
 import { DealTriggers } from './deal-triggers.listener';
+import { WebsiteLeads } from './website-leads.listener';
 
 @Module({
   imports: [AuditModule, QuoteModule],
@@ -34,6 +35,7 @@ import { DealTriggers } from './deal-triggers.listener';
     DealPeopleService,
     DealQuotesService,
     DealTriggers,
+    WebsiteLeads,
     AwsService,
   ],
   exports: [

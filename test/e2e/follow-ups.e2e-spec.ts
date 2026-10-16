@@ -493,5 +493,42 @@ describe('follow-ups lists and reminders', () => {
       expect(r.people).toBe(1);
       expect(await notificationsFor(ids.repB)).toHaveLength(0);
     });
+
+    it('sends a follow-up nobody owns to the managers', async () => {
+      await pool.query(`DELETE FROM notifications WHERE company_id = $1`, [
+        companyId,
+      ]);
+      // A website lead left with nobody: no owner, follow-up on nobody.
+      const lead = (await newDeal(repA, 'Zainab Bello', { title: 'Lead' })).deal
+        .id;
+      await pool.query(`UPDATE deals SET owner_user_id = NULL WHERE id = $1`, [
+        lead,
+      ]);
+      await pool.query(
+        `UPDATE deal_activities SET assigned_to_user_id = NULL
+         WHERE deal_id = $1 AND type = 'follow_up'`,
+        [lead],
+      );
+      digest.send.mockClear();
+
+      await reminders.sendAll(new Date());
+
+      // Amaka sees every deal in the store: it's in her summary, marked.
+      const amaka = await notificationsFor(ids.owner);
+      const due = amaka.find((n) => n.type === 'follow_ups_due');
+      expect(due.body).toBe('Zainab Bello is due today. No owner yet.');
+      expect(due.data.unowned).toBe(1);
+      const email = (digest.send.mock.calls as any[][])
+        .map((c) => c[0])
+        .find((e) => e.firstName === 'Amaka');
+      expect(
+        email.today.find((r: any) => r.customerName === 'Zainab Bello'),
+      ).toMatchObject({ noOwner: true });
+
+      // Funmi made it but can't see every deal: not hers to hand out.
+      const funmi = await notificationsFor(ids.repA);
+      const funmiDue = funmi.find((n) => n.type === 'follow_ups_due');
+      expect(funmiDue?.data.unowned ?? 0).toBe(0);
+    });
   });
 });

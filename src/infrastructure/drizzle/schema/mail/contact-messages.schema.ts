@@ -9,6 +9,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { companies } from '../companies/companies.schema';
 import { stores } from '../commerce/stores/stores.schema';
+import { deals } from '../pipeline/pipeline.schema';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 
 export const contactMessages = pgTable(
@@ -30,6 +31,11 @@ export const contactMessages = pgTable(
     company: varchar('company', { length: 255 }),
     status: varchar('status', { length: 32 }).notNull().default('new'),
     subject: varchar('subject', { length: 255 }),
+
+    // The Follow-ups deal the enquiry opened, or was added to as a note.
+    dealId: uuid('deal_id').references(() => deals.id, {
+      onDelete: 'set null',
+    }),
 
     metadata: jsonb('metadata').$type<{
       ip?: string;

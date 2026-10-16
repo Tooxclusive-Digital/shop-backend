@@ -106,6 +106,8 @@ type DueRow = Person & {
   stageName: string;
   body: string | null;
   dueAt: Date;
+  /** On nobody, and its deal owned by nobody: sent to the managers. */
+  unowned: boolean;
 };
 
 type SoonRow = Person & {
@@ -129,6 +131,10 @@ export type ReminderResult = {
  * overdue, and their deals wanted within the week that haven't reached a
  * confirmed stage. One in-app notification and push for each of those,
  * and one email with both, and only on days there's something.
+ *
+ * A follow-up on nobody, on a deal nobody owns (a website lead waiting
+ * to be handed out), goes to everyone who sees every deal in its store,
+ * marked as having no owner, rather than to no one.
  *
  * Production only, like every cron (scheduledJobsEnabled). Running twice
  * in a day sends nothing the second time.
@@ -238,7 +244,10 @@ export class FollowUpRemindersService {
     return result;
   }
 
-  /** Open follow-ups due before tomorrow, on whoever they're on. */
+  /**
+   * Open follow-ups due before tomorrow, on whoever they're on: the
+   * person given it, else the deal's owner, else the store's managers.
+   */
   private async dueRows(tomorrowStart: Date): Promise<DueRow[]> {
     return (
       this.db
@@ -254,6 +263,7 @@ export class FollowUpRemindersService {
           stageName: pipelineStages.name,
           body: dealActivities.body,
           dueAt: dealActivities.dueAt,
+          unowned: sql<boolean>`(${dealActivities.assignedToUserId} IS NULL AND ${deals.ownerUserId} IS NULL)`,
         })
         .from(dealActivities)
         .innerJoin(deals, eq(deals.id, dealActivities.dealId))
@@ -262,7 +272,14 @@ export class FollowUpRemindersService {
         .innerJoin(pipelineStages, eq(pipelineStages.id, deals.stageId))
         .innerJoin(
           users,
-          sql`${users.id} = coalesce(${dealActivities.assignedToUserId}, ${deals.ownerUserId})`,
+          sql`(
+            ${users.id} = coalesce(${dealActivities.assignedToUserId}, ${deals.ownerUserId})
+            OR (
+              ${dealActivities.assignedToUserId} IS NULL
+              AND ${deals.ownerUserId} IS NULL
+              AND ${hasPermission('deals.read_all')}
+            )
+          )`,
         )
         .where(
           and(
@@ -350,7 +367,11 @@ export class FollowUpRemindersService {
         type: 'follow_ups_due',
         title: copy.title,
         body: copy.body,
-        data: { overdue: copy.overdue, today: copy.today },
+        data: {
+          overdue: copy.overdue,
+          today: copy.today,
+          unowned: copy.unowned,
+        },
         channel: 'both',
       });
       sent++;
@@ -384,6 +405,7 @@ export class FollowUpRemindersService {
       storeName: r.storeName,
       stageName: r.stageName,
       daysOverdue: daysOverdue(r.dueAt, days.todayStart),
+      noOwner: r.unowned,
       url: this.digest.dealUrl(r.dealId),
     });
     const overdue = due.filter((r) => r.dueAt < days.todayStart);
@@ -417,9 +439,12 @@ function daysOverdue(dueAt: Date, todayStart: Date) {
   );
 }
 
-/** The push: "2 overdue and 3 due today. Adaeze Okafor has waited longest: 2 days." */
+/**
+ * The push: "2 overdue and 3 due today. Adaeze Okafor has waited
+ * longest: 2 days.", and how many have no owner yet, for a manager.
+ */
 export function dueCopy(
-  due: { dueAt: Date; customerName: string }[],
+  due: { dueAt: Date; customerName: string; unowned?: boolean }[],
   todayStart: Date,
 ) {
   const overdue = due.filter((r) => r.dueAt < todayStart);
@@ -439,11 +464,20 @@ export function dueCopy(
   } else {
     body = `${today} due today, starting with ${due[0].customerName}.`;
   }
+
+  const unowned = due.filter((r) => r.unowned).length;
+  if (unowned) {
+    body +=
+      due.length === 1
+        ? ' No owner yet.'
+        : ` ${unowned} ${unowned === 1 ? 'has' : 'have'} no owner yet.`;
+  }
   return {
     title: today ? 'Follow-ups today' : 'Overdue follow-ups',
     body,
     overdue: overdue.length,
     today,
+    unowned,
   };
 }
 

@@ -111,6 +111,7 @@ export class PipelineService {
         pipelines: [],
         pipelineId: null,
         stages: [] as StageRow[],
+        websiteLeads: { pipelineId: null, ownerUserId: null },
       };
     }
 
@@ -124,6 +125,7 @@ export class PipelineService {
       pipelineId: current.id,
       templateKey: current.templateKey,
       stages: await this.listStages(actor.companyId, current.id),
+      websiteLeads: await this.websiteLeadsSetting(actor.companyId, storeId),
     };
   }
 
@@ -138,6 +140,7 @@ export class PipelineService {
         name: pipelines.name,
         templateKey: pipelines.templateKey,
         position: pipelines.position,
+        websiteLeads: pipelines.websiteLeads,
         stageCount: sql<number>`(
           SELECT count(*)::int FROM ${pipelineStages} AS s
           WHERE s.pipeline_id = ${pipelines}.id AND s.archived_at IS NULL
@@ -312,11 +315,14 @@ export class PipelineService {
       if (existing) {
         throw new ConflictException('This store already has a pipeline');
       }
+      // The first pipeline takes the website's enquiries until the
+      // merchant points them elsewhere or turns them off.
       return this.insertPipeline(tx, actor.companyId, storeId, {
         name: FIRST_PIPELINE_NAME,
         templateKey,
         position: 0,
         stages: template.stages,
+        websiteLeads: true,
       });
     });
 
@@ -505,11 +511,38 @@ export class PipelineService {
           `Move the ${n} live ${n === 1 ? 'deal' : 'deals'} in ${pipeline.name} to another pipeline first`,
         );
       }
-      await tx
-        .update(pipelines)
-        .set({ archivedAt: new Date(), updatedAt: new Date() })
+      const [leads] = await tx
+        .select({
+          on: pipelines.websiteLeads,
+          ownerUserId: pipelines.leadOwnerUserId,
+        })
+        .from(pipelines)
         .where(eq(pipelines.id, pipeline.id))
         .execute();
+      await tx
+        .update(pipelines)
+        .set({
+          archivedAt: new Date(),
+          updatedAt: new Date(),
+          websiteLeads: false,
+          leadOwnerUserId: null,
+        })
+        .where(eq(pipelines.id, pipeline.id))
+        .execute();
+      // Website enquiries carry on, into the first pipeline left, rather
+      // than stopping without anyone noticing.
+      if (leads?.on) {
+        const next = list.find((p) => p.id !== pipeline.id)!;
+        await tx
+          .update(pipelines)
+          .set({
+            websiteLeads: true,
+            leadOwnerUserId: leads.ownerUserId,
+            updatedAt: new Date(),
+          })
+          .where(eq(pipelines.id, next.id))
+          .execute();
+      }
     });
 
     await this.audit(user, ip, {
@@ -520,6 +553,108 @@ export class PipelineService {
       changes: { companyId: actor.companyId, pipeline },
     });
     return this.getPipeline(actor, pipeline.storeId);
+  }
+
+  // ---------------- Website leads ----------------
+
+  /**
+   * Where the store's website enquiries and quote requests open deals,
+   * and whose they are: one pipeline or none, and an owner or nobody.
+   */
+  async websiteLeadsSetting(
+    companyId: string,
+    storeId: string,
+    tx: TxOrDb = this.db,
+  ): Promise<{ pipelineId: string | null; ownerUserId: string | null }> {
+    const [row] = await tx
+      .select({
+        pipelineId: pipelines.id,
+        ownerUserId: pipelines.leadOwnerUserId,
+      })
+      .from(pipelines)
+      .where(
+        and(
+          eq(pipelines.companyId, companyId),
+          eq(pipelines.storeId, storeId),
+          eq(pipelines.websiteLeads, true),
+          isNull(pipelines.archivedAt),
+        ),
+      )
+      .limit(1)
+      .execute();
+    return row ?? { pipelineId: null, ownerUserId: null };
+  }
+
+  /**
+   * Points the store's website leads at a pipeline (null turns them
+   * off), with the owner each new one goes to (null: nobody, for a
+   * manager to hand out).
+   */
+  async setWebsiteLeads(
+    actor: DealActor,
+    input: {
+      storeId: string;
+      pipelineId: string | null;
+      ownerUserId: string | null;
+    },
+    user?: User,
+    ip?: string,
+  ) {
+    await this.access.assertStoreAccess(actor, input.storeId);
+    if (!input.pipelineId && input.ownerUserId) {
+      throw new BadRequestException(
+        'Pick the pipeline website leads go into first',
+      );
+    }
+    if (input.ownerUserId) {
+      await this.access.assertAssignable(
+        actor.companyId,
+        input.storeId,
+        input.ownerUserId,
+      );
+    }
+
+    await this.db.transaction(async (tx) => {
+      await this.lockStore(tx, input.storeId);
+      const list = await this.livePipelines(tx, actor.companyId, input.storeId);
+      if (input.pipelineId && !list.some((p) => p.id === input.pipelineId)) {
+        throw new NotFoundException('Pipeline not found');
+      }
+      // Off everywhere, then on in the one picked: the index allows one.
+      await tx
+        .update(pipelines)
+        .set({ websiteLeads: false, leadOwnerUserId: null })
+        .where(
+          and(
+            eq(pipelines.companyId, actor.companyId),
+            eq(pipelines.storeId, input.storeId),
+            eq(pipelines.websiteLeads, true),
+          ),
+        )
+        .execute();
+      if (input.pipelineId) {
+        await tx
+          .update(pipelines)
+          .set({
+            websiteLeads: true,
+            leadOwnerUserId: input.ownerUserId,
+            updatedAt: new Date(),
+          })
+          .where(eq(pipelines.id, input.pipelineId))
+          .execute();
+      }
+    });
+
+    await this.audit(user, ip, {
+      action: 'update',
+      entity: 'pipeline',
+      entityId: input.pipelineId ?? input.storeId,
+      details: input.pipelineId
+        ? 'Changed where website leads go'
+        : 'Turned off deals for website leads',
+      changes: { companyId: actor.companyId, ...input },
+    });
+    return this.websiteLeadsSetting(actor.companyId, input.storeId);
   }
 
   /**
@@ -1026,6 +1161,7 @@ export class PipelineService {
       templateKey: string;
       position: number;
       stages: TemplateStage[];
+      websiteLeads?: boolean;
     },
   ) {
     const [row] = await tx
@@ -1036,6 +1172,7 @@ export class PipelineService {
         name: p.name,
         templateKey: p.templateKey,
         position: p.position,
+        websiteLeads: p.websiteLeads ?? false,
       })
       .returning({ id: pipelines.id })
       .execute();

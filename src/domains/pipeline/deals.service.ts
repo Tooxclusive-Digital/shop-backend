@@ -972,7 +972,7 @@ export class DealsService {
 
     const { dealId, createdCustomer, title } = await this.db.transaction(
       async (tx) => {
-        const customer = await this.resolveCustomer(tx, actor, input);
+        const customer = await this.resolveCustomer(tx, actor.companyId, input);
         const lines = await this.products.buildLines(
           tx,
           actor.companyId,
@@ -1068,10 +1068,15 @@ export class DealsService {
     return this.getDetail(actor, dealId);
   }
 
-  private async resolveCustomer(
+  /**
+   * The deal's customer: the one picked, else found by phone, then
+   * email, or created. An existing customer's details are never
+   * changed. Website leads come through here too, with no one signed in.
+   */
+  async resolveCustomer(
     tx: TxOrDb,
-    actor: DealActor,
-    input: CreateDealInput,
+    companyId: string,
+    input: Pick<CreateDealInput, 'storeId' | 'customerId' | 'customer'>,
   ): Promise<{ id: string; created: boolean }> {
     if (input.customerId) {
       const [row] = await tx
@@ -1080,7 +1085,7 @@ export class DealsService {
         .where(
           and(
             eq(customers.id, input.customerId),
-            eq(customers.companyId, actor.companyId),
+            eq(customers.companyId, companyId),
             or(eq(customers.storeId, input.storeId), isNull(customers.storeId)),
           ),
         )
@@ -1101,7 +1106,7 @@ export class DealsService {
       }
       return this.customersService.findOrCreateForGuestCheckout(
         tx,
-        actor.companyId,
+        companyId,
         input.storeId,
         { name, phone, email },
       );
@@ -1113,7 +1118,7 @@ export class DealsService {
         .from(customers)
         .where(
           and(
-            eq(customers.companyId, actor.companyId),
+            eq(customers.companyId, companyId),
             eq(customers.storeId, input.storeId),
             sql`lower(${customers.billingEmail}) = ${email}`,
           ),
@@ -1127,7 +1132,7 @@ export class DealsService {
     const [created] = await tx
       .insert(customers)
       .values({
-        companyId: actor.companyId,
+        companyId: companyId,
         storeId: input.storeId,
         displayName: name,
         type: 'individual',

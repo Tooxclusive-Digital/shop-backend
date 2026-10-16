@@ -34,6 +34,17 @@ export function lagosDayStart(day: string): Date {
   return new Date(`${day}T00:00:00+01:00`);
 }
 
+/** The month after a YYYY-MM month, as YYYY-MM. */
+export function nextMonth(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+}
+
+/** Midnight at the start of a Lagos month (YYYY-MM). */
+export function lagosMonthStart(month: string): Date {
+  return lagosDayStart(`${month}-01`);
+}
+
 export function isDay(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return false;

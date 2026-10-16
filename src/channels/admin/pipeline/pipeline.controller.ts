@@ -20,10 +20,15 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { FollowUpsEnabledGuard } from './follow-ups-enabled.guard';
 import {
+  ApplyTemplateDto,
+  ArchiveStageQueryDto,
+  CreatePipelineDto,
   CreateStageDto,
+  PipelineQueryDto,
+  RenamePipelineDto,
+  ReorderPipelinesDto,
   ReorderStagesDto,
   SetupPipelineDto,
-  StoreQueryDto,
   UpdateStageDto,
 } from './dto/pipeline.dto';
 
@@ -34,13 +39,17 @@ export class PipelineController extends BaseController {
     super();
   }
 
-  /** The store's stages, or the templates to set them up from. */
+  /**
+   * The store's pipelines and one's stages (the first unless one is
+   * named), or the templates to set the first up from.
+   */
   @Get()
   @SetMetadata('permissions', ['deals.read'])
-  get(@CurrentUser() user: User, @Query() query: StoreQueryDto) {
-    return this.pipeline.getPipeline(user, query.storeId);
+  get(@CurrentUser() user: User, @Query() query: PipelineQueryDto) {
+    return this.pipeline.getPipeline(user, query.storeId, query.pipelineId);
   }
 
+  /** The store's first pipeline, from the template picked on first open. */
   @Post('setup')
   @SetMetadata('permissions', ['deals.settings'])
   setup(
@@ -56,6 +65,79 @@ export class PipelineController extends BaseController {
       ip,
     );
   }
+
+  // ---------------- Pipelines ----------------
+
+  @Post('pipelines')
+  @SetMetadata('permissions', ['deals.settings'])
+  createPipeline(
+    @CurrentUser() user: User,
+    @Ip() ip: string,
+    @Body() dto: CreatePipelineDto,
+  ) {
+    return this.pipeline.createPipeline(user, dto, user, ip);
+  }
+
+  @Put('pipelines/order')
+  @SetMetadata('permissions', ['deals.settings'])
+  reorderPipelines(
+    @CurrentUser() user: User,
+    @Ip() ip: string,
+    @Body() dto: ReorderPipelinesDto,
+  ) {
+    return this.pipeline.reorderPipelines(
+      user,
+      dto.storeId,
+      dto.pipelineIds,
+      user,
+      ip,
+    );
+  }
+
+  @Patch('pipelines/:pipelineId')
+  @SetMetadata('permissions', ['deals.settings'])
+  renamePipeline(
+    @CurrentUser() user: User,
+    @Ip() ip: string,
+    @Param('pipelineId', ParseUUIDPipe) pipelineId: string,
+    @Body() dto: RenamePipelineDto,
+  ) {
+    return this.pipeline.renamePipeline(user, pipelineId, dto.name, user, ip);
+  }
+
+  /** Archives the pipeline. Refused while it has live deals. */
+  @Delete('pipelines/:pipelineId')
+  @SetMetadata('permissions', ['deals.settings'])
+  archivePipeline(
+    @CurrentUser() user: User,
+    @Ip() ip: string,
+    @Param('pipelineId', ParseUUIDPipe) pipelineId: string,
+  ) {
+    return this.pipeline.archivePipeline(user, pipelineId, user, ip);
+  }
+
+  /** Gives the pipeline a template's stages, moving deals as mapped. */
+  @Post('pipelines/:pipelineId/apply-template')
+  @SetMetadata('permissions', ['deals.settings'])
+  applyTemplate(
+    @CurrentUser() user: User,
+    @Ip() ip: string,
+    @Param('pipelineId', ParseUUIDPipe) pipelineId: string,
+    @Body() dto: ApplyTemplateDto,
+  ) {
+    return this.pipeline.applyTemplate(user, pipelineId, dto, user, ip);
+  }
+
+  @Get('pipelines/:pipelineId/removed-stages')
+  @SetMetadata('permissions', ['deals.settings'])
+  removedStages(
+    @CurrentUser() user: User,
+    @Param('pipelineId', ParseUUIDPipe) pipelineId: string,
+  ) {
+    return this.pipeline.listRemovedStages(user, pipelineId);
+  }
+
+  // ---------------- Stages ----------------
 
   @Post('stages')
   @SetMetadata('permissions', ['deals.settings'])
@@ -76,7 +158,7 @@ export class PipelineController extends BaseController {
   ) {
     return this.pipeline.reorderStages(
       user,
-      dto.storeId,
+      dto.pipelineId,
       dto.stageIds,
       user,
       ip,
@@ -94,14 +176,34 @@ export class PipelineController extends BaseController {
     return this.pipeline.updateStage(user, stageId, dto, user, ip);
   }
 
-  /** Archives the stage. Refused while it still holds deals. */
+  /**
+   * Removes (archives) the stage. One with deals needs `moveDealsTo`, the
+   * stage they go to first.
+   */
   @Delete('stages/:stageId')
   @SetMetadata('permissions', ['deals.settings'])
   archiveStage(
     @CurrentUser() user: User,
     @Ip() ip: string,
     @Param('stageId', ParseUUIDPipe) stageId: string,
+    @Query() query: ArchiveStageQueryDto,
   ) {
-    return this.pipeline.archiveStage(user, stageId, user, ip);
+    return this.pipeline.archiveStage(
+      user,
+      stageId,
+      { moveDealsTo: query.moveDealsTo },
+      user,
+      ip,
+    );
+  }
+
+  @Post('stages/:stageId/restore')
+  @SetMetadata('permissions', ['deals.settings'])
+  restoreStage(
+    @CurrentUser() user: User,
+    @Ip() ip: string,
+    @Param('stageId', ParseUUIDPipe) stageId: string,
+  ) {
+    return this.pipeline.restoreStage(user, stageId, user, ip);
   }
 }

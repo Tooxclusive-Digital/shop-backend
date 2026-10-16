@@ -44,15 +44,16 @@ export type DealAttachment = {
 };
 
 /**
- * One row per store that has set up its pipeline.
+ * A board of stages within a store: "Retail", "Hotels and corporate".
  *
- * Its existence is what "set up" means: the board offers the template
- * picker until a row is here. The template is kept so support can see
- * where a store's stages came from; the stages themselves are the
- * merchant's to change after that.
+ * A store has one or more; the first is made from the template picked on
+ * first open. Each starts from a template (or a copy of another of the
+ * store's pipelines) and is the merchant's to change after that. The
+ * template is kept so support can see where its stages came from.
+ * Archived rather than deleted, like stages.
  */
-export const pipelineSettings = pgTable(
-  'pipeline_settings',
+export const pipelines = pgTable(
+  'pipelines',
   {
     id: uuid('id').primaryKey().$defaultFn(defaultId),
 
@@ -64,7 +65,11 @@ export const pipelineSettings = pgTable(
       .notNull()
       .references(() => stores.id, { onDelete: 'cascade' }),
 
+    name: varchar('name', { length: 60 }).notNull(),
     templateKey: varchar('template_key', { length: 40 }).notNull(),
+    position: integer('position').notNull().default(0),
+
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
 
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
@@ -73,14 +78,23 @@ export const pipelineSettings = pgTable(
       .defaultNow()
       .notNull(),
   },
-  (t) => [uniqueIndex('pipeline_settings_store_uq').on(t.storeId)],
+  (t) => [
+    index('pipelines_store_position_idx').on(t.storeId, t.position),
+    // Target of stages' (store_id, pipeline_id) foreign key, which stops
+    // a stage sitting in another store's pipeline.
+    unique('pipelines_store_id_uq').on(t.storeId, t.id),
+    uniqueIndex('pipelines_store_name_uq')
+      .on(t.storeId, sql`lower(${t.name})`)
+      .where(sql`${t.archivedAt} IS NULL`),
+  ],
 );
 
 /**
- * A store's stages. One pipeline per store, so no pipelines table yet.
+ * A pipeline's stages.
  *
  * Archived rather than deleted: a closed deal keeps pointing at the stage
- * it closed in, and reports still need its name.
+ * it closed in, reports still need its name, and a removed stage can be
+ * restored.
  */
 export const pipelineStages = pgTable(
   'pipeline_stages',
@@ -94,6 +108,8 @@ export const pipelineStages = pgTable(
     storeId: uuid('store_id')
       .notNull()
       .references(() => stores.id, { onDelete: 'cascade' }),
+
+    pipelineId: uuid('pipeline_id').notNull(),
 
     name: varchar('name', { length: 60 }).notNull(),
     position: integer('position').notNull(),
@@ -119,6 +135,10 @@ export const pipelineStages = pgTable(
       .default(sql`'[]'::jsonb`),
 
     archivedAt: timestamp('archived_at', { withTimezone: true }),
+    // Who removed it, for the "removed stages" list in Settings.
+    archivedByUserId: uuid('archived_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
 
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
@@ -128,10 +148,17 @@ export const pipelineStages = pgTable(
       .notNull(),
   },
   (t) => [
-    index('pipeline_stages_store_position_idx').on(t.storeId, t.position),
-    // Target of deals' (store_id, stage_id) foreign key, which is what
-    // stops a deal sitting in another store's stage.
+    index('pipeline_stages_pipeline_position_idx').on(t.pipelineId, t.position),
+    foreignKey({
+      name: 'pipeline_stages_store_pipeline_fk',
+      columns: [t.storeId, t.pipelineId],
+      foreignColumns: [pipelines.storeId, pipelines.id],
+    }),
+    // Targets of deals' (store_id, stage_id) and (pipeline_id, stage_id)
+    // foreign keys, which stop a deal sitting in another store's or
+    // another pipeline's stage.
     unique('pipeline_stages_store_id_uq').on(t.storeId, t.id),
+    unique('pipeline_stages_pipeline_id_uq').on(t.pipelineId, t.id),
   ],
 );
 
@@ -158,6 +185,7 @@ export const deals = pgTable(
       .notNull()
       .references(() => customers.id, { onDelete: 'cascade' }),
 
+    pipelineId: uuid('pipeline_id').notNull(),
     stageId: uuid('stage_id').notNull(),
 
     title: varchar('title', { length: 160 }).notNull(),
@@ -222,8 +250,16 @@ export const deals = pgTable(
       columns: [t.storeId, t.stageId],
       foreignColumns: [pipelineStages.storeId, pipelineStages.id],
     }),
+    foreignKey({
+      name: 'deals_pipeline_stage_fk',
+      columns: [t.pipelineId, t.stageId],
+      foreignColumns: [pipelineStages.pipelineId, pipelineStages.id],
+    }),
     index('deals_store_stage_idx')
       .on(t.storeId, t.stageId)
+      .where(sql`${t.archivedAt} IS NULL`),
+    index('deals_pipeline_idx')
+      .on(t.pipelineId)
       .where(sql`${t.archivedAt} IS NULL`),
     index('deals_owner_follow_up_idx').on(
       t.companyId,

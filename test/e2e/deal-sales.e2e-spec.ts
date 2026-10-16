@@ -145,7 +145,7 @@ describe('deals connected to sales', () => {
         async (id: string) => pluginOn && id === companyId,
       ),
     } as any);
-    dealQuotes = new DealQuotesService(db, access, quotes as any);
+    dealQuotes = new DealQuotesService(db, access, quotes as any, moves, audit);
     // The real quote maths (lines, VAT, totals); everything around it is
     // stubbed.
     quoteService = new QuoteService(
@@ -647,6 +647,206 @@ describe('deals connected to sales', () => {
       const detail = await deals.getDetail(rep, deal);
       expect(detail.sales.quotes).toHaveLength(1);
       expect(detail.sales.quotes[0].totalMinor).toBe(148_000_000);
+    });
+  });
+
+  describe('adding an existing quote', () => {
+    const customerOf = async (dealId: string) =>
+      (
+        await pool.query(`SELECT customer_id FROM deals WHERE id = $1`, [
+          dealId,
+        ])
+      ).rows[0].customer_id as string;
+
+    /** A quote made on the Quotes page: priced, with two lines. */
+    const existingQuote = async (
+      q: {
+        customerId?: string | null;
+        email?: string;
+        sentAt?: Date | null;
+        orderId?: string | null;
+        dealId?: string | null;
+        status?: string;
+        deleted?: boolean;
+      } = {},
+    ) => {
+      const id = randomUUID();
+      await pool.query(
+        `INSERT INTO quote_requests (id, company_id, store_id, customer_id, customer_email, quote_number, status, total_minor, currency, sent_at, converted_order_id, deal_id, deleted_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 150000, 'NGN', $8, $9, $10, $11)`,
+        [
+          id,
+          companyId,
+          storeId,
+          q.customerId ?? null,
+          q.email ?? 'someone@example.test',
+          `QT-${id.slice(0, 6)}`,
+          q.status ?? 'new',
+          q.sentAt ?? null,
+          q.orderId ?? null,
+          q.dealId ?? null,
+          q.deleted ? new Date() : null,
+        ],
+      );
+      await pool.query(
+        `INSERT INTO quote_request_items (id, quote_request_id, name_snapshot, variant_snapshot, quantity, position, unit_price_minor)
+         VALUES (gen_random_uuid(), $1, 'Velvet sofa', 'Emerald', 1, 1, 100000),
+                (gen_random_uuid(), $1, 'Side table', NULL, 2, 2, 25000)`,
+        [id],
+      );
+      return id;
+    };
+
+    it("lists the customer's quotes that aren't on a deal", async () => {
+      const deal = await newDeal('Enquiry', 'kemi.attach@example.test');
+      const customerId = await customerOf(deal);
+      const theirs = await existingQuote({ customerId });
+      // No customer linked, but sent to their email.
+      const byEmail = await existingQuote({
+        email: 'Kemi.Attach@example.test',
+      });
+      // Not offered: someone else's, on another deal, deleted, archived.
+      await existingQuote({ email: 'other@example.test' });
+      await existingQuote({ customerId, dealId: await newDeal() });
+      await existingQuote({ customerId, deleted: true });
+      await existingQuote({ customerId, status: 'archived' });
+
+      const { quotes: offered } = await dealQuotes.attachable(rep, deal);
+      expect(offered.map((q) => q.id).sort()).toEqual([theirs, byEmail].sort());
+      expect(offered[0]).toMatchObject({
+        totalMinor: 15_000_000,
+        moveTo: null,
+      });
+    });
+
+    it("brings in the quote's products and total, over a typed value", async () => {
+      // Added with a typed value of ₦1,480,000 and no products.
+      const deal = await newDeal('Enquiry', 'tobi.attach@example.test');
+      const quoteId = await existingQuote({
+        email: 'tobi.attach@example.test',
+      });
+
+      const r = await dealQuotes.attach(rep, deal, quoteId);
+      expect(r).toEqual({ quoteId, movedTo: null });
+
+      const { rows: q } = await pool.query(
+        `SELECT deal_id, customer_id FROM quote_requests WHERE id = $1`,
+        [quoteId],
+      );
+      expect(q[0].deal_id).toBe(deal);
+      expect(q[0].customer_id).toBe(await customerOf(deal));
+
+      const { rows: d } = await pool.query(
+        `SELECT value_minor, value_follows_products FROM deals WHERE id = $1`,
+        [deal],
+      );
+      expect(d[0]).toEqual({
+        value_minor: '15000000',
+        value_follows_products: true,
+      });
+      const { rows: lines } = await pool.query(
+        `SELECT name, quantity, unit_price_minor FROM deal_products
+         WHERE deal_id = $1 ORDER BY position`,
+        [deal],
+      );
+      expect(lines).toEqual([
+        {
+          name: 'Velvet sofa — Emerald',
+          quantity: 1,
+          unit_price_minor: '10000000',
+        },
+        { name: 'Side table', quantity: 2, unit_price_minor: '2500000' },
+      ]);
+
+      const { rows: log } = await pool.query(
+        `SELECT meta FROM deal_activities
+         WHERE deal_id = $1 AND type = 'field_change'`,
+        [deal],
+      );
+      expect(log[0].meta).toMatchObject({
+        field: 'quote',
+        quoteId,
+        attached: true,
+      });
+
+      // A second click changes nothing.
+      expect(await dealQuotes.attach(rep, deal, quoteId)).toEqual({
+        quoteId,
+        movedTo: null,
+      });
+    });
+
+    it('catches up with a quote that was already sent', async () => {
+      const deal = await newDeal('Enquiry');
+      const quoteId = await existingQuote({
+        customerId: await customerOf(deal),
+        sentAt: new Date(),
+      });
+      const { quotes: offered } = await dealQuotes.attachable(rep, deal);
+      expect(offered.find((q) => q.id === quoteId)?.moveTo).toBe('Quote sent');
+
+      expect(await dealQuotes.attach(rep, deal, quoteId)).toEqual({
+        quoteId,
+        movedTo: 'Quote sent',
+      });
+      expect(await stageOf(deal)).toBe('Quote sent');
+    });
+
+    it('catches up to the furthest stage a paid quote has reached', async () => {
+      const deal = await newDeal('Enquiry');
+      const orderId = randomUUID();
+      await pool.query(
+        `INSERT INTO orders (id, order_number, company_id, store_id, status, channel, currency, subtotal, discount_total, tax_total, shipping_total, total)
+         VALUES ($1, $2, $3, $4, 'pending_payment', 'manual', 'NGN', 0, 0, 0, 0, 0)`,
+        [orderId, `ORD-${orderId.slice(0, 6)}`, companyId, storeId],
+      );
+      await pool.query(
+        `INSERT INTO payments (id, company_id, order_id, method, currency, amount_minor, status)
+         VALUES (gen_random_uuid(), $1, $2, 'bank_transfer', 'NGN', 50000000, 'succeeded')`,
+        [companyId, orderId],
+      );
+      const quoteId = await existingQuote({
+        customerId: await customerOf(deal),
+        sentAt: new Date(),
+        orderId,
+      });
+
+      // Sent, converted and deposit paid: Confirmed, in one move.
+      expect((await dealQuotes.attach(rep, deal, quoteId)).movedTo).toBe(
+        'Confirmed',
+      );
+      expect(await stageOf(deal)).toBe('Confirmed');
+      const { rows } = await pool.query(
+        `SELECT count(*)::int AS n FROM deal_activities
+         WHERE deal_id = $1 AND type = 'stage_change'`,
+        [deal],
+      );
+      expect(rows[0].n).toBe(1);
+    });
+
+    it('never moves a deal back to where the quote is', async () => {
+      const deal = await newDeal('Deciding');
+      const quoteId = await existingQuote({
+        customerId: await customerOf(deal),
+        sentAt: new Date(),
+      });
+      expect((await dealQuotes.attach(rep, deal, quoteId)).movedTo).toBe(null);
+      expect(await stageOf(deal)).toBe('Deciding');
+    });
+
+    it("refuses another customer's quote, or one on another deal", async () => {
+      const deal = await newDeal('Enquiry');
+      const others = await existingQuote({ email: 'other@example.test' });
+      await expect(dealQuotes.attach(rep, deal, others)).rejects.toThrow(
+        'That quote is for another customer',
+      );
+      const taken = await existingQuote({
+        customerId: await customerOf(deal),
+        dealId: await newDeal(),
+      });
+      await expect(dealQuotes.attach(rep, deal, taken)).rejects.toThrow(
+        'That quote is already on another deal',
+      );
     });
   });
 });

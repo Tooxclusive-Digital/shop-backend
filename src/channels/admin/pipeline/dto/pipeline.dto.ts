@@ -740,6 +740,11 @@ export class BulkDealsDto {
 
 // ---------------- Quotes from a deal ----------------
 
+export class AttachDealQuoteDto {
+  @IsUUID()
+  quoteId!: string;
+}
+
 export class CreateDealQuoteDto {
   /** Needed when the customer has no email on file. */
   @IsOptional()

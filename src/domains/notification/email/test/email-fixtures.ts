@@ -191,6 +191,7 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
           dealTitle: 'Bedding for 24 rooms',
           storeName: 'Ivory Lane Abuja',
           stageName: 'Enquiry',
+          noOwner: true,
           url: 'https://app.salescenta.com/sales/pipeline/3',
         },
         {

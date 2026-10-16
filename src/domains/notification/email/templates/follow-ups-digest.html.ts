@@ -19,6 +19,8 @@ export interface FollowUpsDigestRow {
   stageName: string;
   /** Overdue rows only. */
   daysOverdue?: number;
+  /** On nobody yet: in a manager's summary, to hand out. */
+  noOwner?: boolean;
   url?: string;
 }
 
@@ -88,7 +90,7 @@ const plainLink = (label: string, href?: string) =>
 function line(r: FollowUpsDigestRow): ItemLine {
   return {
     name: `${plainLink(r.customerName, r.url)}<span style="font-weight:400;color:${EMAIL_COLORS.muted}"> · ${esc(r.dealTitle)}</span>`,
-    detail: `<span style="color:${EMAIL_COLORS.copy}">${esc(r.note?.trim() || 'Follow up')}</span><br>${esc(r.storeName)} · ${esc(r.stageName)}`,
+    detail: `<span style="color:${EMAIL_COLORS.copy}">${esc(r.note?.trim() || 'Follow up')}</span><br>${esc(r.storeName)} · ${esc(r.stageName)}${r.noOwner ? ` · <strong style="color:${EMAIL_COLORS.copy}">No owner yet</strong>` : ''}`,
     amount: r.daysOverdue ? `${plural(r.daysOverdue, 'day')} overdue` : '',
   };
 }

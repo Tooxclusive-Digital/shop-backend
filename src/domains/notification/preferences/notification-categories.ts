@@ -9,6 +9,7 @@ export const NOTIFICATION_CATEGORIES = [
   'orders',
   'dispatch',
   'bookings',
+  'follow_ups',
   'billing',
   'news',
 ] as const;
@@ -39,6 +40,11 @@ export const CATEGORY_META: Record<
     label: 'Bookings',
     description:
       "New bookings, booking requests and cancellations. Emails come when you're on a store's email list.",
+  },
+  follow_ups: {
+    label: 'Follow-ups',
+    description:
+      "At 8:00, the follow-ups you have due and overdue, and any deal whose needed-by date is close but isn't confirmed. Only on days you have some.",
   },
   billing: {
     label: 'Billing',
@@ -80,6 +86,9 @@ const TYPE_CATEGORY: Record<string, NotificationCategory> = {
   new_booking: 'bookings',
   new_booking_request: 'bookings',
   booking_cancelled: 'bookings',
+
+  follow_ups_due: 'follow_ups',
+  deals_needed_soon: 'follow_ups',
 };
 
 export function categoryForType(

@@ -35,7 +35,11 @@ export class NotificationPreferencesService {
 
   // ── A person's choices ──────────────────────────────────────────────
 
-  async getForUser(userId: string) {
+  /** `hide` leaves out categories for what the company doesn't use. */
+  async getForUser(
+    userId: string,
+    opts: { hide?: NotificationCategory[] } = {},
+  ) {
     const [user] = await this.db
       .select({ allowMarketingEmails: users.allowMarketingEmails })
       .from(users)
@@ -51,17 +55,20 @@ export class NotificationPreferencesService {
       .execute();
     const byCategory = new Map(rows.map((r) => [r.category, r]));
 
-    return NOTIFICATION_CATEGORIES.map((category) => {
-      const row = byCategory.get(category);
-      return {
-        category,
-        ...CATEGORY_META[category],
-        email:
-          row?.email ??
-          (category === 'news' ? !!user.allowMarketingEmails : true),
-        push: row?.push ?? true,
-      };
-    });
+    const hidden = new Set(opts.hide ?? []);
+    return NOTIFICATION_CATEGORIES.filter((c) => !hidden.has(c)).map(
+      (category) => {
+        const row = byCategory.get(category);
+        return {
+          category,
+          ...CATEGORY_META[category],
+          email:
+            row?.email ??
+            (category === 'news' ? !!user.allowMarketingEmails : true),
+          push: row?.push ?? true,
+        };
+      },
+    );
   }
 
   async setForUser(

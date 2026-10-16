@@ -1065,6 +1065,27 @@
       "when": 1791897425730,
       "tag": "0151_add_addon_grants_plugin",
       "breakpoints": true
+    },
+    {
+      "idx": 152,
+      "version": "7",
+      "when": 1792008085398,
+      "tag": "0152_add_follow_ups_pipeline",
+      "breakpoints": true
+    },
+    {
+      "idx": 153,
+      "version": "7",
+      "when": 1792021541593,
+      "tag": "0153_add_deal_products",
+      "breakpoints": true
+    },
+    {
+      "idx": 154,
+      "version": "7",
+      "when": 1792053062089,
+      "tag": "0154_fix_deal_value_follows_products",
+      "breakpoints": true
     }
   ]
 }

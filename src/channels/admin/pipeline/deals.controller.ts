@@ -28,6 +28,7 @@ import { FollowUpsEnabledGuard } from './follow-ups-enabled.guard';
 import {
   ActivitiesQueryDto,
   AddCollaboratorDto,
+  AttachDealQuoteDto,
   CreateDealQuoteDto,
   ArchiveDealDto,
   BoardQueryDto,
@@ -235,6 +236,32 @@ export class DealsController extends BaseController {
     @Body() dto: CreateDealQuoteDto,
   ) {
     return this.dealQuotes.create(user, dealId, dto, user, ip);
+  }
+
+  /** The customer's existing quotes that could be added to the deal. */
+  @Get(':dealId/quotes/attachable')
+  @SetMetadata('permissions', ['deals.update', 'quotes.read'])
+  attachableQuotes(
+    @CurrentUser() user: User,
+    @Param('dealId', ParseUUIDPipe) dealId: string,
+  ) {
+    return this.dealQuotes.attachable(user, dealId);
+  }
+
+  /**
+   * Adds one of the customer's existing quotes to the deal, which takes
+   * its products and value, and catches up with how far the quote has
+   * got.
+   */
+  @Post(':dealId/quotes/attach')
+  @SetMetadata('permissions', ['deals.update', 'quotes.read'])
+  attachQuote(
+    @CurrentUser() user: User,
+    @Ip() ip: string,
+    @Param('dealId', ParseUUIDPipe) dealId: string,
+    @Body() dto: AttachDealQuoteDto,
+  ) {
+    return this.dealQuotes.attach(user, dealId, dto.quoteId, user, ip);
   }
 
   // ---------------- People ----------------

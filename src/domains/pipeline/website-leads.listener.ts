@@ -1,11 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
-import { parsePhoneNumberFromString } from 'libphonenumber-js';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
-  contactMessages,
   dealActivities,
   deals,
   pipelineStages,
@@ -35,44 +33,41 @@ type Lead = {
   storeId: string;
   name: string | null;
   email: string | null;
-  phone: string | null;
   /** The deal's name when it opens one. */
   title: string;
   /** The customer's own words, for the timeline. */
   body: string | null;
-  /**
-   * Their subject line: the new deal's name, or above the message when
-   * it goes on a deal they already have.
-   */
-  subject?: string | null;
-  /** What it came from, on the timeline row: the message or the quote. */
+  /** What it came from, on the timeline row: the quote. */
   meta: Record<string, unknown>;
-  /** The follow-up an existing deal gets, so the reply isn't missed. */
-  reply: string;
   /**
-   * Whether the message or quote is on a deal already. Asked under the
-   * store's lock, so a repeated event opens nothing.
+   * Whether the quote is on a deal already. Asked under the store's
+   * lock, so a repeated event opens nothing.
    */
   taken: (tx: TxOrDb) => Promise<boolean>;
-  /** Puts the message or quote on its deal. */
+  /** Puts the quote on its deal. */
   link: (tx: TxOrDb, dealId: string, customerId: string) => Promise<void>;
 };
 
 const LIVE_TYPES = ['open', 'on_hold'] as const;
 
 /**
- * Website enquiries and storefront quote requests, as deals: each opens
- * one in the store's website-leads pipeline (Settings → Pipelines), at
- * its first stage, owned by the lead owner set there or by nobody, with
- * the stage's first follow-up. Someone with a live deal already gets the
- * message on that deal instead, and a follow-up to reply.
+ * Storefront quote requests, as deals: each opens one in the store's
+ * website-leads pipeline (Settings → Pipelines), at its first stage,
+ * owned by the lead owner set there or by nobody, with the stage's first
+ * follow-up. Someone with a live deal already gets the request on that
+ * deal instead, and a follow-up to reply.
  *
- * The customer is found by phone, then email, or created; an existing
- * customer's details are never changed.
+ * Contact form messages don't open deals: most aren't sales (pitches,
+ * spam, questions), and a pipeline full of them is no use (Tyler,
+ * 2026-10-17). They stay where they were, emailed to the store and kept
+ * in its contact messages.
  *
- * Events arrive after the message or quote has committed, and the
- * merchant's email has already gone. A failure here is logged and
- * reaches no one; only companies with Follow-ups on get deals.
+ * The customer is found by email or created; an existing customer's
+ * details are never changed.
+ *
+ * Events arrive after the quote has committed, and the merchant's email
+ * has already gone. A failure here is logged and reaches no one; only
+ * companies with Follow-ups on get deals.
  */
 @Injectable()
 export class WebsiteLeads {
@@ -86,52 +81,6 @@ export class WebsiteLeads {
     private readonly companySettings: CompanySettingsService,
     private readonly cache: CacheService,
   ) {}
-
-  @OnEvent('enquiry.received', { async: true })
-  async onEnquiry(e: DomainEventPayloads['enquiry.received']) {
-    await this.safely('enquiry.received', async () => {
-      const [m] = await this.db
-        .select()
-        .from(contactMessages)
-        .where(
-          and(
-            eq(contactMessages.companyId, e.companyId),
-            eq(contactMessages.id, e.contactMessageId),
-          ),
-        )
-        .limit(1)
-        .execute();
-      if (!m || m.dealId) return;
-
-      await this.take({
-        companyId: e.companyId,
-        storeId: e.storeId,
-        name: m.name,
-        email: m.email,
-        phone: m.phone,
-        title: m.subject?.trim() || 'Website enquiry',
-        subject: m.subject?.trim() || null,
-        body: enquiryBody(m),
-        meta: { contactMessageId: m.id },
-        reply: 'Reply to their website enquiry',
-        taken: async (tx) => {
-          const [row] = await tx
-            .select({ dealId: contactMessages.dealId })
-            .from(contactMessages)
-            .where(eq(contactMessages.id, m.id))
-            .execute();
-          return !!row?.dealId;
-        },
-        link: async (tx, dealId) => {
-          await tx
-            .update(contactMessages)
-            .set({ dealId, updatedAt: new Date() })
-            .where(eq(contactMessages.id, m.id))
-            .execute();
-        },
-      });
-    });
-  }
 
   @OnEvent('quote.requested', { async: true })
   async onQuoteRequested(e: DomainEventPayloads['quote.requested']) {
@@ -177,14 +126,12 @@ export class WebsiteLeads {
         storeId: e.storeId,
         name: q.name,
         email: q.email,
-        phone: null,
         title:
           titleFromLines(
             items.map((i) => ({ name: lineName(i.name, i.variant) })),
           ) ?? 'Quote request',
         body: q.note?.trim() || null,
         meta: { quoteId: q.id, quoteNumber: q.quoteNumber },
-        reply: 'Reply to their quote request',
         taken: async (tx) => {
           const [row] = await tx
             .select({ dealId: quoteRequests.dealId })
@@ -222,7 +169,7 @@ export class WebsiteLeads {
     }
 
     const result = await this.db.transaction(async (tx) => {
-      // One lead at a time per store: two messages from the same person
+      // One lead at a time per store: two requests from the same person
       // at once find the same deal, rather than opening two.
       await tx.execute(
         sql`SELECT ${stores.id} FROM ${stores} WHERE ${stores.id} = ${lead.storeId} FOR UPDATE`,
@@ -239,7 +186,6 @@ export class WebsiteLeads {
         customer: {
           name: lead.name?.trim() || lead.email || 'Website visitor',
           email: lead.email,
-          phone: usablePhone(lead.phone),
         },
       });
 
@@ -287,7 +233,7 @@ export class WebsiteLeads {
   }
 
   /**
-   * The message on the deal they already have, and a follow-up to reply
+   * The request on the deal they already have, and a follow-up to reply
    * by tomorrow unless one is already due by then.
    */
   private async addToDeal(
@@ -301,9 +247,7 @@ export class WebsiteLeads {
         companyId: lead.companyId,
         dealId: deal.id,
         type: 'note',
-        body: lead.subject
-          ? [`Subject: ${lead.subject}`, lead.body].filter(Boolean).join('\n\n')
-          : lead.body,
+        body: lead.body,
         createdByUserId: null,
         meta: { source: 'website', ...lead.meta },
       })
@@ -329,7 +273,7 @@ export class WebsiteLeads {
         companyId: lead.companyId,
         dealId: deal.id,
         day: tomorrow,
-        body: lead.reply,
+        body: 'Reply to their quote request',
         assignedToUserId: deal.ownerUserId,
         createdByUserId: null,
       });
@@ -446,18 +390,4 @@ export class WebsiteLeads {
       );
     }
   }
-}
-
-/** A phone worth matching on, or none: a typo shouldn't lose the lead. */
-function usablePhone(raw: string | null) {
-  const phone = raw?.trim();
-  if (!phone) return null;
-  return parsePhoneNumberFromString(phone, 'NG')?.isPossible() ? phone : null;
-}
-
-/** The message as the merchant reads it on the deal. */
-function enquiryBody(m: { company: string | null; message: string }) {
-  return [m.company?.trim() && `Company: ${m.company.trim()}`, m.message.trim()]
-    .filter(Boolean)
-    .join('\n\n');
 }

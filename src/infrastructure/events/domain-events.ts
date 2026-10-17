@@ -13,12 +13,6 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 export type DomainEventPayloads = {
   /** A storefront in quote mode received a quote request. */
   'quote.requested': { companyId: string; storeId: string; quoteId: string };
-  /** A storefront's contact form sent a message that wasn't spam. */
-  'enquiry.received': {
-    companyId: string;
-    storeId: string;
-    contactMessageId: string;
-  };
   /** A quote went to the customer (today: emailed from the admin). */
   'quote.sent': {
     companyId: string;

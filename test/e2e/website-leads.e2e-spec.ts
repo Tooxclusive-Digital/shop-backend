@@ -1,8 +1,8 @@
 /**
- * Website leads, against a real database: storefront enquiries and quote
- * requests opening deals in the store's website-leads pipeline, the
- * setting that picks the pipeline and owner, and what happens to someone
- * who already has a deal.
+ * Website leads, against a real database: storefront quote requests
+ * opening deals in the store's website-leads pipeline, the setting that
+ * picks the pipeline and owner, and what happens to someone who already
+ * has a deal. Contact form messages open nothing (see WebsiteLeads).
  */
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
@@ -144,46 +144,45 @@ describe('website leads', () => {
   });
 
   let n = 0;
-  /** A storefront contact message, saved as the mail service saves it. */
-  const enquiry = async (
-    m: {
-      name?: string | null;
-      email?: string;
-      phone?: string | null;
-      subject?: string | null;
-      company?: string | null;
-      message?: string;
-    } = {},
+  /**
+   * A storefront quote request with two priced lines (whole naira), saved
+   * as the quote service saves it, then its event.
+   */
+  const quoteRequest = async (
+    r: { name?: string; email?: string; note?: string | null } = {},
   ) => {
     const id = randomUUID();
     n++;
     await pool.query(
-      `INSERT INTO contact_messages (id, company_id, store_id, name, email, phone, subject, company, message)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      `INSERT INTO quote_requests (id, company_id, store_id, customer_email, customer_name, customer_note, quote_number, total_minor, currency)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 150000, 'NGN')`,
       [
         id,
         companyId,
         storeId,
-        m.name === undefined ? `Visitor ${n}` : m.name,
-        m.email ?? `visitor${n}@example.test`,
-        m.phone === undefined ? null : m.phone,
-        m.subject === undefined ? null : m.subject,
-        m.company ?? null,
-        m.message ?? 'Do you deliver to Lekki?',
+        r.email ?? `buyer${n}@example.test`,
+        r.name ?? `Buyer ${n}`,
+        r.note ?? null,
+        `QT-${id.slice(0, 6)}`,
       ],
     );
+    await pool.query(
+      `INSERT INTO quote_request_items (id, quote_request_id, name_snapshot, variant_snapshot, quantity, position, unit_price_minor)
+       VALUES (gen_random_uuid(), $1, 'Velvet sofa', 'Emerald', 1, 1, 100000),
+              (gen_random_uuid(), $1, 'Side table', NULL, 2, 2, 25000)`,
+      [id],
+    );
+    await leads.onQuoteRequested({ companyId, storeId, quoteId: id });
     return id;
   };
 
-  const receive = (contactMessageId: string) =>
-    leads.onEnquiry({ companyId, storeId, contactMessageId });
-
-  const dealOfMessage = async (id: string) =>
+  const quoteRow = async (id: string) =>
     (
-      await pool.query(`SELECT deal_id FROM contact_messages WHERE id = $1`, [
-        id,
-      ])
-    ).rows[0].deal_id as string | null;
+      await pool.query(
+        `SELECT deal_id, customer_id FROM quote_requests WHERE id = $1`,
+        [id],
+      )
+    ).rows[0] as { deal_id: string | null; customer_id: string | null };
 
   const dealRow = async (dealId: string) =>
     (
@@ -274,265 +273,32 @@ describe('website leads', () => {
     });
   });
 
-  describe('an enquiry', () => {
-    it('opens a deal at the first stage with a follow-up tomorrow', async () => {
-      const id = await enquiry({
+  describe('a quote request', () => {
+    it('opens a deal with its lines and total, and a follow-up tomorrow', async () => {
+      const quoteId = await quoteRequest({
         name: 'Chiamaka Obi',
         email: 'Chiamaka@Example.test',
-        phone: '0803 111 2001',
-        subject: 'Dining chairs for a restaurant',
-        company: 'Obi Kitchens',
-        message: 'We need 40 chairs by December.',
+        note: 'For a new flat',
       });
-      await receive(id);
+      const q = await quoteRow(quoteId);
+      expect(q.deal_id).toBeTruthy();
 
-      const dealId = await dealOfMessage(id);
-      expect(dealId).toBeTruthy();
-      const deal = await dealRow(dealId!);
+      const deal = await dealRow(q.deal_id!);
       expect(deal).toMatchObject({
-        title: 'Dining chairs for a restaurant',
+        title: 'Velvet sofa — Emerald and 1 more',
         source: 'website',
         stage_name: 'New',
         pipeline_name: 'Sales',
         owner_user_id: null,
         created_by_user_id: null,
-      });
-      expect(await openFollowUps(dealId!)).toEqual([
-        { body: null, assigned_to_user_id: null, day: addDays(today, 1) },
-      ]);
-
-      const { rows: created } = await pool.query(
-        `SELECT body, meta FROM deal_activities
-         WHERE deal_id = $1 AND type = 'created'`,
-        [dealId],
-      );
-      expect(created[0].meta).toMatchObject({
-        source: 'website',
-        stageName: 'New',
-        contactMessageId: id,
-      });
-      expect(created[0].body).toBe(
-        'Company: Obi Kitchens\n\nWe need 40 chairs by December.',
-      );
-
-      const { rows: customer } = await pool.query(
-        `SELECT display_name, billing_email, phone FROM customers WHERE id = $1`,
-        [deal.customer_id],
-      );
-      expect(customer[0]).toEqual({
-        display_name: 'Chiamaka Obi',
-        billing_email: 'chiamaka@example.test',
-        phone: '+2348031112001',
-      });
-    });
-
-    it('opens one deal however often the event comes', async () => {
-      const id = await enquiry({ phone: '0803 111 2002' });
-      await receive(id);
-      const dealId = await dealOfMessage(id);
-      await receive(id);
-      const { rows } = await pool.query(
-        `SELECT count(*)::int AS n FROM deals d
-         JOIN customers c ON c.id = d.customer_id
-         WHERE d.store_id = $1 AND c.phone = '+2348031112002'`,
-        [storeId],
-      );
-      expect(rows[0].n).toBe(1);
-      expect(await dealOfMessage(id)).toBe(dealId);
-    });
-
-    it('adds a second message to the deal they already have', async () => {
-      const first = await enquiry({ phone: '0803 111 2003' });
-      await receive(first);
-      const dealId = (await dealOfMessage(first))!;
-
-      const second = await enquiry({
-        phone: '0803 111 2003',
-        subject: 'Chairs',
-        message: 'Any update on the chairs?',
-      });
-      await receive(second);
-      expect(await dealOfMessage(second)).toBe(dealId);
-
-      const { rows } = await pool.query(
-        `SELECT body, meta, created_by_user_id FROM deal_activities
-         WHERE deal_id = $1 AND type = 'note'`,
-        [dealId],
-      );
-      expect(rows).toEqual([
-        {
-          body: 'Subject: Chairs\n\nAny update on the chairs?',
-          meta: { source: 'website', contactMessageId: second },
-          created_by_user_id: null,
-        },
-      ]);
-      // Already due tomorrow, from the first: no second follow-up.
-      expect(await openFollowUps(dealId)).toHaveLength(1);
-    });
-
-    it('asks for a reply when their deal has nothing due soon', async () => {
-      const first = await enquiry({ phone: '0803 111 2004' });
-      await receive(first);
-      const dealId = (await dealOfMessage(first))!;
-      await pool.query(
-        `UPDATE deal_activities SET due_at = due_at + interval '10 days'
-         WHERE deal_id = $1 AND type = 'follow_up'`,
-        [dealId],
-      );
-      await pool.query(`UPDATE deals SET owner_user_id = $2 WHERE id = $1`, [
-        dealId,
-        repId,
-      ]);
-
-      await receive(await enquiry({ phone: '0803 111 2004' }));
-      expect((await openFollowUps(dealId))[0]).toEqual({
-        body: 'Reply to their website enquiry',
-        assigned_to_user_id: repId,
-        day: addDays(today, 1),
-      });
-      const deal = await dealRow(dealId);
-      expect(deal.next_follow_up_at.toISOString()).toBe(
-        new Date(`${addDays(today, 1)}T00:00:00+01:00`).toISOString(),
-      );
-    });
-
-    it("never changes an existing customer's details", async () => {
-      const customerId = randomUUID();
-      await pool.query(
-        `INSERT INTO customers (id, company_id, store_id, display_name, first_name, billing_email, phone, type)
-         VALUES ($1, $2, $3, 'Ngozi Eze', 'Ngozi', 'ngozi@old.test', '+2348031112005', 'individual')`,
-        [customerId, companyId, storeId],
-      );
-      const id = await enquiry({
-        name: 'N. Eze',
-        email: 'ngozi@new.test',
-        phone: '0803 111 2005',
-      });
-      await receive(id);
-
-      expect((await dealRow((await dealOfMessage(id))!)).customer_id).toBe(
-        customerId,
-      );
-      const { rows } = await pool.query(
-        `SELECT display_name, billing_email FROM customers WHERE id = $1`,
-        [customerId],
-      );
-      expect(rows[0]).toEqual({
-        display_name: 'Ngozi Eze',
-        billing_email: 'ngozi@old.test',
-      });
-    });
-
-    it('still opens a deal when the phone number is mistyped', async () => {
-      const id = await enquiry({
-        name: 'Kelechi',
-        email: 'kelechi@example.test',
-        phone: '12',
-      });
-      await receive(id);
-      const deal = await dealRow((await dealOfMessage(id))!);
-      const { rows } = await pool.query(
-        `SELECT billing_email, phone FROM customers WHERE id = $1`,
-        [deal.customer_id],
-      );
-      expect(rows[0]).toEqual({
-        billing_email: 'kelechi@example.test',
-        phone: null,
-      });
-      expect(deal.title).toBe('Website enquiry');
-    });
-
-    it('goes to the pipeline and owner set', async () => {
-      await setLeads(hotelsId, repId);
-      const id = await enquiry();
-      await receive(id);
-      const dealId = (await dealOfMessage(id))!;
-      expect(await dealRow(dealId)).toMatchObject({
-        pipeline_name: 'Hotels',
-        owner_user_id: repId,
-      });
-      expect((await openFollowUps(dealId))[0].assigned_to_user_id).toBe(repId);
-    });
-
-    it('goes to nobody when the owner can no longer work in the store', async () => {
-      await setLeads(salesId, repId);
-      await pool.query(
-        `UPDATE user_store_access SET is_active = false
-         WHERE user_id = $1 AND store_id = $2`,
-        [repId, storeId],
-      );
-      try {
-        const id = await enquiry();
-        await receive(id);
-        expect((await dealRow((await dealOfMessage(id))!)).owner_user_id).toBe(
-          null,
-        );
-      } finally {
-        await pool.query(
-          `UPDATE user_store_access SET is_active = true
-           WHERE user_id = $1 AND store_id = $2`,
-          [repId, storeId],
-        );
-      }
-    });
-
-    it('opens nothing when website leads are off', async () => {
-      await setLeads(null, null);
-      const id = await enquiry();
-      await receive(id);
-      expect(await dealOfMessage(id)).toBeNull();
-    });
-
-    it('opens nothing when Follow-ups is off', async () => {
-      pluginOn = false;
-      const id = await enquiry();
-      await receive(id);
-      expect(await dealOfMessage(id)).toBeNull();
-    });
-  });
-
-  describe('a quote request', () => {
-    /** A storefront quote request with two priced lines (whole naira). */
-    const quoteRequest = async (email: string, note: string | null = null) => {
-      const id = randomUUID();
-      await pool.query(
-        `INSERT INTO quote_requests (id, company_id, store_id, customer_email, customer_name, customer_note, quote_number, total_minor, currency)
-         VALUES ($1, $2, $3, $4, 'Bisi Ade', $5, $6, 150000, 'NGN')`,
-        [id, companyId, storeId, email, note, `QT-${id.slice(0, 6)}`],
-      );
-      await pool.query(
-        `INSERT INTO quote_request_items (id, quote_request_id, name_snapshot, variant_snapshot, quantity, position, unit_price_minor)
-         VALUES (gen_random_uuid(), $1, 'Velvet sofa', 'Emerald', 1, 1, 100000),
-                (gen_random_uuid(), $1, 'Side table', NULL, 2, 2, 25000)`,
-        [id],
-      );
-      await leads.onQuoteRequested({ companyId, storeId, quoteId: id });
-      return id;
-    };
-
-    const quoteRow = async (id: string) =>
-      (
-        await pool.query(
-          `SELECT deal_id, customer_id FROM quote_requests WHERE id = $1`,
-          [id],
-        )
-      ).rows[0];
-
-    it("opens a deal with the quote's lines and total", async () => {
-      const quoteId = await quoteRequest('bisi@example.test', 'For a new flat');
-      const q = await quoteRow(quoteId);
-      expect(q.deal_id).toBeTruthy();
-
-      const deal = await dealRow(q.deal_id);
-      expect(deal).toMatchObject({
-        title: 'Velvet sofa — Emerald and 1 more',
-        source: 'website',
-        stage_name: 'New',
         value_minor: '15000000',
         value_follows_products: true,
       });
       // The quote is now the deal customer's.
       expect(q.customer_id).toBe(deal.customer_id);
+      expect(await openFollowUps(q.deal_id!)).toEqual([
+        { body: null, assigned_to_user_id: null, day: addDays(today, 1) },
+      ]);
 
       const { rows: lines } = await pool.query(
         `SELECT name, quantity, unit_price_minor FROM deal_products
@@ -555,26 +321,140 @@ describe('website leads', () => {
       );
       expect(created[0].body).toBe('For a new flat');
       expect(created[0].meta).toMatchObject({ source: 'website', quoteId });
+
+      const { rows: customer } = await pool.query(
+        `SELECT display_name, billing_email FROM customers WHERE id = $1`,
+        [deal.customer_id],
+      );
+      expect(customer[0]).toEqual({
+        display_name: 'Chiamaka Obi',
+        billing_email: 'chiamaka@example.test',
+      });
+    });
+
+    it('opens one deal however often the event comes', async () => {
+      const quoteId = await quoteRequest({ email: 'twice@example.test' });
+      const dealId = (await quoteRow(quoteId)).deal_id;
+      await leads.onQuoteRequested({ companyId, storeId, quoteId });
+      const { rows } = await pool.query(
+        `SELECT count(*)::int AS n FROM deals d
+         JOIN customers c ON c.id = d.customer_id
+         WHERE d.store_id = $1 AND c.billing_email = 'twice@example.test'`,
+        [storeId],
+      );
+      expect(rows[0].n).toBe(1);
+      expect((await quoteRow(quoteId)).deal_id).toBe(dealId);
     });
 
     it('joins the deal they already have', async () => {
-      const first = await enquiry({ email: 'tobi@example.test' });
-      await receive(first);
-      const dealId = await dealOfMessage(first);
+      const first = await quoteRequest({ email: 'tobi@example.test' });
+      const dealId = (await quoteRow(first)).deal_id!;
 
-      const quoteId = await quoteRequest('tobi@example.test');
-      expect((await quoteRow(quoteId)).deal_id).toBe(dealId);
+      const second = await quoteRequest({
+        email: 'tobi@example.test',
+        note: 'And two lamps, please',
+      });
+      expect((await quoteRow(second)).deal_id).toBe(dealId);
+
       const { rows } = await pool.query(
-        `SELECT meta FROM deal_activities WHERE deal_id = $1 AND type = 'note'`,
+        `SELECT body, meta, created_by_user_id FROM deal_activities
+         WHERE deal_id = $1 AND type = 'note'`,
         [dealId],
       );
-      expect(rows[0].meta).toMatchObject({ source: 'website', quoteId });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        body: 'And two lamps, please',
+        meta: { source: 'website', quoteId: second },
+        created_by_user_id: null,
+      });
+      // Already due tomorrow, from the first: no second follow-up.
+      expect(await openFollowUps(dealId)).toHaveLength(1);
+    });
+
+    it('asks for a reply when their deal has nothing due soon', async () => {
+      const first = await quoteRequest({ email: 'later@example.test' });
+      const dealId = (await quoteRow(first)).deal_id!;
+      await pool.query(
+        `UPDATE deal_activities SET due_at = due_at + interval '10 days'
+         WHERE deal_id = $1 AND type = 'follow_up'`,
+        [dealId],
+      );
+      await pool.query(`UPDATE deals SET owner_user_id = $2 WHERE id = $1`, [
+        dealId,
+        repId,
+      ]);
+
+      await quoteRequest({ email: 'later@example.test' });
+      expect((await openFollowUps(dealId))[0]).toEqual({
+        body: 'Reply to their quote request',
+        assigned_to_user_id: repId,
+        day: addDays(today, 1),
+      });
+    });
+
+    it("never changes an existing customer's details", async () => {
+      const customerId = randomUUID();
+      await pool.query(
+        `INSERT INTO customers (id, company_id, store_id, display_name, first_name, billing_email, type)
+         VALUES ($1, $2, $3, 'Ngozi Eze', 'Ngozi', 'ngozi@example.test', 'individual')`,
+        [customerId, companyId, storeId],
+      );
+      const quoteId = await quoteRequest({
+        name: 'N. Eze',
+        email: 'ngozi@example.test',
+      });
+
+      expect(
+        (await dealRow((await quoteRow(quoteId)).deal_id!)).customer_id,
+      ).toBe(customerId);
+      const { rows } = await pool.query(
+        `SELECT display_name FROM customers WHERE id = $1`,
+        [customerId],
+      );
+      expect(rows[0].display_name).toBe('Ngozi Eze');
+    });
+
+    it('goes to the pipeline and owner set', async () => {
+      await setLeads(hotelsId, repId);
+      const dealId = (await quoteRow(await quoteRequest())).deal_id!;
+      expect(await dealRow(dealId)).toMatchObject({
+        pipeline_name: 'Hotels',
+        owner_user_id: repId,
+      });
+      expect((await openFollowUps(dealId))[0].assigned_to_user_id).toBe(repId);
+    });
+
+    it('goes to nobody when the owner can no longer work in the store', async () => {
+      await setLeads(salesId, repId);
+      await pool.query(
+        `UPDATE user_store_access SET is_active = false
+         WHERE user_id = $1 AND store_id = $2`,
+        [repId, storeId],
+      );
+      try {
+        const dealId = (await quoteRow(await quoteRequest())).deal_id!;
+        expect((await dealRow(dealId)).owner_user_id).toBe(null);
+      } finally {
+        await pool.query(
+          `UPDATE user_store_access SET is_active = true
+           WHERE user_id = $1 AND store_id = $2`,
+          [repId, storeId],
+        );
+      }
+    });
+
+    it('opens nothing when website leads are off', async () => {
+      await setLeads(null, null);
+      expect((await quoteRow(await quoteRequest())).deal_id).toBeNull();
+    });
+
+    it('opens nothing when Follow-ups is off', async () => {
+      pluginOn = false;
+      expect((await quoteRow(await quoteRequest())).deal_id).toBeNull();
     });
 
     it('leaves a quote started from a deal alone', async () => {
-      const first = await enquiry();
-      await receive(first);
-      const dealId = await dealOfMessage(first);
+      const dealId = (await quoteRow(await quoteRequest())).deal_id;
       const quoteId = randomUUID();
       await pool.query(
         `INSERT INTO quote_requests (id, company_id, store_id, customer_email, quote_number, deal_id, currency)

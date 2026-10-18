@@ -197,9 +197,9 @@ export class WebsiteLeads {
       return { dealId, createdCustomer: customer.created };
     });
 
-    if (result?.createdCustomer) {
-      await this.cache.bumpCompanyVersion(lead.companyId);
-    }
+    // The quote now has a deal (and maybe a customer), and quote reads
+    // are cached per company version, as are the customer lists.
+    if (result) await this.cache.bumpCompanyVersion(lead.companyId);
   }
 
   /** The customer's most recently touched live deal in the store. */

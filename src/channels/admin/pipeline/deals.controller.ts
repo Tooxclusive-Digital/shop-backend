@@ -29,6 +29,7 @@ import {
   ActivitiesQueryDto,
   AddCollaboratorDto,
   AttachDealQuoteDto,
+  NewDealFromQuoteDto,
   CreateDealQuoteDto,
   ArchiveDealDto,
   BoardQueryDto,
@@ -122,6 +123,31 @@ export class DealsController extends BaseController {
     @Body() dto: CreateDealDto,
   ) {
     return this.deals.create(user, dto, user, ip);
+  }
+
+  /**
+   * From a quote's page: the customer's live deals the quote could join,
+   * and the pipelines a new deal could open in.
+   */
+  @Get('quote-options/:quoteId')
+  @SetMetadata('permissions', ['deals.update', 'quotes.read'])
+  quoteOptions(
+    @CurrentUser() user: User,
+    @Param('quoteId', ParseUUIDPipe) quoteId: string,
+  ) {
+    return this.dealQuotes.dealOptions(user, quoteId);
+  }
+
+  /** A new deal from a quote that isn't on one, with the quote added. */
+  @Post('from-quote/:quoteId')
+  @SetMetadata('permissions', ['deals.create', 'quotes.read'])
+  newDealFromQuote(
+    @CurrentUser() user: User,
+    @Ip() ip: string,
+    @Param('quoteId', ParseUUIDPipe) quoteId: string,
+    @Body() dto: NewDealFromQuoteDto,
+  ) {
+    return this.dealQuotes.newDealFromQuote(user, quoteId, dto, user, ip);
   }
 
   @Get(':dealId')

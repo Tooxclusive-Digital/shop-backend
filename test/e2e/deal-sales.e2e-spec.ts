@@ -145,7 +145,16 @@ describe('deals connected to sales', () => {
         async (id: string) => pluginOn && id === companyId,
       ),
     } as any);
-    dealQuotes = new DealQuotesService(db, access, quotes as any, moves, audit);
+    dealQuotes = new DealQuotesService(
+      db,
+      access,
+      quotes as any,
+      moves,
+      audit,
+      deals,
+      pipeline,
+      cache,
+    );
     // The real quote maths (lines, VAT, totals); everything around it is
     // stubbed.
     quoteService = new QuoteService(
@@ -847,6 +856,81 @@ describe('deals connected to sales', () => {
       await expect(dealQuotes.attach(rep, deal, taken)).rejects.toThrow(
         'That quote is already on another deal',
       );
+    });
+
+    describe("from the quote's page", () => {
+      it("offers the customer's live deals and a new deal, with where each would move", async () => {
+        const live = await newDeal('Enquiry', 'opts@example.test');
+        const customerId = await customerOf(live);
+        const later = (
+          await deals.create(rep, {
+            storeId,
+            customerId,
+            title: 'Second room',
+            stageId: stageIds['Deciding'],
+            nextFollowUpOn: addDays(today, 1),
+          })
+        ).deal.id;
+        const won = (
+          await deals.create(rep, {
+            storeId,
+            customerId,
+            title: 'Bought already',
+            nextFollowUpOn: addDays(today, 1),
+          })
+        ).deal.id;
+        await moves.move(rep, won, { stageId: stageIds['Delivered'] });
+        const quoteId = await existingQuote({ customerId, sentAt: new Date() });
+
+        const options = await dealQuotes.dealOptions(rep, quoteId);
+        expect(options.dealId).toBeNull();
+        // Live deals only, newest touched first; the won one isn't offered.
+        expect(options.deals.map((d) => [d.id, d.moveTo])).toEqual([
+          [later, null],
+          [live, 'Quote sent'],
+        ]);
+        expect(options.pipelines[0].moveTo).toBe('Quote sent');
+      });
+
+      it('opens a new deal from the quote, with its products and total', async () => {
+        const quoteId = await existingQuote({
+          email: 'newfromquote@example.test',
+          sentAt: new Date(),
+        });
+        const r = await dealQuotes.newDealFromQuote(rep, quoteId, {});
+        expect(r.movedTo).toBe('Quote sent');
+
+        const { rows: d } = await pool.query(
+          `SELECT d.title, d.owner_user_id, d.source, d.value_minor, c.billing_email
+           FROM deals d JOIN customers c ON c.id = d.customer_id
+           WHERE d.id = $1`,
+          [r.dealId],
+        );
+        expect(d[0]).toEqual({
+          title: 'Velvet sofa — Emerald and 1 more',
+          owner_user_id: repId,
+          source: 'website',
+          value_minor: '15000000',
+          billing_email: 'newfromquote@example.test',
+        });
+        expect(await stageOf(r.dealId)).toBe('Quote sent');
+        expect(
+          (
+            await pool.query(
+              `SELECT deal_id FROM quote_requests WHERE id = $1`,
+              [quoteId],
+            )
+          ).rows[0].deal_id,
+        ).toBe(r.dealId);
+
+        // Already on a deal now: nothing more to offer or open.
+        expect((await dealQuotes.dealOptions(rep, quoteId)).dealId).toBe(
+          r.dealId,
+        );
+        await expect(
+          dealQuotes.newDealFromQuote(rep, quoteId, {}),
+        ).rejects.toThrow('That quote is already on a deal');
+      });
     });
   });
 });

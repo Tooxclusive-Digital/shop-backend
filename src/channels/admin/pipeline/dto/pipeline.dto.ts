@@ -740,6 +740,18 @@ export class BulkDealsDto {
 
 // ---------------- Quotes from a deal ----------------
 
+export class NewDealFromQuoteDto {
+  /** Left out, the store's first pipeline. */
+  @IsOptional()
+  @IsUUID()
+  pipelineId?: string;
+
+  /** Left out, the person asking. */
+  @IsOptional()
+  @IsUUID()
+  ownerUserId?: string;
+}
+
 export class AttachDealQuoteDto {
   @IsUUID()
   quoteId!: string;

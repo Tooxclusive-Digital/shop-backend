@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -12,15 +12,24 @@ import {
   dealActivities,
   dealProducts,
   deals,
+  pipelineStages,
+  quoteRequestItems,
   quoteRequests,
+  users,
 } from 'src/infrastructure/drizzle/schema';
 import { User } from 'src/domains/iam/types/user.type';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
+import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { QuoteService } from 'src/domains/commerce/quote/quote.service';
 import { DealAccessService, DealActor, TxOrDb } from './deal-access.service';
 import { DealMovesService } from './deal-moves.service';
 import { syncDealWithQuote } from './deal-value';
 import { furthestMove, quoteProgress } from './deal-quote-progress';
+import { DealsService } from './deals.service';
+import { PipelineService } from './pipeline.service';
+import { titleFromLines } from './deal-products.service';
+import { lineName } from './deal-line-name';
+import { addDays, lagosToday } from './follow-up-rules';
 
 export type DealQuoteInput = {
   /** Needed when the customer has no email on file: quotes go by email. */
@@ -36,6 +45,8 @@ const quoteFields = {
   storeId: quoteRequests.storeId,
   customerId: quoteRequests.customerId,
   customerEmail: quoteRequests.customerEmail,
+  customerName: quoteRequests.customerName,
+  meta: quoteRequests.meta,
   dealId: quoteRequests.dealId,
   status: quoteRequests.status,
   totalMinor: quoteRequests.totalMinor,
@@ -53,6 +64,8 @@ type QuoteRow = {
   storeId: string;
   customerId: string | null;
   customerEmail: string;
+  customerName: string | null;
+  meta: Record<string, unknown> | null;
   dealId: string | null;
   status: string;
   totalMinor: number;
@@ -66,9 +79,9 @@ type QuoteRow = {
 
 /**
  * Quotes on a deal: one started from it (the deal's customer and
- * products), or one of the customer's existing quotes added to it.
- * Either way the quote links back to the deal, so sending, converting and
- * payment move it along.
+ * products), or one of the customer's existing quotes added to it, from
+ * the deal's page or from the quote's. Either way the quote links back to
+ * the deal, so sending, converting and payment move it along.
  */
 @Injectable()
 export class DealQuotesService {
@@ -78,6 +91,9 @@ export class DealQuotesService {
     private readonly quotes: QuoteService,
     private readonly moves: DealMovesService,
     private readonly auditService: AuditLogService,
+    private readonly deals: DealsService,
+    private readonly pipeline: PipelineService,
+    private readonly cache: CacheService,
   ) {}
 
   async create(
@@ -333,6 +349,9 @@ export class DealQuotesService {
 
     let movedTo: string | null = null;
     if (linked) {
+      // Quote reads are cached per company version: without a bump the
+      // quote's page would go on showing it on no deal.
+      await this.cache.bumpCompanyVersion(linked.deal.companyId);
       // After the link has committed, as an event would arrive.
       const move = await furthestMove(
         this.db,
@@ -366,6 +385,220 @@ export class DealQuotesService {
       }
     }
     return { quoteId, movedTo };
+  }
+
+  /**
+   * From the quote's side: the customer's live deals it could join,
+   * newest first, and the pipelines a new deal could open in. Each says
+   * where the deal would move to, for a quote already further along.
+   */
+  async dealOptions(actor: DealActor, quoteId: string) {
+    const quote = await this.quoteFor(actor, quoteId);
+    if (quote.dealId) {
+      return { quoteId, dealId: quote.dealId, deals: [], pipelines: [] };
+    }
+    const progress = await quoteProgress(this.db, actor.companyId, quote);
+
+    const customerIds = await this.quoteCustomerIds(quote);
+    const rows = customerIds.length
+      ? ((await this.db
+          .select({
+            id: deals.id,
+            title: deals.title,
+            pipelineId: deals.pipelineId,
+            stageId: deals.stageId,
+            stageName: pipelineStages.name,
+            valueMinor: deals.valueMinor,
+            currency: deals.currency,
+            ownerName: sql<
+              string | null
+            >`nullif(trim(concat_ws(' ', ${users.firstName}, ${users.lastName})), '')`,
+          })
+          .from(deals)
+          .innerJoin(pipelineStages, eq(pipelineStages.id, deals.stageId))
+          .leftJoin(users, eq(users.id, deals.ownerUserId))
+          .where(
+            and(
+              this.access.scope(actor),
+              eq(deals.storeId, quote.storeId),
+              inArray(deals.customerId, customerIds),
+              isNull(deals.archivedAt),
+              inArray(pipelineStages.type, ['open', 'on_hold']),
+            ),
+          )
+          .orderBy(desc(deals.updatedAt))
+          .limit(20)
+          .execute()) as {
+          id: string;
+          title: string;
+          pipelineId: string;
+          stageId: string;
+          stageName: string;
+          valueMinor: number;
+          currency: string;
+          ownerName: string | null;
+        }[])
+      : [];
+
+    const options: {
+      id: string;
+      title: string;
+      stageName: string;
+      valueMinor: number;
+      currency: string;
+      ownerName: string | null;
+      moveTo: string | null;
+    }[] = [];
+    for (const d of rows) {
+      const move = await furthestMove(this.db, d, progress);
+      options.push({
+        id: d.id,
+        title: d.title,
+        stageName: d.stageName,
+        valueMinor: Number(d.valueMinor),
+        currency: d.currency,
+        ownerName: d.ownerName,
+        moveTo: move?.stage.name ?? null,
+      });
+    }
+
+    // A new deal starts at the pipeline's first open stage.
+    const pipelines: { id: string; name: string; moveTo: string | null }[] = [];
+    for (const p of await this.pipeline.listPipelines(actor, quote.storeId)) {
+      const stages = await this.pipeline.listStages(actor.companyId, p.id);
+      const first = stages.find((s) => s.type === 'open');
+      const move = first
+        ? await furthestMove(
+            this.db,
+            { pipelineId: p.id, stageId: first.id },
+            progress,
+          )
+        : null;
+      pipelines.push({
+        id: p.id,
+        name: p.name,
+        moveTo: move?.stage.name ?? null,
+      });
+    }
+    return { quoteId, dealId: null, deals: options, pipelines };
+  }
+
+  /**
+   * A new deal from a quote that isn't on one: the quote's customer (found
+   * by email, or created, when the quote has none linked), at the first
+   * stage of the pipeline picked, owned by the person asking unless they
+   * pick someone. The quote is then added as from the deal's page, so
+   * the deal takes its products and total and catches up with it.
+   */
+  async newDealFromQuote(
+    actor: DealActor,
+    quoteId: string,
+    input: { pipelineId?: string | null; ownerUserId?: string | null },
+    user?: User,
+    ip?: string,
+  ) {
+    const quote = await this.quoteFor(actor, quoteId);
+    if (quote.dealId) {
+      throw new BadRequestException('That quote is already on a deal');
+    }
+    const pipeline = await this.pipeline.resolvePipeline(
+      actor.companyId,
+      quote.storeId,
+      input.pipelineId ?? null,
+    );
+    if (!pipeline) {
+      throw new BadRequestException('Set up the pipeline for this store first');
+    }
+    const stages = await this.pipeline.listStages(actor.companyId, pipeline.id);
+    const first = stages.find((s) => s.type === 'open')!;
+
+    const items = (await this.db
+      .select({
+        name: quoteRequestItems.nameSnapshot,
+        variant: quoteRequestItems.variantSnapshot,
+      })
+      .from(quoteRequestItems)
+      .where(
+        and(
+          eq(quoteRequestItems.quoteRequestId, quote.id),
+          isNull(quoteRequestItems.deletedAt),
+        ),
+      )
+      .orderBy(asc(quoteRequestItems.position))
+      .execute()) as { name: string; variant: string | null }[];
+    const title =
+      titleFromLines(
+        items.map((i) => ({ name: lineName(i.name, i.variant) })),
+      ) ?? `Quote ${quote.quoteNumber ?? ''}`.trim();
+
+    const created = await this.deals.create(
+      actor,
+      {
+        storeId: quote.storeId,
+        pipelineId: pipeline.id,
+        stageId: first.id,
+        ...(quote.customerId
+          ? { customerId: quote.customerId }
+          : {
+              customer: {
+                name: quote.customerName?.trim() || quote.customerEmail,
+                email: quote.customerEmail,
+              },
+            }),
+        title,
+        // A storefront request came from the website; anything made in
+        // the admin, from somewhere else.
+        source: quote.meta?.isAdmin ? 'other' : 'website',
+        ownerUserId: input.ownerUserId ?? actor.id,
+        // A stage with no follow-up default would otherwise ask for a
+        // date; nobody is asked here, so tomorrow.
+        nextFollowUpOn:
+          first.followUpDays === null && !first.followUpOnNeededBy
+            ? addDays(lagosToday(), 1)
+            : undefined,
+      },
+      user,
+      ip,
+    );
+    const dealId = created.deal.id as string;
+    const { movedTo } = await this.attach(actor, dealId, quote.id, user, ip);
+    return { dealId, movedTo };
+  }
+
+  /** A quote in a store this person works in, or 404. */
+  private async quoteFor(actor: DealActor, quoteId: string) {
+    const [quote] = (await this.db
+      .select(quoteFields)
+      .from(quoteRequests)
+      .where(
+        and(
+          eq(quoteRequests.id, quoteId),
+          eq(quoteRequests.companyId, actor.companyId),
+        ),
+      )
+      .limit(1)
+      .execute()) as QuoteRow[];
+    if (!quote || quote.deletedAt) {
+      throw new NotFoundException('Quote not found');
+    }
+    await this.access.assertStoreAccess(actor, quote.storeId);
+    return quote;
+  }
+
+  /** The quote's customer, or with none linked, whoever has its email. */
+  private async quoteCustomerIds(quote: QuoteRow): Promise<string[]> {
+    if (quote.customerId) return [quote.customerId];
+    const rows = (await this.db
+      .select({ id: customers.id })
+      .from(customers)
+      .where(
+        and(
+          eq(customers.storeId, quote.storeId),
+          sql`lower(${customers.billingEmail}) = ${quote.customerEmail.trim().toLowerCase()}`,
+        ),
+      )
+      .execute()) as { id: string }[];
+    return rows.map((r) => r.id);
   }
 
   /** The deal customer's quotes: theirs, or sent to their email. */

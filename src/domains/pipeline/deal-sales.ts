@@ -1,10 +1,49 @@
-import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import {
+  deals,
   invoices,
   orders,
   quoteRequests,
 } from 'src/infrastructure/drizzle/schema';
 import type { TxOrDb } from './deal-access.service';
+
+/**
+ * A deal has one quote: the one that isn't archived or deleted. Changes
+ * go on that quote, which the deal follows; another quote only once it's
+ * archived. Every way a quote reaches a deal (New quote, Add existing
+ * quote, Add to a deal, storefront requests) checks this.
+ */
+export async function liveQuoteOf(
+  tx: TxOrDb,
+  dealId: string,
+): Promise<{ id: string; quoteNumber: string | null } | null> {
+  const [q] = (await tx
+    .select({ id: quoteRequests.id, quoteNumber: quoteRequests.quoteNumber })
+    .from(quoteRequests)
+    .where(
+      and(
+        eq(quoteRequests.dealId, dealId),
+        isNull(quoteRequests.deletedAt),
+        ne(quoteRequests.status, 'archived'),
+      ),
+    )
+    .limit(1)
+    .execute()) as { id: string; quoteNumber: string | null }[];
+  return q ?? null;
+}
+
+/** For a query on deals: the deal in the row has its quote already. */
+export const dealHasLiveQuote = sql`EXISTS (
+  SELECT 1 FROM ${quoteRequests} AS lq
+  WHERE lq.deal_id = ${deals.id}
+    AND lq.deleted_at IS NULL
+    AND lq.status <> 'archived'
+)`;
+
+/** The refusal when a deal already has its quote. */
+export function oneQuoteMessage(q: { quoteNumber: string | null }) {
+  return `This deal already has ${q.quoteNumber ?? 'a quote'}. Change that quote instead, or archive it first.`;
+}
 
 /**
  * A deal's quotes, and the order and invoices they turned into, through

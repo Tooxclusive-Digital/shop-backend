@@ -27,6 +27,7 @@ import { createFollowUp, syncNextFollowUp } from './deal-follow-ups';
 import { titleFromLines } from './deal-products.service';
 import { lineName } from './deal-line-name';
 import { syncDealWithQuote } from './deal-value';
+import { dealHasLiveQuote } from './deal-sales';
 
 type Lead = {
   companyId: string;
@@ -217,6 +218,9 @@ export class WebsiteLeads {
           eq(deals.companyId, lead.companyId),
           eq(deals.storeId, lead.storeId),
           eq(deals.customerId, customerId),
+          // A deal has one quote: a deal with its quote already isn't
+          // joined, and the request opens its own.
+          sql`NOT ${dealHasLiveQuote}`,
           isNull(deals.archivedAt),
           inArray(pipelineStages.type, [...LIVE_TYPES]),
         ),

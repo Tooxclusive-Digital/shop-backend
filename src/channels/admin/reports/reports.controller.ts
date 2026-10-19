@@ -1,11 +1,11 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Param,
   Post,
   Query,
-  SetMetadata,
   UseGuards,
 } from '@nestjs/common';
 import { User } from 'src/domains/iam/types/user.type';
@@ -15,7 +15,11 @@ import { PlanGuard } from '../common/guards/plan.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { RequirePlanFeature } from '../common/decorator/require-plan-feature.decorator';
 import { ReportRunnerService } from 'src/domains/reports/services/report-runner.service';
-import { REPORT_REGISTRY } from 'src/domains/reports/report-registry';
+import {
+  canRunReport,
+  REPORT_REGISTRY,
+  reportsFor,
+} from 'src/domains/reports/report-registry';
 import { REPORT_DATE_PRESETS } from 'src/domains/reports/report-date-range';
 import { RunReportDto } from './dto/run-report.dto';
 import { ReportQueryDto } from './dto/report-query.dto';
@@ -52,12 +56,14 @@ export class ReportsController extends BaseController {
   // plan and show what Pro unlocks. Running a report is still Pro-gated,
   // so this exposes only titles and descriptions.
   @RequirePlanFeature('analyticsBasic')
-  @SetMetadata('permissions', ['reports.read'])
-  list() {
-    return {
-      reports: REPORT_REGISTRY,
-      datePresets: REPORT_DATE_PRESETS,
-    };
+  list(@CurrentUser() user: User) {
+    // Only the reports this person may run: a role with one side of the
+    // catalogue (reports.finance or reports.inventory) sees that side.
+    const reports = reportsFor(user.permissions);
+    if (!reports.length) {
+      throw new ForbiddenException("You don't have access to reports.");
+    }
+    return { reports, datePresets: REPORT_DATE_PRESETS };
   }
 
   /**
@@ -68,12 +74,12 @@ export class ReportsController extends BaseController {
    * built from the same data, so the two always agree.
    */
   @Get(':reportKey/data')
-  @SetMetadata('permissions', ['reports.read'])
   async data(
     @CurrentUser() user: User,
     @Param('reportKey') reportKey: string,
     @Query() query: ReportQueryDto,
   ) {
+    this.assertCanRun(user, reportKey);
     return this.runner.data({
       companyId: user.companyId,
       reportKey,
@@ -92,12 +98,12 @@ export class ReportsController extends BaseController {
    * endpoints in the admin so the shared ExportMenu can drive it.
    */
   @Get(':reportKey/export')
-  @SetMetadata('permissions', ['reports.read'])
   async exportReport(
     @CurrentUser() user: User,
     @Param('reportKey') reportKey: string,
     @Query() query: ReportQueryDto,
   ) {
+    this.assertCanRun(user, reportKey);
     return this.runner.run({
       companyId: user.companyId,
       reportKey,
@@ -118,8 +124,8 @@ export class ReportsController extends BaseController {
    * file rather than a job id to poll.
    */
   @Post('run')
-  @SetMetadata('permissions', ['reports.read'])
   async run(@CurrentUser() user: User, @Body() dto: RunReportDto) {
+    this.assertCanRun(user, dto.reportKey);
     return this.runner.run({
       companyId: user.companyId,
       reportKey: dto.reportKey,
@@ -131,5 +137,17 @@ export class ReportsController extends BaseController {
       customerId: dto.customerId,
       locationId: dto.locationId,
     });
+  }
+
+  /**
+   * Checked per report rather than with a route permission: which key
+   * opens a report depends on its group, and `reports.read` opens all.
+   * An unknown key is left to the runner, which says it doesn't exist.
+   */
+  private assertCanRun(user: User, reportKey: string) {
+    const report = REPORT_REGISTRY.find((r) => r.key === reportKey);
+    if (report && !canRunReport(user.permissions, report)) {
+      throw new ForbiddenException("You don't have access to this report.");
+    }
   }
 }

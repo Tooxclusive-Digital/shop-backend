@@ -341,3 +341,40 @@ export function findReport(key: string): ReportDefinition | undefined {
   const normalised = key.replace(/-/g, '_');
   return REPORT_REGISTRY.find((r) => r.key === normalised);
 }
+
+/**
+ * The permission that opens each group of reports, besides `reports.read`,
+ * which opens every report.
+ *
+ * Split so a role can see one side of the catalogue only: an inventory
+ * manager runs stock reports without seeing sales or receivables, and a
+ * bookkeeper the reverse.
+ */
+export const REPORT_GROUP_PERMISSION: Record<
+  ReportGroup,
+  'reports.finance' | 'reports.inventory'
+> = {
+  sales: 'reports.finance',
+  expenses: 'reports.finance',
+  receivables: 'reports.finance',
+  payments: 'reports.finance',
+  tax: 'reports.finance',
+  catalog: 'reports.inventory',
+  inventory: 'reports.inventory',
+};
+
+/** Whether someone holding these permissions may run this report. */
+export function canRunReport(
+  permissions: readonly string[],
+  report: Pick<ReportDefinition, 'group'>,
+): boolean {
+  return (
+    permissions.includes('reports.read') ||
+    permissions.includes(REPORT_GROUP_PERMISSION[report.group])
+  );
+}
+
+/** The reports someone holding these permissions may run. */
+export function reportsFor(permissions: readonly string[]): ReportDefinition[] {
+  return REPORT_REGISTRY.filter((r) => canRunReport(permissions, r));
+}

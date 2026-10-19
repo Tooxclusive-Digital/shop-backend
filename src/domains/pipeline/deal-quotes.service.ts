@@ -24,6 +24,7 @@ import { QuoteService } from 'src/domains/commerce/quote/quote.service';
 import { DealAccessService, DealActor, TxOrDb } from './deal-access.service';
 import { DealMovesService } from './deal-moves.service';
 import { syncDealWithQuote } from './deal-value';
+import { dealHasLiveQuote, liveQuoteOf, oneQuoteMessage } from './deal-sales';
 import { furthestMove, quoteProgress } from './deal-quote-progress';
 import { DealsService } from './deals.service';
 import { PipelineService } from './pipeline.service';
@@ -107,6 +108,8 @@ export class DealQuotesService {
     if (deal.archivedAt) {
       throw new BadRequestException('Restore this deal to quote for it');
     }
+    const existing = await liveQuoteOf(this.db, deal.id);
+    if (existing) throw new BadRequestException(oneQuoteMessage(existing));
 
     const [customer] = await this.db
       .select({
@@ -200,6 +203,8 @@ export class DealQuotesService {
    */
   async attachable(actor: DealActor, dealId: string) {
     const deal = await this.access.getVisibleDeal(actor, dealId);
+    // A deal with its quote takes no other.
+    if (await liveQuoteOf(this.db, deal.id)) return { quotes: [] };
     const rows = (await this.db
       .select(quoteFields)
       .from(quoteRequests)
@@ -289,6 +294,9 @@ export class DealQuotesService {
       }
       // Asked twice, as by a double click: already done.
       if (quote.dealId === deal.id) return null;
+      // Under the deal's lock, so two at once can't both add one.
+      const existing = await liveQuoteOf(tx, deal.id);
+      if (existing) throw new BadRequestException(oneQuoteMessage(existing));
       if (quote.dealId) {
         throw new BadRequestException('That quote is already on another deal');
       }
@@ -424,6 +432,8 @@ export class DealQuotesService {
               inArray(deals.customerId, customerIds),
               isNull(deals.archivedAt),
               inArray(pipelineStages.type, ['open', 'on_hold']),
+              // Deals with their quote already take no other.
+              sql`NOT ${dealHasLiveQuote}`,
             ),
           )
           .orderBy(desc(deals.updatedAt))

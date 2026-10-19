@@ -34,3 +34,13 @@ export function humanLabel(value: string | null | undefined): string {
     )
     .join(' ');
 }
+
+/** Where a dispatched order went: the shipping city and state, or Pickup. */
+export function dispatchDestination(
+  delivery: string | null,
+  city: string | null,
+  state: string | null,
+): string {
+  if (delivery === 'pickup') return 'Pickup';
+  return [city, state].filter((p) => p?.trim()).join(', ') || '—';
+}

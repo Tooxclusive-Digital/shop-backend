@@ -49,4 +49,7 @@ export const InventoryManagerPermissions = [
   'shipping.zones.read',
   'shipping.carriers.read',
   'shipping.rates.read',
+
+  // Reports — the stock and catalogue side only
+  'reports.inventory',
 ];

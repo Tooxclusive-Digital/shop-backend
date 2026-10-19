@@ -19,6 +19,11 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import type { ReportData, ReportQuery } from '../report-data.types';
 import { dispatchDestination, humanLabel } from '../report-labels';
+import {
+  CHANGES_ON_HAND,
+  MOVEMENT_REFERENCE,
+  RESERVATIONS_LEFT_OUT,
+} from '../movement-reference';
 
 const toMajor = (minor: unknown): number => Number(minor ?? 0) / 100;
 
@@ -184,9 +189,12 @@ export class OperationsReportService {
     };
   }
 
-  /** Every stock change in the period, newest first. */
+  /** Every change to stock on hand in the period, newest first. */
   async stockMovementsData(q: ReportQuery): Promise<ReportData> {
-    const clauses = [eq(inventoryMovements.companyId, q.companyId)];
+    const clauses = [
+      eq(inventoryMovements.companyId, q.companyId),
+      CHANGES_ON_HAND,
+    ];
     if (q.from)
       clauses.push(gte(inventoryMovements.createdAt, new Date(q.from)));
     if (q.to) clauses.push(lte(inventoryMovements.createdAt, new Date(q.to)));
@@ -202,6 +210,7 @@ export class OperationsReportService {
         location: inventoryLocations.name,
         type: inventoryMovements.type,
         delta: inventoryMovements.deltaAvailable,
+        reference: MOVEMENT_REFERENCE,
         note: inventoryMovements.note,
       })
       .from(inventoryMovements)
@@ -224,6 +233,7 @@ export class OperationsReportService {
       location: r.location ?? '—',
       type: humanLabel(r.type),
       delta: Number(r.delta ?? 0),
+      reference: r.reference ?? '',
       note: r.note ?? '',
     }));
 
@@ -235,6 +245,7 @@ export class OperationsReportService {
         { field: 'location', title: 'Location' },
         { field: 'type', title: 'Type' },
         { field: 'delta', title: 'Change', align: 'right' },
+        { field: 'reference', title: 'Reference' },
         { field: 'note', title: 'Note' },
       ],
       rows: mapped,
@@ -245,10 +256,12 @@ export class OperationsReportService {
         location: '',
         type: '',
         delta: mapped.reduce((s, r) => s + r.delta, 0),
+        reference: '',
         note: '',
       },
       period: q.from && q.to ? { from: q.from, to: q.to } : null,
       emptyMessage: 'No stock moved in this period.',
+      note: mapped.length ? RESERVATIONS_LEFT_OUT : undefined,
     };
   }
 

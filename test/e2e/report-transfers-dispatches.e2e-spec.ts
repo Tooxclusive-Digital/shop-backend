@@ -1,10 +1,11 @@
 /**
- * The Transfer and Dispatch Summary reports say what moved, against a real
- * database: each row is an item, with where it came from and went to.
+ * The Transfer and Dispatch Summary and Stock Movements reports say what
+ * moved, against a real database.
  *
- * Both used to list only the transfer's or dispatch's own header (dates,
- * locations, status), which told a merchant that something happened but
- * not what.
+ * The two summaries used to list only a transfer's or dispatch's header
+ * (dates, locations, status), which told a merchant that something
+ * happened but not what. Stock Movements listed a 0 row for every
+ * reservation and named a movement's order only as "order".
  */
 import { randomUUID } from 'crypto';
 import { Pool } from 'pg';
@@ -27,6 +28,7 @@ describe('transfer and dispatch summaries show what moved', () => {
   const customerId = randomUUID();
   const shippedOrder = randomUUID();
   const pickupOrder = randomUUID();
+  let transfer: string;
 
   const query = {
     companyId,
@@ -68,7 +70,7 @@ describe('transfer and dispatch summaries show what moved', () => {
     );
 
     // One transfer of two lines, and one saved with no items.
-    const transfer = randomUUID();
+    transfer = randomUUID();
     const empty = randomUUID();
     await pool.query(
       `INSERT INTO inventory_transfers (id, company_id, from_location_id, to_location_id, reference, status, created_at, completed_at)
@@ -124,7 +126,35 @@ describe('transfer and dispatch summaries show what moved', () => {
         pickupOrder,
       ],
     );
+    await seedMovements();
   });
+
+  // Movements: a payment-first dispatch reserves and fulfils at once; a
+  // transfer moves stock out; an adjustment has no record behind it.
+  const seedMovements = async () => {
+    await pool.query(
+      `INSERT INTO inventory_movements
+         (id, company_id, store_id, location_id, product_variant_id, type,
+          delta_available, delta_reserved, ref_type, ref_id, note, created_at)
+       VALUES
+         ($1, $5, $6, $7, $8, 'reserve', 0, 1, 'order', $9, 'Reserved stock for dispatch of order ORD-1001', '2026-10-06T10:00:00Z'),
+         ($2, $5, $6, $7, $8, 'fulfill', -1, -1, 'order', $9, 'Fulfilled reserved stock', '2026-10-06T10:00:01Z'),
+         ($3, $5, $6, $7, $8, 'transfer_out', -5, 0, 'transfer', $10, NULL, '2026-10-17T15:00:00Z'),
+         ($4, $5, $6, $7, $8, 'adjustment', 10, 0, NULL, NULL, 'Stock count', '2026-10-18T09:00:00Z')`,
+      [
+        randomUUID(),
+        randomUUID(),
+        randomUUID(),
+        randomUUID(),
+        companyId,
+        storeId,
+        warehouse,
+        dressGreen,
+        shippedOrder,
+        transfer,
+      ],
+    );
+  };
 
   afterAll(async () => {
     await pool.query(`DELETE FROM orders WHERE company_id = $1`, [companyId]);
@@ -220,5 +250,18 @@ describe('transfer and dispatch summaries show what moved', () => {
       }),
     ]);
     expect(data.totals).toMatchObject({ order: '2 dispatches', qty: 3 });
+  });
+
+  it('lists changes to stock on hand, each with its order or transfer', async () => {
+    const data = await reports.stockMovementsData(query);
+
+    expect(data.rows.map((r) => [r.type, r.delta, r.reference])).toEqual([
+      ['Adjustment', 10, ''],
+      ['Transfer Out', -5, 'TRF-0001'],
+      // The fulfil names its order; the 0 reservation beside it is gone.
+      ['Fulfill', -1, 'ORD-1001'],
+    ]);
+    expect(data.totals).toMatchObject({ delta: 4 });
+    expect(data.note).toMatch(/Reservations aren't listed/);
   });
 });

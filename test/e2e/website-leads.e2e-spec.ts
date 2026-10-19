@@ -110,7 +110,11 @@ describe('website leads', () => {
       new DealProductsService(db, access, audit),
       cache,
       audit,
-      {} as any,
+      {
+        handedOver: jest.fn(),
+        addedToDeal: jest.fn(),
+        followUpAssigned: jest.fn(),
+      } as any,
     );
     leads = new WebsiteLeads(
       db,
@@ -346,15 +350,25 @@ describe('website leads', () => {
       expect((await quoteRow(quoteId)).deal_id).toBe(dealId);
     });
 
-    it('joins the deal they already have', async () => {
-      const first = await quoteRequest({ email: 'tobi@example.test' });
-      const dealId = (await quoteRow(first)).deal_id!;
+    /** A deal staff opened for someone, with no quote on it yet. */
+    const staffDeal = async (email: string, followUpIn = 1) =>
+      (
+        await deals.create(manager, {
+          storeId,
+          customer: { name: 'Tobi Ade', email },
+          title: 'Living room',
+          ownerUserId: repId,
+          nextFollowUpOn: addDays(today, followUpIn),
+        })
+      ).deal.id as string;
 
-      const second = await quoteRequest({
+    it('joins the deal they already have, when it has no quote yet', async () => {
+      const dealId = await staffDeal('tobi@example.test');
+      const quoteId = await quoteRequest({
         email: 'tobi@example.test',
         note: 'And two lamps, please',
       });
-      expect((await quoteRow(second)).deal_id).toBe(dealId);
+      expect((await quoteRow(quoteId)).deal_id).toBe(dealId);
 
       const { rows } = await pool.query(
         `SELECT body, meta, created_by_user_id FROM deal_activities
@@ -364,26 +378,28 @@ describe('website leads', () => {
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({
         body: 'And two lamps, please',
-        meta: { source: 'website', quoteId: second },
+        meta: { source: 'website', quoteId },
         created_by_user_id: null,
       });
-      // Already due tomorrow, from the first: no second follow-up.
+      // The deal follows its quote now.
+      expect((await dealRow(dealId)).value_minor).toBe('15000000');
+      // Already due tomorrow: no second follow-up.
       expect(await openFollowUps(dealId)).toHaveLength(1);
     });
 
-    it('asks for a reply when their deal has nothing due soon', async () => {
-      const first = await quoteRequest({ email: 'later@example.test' });
-      const dealId = (await quoteRow(first)).deal_id!;
-      await pool.query(
-        `UPDATE deal_activities SET due_at = due_at + interval '10 days'
-         WHERE deal_id = $1 AND type = 'follow_up'`,
-        [dealId],
-      );
-      await pool.query(`UPDATE deals SET owner_user_id = $2 WHERE id = $1`, [
-        dealId,
-        repId,
-      ]);
+    it('opens its own deal when theirs already has a quote', async () => {
+      const first = await quoteRequest({ email: 'twodeals@example.test' });
+      const second = await quoteRequest({ email: 'twodeals@example.test' });
+      const a = (await quoteRow(first)).deal_id;
+      const b = (await quoteRow(second)).deal_id;
+      expect(a).toBeTruthy();
+      expect(b).toBeTruthy();
+      expect(b).not.toBe(a);
+    });
 
+    it('asks for a reply when their deal has nothing due soon', async () => {
+      // Their next follow-up is ten days off.
+      const dealId = await staffDeal('later@example.test', 10);
       await quoteRequest({ email: 'later@example.test' });
       expect((await openFollowUps(dealId))[0]).toEqual({
         body: 'Reply to their quote request',

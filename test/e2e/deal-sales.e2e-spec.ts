@@ -858,6 +858,34 @@ describe('deals connected to sales', () => {
       );
     });
 
+    it('takes no second quote on a deal that has one', async () => {
+      const deal = await newDeal('Enquiry', 'onequote@example.test');
+      const customerId = await customerOf(deal);
+      const first = await existingQuote({ customerId });
+      await dealQuotes.attach(rep, deal, first);
+      const second = await existingQuote({ customerId });
+
+      // Nothing offered, and every way in refused.
+      expect((await dealQuotes.attachable(rep, deal)).quotes).toEqual([]);
+      await expect(dealQuotes.attach(rep, deal, second)).rejects.toThrow(
+        'This deal already has',
+      );
+      await expect(
+        dealQuotes.create(rep, deal, { customerEmail: 'x@example.test' }),
+      ).rejects.toThrow('This deal already has');
+      // From the second quote's page, the deal isn't offered.
+      expect(
+        (await dealQuotes.dealOptions(rep, second)).deals.map((d) => d.id),
+      ).not.toContain(deal);
+
+      // Its quote archived, the deal can take another.
+      await pool.query(
+        `UPDATE quote_requests SET status = 'archived' WHERE id = $1`,
+        [first],
+      );
+      expect((await dealQuotes.attach(rep, deal, second)).quoteId).toBe(second);
+    });
+
     describe("from the quote's page", () => {
       it("offers the customer's live deals and a new deal, with where each would move", async () => {
         const live = await newDeal('Enquiry', 'opts@example.test');

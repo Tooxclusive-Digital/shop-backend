@@ -5,6 +5,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   companies,
+  customers,
   inventoryItems,
   inventoryLocations,
   inventoryMovements,
@@ -17,6 +18,8 @@ import {
   products,
   productVariants,
 } from 'src/infrastructure/drizzle/schema';
+import { dispatchDestination, humanLabel } from '../report-labels';
+import { CHANGES_ON_HAND, MOVEMENT_REFERENCE } from '../movement-reference';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { ExportUtil } from 'src/infrastructure/exports/export.util';
 import * as Handlebars from 'handlebars';
@@ -467,7 +470,11 @@ export class InventoryReportService {
     const fromDate = parseDate(opts?.from, 'from');
     const toDate = parseDate(opts?.to, 'to');
 
-    const where: any[] = [eq(inventoryMovements.companyId, companyId)];
+    const where: any[] = [
+      eq(inventoryMovements.companyId, companyId),
+      // Like the report on screen: reservations don't change stock on hand.
+      CHANGES_ON_HAND,
+    ];
     if (opts?.storeId) where.push(eq(inventoryMovements.storeId, opts.storeId));
     if (opts?.locationId)
       where.push(eq(inventoryMovements.locationId, opts.locationId));
@@ -487,7 +494,7 @@ export class InventoryReportService {
         location: inventoryLocations.name,
         deltaAvailable: inventoryMovements.deltaAvailable,
         deltaReserved: inventoryMovements.deltaReserved,
-        refType: inventoryMovements.refType,
+        reference: MOVEMENT_REFERENCE,
         note: inventoryMovements.note,
       })
       .from(inventoryMovements)
@@ -536,14 +543,14 @@ export class InventoryReportService {
       const delta = Number(r.deltaAvailable ?? 0);
       return {
         date: fmtDate(r.createdAt),
-        type: r.type ?? '',
+        type: humanLabel(r.type),
         product: r.product ?? '',
         variant: r.variant ?? '',
         sku: r.sku ?? '',
         location: r.location ?? '',
         stock_in: delta > 0 ? String(delta) : '',
         stock_out: delta < 0 ? String(Math.abs(delta)) : '',
-        reference: r.refType ?? '',
+        reference: r.reference ?? '',
         note: r.note ?? '',
       };
     });
@@ -840,9 +847,17 @@ export class InventoryReportService {
         dispatchedAt: orderDispatches.dispatchedAt,
         createdAt: orderDispatches.createdAt,
         orderNumber: orders.orderNumber,
+        // The name the parcel is addressed to, else the customer record.
+        customer: sql<
+          string | null
+        >`coalesce(nullif(trim(concat_ws(' ', ${orders.shippingAddress} ->> 'firstName', ${orders.shippingAddress} ->> 'lastName')), ''), nullif(trim(${customers.displayName}), ''))`,
+        delivery: orders.deliveryMethodType,
+        city: sql<string | null>`${orders.shippingAddress} ->> 'city'`,
+        state: sql<string | null>`${orders.shippingAddress} ->> 'state'`,
       })
       .from(orderDispatches)
       .leftJoin(orders, eq(orders.id, orderDispatches.orderId))
+      .leftJoin(customers, eq(customers.id, orders.customerId))
       .where(and(...where))
       .orderBy(desc(orderDispatches.createdAt))
       .execute();
@@ -872,6 +887,8 @@ export class InventoryReportService {
     const cols: Col[] = [
       { field: 'date', title: 'Date' },
       { field: 'order', title: 'Order' },
+      { field: 'customer', title: 'Customer' },
+      { field: 'destination', title: 'Destination' },
       { field: 'status', title: 'Status' },
       { field: 'dispatched_at', title: 'Dispatched At' },
       { field: 'product', title: 'Product' },
@@ -882,10 +899,14 @@ export class InventoryReportService {
     const flatRows: Record<string, string>[] = [];
     for (const d of dispatches) {
       const dItems = itemsByOrder.get(d.orderId) ?? [];
+      const customer = d.customer ?? '';
+      const destination = dispatchDestination(d.delivery, d.city, d.state);
       if (!dItems.length) {
         flatRows.push({
           date: fmtDate(d.createdAt),
           order: d.orderNumber ?? d.orderId.slice(0, 8),
+          customer,
+          destination,
           status: d.status,
           dispatched_at: fmtDate(d.dispatchedAt),
           product: '',
@@ -897,6 +918,8 @@ export class InventoryReportService {
           flatRows.push({
             date: fmtDate(d.createdAt),
             order: d.orderNumber ?? d.orderId.slice(0, 8),
+            customer,
+            destination,
             status: d.status,
             dispatched_at: fmtDate(d.dispatchedAt),
             product: item.name,
@@ -915,7 +938,15 @@ export class InventoryReportService {
 
     if (format === 'pdf') {
       const sections = dispatches.map((d) => ({
-        heading: `Order ${d.orderNumber ?? d.orderId.slice(0, 8)} · ${d.status.toUpperCase()} · ${fmtDate(d.createdAt)}`,
+        heading: [
+          `Order ${d.orderNumber ?? d.orderId.slice(0, 8)}`,
+          d.customer,
+          dispatchDestination(d.delivery, d.city, d.state),
+          d.status.toUpperCase(),
+          fmtDate(d.createdAt),
+        ]
+          .filter(Boolean)
+          .join(' · '),
         rows: (itemsByOrder.get(d.orderId) ?? []).map((item) => [
           item.name,
           item.sku ?? '',

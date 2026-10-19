@@ -18,7 +18,8 @@ import {
   products,
   productVariants,
 } from 'src/infrastructure/drizzle/schema';
-import { dispatchDestination } from '../report-labels';
+import { dispatchDestination, humanLabel } from '../report-labels';
+import { CHANGES_ON_HAND, MOVEMENT_REFERENCE } from '../movement-reference';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { ExportUtil } from 'src/infrastructure/exports/export.util';
 import * as Handlebars from 'handlebars';
@@ -469,7 +470,11 @@ export class InventoryReportService {
     const fromDate = parseDate(opts?.from, 'from');
     const toDate = parseDate(opts?.to, 'to');
 
-    const where: any[] = [eq(inventoryMovements.companyId, companyId)];
+    const where: any[] = [
+      eq(inventoryMovements.companyId, companyId),
+      // Like the report on screen: reservations don't change stock on hand.
+      CHANGES_ON_HAND,
+    ];
     if (opts?.storeId) where.push(eq(inventoryMovements.storeId, opts.storeId));
     if (opts?.locationId)
       where.push(eq(inventoryMovements.locationId, opts.locationId));
@@ -489,7 +494,7 @@ export class InventoryReportService {
         location: inventoryLocations.name,
         deltaAvailable: inventoryMovements.deltaAvailable,
         deltaReserved: inventoryMovements.deltaReserved,
-        refType: inventoryMovements.refType,
+        reference: MOVEMENT_REFERENCE,
         note: inventoryMovements.note,
       })
       .from(inventoryMovements)
@@ -538,14 +543,14 @@ export class InventoryReportService {
       const delta = Number(r.deltaAvailable ?? 0);
       return {
         date: fmtDate(r.createdAt),
-        type: r.type ?? '',
+        type: humanLabel(r.type),
         product: r.product ?? '',
         variant: r.variant ?? '',
         sku: r.sku ?? '',
         location: r.location ?? '',
         stock_in: delta > 0 ? String(delta) : '',
         stock_out: delta < 0 ? String(Math.abs(delta)) : '',
-        reference: r.refType ?? '',
+        reference: r.reference ?? '',
         note: r.note ?? '',
       };
     });

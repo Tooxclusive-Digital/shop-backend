@@ -8,14 +8,17 @@ import {
   inventoryItems,
   inventoryLocations,
   inventoryMovements,
+  inventoryTransferItems,
   inventoryTransfers,
   orderDispatches,
+  orderItems,
+  orders,
   invoices,
   products,
   productVariants,
 } from 'src/infrastructure/drizzle/schema';
 import type { ReportData, ReportQuery } from '../report-data.types';
-import { humanLabel } from '../report-labels';
+import { dispatchDestination, humanLabel } from '../report-labels';
 
 const toMajor = (minor: unknown): number => Number(minor ?? 0) / 100;
 
@@ -34,6 +37,9 @@ function safeZone(zone: string | undefined): string {
 
 /** Variant label: the product name, plus the variant when it adds anything. */
 const ITEM_LABEL = sql<string>`concat_ws(' — ', ${products.name}, nullif(${productVariants.title}, ''))`;
+
+/** A record with no reference of its own, named by the start of its id. */
+const shortId = (id: string) => id.slice(0, 8).toUpperCase();
 
 /**
  * Inventory, catalogue and invoice tables.
@@ -625,7 +631,11 @@ export class OperationsReportService {
     };
   }
 
-  /** Stock transfers between locations. */
+  /**
+   * Stock transfers between locations, one row per item moved, so the
+   * report says what went where rather than only that a transfer happened.
+   * A transfer saved with no items still gets a row, so it isn't hidden.
+   */
   async transferSummaryData(q: ReportQuery): Promise<ReportData> {
     const clauses = [eq(inventoryTransfers.companyId, q.companyId)];
     if (q.from)
@@ -637,42 +647,81 @@ export class OperationsReportService {
 
     const rows = await this.drizzle
       .select({
+        transferId: inventoryTransfers.id,
         created: this.day(inventoryTransfers.createdAt, q),
+        reference: inventoryTransfers.reference,
         fromLocation: from.name,
         toLocation: to.name,
         status: inventoryTransfers.status,
-        completed: this.day(inventoryTransfers.completedAt, q),
+        item: ITEM_LABEL,
+        sku: productVariants.sku,
+        qty: inventoryTransferItems.quantity,
       })
       .from(inventoryTransfers)
       .leftJoin(from, eq(inventoryTransfers.fromLocationId, from.id))
       .leftJoin(to, eq(inventoryTransfers.toLocationId, to.id))
+      .leftJoin(
+        inventoryTransferItems,
+        eq(inventoryTransferItems.transferId, inventoryTransfers.id),
+      )
+      .leftJoin(
+        productVariants,
+        eq(productVariants.id, inventoryTransferItems.productVariantId),
+      )
+      .leftJoin(products, eq(products.id, productVariants.productId))
       .where(and(...clauses))
-      .orderBy(desc(inventoryTransfers.createdAt));
+      .orderBy(
+        desc(inventoryTransfers.createdAt),
+        inventoryTransfers.id,
+        ITEM_LABEL,
+      );
 
     const mapped = rows.map((r) => ({
       created: String(r.created ?? ''),
+      reference: r.reference || shortId(r.transferId),
       fromLocation: r.fromLocation ?? '—',
       toLocation: r.toLocation ?? '—',
+      item: r.item || '—',
+      sku: r.sku ?? '',
+      qty: Number(r.qty ?? 0),
       status: humanLabel(r.status),
-      completed: r.completed ? String(r.completed) : '—',
     }));
+    const transfers = new Set(rows.map((r) => r.transferId)).size;
 
     return {
       columns: [
-        { field: 'created', title: 'Created' },
+        { field: 'created', title: 'Date' },
+        { field: 'reference', title: 'Reference' },
         { field: 'fromLocation', title: 'From' },
         { field: 'toLocation', title: 'To' },
+        { field: 'item', title: 'Item' },
+        { field: 'sku', title: 'SKU' },
+        { field: 'qty', title: 'Qty', align: 'right' },
         { field: 'status', title: 'Status' },
-        { field: 'completed', title: 'Completed' },
       ],
       rows: mapped,
-      totals: null,
+      totals: mapped.length
+        ? {
+            created: 'Total',
+            reference: `${transfers} ${transfers === 1 ? 'transfer' : 'transfers'}`,
+            fromLocation: '',
+            toLocation: '',
+            item: '',
+            sku: '',
+            qty: mapped.reduce((sum, r) => sum + r.qty, 0),
+            status: '',
+          }
+        : null,
       period: q.from && q.to ? { from: q.from, to: q.to } : null,
       emptyMessage: 'No transfers were created in this period.',
     };
   }
 
-  /** Orders dispatched in the period. */
+  /**
+   * Orders dispatched in the period, one row per item sent: which order,
+   * to whom, where to, and what went in it. Custom lines such as a
+   * delivery fee are not goods and are left out.
+   */
   async dispatchSummaryData(q: ReportQuery): Promise<ReportData> {
     const clauses = [eq(orderDispatches.companyId, q.companyId)];
     if (q.from) clauses.push(gte(orderDispatches.createdAt, new Date(q.from)));
@@ -681,31 +730,68 @@ export class OperationsReportService {
 
     const rows = await this.drizzle
       .select({
-        created: this.day(orderDispatches.createdAt, q),
+        dispatchId: orderDispatches.id,
+        requested: this.day(orderDispatches.createdAt, q),
         dispatched: this.day(orderDispatches.dispatchedAt, q),
         status: orderDispatches.status,
-        note: orderDispatches.note,
+        orderNumber: orders.orderNumber,
+        // The name the parcel is addressed to, else the customer record.
+        customer: sql<string>`coalesce(nullif(trim(concat_ws(' ', ${orders.shippingAddress} ->> 'firstName', ${orders.shippingAddress} ->> 'lastName')), ''), nullif(trim(${customers.displayName}), ''))`,
+        delivery: orders.deliveryMethodType,
+        city: sql<string | null>`${orders.shippingAddress} ->> 'city'`,
+        state: sql<string | null>`${orders.shippingAddress} ->> 'state'`,
+        item: orderItems.name,
+        sku: orderItems.sku,
+        qty: orderItems.quantity,
       })
       .from(orderDispatches)
+      .leftJoin(orders, eq(orders.id, orderDispatches.orderId))
+      .leftJoin(customers, eq(customers.id, orders.customerId))
+      .leftJoin(orderItems, eq(orderItems.orderId, orderDispatches.orderId))
       .where(and(...clauses))
-      .orderBy(desc(orderDispatches.createdAt));
+      .orderBy(
+        desc(orderDispatches.createdAt),
+        orderDispatches.id,
+        orderItems.name,
+      );
 
     const mapped = rows.map((r) => ({
-      created: String(r.created ?? ''),
-      dispatched: r.dispatched ? String(r.dispatched) : '—',
+      // When it went out; a dispatch still waiting shows when it was asked for.
+      date: String(r.dispatched ?? r.requested ?? ''),
+      order: r.orderNumber ?? '—',
+      customer: r.customer || '—',
+      destination: dispatchDestination(r.delivery, r.city, r.state),
+      item: r.item || '—',
+      sku: r.sku ?? '',
+      qty: Number(r.qty ?? 0),
       status: humanLabel(r.status),
-      note: r.note ?? '',
     }));
+    const dispatches = new Set(rows.map((r) => r.dispatchId)).size;
 
     return {
       columns: [
-        { field: 'created', title: 'Created' },
-        { field: 'dispatched', title: 'Dispatched' },
+        { field: 'date', title: 'Date' },
+        { field: 'order', title: 'Order' },
+        { field: 'customer', title: 'Customer' },
+        { field: 'destination', title: 'Destination' },
+        { field: 'item', title: 'Item' },
+        { field: 'sku', title: 'SKU' },
+        { field: 'qty', title: 'Qty', align: 'right' },
         { field: 'status', title: 'Status' },
-        { field: 'note', title: 'Note' },
       ],
       rows: mapped,
-      totals: null,
+      totals: mapped.length
+        ? {
+            date: 'Total',
+            order: `${dispatches} ${dispatches === 1 ? 'dispatch' : 'dispatches'}`,
+            customer: '',
+            destination: '',
+            item: '',
+            sku: '',
+            qty: mapped.reduce((sum, r) => sum + r.qty, 0),
+            status: '',
+          }
+        : null,
       period: q.from && q.to ? { from: q.from, to: q.to } : null,
       emptyMessage: 'Nothing was dispatched in this period.',
     };

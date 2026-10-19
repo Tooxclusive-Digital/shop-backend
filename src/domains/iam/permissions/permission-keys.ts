@@ -261,7 +261,12 @@ export const PermissionKeys = [
   // jobs: analytics is reading figures on screen, reports is generating
   // a file of underlying records to send on. A finance role may need one
   // without the other.
-  'reports.read',
+  'reports.read', // every report
+  // One side of the catalogue each, for roles that should see only that:
+  // finance is sales, receivables, payments, tax and expenses; inventory
+  // is stock and the catalogue. reports.read still opens both.
+  'reports.finance',
+  'reports.inventory',
 
   // Quotes
   'quotes.read',

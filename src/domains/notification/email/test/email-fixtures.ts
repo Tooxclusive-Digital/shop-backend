@@ -10,6 +10,7 @@ import { abandonedCartHtml } from '../templates/abandoned-cart.html';
 import { bankTransferEvidenceUploadedHtml } from '../templates/bank-transfer-evidence-uploaded.html';
 import { bookingCancelledHtml } from '../templates/booking-cancelled.html';
 import { bookingConfirmedHtml } from '../templates/booking-confirmed.html';
+import { bookingReminderHtml } from '../templates/booking-reminder.html';
 import { bookingEmailVerificationHtml } from '../templates/booking-email-verification.html';
 import { bookingRequestAdminHtml } from '../templates/booking-request-admin.html';
 import { bookingRequestReceivedHtml } from '../templates/booking-request-received.html';
@@ -121,6 +122,15 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       ],
       bankDetails: bank,
       notes: 'Come with your hair washed and detangled.',
+      termsUrl: 'https://ivorylane.example/pages/booking-tos',
+    }),
+
+  bookingReminder: () =>
+    bookingReminderHtml({
+      ...booking,
+      durationMinutes: 120,
+      location: 'Ivory Lane studio, 12 Admiralty Way, Lekki',
+      directions: 'Second floor, above the pharmacy.',
       termsUrl: 'https://ivorylane.example/pages/booking-tos',
     }),
 

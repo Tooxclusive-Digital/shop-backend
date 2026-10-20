@@ -25,6 +25,7 @@ import { AbandonedCartNotificationService } from './email/services/abandoned-car
 import { OrderPaymentConfirmedNotificationService } from './email/services/order-payment-confirmed.service';
 import { BankTransferEvidenceUploadedNotificationService } from './email/services/bank-transfer-evidence-uploaded.service';
 import { BookingConfirmedNotificationService } from './email/services/booking-confirmed.service';
+import { BookingReminderNotificationService } from './email/services/booking-reminder.service';
 import { BookingCancelledNotificationService } from './email/services/booking-cancelled.service';
 import { DepositReceivedNotificationService } from './email/services/deposit-received.service';
 import { BookingRequestAdminNotificationService } from './email/services/booking-request-admin.service';
@@ -63,6 +64,7 @@ const emailServices = [
   OrderPaymentConfirmedNotificationService,
   BankTransferEvidenceUploadedNotificationService,
   BookingConfirmedNotificationService,
+  BookingReminderNotificationService,
   BookingCancelledNotificationService,
   DepositReceivedNotificationService,
   BookingRequestAdminNotificationService,

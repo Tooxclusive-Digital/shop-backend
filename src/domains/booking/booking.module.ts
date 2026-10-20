@@ -9,6 +9,8 @@ import { AvailabilitySlotsService } from './services/availability-slots.service'
 import { AppointmentsService } from './services/appointments.service';
 import { BookingCheckoutService } from './services/booking-checkout.service';
 import { BookingHoldExpiryCronService } from './services/booking-hold-expiry.cron.service';
+import { BookingRemindersService } from './services/booking-reminders.service';
+import { BookingReminderCronService } from './services/booking-reminder.cron.service';
 import { BookingEmailVerificationService } from './services/booking-email-verification.service';
 import { BookingProfileService } from './services/booking-profile.service';
 import { BookingPaymentsService } from './services/booking-payments.service';
@@ -47,6 +49,8 @@ import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.mod
     // do anything. It is the same bounded context.
     BookingCheckoutService,
     BookingHoldExpiryCronService,
+    BookingRemindersService,
+    BookingReminderCronService,
     BookingEmailVerificationService,
     BookingProfileService,
     BookingPaymentsService,

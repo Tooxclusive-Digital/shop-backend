@@ -212,6 +212,30 @@ export interface SnoozeDealInput {
 
 export type FollowUpTab = 'due' | 'upcoming' | 'done';
 
+/** The kinds of thing people log on a deal, for the team's activity. */
+export const LOGGED_TYPES = [
+  'note',
+  'call',
+  'whatsapp',
+  'instagram',
+  'email',
+  'visit',
+] as const;
+export type LoggedType = (typeof LOGGED_TYPES)[number];
+
+/** How far back the activity page looks; left out, all of it. */
+export type ActivityPeriod = 'today' | 'this_week' | 'last_week' | 'this_month';
+
+export interface TeamActivityQueryInput {
+  storeId: string;
+  /** One person's, or everyone's when left out. */
+  personId?: string;
+  type?: LoggedType;
+  period?: ActivityPeriod;
+  offset?: number;
+  limit?: number;
+}
+
 export interface FollowUpListQueryInput {
   /** Due is overdue and today; done is ticked off since Monday. */
   tab?: FollowUpTab;

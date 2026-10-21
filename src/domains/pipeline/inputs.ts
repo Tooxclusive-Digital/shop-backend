@@ -199,6 +199,22 @@ export interface CreateActivityInput {
 export interface CompleteFollowUpInput {
   /** Required when this was the deal's last open follow-up. */
   next?: { dueOn: string; body?: string | null } | null;
+  /** What happened, logged on the deal as the follow-up is ticked off. */
+  outcome?: { type: LoggedType; body: string } | null;
+}
+
+/** A deal timeline's tabs; left out, everything. */
+export type TimelineTab =
+  | 'notes'
+  | 'activities'
+  | 'follow_ups'
+  | 'stages'
+  | 'files';
+
+export interface ActivitiesQueryInput {
+  before?: string;
+  limit?: number;
+  tab?: TimelineTab;
 }
 
 export interface SnoozeFollowUpInput {
@@ -211,6 +227,31 @@ export interface SnoozeDealInput {
 }
 
 export type FollowUpTab = 'due' | 'upcoming' | 'done';
+
+/** The kinds of thing people log on a deal, for the team's activity. */
+export const LOGGED_TYPES = [
+  'note',
+  'call',
+  'whatsapp',
+  'instagram',
+  'email',
+  'visit',
+] as const;
+export type LoggedType = (typeof LOGGED_TYPES)[number];
+
+/** How far back the activity page looks; left out, all of it. */
+export type ActivityPeriod = 'today' | 'this_week' | 'last_week' | 'this_month';
+
+export interface TeamActivityQueryInput {
+  storeId: string;
+  /** One person's, or everyone's when left out. */
+  personId?: string;
+  /** One kind; follow_up is follow-ups set and ticked off. */
+  type?: LoggedType | 'follow_up';
+  period?: ActivityPeriod;
+  offset?: number;
+  limit?: number;
+}
 
 export interface FollowUpListQueryInput {
   /** Due is overdue and today; done is ticked off since Monday. */

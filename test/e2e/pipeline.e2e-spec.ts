@@ -552,6 +552,51 @@ describe('follow-ups pipeline', () => {
       );
     });
 
+    it('logs what happened as a follow-up is ticked off', async () => {
+      const fu = (await deals.getDetail(owner, dealId)).nextFollowUp!.id;
+      await moves.completeFollowUp(owner, dealId, fu, {
+        outcome: { type: 'call', body: '  Swatches arrive on Friday  ' },
+        next: { dueOn: addDays(today, 5), body: 'Ask which one' },
+      });
+
+      const t = await activities.list(owner, dealId);
+      const call = t.activities.findIndex((a) => a.type === 'call');
+      const done = t.activities.findIndex((a) => a.id === fu);
+      expect(t.activities[call]).toMatchObject({
+        body: 'Swatches arrive on Friday',
+        createdBy: { id: owner.id },
+        meta: { followUpId: fu },
+      });
+      // Above the tick it came from.
+      expect(call).toBeLessThan(done);
+    });
+
+    it('splits the timeline into tabs, with a count for each', async () => {
+      const all = await activities.list(owner, dealId);
+      expect(all.counts).toEqual({
+        notes: 0,
+        activities: 2,
+        followUps: 3,
+        stages: 1,
+        files: 0,
+      });
+
+      const logged = await activities.list(owner, dealId, {
+        tab: 'activities',
+      });
+      expect(logged.activities.map((a) => a.type).sort()).toEqual([
+        'call',
+        'whatsapp',
+      ]);
+      const stages = await activities.list(owner, dealId, { tab: 'stages' });
+      expect(stages.activities.map((a) => a.type)).toEqual(['created']);
+      // Older pages don't count again.
+      const older = await activities.list(owner, dealId, {
+        before: new Date().toISOString(),
+      });
+      expect(older).not.toHaveProperty('counts');
+    });
+
     it('snoozes a follow-up', async () => {
       const d = await deals.getDetail(owner, dealId);
       const r = await moves.snoozeFollowUp(owner, dealId, d.nextFollowUp!.id, {

@@ -507,6 +507,9 @@ export class DealMovesService {
       );
       const today = lagosToday();
       const next = input.next;
+      const outcome = input.outcome?.body.trim()
+        ? { type: input.outcome.type, body: input.outcome.body.trim() }
+        : null;
 
       if (next) {
         if (!isDay(next.dueOn) || next.dueOn < today) {
@@ -528,6 +531,23 @@ export class DealMovesService {
         .set({ doneAt: now, occurredAt: now, updatedAt: now })
         .where(eq(dealActivities.id, followUp.id))
         .execute();
+
+      // What happened goes on as a call, a WhatsApp or a note in its own
+      // right, so it counts as work done and reads above the tick.
+      if (outcome) {
+        await tx
+          .insert(dealActivities)
+          .values({
+            companyId: deal.companyId,
+            dealId: deal.id,
+            type: outcome.type,
+            body: outcome.body,
+            occurredAt: now,
+            createdByUserId: actor.id,
+            meta: { followUpId: followUp.id },
+          })
+          .execute();
+      }
 
       if (next) {
         await createFollowUp(tx, {

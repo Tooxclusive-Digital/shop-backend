@@ -199,6 +199,22 @@ export interface CreateActivityInput {
 export interface CompleteFollowUpInput {
   /** Required when this was the deal's last open follow-up. */
   next?: { dueOn: string; body?: string | null } | null;
+  /** What happened, logged on the deal as the follow-up is ticked off. */
+  outcome?: { type: LoggedType; body: string } | null;
+}
+
+/** A deal timeline's tabs; left out, everything. */
+export type TimelineTab =
+  | 'notes'
+  | 'activities'
+  | 'follow_ups'
+  | 'stages'
+  | 'files';
+
+export interface ActivitiesQueryInput {
+  before?: string;
+  limit?: number;
+  tab?: TimelineTab;
 }
 
 export interface SnoozeFollowUpInput {

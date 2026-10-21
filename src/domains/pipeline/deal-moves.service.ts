@@ -507,6 +507,9 @@ export class DealMovesService {
       );
       const today = lagosToday();
       const next = input.next;
+      const outcome = input.outcome?.body.trim()
+        ? { type: input.outcome.type, body: input.outcome.body.trim() }
+        : null;
 
       if (next) {
         if (!isDay(next.dueOn) || next.dueOn < today) {
@@ -525,9 +528,35 @@ export class DealMovesService {
         .update(dealActivities)
         // occurred_at moves to the moment it was done, so the timeline
         // shows it where it happened rather than where it was planned.
-        .set({ doneAt: now, occurredAt: now, updatedAt: now })
+        // Who ticked it off, for the team's activity: not always whoever
+        // it was for.
+        .set({
+          doneAt: now,
+          occurredAt: now,
+          updatedAt: now,
+          meta: sql`coalesce(${dealActivities.meta}, '{}'::jsonb) || ${JSON.stringify(
+            { doneBy: actor.id },
+          )}::jsonb`,
+        })
         .where(eq(dealActivities.id, followUp.id))
         .execute();
+
+      // What happened goes on as a call, a WhatsApp or a note in its own
+      // right, so it counts as work done and reads above the tick.
+      if (outcome) {
+        await tx
+          .insert(dealActivities)
+          .values({
+            companyId: deal.companyId,
+            dealId: deal.id,
+            type: outcome.type,
+            body: outcome.body,
+            occurredAt: now,
+            createdByUserId: actor.id,
+            meta: { followUpId: followUp.id },
+          })
+          .execute();
+      }
 
       if (next) {
         await createFollowUp(tx, {

@@ -4,7 +4,17 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common';
-import { AnyColumn, and, desc, eq, isNull, lt, sql } from 'drizzle-orm';
+import {
+  AnyColumn,
+  SQL,
+  and,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  lt,
+  sql,
+} from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -25,7 +35,11 @@ import {
 } from './deal-collaborators';
 import { DealNotifier } from './deal-notifier.service';
 import { isDay, lagosToday } from './follow-up-rules';
-import { CreateActivityInput } from './inputs';
+import {
+  ActivitiesQueryInput,
+  CreateActivityInput,
+  TimelineTab,
+} from './inputs';
 
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 const MAX_ATTACHMENTS = 10;
@@ -42,6 +56,22 @@ const LOGGABLE = [
   'visit',
   'follow_up',
 ] as const;
+
+/** What each of the timeline's tabs holds. */
+const TABS: Record<TimelineTab, SQL> = {
+  notes: eq(dealActivities.type, 'note'),
+  activities: inArray(dealActivities.type, [
+    'call',
+    'whatsapp',
+    'instagram',
+    'email',
+    'visit',
+  ]),
+  follow_ups: eq(dealActivities.type, 'follow_up'),
+  // Where it opened, then every move.
+  stages: inArray(dealActivities.type, ['created', 'stage_change']),
+  files: sql`jsonb_array_length(${dealActivities.attachments}) > 0`,
+};
 
 const creators = alias(users, 'creators');
 const assignees = alias(users, 'assignees');
@@ -70,10 +100,14 @@ export class DealActivitiesService {
   async list(
     actor: DealActor,
     dealId: string,
-    opts: { before?: string; limit?: number } = {},
+    opts: ActivitiesQueryInput = {},
   ) {
     const deal = await this.access.getVisibleDeal(actor, dealId);
     const limit = Math.min(opts.limit ?? 50, 100);
+    const kept = and(
+      eq(dealActivities.dealId, deal.id),
+      isNull(dealActivities.cancelledAt),
+    );
 
     const rows = await this.db
       .select({
@@ -96,8 +130,8 @@ export class DealActivitiesService {
       .leftJoin(assignees, eq(assignees.id, dealActivities.assignedToUserId))
       .where(
         and(
-          eq(dealActivities.dealId, deal.id),
-          isNull(dealActivities.cancelledAt),
+          kept,
+          opts.tab ? TABS[opts.tab] : undefined,
           opts.before
             ? lt(dealActivities.occurredAt, new Date(opts.before))
             : undefined,
@@ -131,7 +165,24 @@ export class DealActivitiesService {
         })),
       ),
       hasMore: rows.length > limit,
+      // With the first page: how much is under each tab.
+      ...(opts.before ? {} : { counts: await this.counts(kept) }),
     };
+  }
+
+  private async counts(kept: SQL | undefined) {
+    const [c] = await this.db
+      .select({
+        notes: sql<number>`count(*) filter (where ${TABS.notes})::int`,
+        activities: sql<number>`count(*) filter (where ${TABS.activities})::int`,
+        followUps: sql<number>`count(*) filter (where ${TABS.follow_ups})::int`,
+        stages: sql<number>`count(*) filter (where ${TABS.stages})::int`,
+        files: sql<number>`coalesce(sum(jsonb_array_length(${dealActivities.attachments})), 0)::int`,
+      })
+      .from(dealActivities)
+      .where(kept)
+      .execute();
+    return c;
   }
 
   /** Logs a call, a visit, a note or a new follow-up on the deal. */

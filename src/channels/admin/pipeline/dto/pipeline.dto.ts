@@ -632,6 +632,10 @@ export class ActivitiesQueryDto {
   before?: string;
 
   @IsOptional()
+  @IsIn(['notes', 'activities', 'follow_ups', 'stages', 'files'])
+  tab?: 'notes' | 'activities' | 'follow_ups' | 'stages' | 'files';
+
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
@@ -663,11 +667,26 @@ export class NextFollowUpDto {
   body?: string | null;
 }
 
+/** What happened on a follow-up, logged as it's ticked off. */
+export class FollowUpOutcomeDto {
+  @IsIn(['note', 'call', 'whatsapp', 'instagram', 'email', 'visit'])
+  type!: 'note' | 'call' | 'whatsapp' | 'instagram' | 'email' | 'visit';
+
+  @IsString()
+  @Length(1, 5000)
+  body!: string;
+}
+
 export class CompleteFollowUpDto {
   @IsOptional()
   @ValidateNested()
   @Type(() => NextFollowUpDto)
   next?: NextFollowUpDto | null;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => FollowUpOutcomeDto)
+  outcome?: FollowUpOutcomeDto | null;
 }
 
 export class SnoozeFollowUpDto {

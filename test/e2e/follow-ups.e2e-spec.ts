@@ -531,4 +531,89 @@ describe('follow-ups lists and reminders', () => {
       expect(funmiDue?.data.unowned ?? 0).toBe(0);
     });
   });
+
+  describe("the team's activity", () => {
+    let deal: string;
+    const log = async (
+      type: string,
+      by: string | null,
+      hoursAgo: number,
+      body: string,
+    ) => {
+      const id = randomUUID();
+      await pool.query(
+        `INSERT INTO deal_activities (id, company_id, deal_id, type, body, occurred_at, created_by_user_id)
+         VALUES ($1, $2, $3, $4, $5, now() - ($6 || ' hours')::interval, $7)`,
+        [id, companyId, deal, type, body, hoursAgo, by],
+      );
+      return id;
+    };
+
+    beforeAll(async () => {
+      await pool.query(
+        `UPDATE user_store_access SET is_active = true WHERE user_id = $1`,
+        [ids.repB],
+      );
+      // Its follow-up a month out, so the lists and summary above are
+      // untouched.
+      deal = (
+        await newDeal(repB, 'Activity Bisi', {
+          nextFollowUpOn: addDays(today, 30),
+        })
+      ).deal.id;
+    });
+
+    it('shows what the team logged, newest first', async () => {
+      const call = await log('call', ids.repA, 1, 'Called about delivery');
+      const note = await log('note', ids.repB, 2, 'Wants it in grey');
+      // Not logged by a person, or not a contact: not in the feed.
+      const website = await log('note', null, 0, 'From the website');
+      const followUp = await log('follow_up', ids.repA, 0, 'Chase');
+
+      const { activities } = await followUps.activity(owner, { storeId });
+      const shown = activities.map((a) => a.id);
+      expect(shown.indexOf(call)).toBeLessThan(shown.indexOf(note));
+      expect(shown).not.toContain(website);
+      expect(shown).not.toContain(followUp);
+      expect(activities.find((a) => a.id === call)).toMatchObject({
+        type: 'call',
+        body: 'Called about delivery',
+        deal: { id: deal },
+        customerName: 'Activity Bisi',
+        person: { id: ids.repA, name: 'Funmi' },
+      });
+    });
+
+    it('filters by person, type and period', async () => {
+      const recent = await log('whatsapp', ids.repA, 1, 'Sent the photos');
+      const old = await log('whatsapp', ids.repA, 24 * 40, 'Long ago');
+      const theirs = await log('visit', ids.repB, 1, 'Came in');
+      const ids_ = (r: { activities: { id: string }[] }) =>
+        r.activities.map((a) => a.id);
+
+      const funmi = ids_(
+        await followUps.activity(owner, { storeId, personId: ids.repA }),
+      );
+      expect(funmi).toContain(recent);
+      expect(funmi).not.toContain(theirs);
+
+      const whatsapps = ids_(
+        await followUps.activity(owner, { storeId, type: 'whatsapp' }),
+      );
+      expect(whatsapps).toContain(recent);
+      expect(whatsapps).not.toContain(theirs);
+
+      const thisMonth = ids_(
+        await followUps.activity(owner, { storeId, period: 'this_month' }),
+      );
+      expect(thisMonth).toContain(theirs);
+      expect(thisMonth).not.toContain(old);
+    });
+
+    it('is for people who see every deal', async () => {
+      await expect(followUps.activity(repA, { storeId })).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+  });
 });

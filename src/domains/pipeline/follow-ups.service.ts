@@ -1,9 +1,11 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import {
   and,
+  desc,
   eq,
   gte,
   ilike,
+  inArray,
   isNotNull,
   isNull,
   lt,
@@ -23,7 +25,13 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { DealAccessService, DealActor } from './deal-access.service';
 import { addDays, lagosDayStart, lagosToday } from './follow-up-rules';
-import { FollowUpListQueryInput, FollowUpTab } from './inputs';
+import {
+  ActivityPeriod,
+  FollowUpListQueryInput,
+  FollowUpTab,
+  LOGGED_TYPES,
+  TeamActivityQueryInput,
+} from './inputs';
 
 const DEFAULT_PAGE = 50;
 const MAX_PAGE = 100;
@@ -208,6 +216,97 @@ export class FollowUpsService {
     return { due: Number(row?.count ?? 0) };
   }
 
+  /**
+   * What the team logged across a store's deals, newest first: calls,
+   * WhatsApps, visits, emails, Instagram and notes, by the person who
+   * logged them. For owners and managers, who see every deal, to see the
+   * work done without opening each deal.
+   */
+  async activity(actor: DealActor, query: TeamActivityQueryInput) {
+    if (!this.access.canReadAll(actor)) {
+      throw new ForbiddenException(
+        "Only people who see every deal can see the team's activity",
+      );
+    }
+    await this.access.assertStoreAccess(actor, query.storeId);
+    const limit = Math.min(query.limit ?? DEFAULT_PAGE, MAX_PAGE);
+    const offset = Math.max(query.offset ?? 0, 0);
+    const window = query.period ? periodWindow(query.period) : null;
+
+    const rows = (await this.db
+      .select({
+        id: dealActivities.id,
+        type: dealActivities.type,
+        body: dealActivities.body,
+        occurredAt: dealActivities.occurredAt,
+        attachments: sql<number>`coalesce(jsonb_array_length(${dealActivities.attachments}), 0)`,
+        dealId: deals.id,
+        dealTitle: deals.title,
+        customerName: customers.displayName,
+        stageName: pipelineStages.name,
+        personId: users.id,
+        personName: sql<
+          string | null
+        >`coalesce(nullif(trim(concat_ws(' ', ${users.firstName}, ${users.lastName})), ''), ${users.email})`,
+      })
+      .from(dealActivities)
+      .innerJoin(deals, eq(deals.id, dealActivities.dealId))
+      .innerJoin(customers, eq(customers.id, deals.customerId))
+      .innerJoin(pipelineStages, eq(pipelineStages.id, deals.stageId))
+      // Logged by a person: website requests and moves the system made
+      // aren't the team's work.
+      .innerJoin(users, eq(users.id, dealActivities.createdByUserId))
+      .where(
+        and(
+          this.access.scope(actor),
+          eq(deals.storeId, query.storeId),
+          inArray(
+            dealActivities.type,
+            query.type ? [query.type] : [...LOGGED_TYPES],
+          ),
+          query.personId
+            ? eq(dealActivities.createdByUserId, query.personId)
+            : undefined,
+          window ? gte(dealActivities.occurredAt, window.from) : undefined,
+          window?.to ? lt(dealActivities.occurredAt, window.to) : undefined,
+        ),
+      )
+      .orderBy(desc(dealActivities.occurredAt), desc(dealActivities.id))
+      .limit(limit + 1)
+      .offset(offset)
+      .execute()) as {
+      id: string;
+      type: string;
+      body: string | null;
+      occurredAt: Date;
+      attachments: number;
+      dealId: string;
+      dealTitle: string;
+      customerName: string;
+      stageName: string;
+      personId: string;
+      personName: string | null;
+    }[];
+
+    return {
+      activities: rows.slice(0, limit).map((r) => ({
+        id: r.id,
+        type: r.type,
+        body: r.body,
+        occurredAt: r.occurredAt,
+        attachments: Number(r.attachments),
+        deal: { id: r.dealId, title: r.dealTitle, stageName: r.stageName },
+        customerName: r.customerName,
+        person: {
+          id: r.personId,
+          name: r.personName ?? '',
+          isYou: r.personId === actor.id,
+        },
+      })),
+      hasMore: rows.length > limit,
+    };
+  }
+
   private whose(
     actor: DealActor,
     query: Pick<FollowUpListQueryInput, 'whose'>,
@@ -251,5 +350,23 @@ export class FollowUpsService {
       default:
         return and(isOpen, lt(dealActivities.dueAt, days.tomorrowStart));
     }
+  }
+}
+
+/** A period of Lagos days, as from and (exclusive) to. */
+function periodWindow(period: ActivityPeriod): { from: Date; to: Date | null } {
+  const days = followUpDays();
+  switch (period) {
+    case 'today':
+      return { from: days.todayStart, to: null };
+    case 'last_week':
+      return {
+        from: lagosDayStart(addDays(lagosToday(days.weekStart), -7)),
+        to: days.weekStart,
+      };
+    case 'this_month':
+      return { from: lagosDayStart(`${days.today.slice(0, 7)}-01`), to: null };
+    default:
+      return { from: days.weekStart, to: null };
   }
 }

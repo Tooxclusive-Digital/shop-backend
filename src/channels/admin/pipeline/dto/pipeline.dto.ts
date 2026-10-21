@@ -788,6 +788,36 @@ export class AddCollaboratorDto {
 
 // ---------------- Follow-ups ----------------
 
+export class TeamActivityQueryDto {
+  @IsUUID()
+  storeId!: string;
+
+  @IsOptional()
+  @IsUUID()
+  personId?: string;
+
+  @IsOptional()
+  @IsIn(['note', 'call', 'whatsapp', 'instagram', 'email', 'visit'])
+  type?: 'note' | 'call' | 'whatsapp' | 'instagram' | 'email' | 'visit';
+
+  @IsOptional()
+  @IsIn(['today', 'this_week', 'last_week', 'this_month'])
+  period?: 'today' | 'this_week' | 'last_week' | 'this_month';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  offset?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}
+
 export class FollowUpListQueryDto {
   @IsOptional()
   @IsIn(['due', 'upcoming', 'done'])

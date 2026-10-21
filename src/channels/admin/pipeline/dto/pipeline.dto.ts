@@ -816,8 +816,23 @@ export class TeamActivityQueryDto {
   personId?: string;
 
   @IsOptional()
-  @IsIn(['note', 'call', 'whatsapp', 'instagram', 'email', 'visit'])
-  type?: 'note' | 'call' | 'whatsapp' | 'instagram' | 'email' | 'visit';
+  @IsIn([
+    'note',
+    'call',
+    'whatsapp',
+    'instagram',
+    'email',
+    'visit',
+    'follow_up',
+  ])
+  type?:
+    | 'note'
+    | 'call'
+    | 'whatsapp'
+    | 'instagram'
+    | 'email'
+    | 'visit'
+    | 'follow_up';
 
   @IsOptional()
   @IsIn(['today', 'this_week', 'last_week', 'this_month'])

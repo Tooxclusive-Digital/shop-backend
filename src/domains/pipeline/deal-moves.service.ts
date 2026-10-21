@@ -528,7 +528,16 @@ export class DealMovesService {
         .update(dealActivities)
         // occurred_at moves to the moment it was done, so the timeline
         // shows it where it happened rather than where it was planned.
-        .set({ doneAt: now, occurredAt: now, updatedAt: now })
+        // Who ticked it off, for the team's activity: not always whoever
+        // it was for.
+        .set({
+          doneAt: now,
+          occurredAt: now,
+          updatedAt: now,
+          meta: sql`coalesce(${dealActivities.meta}, '{}'::jsonb) || ${JSON.stringify(
+            { doneBy: actor.id },
+          )}::jsonb`,
+        })
         .where(eq(dealActivities.id, followUp.id))
         .execute();
 

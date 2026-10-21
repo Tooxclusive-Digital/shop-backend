@@ -320,11 +320,12 @@ describe('follow-ups lists and reminders', () => {
       expect(r.followUps.map((f) => f.dealId)).toEqual([kemi]);
     });
 
-    it("shows a manager everyone's, and a rep only their own", async () => {
-      const mine = await followUps.list(owner, {});
+    it("shows a manager everyone's first, and a rep only their own", async () => {
+      const mine = await followUps.list(owner, { whose: 'mine' });
       expect(mine.followUps).toHaveLength(0);
 
-      const all = await followUps.list(owner, { whose: 'everyone' });
+      const all = await followUps.list(owner, {});
+      expect(all.whose).toBe('everyone');
       expect(all.followUps.map((f) => f.dealId)).toEqual([
         adaeze,
         tunde,
@@ -378,10 +379,14 @@ describe('follow-ups lists and reminders', () => {
       expect(done.counts.doneThisWeek).toBe(1);
     });
 
-    it('counts yours due for the badge', async () => {
+    it("counts what's due for the badge: a rep's own, everyone's for a manager", async () => {
       expect(await followUps.dueCount(repA)).toEqual({ due: 2 });
       expect(await followUps.dueCount(repB)).toEqual({ due: 1 });
-      expect(await followUps.dueCount(owner)).toEqual({ due: 0 });
+      const all = await followUps.list(owner, {});
+      expect(await followUps.dueCount(owner)).toEqual({
+        due: all.counts.overdue + all.counts.today,
+      });
+      expect((await followUps.dueCount(owner)).due).toBeGreaterThan(0);
     });
   });
 
@@ -568,13 +573,11 @@ describe('follow-ups lists and reminders', () => {
       const note = await log('note', ids.repB, 2, 'Wants it in grey');
       // Not logged by a person, or not a contact: not in the feed.
       const website = await log('note', null, 0, 'From the website');
-      const followUp = await log('follow_up', ids.repA, 0, 'Chase');
 
       const { activities } = await followUps.activity(owner, { storeId });
       const shown = activities.map((a) => a.id);
       expect(shown.indexOf(call)).toBeLessThan(shown.indexOf(note));
       expect(shown).not.toContain(website);
-      expect(shown).not.toContain(followUp);
       expect(activities.find((a) => a.id === call)).toMatchObject({
         type: 'call',
         body: 'Called about delivery',
@@ -608,6 +611,73 @@ describe('follow-ups lists and reminders', () => {
       );
       expect(thisMonth).toContain(theirs);
       expect(thisMonth).not.toContain(old);
+    });
+
+    it('shows follow-ups set, and ticked off by whoever did it', async () => {
+      const set = await log('follow_up', ids.repA, 0, 'Chase the deposit');
+      const ticked = await log('follow_up', ids.repB, 0, 'Send swatches');
+      await pool.query(
+        `UPDATE deal_activities SET done_at = now(), meta = $2 WHERE id = $1`,
+        [ticked, { doneBy: ids.repA }],
+      );
+      // Closed by a move: shown only when someone wrote in it.
+      const blank = await log('follow_up', ids.repA, 0, '');
+      const written = await log(
+        'follow_up',
+        ids.repA,
+        0,
+        'Deal has been closed',
+      );
+      await pool.query(
+        `UPDATE deal_activities SET cancelled_at = now() WHERE id = ANY($1)`,
+        [[blank, written]],
+      );
+
+      const { activities } = await followUps.activity(owner, {
+        storeId,
+        type: 'follow_up',
+      });
+      const find = (id: string) => activities.find((a) => a.id === id);
+      expect(activities.every((a) => a.type === 'follow_up')).toBe(true);
+      expect(find(set)).toMatchObject({
+        event: 'set',
+        body: 'Chase the deposit',
+        cancelled: false,
+        person: { id: ids.repA },
+      });
+      // Set by one person, ticked off by another.
+      expect(find(ticked)).toMatchObject({
+        event: 'set',
+        person: { id: ids.repB },
+      });
+      expect(find(`${ticked}:done`)).toMatchObject({
+        event: 'done',
+        body: 'Send swatches',
+        person: { id: ids.repA },
+      });
+      expect(find(blank)).toBeUndefined();
+      expect(find(written)).toMatchObject({ cancelled: true });
+
+      // A rep's ticks count as theirs.
+      const funmi = await followUps.activity(owner, {
+        storeId,
+        personId: ids.repA,
+        type: 'follow_up',
+      });
+      expect(funmi.activities.map((a) => a.id)).toContain(`${ticked}:done`);
+    });
+
+    it('records who ticks a follow-up off', async () => {
+      const d = await followUps.list(owner, { tab: 'upcoming' });
+      const row = d.followUps.find((f) => f.dealId === deal)!;
+      await moves.completeFollowUp(owner, deal, row.id, {
+        next: { dueOn: addDays(today, 30), body: null },
+      });
+      const { rows } = await pool.query(
+        `SELECT meta->>'doneBy' AS by FROM deal_activities WHERE id = $1`,
+        [row.id],
+      );
+      expect(rows[0].by).toBe(ids.owner);
     });
 
     it('is for people who see every deal', async () => {

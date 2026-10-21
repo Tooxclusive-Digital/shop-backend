@@ -246,7 +246,8 @@ export interface TeamActivityQueryInput {
   storeId: string;
   /** One person's, or everyone's when left out. */
   personId?: string;
-  type?: LoggedType;
+  /** One kind; follow_up is follow-ups set and ticked off. */
+  type?: LoggedType | 'follow_up';
   period?: ActivityPeriod;
   offset?: number;
   limit?: number;

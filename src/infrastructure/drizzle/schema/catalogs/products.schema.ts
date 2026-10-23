@@ -52,6 +52,21 @@ export const products = pgTable(
 
     metadata: jsonb('metadata').notNull().default({}),
 
+    /**
+     * A diagram of the product's measurements, shown with its Dimensions
+     * specs on the storefront. One per product, and kept out of the
+     * gallery: it explains the size rather than showing the product.
+     *
+     * Columns rather than a key in `metadata`: it is saved from the
+     * Specifications section on its own, and the product form writes
+     * `metadata` back from what it loaded, so a diagram uploaded in
+     * between would be overwritten. Not on product_specs either, whose
+     * rows are single facts with no row to own a picture of all of them.
+     * The storage key is what lets a replaced diagram be deleted.
+     */
+    dimensionsImageUrl: text('dimensions_image_url'),
+    dimensionsImageStorageKey: text('dimensions_image_storage_key'),
+
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { mode: 'date' }).notNull().defaultNow(),
     deletedAt: timestamp('deleted_at', { mode: 'date' }),

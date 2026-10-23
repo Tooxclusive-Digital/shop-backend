@@ -171,4 +171,26 @@ describe('mapProductToDetailResponse video', () => {
     );
     expect(out.images[0]?.id).toBe('a');
   });
+
+  it('returns the dimensions diagram apart from the gallery', () => {
+    const diagram =
+      'https://bucket.s3.amazonaws.com/companies/c/products/p/dimensions/d.webp';
+    const out = mapProductToDetailResponse({
+      ...product([row('a', 0, 'image/png')]),
+      dimensionsImageUrl: diagram,
+    });
+
+    expect(out.dimensions_image).toEqual({
+      src: expect.stringContaining('dimensions/d.webp'),
+      alt: 'Lipstick dimensions',
+    });
+    expect(out.images.map((i) => i.id)).toEqual(['a']);
+  });
+
+  it('has no dimensions diagram when the product has none', () => {
+    expect(
+      mapProductToDetailResponse(product([row('a', 0, 'image/png')]))
+        .dimensions_image,
+    ).toBeNull();
+  });
 });

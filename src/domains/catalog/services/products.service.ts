@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, eq, ilike, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { isUUID } from 'class-validator';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
@@ -79,6 +80,22 @@ type CollectionResponse<TProduct> = {
   category: CollectionCategory | null;
   products: TProduct[];
 };
+
+/**
+ * Products linked to any of these categories. EXISTS rather than a join,
+ * so a product filed under both a category and its subcategory is still
+ * one row.
+ */
+function inAnyCategory(categoryIds: string[]) {
+  return sql`EXISTS (
+    SELECT 1 FROM ${productCategories} pc
+    WHERE pc.product_id = ${products.id}
+      AND pc.category_id IN (${sql.join(
+        categoryIds.map((id) => sql`${id}`),
+        sql`, `,
+      )})
+  )`;
+}
 
 @Injectable()
 export class ProductsService {
@@ -853,10 +870,15 @@ export class ProductsService {
       status,
       storeId,
       productType,
+      categoryId,
       sort,
       limit = 50,
       offset = 0,
     } = query;
+
+    if (categoryId && !isUUID(categoryId)) {
+      throw new BadRequestException('categoryId must be a UUID');
+    }
 
     return this.cache.getOrSetVersioned(
       companyId,
@@ -869,12 +891,23 @@ export class ProductsService {
           search: search ?? null,
           status: status ?? null,
           productType: productType ?? null,
+          categoryId: categoryId ?? null,
           sort: sort ?? null,
           limit,
           offset,
         }),
       ],
       async () => {
+        // A category filter takes in everything under it: a merchant
+        // picking "Bedding" means every bedding product, and many are
+        // filed only under a subcategory like "Duvet covers".
+        const categoryIds = categoryId
+          ? await this.categoryFilterIds(companyId, categoryId)
+          : undefined;
+        if (categoryIds && !categoryIds.length) {
+          return { items: [], total: 0, limit, offset };
+        }
+
         const effectiveStatus = status && status !== 'all' ? status : 'active';
 
         const whereClauses: any[] = [eq(products.companyId, companyId)];
@@ -896,6 +929,7 @@ export class ProductsService {
           whereClauses.push(sql`${products.deletedAt} IS NULL`);
 
         if (search) whereClauses.push(ilike(products.name, `%${search}%`));
+        if (categoryIds) whereClauses.push(inAnyCategory(categoryIds));
 
         // count + items are independent — run in parallel. (The
         // variant-count query below depends on items, so it stays after.)
@@ -905,7 +939,13 @@ export class ProductsService {
             .from(products)
             .where(and(...whereClauses))
             .execute(),
-          this.listProducts(companyId, storeId as string, query),
+          // categoryIds in place of categoryId, so the items are filtered
+          // exactly as the count above is.
+          this.listProducts(companyId, storeId as string, {
+            ...query,
+            categoryId: undefined,
+            categoryIds,
+          }),
         ]);
 
         const total = Number(basicCount) || 0;
@@ -959,6 +999,10 @@ export class ProductsService {
       // stay unfiltered by channel so merchants can see/manage everything
       // they own regardless of where it's currently visible.
       channel?: (typeof salesChannelEnum.enumValues)[number];
+      // Set only by the admin list: products in any of these categories,
+      // which is how it includes a category's subcategories. categoryId
+      // keeps its exact-match behaviour for every other caller.
+      categoryIds?: string[];
     },
   ) {
     const {
@@ -992,6 +1036,7 @@ export class ProductsService {
           cursor: query.cursor ?? null,
           keyset,
           channel: query.channel ?? null,
+          categoryIds: query.categoryIds ?? null,
         }),
       ],
       async () => {
@@ -1029,6 +1074,9 @@ export class ProductsService {
         }
 
         if (search) whereClauses.push(ilike(products.name, `%${search}%`));
+        if (query.categoryIds?.length) {
+          whereClauses.push(inAnyCategory(query.categoryIds));
+        }
 
         if (cursor) {
           whereClauses.push(
@@ -3003,6 +3051,31 @@ export class ProductsService {
     }
 
     return inserted;
+  }
+
+  /**
+   * The category picked in the admin's product filter and every live
+   * category under it. Scoped by company alone, unlike
+   * getCategoryAndDescendantIds: the admin list can span every store, and
+   * a company-wide category has no store_id for that helper to match.
+   * Empty when the category is not this company's.
+   */
+  private async categoryFilterIds(companyId: string, categoryId: string) {
+    const res = await this.db.execute(sql`
+      WITH RECURSIVE tree AS (
+        SELECT id FROM ${categories}
+        WHERE company_id = ${companyId}
+          AND id = ${categoryId}
+          AND deleted_at IS NULL
+        UNION
+        SELECT c.id FROM ${categories} c
+        JOIN tree t ON c.parent_id = t.id
+        WHERE c.company_id = ${companyId}
+          AND c.deleted_at IS NULL
+      )
+      SELECT id FROM tree
+    `);
+    return ((res as any).rows ?? []).map((r: any) => r.id as string);
   }
 
   // ----------------Helper of Collections and Pages --------------

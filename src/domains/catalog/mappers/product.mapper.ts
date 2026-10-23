@@ -127,6 +127,9 @@ export type ProductDetailResponse = {
     }[];
   }[];
 
+  /** The measurements drawn out, shown with the Dimensions specs. */
+  dimensions_image: { src: string; alt: string } | null;
+
   description: string;
   short_description: string;
 
@@ -724,6 +727,14 @@ export function mapProductToDetailResponse(
     categories,
     attributes,
     specs,
+    // The product's measurements drawn out, shown with its Dimensions
+    // specs. Null when it has none, which is most products.
+    dimensions_image: product.dimensionsImageUrl
+      ? {
+          src: toCdnUrl(product.dimensionsImageUrl),
+          alt: `${product.name} dimensions`,
+        }
+      : null,
 
     description: product.description ?? '',
     short_description: '',

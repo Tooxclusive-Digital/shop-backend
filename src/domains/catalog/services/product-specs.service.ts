@@ -2,19 +2,35 @@ import {
   BadRequestException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { defaultId } from 'src/infrastructure/drizzle/id';
 import { productSpecs, products } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
+import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { ProductSpecInput } from '../input/specs/spec.type';
 
 /** Max rows per product — a guard against a runaway paste, not a design limit. */
 const MAX_SPECS = 200;
+
+/**
+ * What a dimensions diagram can be, with the extension its stored file
+ * gets. The admin converts uploads to WebP; PNG and JPEG are accepted
+ * too so a file uploaded some other way is not refused.
+ */
+export const DIMENSIONS_IMAGE_TYPES = {
+  'image/webp': '.webp',
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+} as const;
+
+export type DimensionsImageType = keyof typeof DIMENSIONS_IMAGE_TYPES;
 
 /**
  * Groups the storefront has a renderer for.
@@ -35,10 +51,13 @@ export const KNOWN_SPEC_GROUPS = [
 
 @Injectable()
 export class ProductSpecsService {
+  private readonly logger = new Logger(ProductSpecsService.name);
+
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
     private readonly auditService: AuditLogService,
+    private readonly aws: AwsService,
   ) {}
 
   /**
@@ -206,5 +225,154 @@ export class ProductSpecsService {
     }
 
     return inserted;
+  }
+
+  /** The product's dimensions diagram, or null when it has none. */
+  async getDimensionsImage(companyId: string, productId: string) {
+    const product = await this.assertProductBelongsToCompany(
+      companyId,
+      productId,
+    );
+    return product.dimensionsImageUrl
+      ? { url: product.dimensionsImageUrl }
+      : null;
+  }
+
+  /**
+   * Sets the dimensions diagram from a fresh upload, replacing any it had.
+   *
+   * Takes the upload's storage key, never a URL, the same way product
+   * photos are attached: the key must be one of this company's own
+   * just-uploaded product files, which is then moved under the product.
+   * The replaced diagram's file is deleted once the new one is saved.
+   */
+  async setDimensionsImage(
+    companyId: string,
+    productId: string,
+    input: { key: string; mimeType: DimensionsImageType },
+    user?: User,
+    ip?: string,
+  ) {
+    const product = await this.assertProductBelongsToCompany(
+      companyId,
+      productId,
+    );
+
+    const extension = DIMENSIONS_IMAGE_TYPES[input.mimeType];
+    if (!extension) {
+      throw new BadRequestException(
+        'The diagram must be a WebP, PNG or JPEG image.',
+      );
+    }
+
+    const key = input.key?.trim() ?? '';
+    if (
+      !key.startsWith(`companies/${companyId}/products/tmp/`) ||
+      key.includes('..')
+    ) {
+      throw new BadRequestException('Invalid image key');
+    }
+
+    try {
+      await this.aws.assertObjectExists(key);
+    } catch {
+      throw new BadRequestException(
+        'The uploaded diagram could not be found. Try uploading it again.',
+      );
+    }
+
+    const moved = await this.aws.moveObject({
+      fromKey: key,
+      toKey: `companies/${companyId}/products/${productId}/dimensions/${defaultId()}${extension}`,
+    });
+
+    await this.db
+      .update(products)
+      .set({
+        dimensionsImageUrl: moved.url,
+        dimensionsImageStorageKey: moved.key,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(products.companyId, companyId), eq(products.id, productId)))
+      .execute();
+
+    await this.deleteStoredFile(product.dimensionsImageStorageKey);
+    await this.cache.bumpCompanyVersion(companyId);
+
+    if (user && ip) {
+      await this.auditService.logAction({
+        action: 'update',
+        entity: 'product_specs',
+        entityId: productId,
+        userId: user.id,
+        ipAddress: ip,
+        details: product.dimensionsImageUrl
+          ? 'Replaced the dimensions diagram'
+          : 'Added a dimensions diagram',
+        changes: { productId, dimensionsImage: moved.url },
+      });
+    }
+
+    return { url: moved.url };
+  }
+
+  /** Removes the dimensions diagram and deletes its file. */
+  async removeDimensionsImage(
+    companyId: string,
+    productId: string,
+    user?: User,
+    ip?: string,
+  ) {
+    const product = await this.assertProductBelongsToCompany(
+      companyId,
+      productId,
+    );
+    if (!product.dimensionsImageUrl && !product.dimensionsImageStorageKey) {
+      return null;
+    }
+
+    await this.db
+      .update(products)
+      .set({
+        dimensionsImageUrl: null,
+        dimensionsImageStorageKey: null,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(products.companyId, companyId), eq(products.id, productId)))
+      .execute();
+
+    await this.deleteStoredFile(product.dimensionsImageStorageKey);
+    await this.cache.bumpCompanyVersion(companyId);
+
+    if (user && ip) {
+      await this.auditService.logAction({
+        action: 'update',
+        entity: 'product_specs',
+        entityId: productId,
+        userId: user.id,
+        ipAddress: ip,
+        details: 'Removed the dimensions diagram',
+        changes: { productId, dimensionsImage: null },
+      });
+    }
+
+    return null;
+  }
+
+  /**
+   * Best effort: a file left behind costs a few KB of storage, whereas
+   * failing the request over it would undo a change the merchant made.
+   */
+  private async deleteStoredFile(key: string | null) {
+    if (!key) return;
+    try {
+      await this.aws.deleteKeys([key]);
+    } catch (err) {
+      this.logger.warn(
+        `Could not delete the old dimensions diagram ${key}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
   }
 }

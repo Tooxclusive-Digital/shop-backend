@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Ip,
   Param,
@@ -13,7 +14,7 @@ import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { ProductSpecsService } from 'src/domains/catalog/services/product-specs.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
-import { ReplaceProductSpecsDto } from './dto';
+import { ReplaceProductSpecsDto, SetDimensionsImageDto } from './dto';
 
 /**
  * A product's specifications.
@@ -53,6 +54,52 @@ export class ProductSpecsController extends BaseController {
       user.companyId,
       productId,
       dto.specs,
+      user,
+      ip,
+    );
+  }
+
+  /**
+   * The dimensions diagram, saved on its own rather than with the rows:
+   * it is set the moment the merchant uploads it, while the rows wait
+   * for "Save specs". Null when the product has none.
+   */
+  @Get('dimensions-image')
+  @SetMetadata('permissions', ['products.read'])
+  async getDimensionsImage(
+    @CurrentUser() user: User,
+    @Param('productId') productId: string,
+  ) {
+    return this.specs.getDimensionsImage(user.companyId, productId);
+  }
+
+  @Put('dimensions-image')
+  @SetMetadata('permissions', ['products.update'])
+  async setDimensionsImage(
+    @CurrentUser() user: User,
+    @Param('productId') productId: string,
+    @Body() dto: SetDimensionsImageDto,
+    @Ip() ip: string,
+  ) {
+    return this.specs.setDimensionsImage(
+      user.companyId,
+      productId,
+      dto,
+      user,
+      ip,
+    );
+  }
+
+  @Delete('dimensions-image')
+  @SetMetadata('permissions', ['products.update'])
+  async removeDimensionsImage(
+    @CurrentUser() user: User,
+    @Param('productId') productId: string,
+    @Ip() ip: string,
+  ) {
+    return this.specs.removeDimensionsImage(
+      user.companyId,
+      productId,
       user,
       ip,
     );

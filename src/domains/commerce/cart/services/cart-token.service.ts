@@ -7,6 +7,18 @@ import { carts } from 'src/infrastructure/drizzle/schema';
 import { createHash } from 'node:crypto';
 import { TokenGeneratorService } from 'src/domains/auth/services';
 
+/** How long a cart lasts after the shopper's last visit. */
+export const CART_LIFETIME_DAYS = 30;
+
+/**
+ * Whether a shopper's own token can still use this cart. "abandoned" is
+ * only a mark for the reminder email, set after an hour of quiet, so a
+ * shopper who comes back carries on with the same cart rather than
+ * finding it empty. Converted and expired carts stay closed.
+ */
+export const isResumableCartStatus = (status: string | null | undefined) =>
+  status === 'active' || status === 'abandoned';
+
 @Injectable()
 export class CartTokenService {
   constructor(
@@ -45,7 +57,7 @@ export class CartTokenService {
         .execute();
 
       if (!cart) throw new ForbiddenException('Cart not found');
-      if (cart.status !== 'active')
+      if (!isResumableCartStatus(cart.status))
         throw new ForbiddenException('Cart is not active');
 
       if (!cart.guestRefreshTokenHash || !cart.guestRefreshTokenExpiresAt) {
@@ -68,12 +80,21 @@ export class CartTokenService {
       const now = new Date();
       const newAccessExpiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
 
+      // The refresh token has just been checked, so an abandoned cart is
+      // the shopper's to resume. Its window is pushed out too, so a cart
+      // lasts CART_LIFETIME_DAYS from the last visit rather than from the
+      // day it was made. abandonedAt stays set: the sweep skips carts it
+      // has already flagged, so nobody gets the reminder email twice.
       const [updated] = await tx
         .update(carts)
         .set({
           guestToken: newAccessToken,
           expiresAt: newAccessExpiresAt,
           lastActivityAt: now,
+          status: 'active',
+          guestRefreshTokenExpiresAt: new Date(
+            now.getTime() + CART_LIFETIME_DAYS * 24 * 60 * 60 * 1000,
+          ),
         } as any)
         .where(and(eq(carts.companyId, companyId), eq(carts.id, cart.id)))
         .returning()
@@ -81,6 +102,30 @@ export class CartTokenService {
 
       return { cart: updated, accessToken: newAccessToken, rotated: true };
     });
+  }
+
+  /**
+   * Resumes an abandoned cart whose token has already been checked by the
+   * caller. Never call it before that check: anyone who knew a cart's id
+   * could otherwise revive it. A no-op for a cart that isn't abandoned.
+   */
+  async resumeIfAbandoned(companyId: string, cart: any): Promise<any> {
+    if (cart?.status !== 'abandoned') return cart;
+
+    const [updated] = await this.db
+      .update(carts)
+      .set({ status: 'active', lastActivityAt: new Date() })
+      .where(
+        and(
+          eq(carts.companyId, companyId),
+          eq(carts.id, cart.id),
+          eq(carts.status, 'abandoned'),
+        ),
+      )
+      .returning()
+      .execute();
+
+    return updated ?? { ...cart, status: 'active' };
   }
 
   async validateOrRotateGuestToken(args: {

@@ -41,8 +41,11 @@ export class StorefrontCartController extends BaseController {
   }
 
   @Get('recover')
-  async recoverCart(@Query('token') token: string) {
-    return this.abandonedCartService.recoverByToken(token);
+  async recoverCart(
+    @CurrentCompanyId() companyId: string,
+    @Query('token') token: string,
+  ) {
+    return this.abandonedCartService.recoverByToken(token, companyId);
   }
 
   private attachRotatedCartToken(req: any, reply: FastifyReply) {

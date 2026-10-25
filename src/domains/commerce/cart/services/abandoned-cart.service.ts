@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -22,6 +22,8 @@ import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { DiscountValidationService } from '../../discounts/services/discount-validation.service';
 import { CartTotalsService } from './cart-totals.service';
+import { CART_LIFETIME_DAYS } from './cart-token.service';
+import { StoresService } from '../../stores/stores.service';
 
 // How long before an active cart is considered abandoned (ms)
 const ABANDON_AFTER_MS = 60 * 60 * 1000; // 1 hour
@@ -69,6 +71,7 @@ export class AbandonedCartService {
     private readonly companySettings: CompanySettingsService,
     private readonly discountValidation: DiscountValidationService,
     private readonly cartTotals: CartTotalsService,
+    private readonly stores: StoresService,
   ) {}
 
   // ── Called by cron every 30 min ───────────────────────────────────────────
@@ -326,7 +329,16 @@ export class AbandonedCartService {
 
   // ── Storefront: recover cart by token ─────────────────────────────────────
 
-  async recoverByToken(token: string) {
+  /**
+   * Restores a cart from the reminder email's link, scoped to the store
+   * whose domain the link was opened on.
+   *
+   * Returns everything the storefront needs to hold the cart again,
+   * including a fresh refresh token: only its hash is stored, so the
+   * original can't be handed back, and the link itself proves the cart is
+   * the shopper's. The link works once.
+   */
+  async recoverByToken(token: string, companyId: string) {
     if (!token) throw new BadRequestException('Recovery token required');
 
     const [cart] = await this.db
@@ -341,7 +353,9 @@ export class AbandonedCartService {
         storeId: carts.storeId,
       })
       .from(carts)
-      .where(eq(carts.recoveryToken, token));
+      .where(
+        and(eq(carts.recoveryToken, token), eq(carts.companyId, companyId)),
+      );
 
     if (!cart) throw new NotFoundException('Invalid or expired recovery link');
 
@@ -358,17 +372,24 @@ export class AbandonedCartService {
       throw new BadRequestException('Recovery link has expired');
     }
 
-    // Re-activate the cart
-    const newExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    // Re-activate the cart. abandonedAt stays, as when a shopper comes
+    // back on their own, so a recovered cart isn't reminded about again.
+    const now = Date.now();
+    const refreshToken = randomBytes(32).toString('base64url');
     await this.db
       .update(carts)
       .set({
         status: 'active',
-        abandonedAt: null,
         recoveryToken: null,
         recoveryTokenExpiresAt: null,
-        lastActivityAt: new Date(),
-        expiresAt: newExpiry,
+        lastActivityAt: new Date(now),
+        expiresAt: new Date(now + 24 * 60 * 60 * 1000),
+        guestRefreshTokenHash: createHash('sha256')
+          .update(refreshToken)
+          .digest('hex'),
+        guestRefreshTokenExpiresAt: new Date(
+          now + CART_LIFETIME_DAYS * 24 * 60 * 60 * 1000,
+        ),
       })
       .where(eq(carts.id, cart.id));
 
@@ -380,6 +401,7 @@ export class AbandonedCartService {
     return {
       cartId: cart.id,
       guestToken: cart.guestToken,
+      guestRefreshToken: refreshToken,
       customerId: cart.customerId,
       storeId: cart.storeId,
       items,
@@ -401,6 +423,21 @@ export class AbandonedCartService {
       return;
     }
 
+    // The link goes to the cart's own store — its primary domain, or the
+    // salescenta.com subdomain every store gets. It used to be one
+    // STOREFRONT_URL for the whole platform, so every merchant's shoppers
+    // were sent to the same storefront. A store with no domain has
+    // nowhere to send them, so nothing is sent and no credit is spent.
+    const { url: storeUrl } = detail.storeId
+      ? await this.stores.getPrimaryStoreUrl(companyId, detail.storeId)
+      : { url: null };
+    if (!storeUrl) {
+      this.logger.warn(
+        `[AbandonedCart] Store ${detail.storeId} has no domain; no reminder for cart ${cartId}`,
+      );
+      return;
+    }
+
     // Debit 1 email credit — throws BadRequestException if insufficient
     await this.credits.debit(companyId, 1, 'email', 'abandoned-cart', cartId);
 
@@ -417,9 +454,7 @@ export class AbandonedCartService {
       })
       .where(eq(carts.id, cartId));
 
-    const storefrontUrl =
-      this.config.get<string>('STOREFRONT_URL') ?? 'https://lsahome.co';
-    const recoveryUrl = `${storefrontUrl}/cart/recover?token=${token}`;
+    const recoveryUrl = `${storeUrl.replace(/\/+$/, '')}/cart/recover?token=${token}`;
 
     const customerName =
       [detail.customerFirstName, detail.customerLastName]

@@ -14,6 +14,7 @@ import {
   CART_LIFETIME_DAYS,
   CartTokenService,
 } from 'src/domains/commerce/cart/services/cart-token.service';
+import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { closePool, getPool } from './harness';
 import { cleanupTenants, seedTwoTenants, TwoTenants } from './fixtures';
 
@@ -26,12 +27,18 @@ describe('cart abandonment', () => {
   let t: TwoTenants;
   let sweep: AbandonedCartService;
   let tokens: CartTokenService;
+  const notifications = { sendRecoveryEmail: jest.fn() };
+  const credits = { debit: jest.fn(), refund: jest.fn() };
+  const noDomainStoreId = randomUUID();
+  const customerId = randomUUID();
   const storeId = randomUUID();
   const ids = {
     quiet: randomUUID(),
     pos: randomUUID(),
     busy: randomUUID(),
     ordered: randomUUID(),
+    reminded: randomUUID(),
+    noDomain: randomUUID(),
   };
 
   const insertCart = (
@@ -78,14 +85,25 @@ describe('cart abandonment', () => {
 
     sweep = new AbandonedCartService(
       db,
-      {} as any,
+      notifications as any,
       { get: () => undefined } as any,
       { bumpCompanyVersion: jest.fn() } as any,
-      {} as any,
+      credits as any,
       // No plugin, so the sweep flags carts and sends nothing.
       { isPluginEnabled: jest.fn().mockResolvedValue(false) } as any,
       {} as any,
       {} as any,
+      new StoresService(
+        db,
+        // Pass-through cache: read the domains straight from the database.
+        {
+          getOrSetVersioned: (_c: string, _k: unknown, fn: () => unknown) =>
+            fn(),
+        } as any,
+        {} as any,
+        {} as any,
+        {} as any,
+      ),
     );
     tokens = new CartTokenService(db, {
       generateTempToken: jest.fn(async () => `fresh-${randomUUID()}`),
@@ -103,6 +121,35 @@ describe('cart abandonment', () => {
       status: 'converted',
       recoveryToken: 'recovery-ordered',
     });
+
+    // The store's own address: a primary custom domain beside its
+    // salescenta.com subdomain. A second store has no domain at all.
+    await pool.query(
+      `INSERT INTO store_domains (id, store_id, domain, is_primary) VALUES
+         ($1, $3, 'shop.ivorylane.test', true),
+         ($2, $3, 'ivorylane.salescenta.com', false)`,
+      [randomUUID(), randomUUID(), storeId],
+    );
+    await pool.query(
+      `INSERT INTO stores (id, company_id, name, slug, default_currency)
+       VALUES ($1, $2, 'No Domain', $3, 'NGN')`,
+      [noDomainStoreId, t.a.companyId, `${t.a.companyName}-nodomain`],
+    );
+    await pool.query(
+      `INSERT INTO customers (id, company_id, display_name, first_name, billing_email)
+       VALUES ($1, $2, 'Ruth Adeyemi', 'Ruth', 'ruth@example.test')`,
+      [customerId, t.a.companyId],
+    );
+    for (const [id, store] of [
+      [ids.reminded, storeId],
+      [ids.noDomain, noDomainStoreId],
+    ]) {
+      await insertCart(id, 'online', 2 * HOUR, { status: 'abandoned' });
+      await pool.query(
+        `UPDATE carts SET customer_id = $2, store_id = $3, abandoned_at = now() WHERE id = $1`,
+        [id, customerId, store],
+      );
+    }
   });
 
   afterAll(async () => {
@@ -185,9 +232,61 @@ describe('cart abandonment', () => {
         refreshToken: `refresh-${ids.ordered}`,
       }),
     ).rejects.toThrow(/not active/);
-    await expect(sweep.recoverByToken('recovery-ordered')).rejects.toThrow(
-      /already been ordered/,
-    );
+    await expect(
+      sweep.recoverByToken('recovery-ordered', t.a.companyId),
+    ).rejects.toThrow(/already been ordered/);
     expect((await row(ids.ordered)).status).toBe('converted');
+  });
+
+  it("sends the reminder to the cart's own store, at its primary domain", async () => {
+    notifications.sendRecoveryEmail.mockClear();
+    await sweep.sendRecovery(t.a.companyId, ids.reminded);
+
+    const [mail] = notifications.sendRecoveryEmail.mock.calls[0];
+    expect(mail.to).toBe('ruth@example.test');
+    expect(mail.recoveryUrl).toMatch(
+      /^https:\/\/shop\.ivorylane\.test\/cart\/recover\?token=[0-9a-f]{64}$/,
+    );
+    expect(credits.debit).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing, and spends no credit, for a store with no domain', async () => {
+    notifications.sendRecoveryEmail.mockClear();
+    credits.debit.mockClear();
+    await sweep.sendRecovery(t.a.companyId, ids.noDomain);
+    expect(notifications.sendRecoveryEmail).not.toHaveBeenCalled();
+    expect(credits.debit).not.toHaveBeenCalled();
+  });
+
+  it('restores the cart from its link with a refresh token that works', async () => {
+    const { rows } = await pool.query(
+      `SELECT recovery_token FROM carts WHERE id = $1`,
+      [ids.reminded],
+    );
+    const token = rows[0].recovery_token as string;
+
+    // Another store's domain can't use it.
+    await expect(sweep.recoverByToken(token, t.b.companyId)).rejects.toThrow(
+      /Invalid or expired/,
+    );
+
+    const recovered = await sweep.recoverByToken(token, t.a.companyId);
+    expect(recovered.cartId).toBe(ids.reminded);
+    expect(recovered.guestRefreshToken).toEqual(expect.any(String));
+    expect((await row(ids.reminded)).status).toBe('active');
+    expect((await row(ids.reminded)).abandoned_at).not.toBeNull();
+
+    // The refresh token it handed back is the cart's real one now.
+    const refreshed = await tokens.refreshCartAccessToken({
+      companyId: t.a.companyId,
+      cartId: ids.reminded,
+      refreshToken: recovered.guestRefreshToken,
+    });
+    expect(refreshed.cart.status).toBe('active');
+
+    // And the link only works once.
+    await expect(sweep.recoverByToken(token, t.a.companyId)).rejects.toThrow(
+      /Invalid or expired/,
+    );
   });
 });

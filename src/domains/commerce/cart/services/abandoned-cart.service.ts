@@ -91,8 +91,13 @@ export class AbandonedCartService {
       .where(
         and(
           eq(carts.status, 'active'),
+          // Storefront carts only: a till's cart is the cashier's, not a
+          // shopper who wandered off, and has nobody to remind.
+          eq(carts.channel, 'online'),
           lte(carts.lastActivityAt, cutoff),
           isNull(carts.convertedOrderId),
+          // Once per cart: a resumed cart keeps abandonedAt, so going quiet
+          // again doesn't send a second reminder.
           isNull(carts.abandonedAt),
         ),
       );
@@ -328,6 +333,7 @@ export class AbandonedCartService {
       .select({
         id: carts.id,
         status: carts.status,
+        convertedOrderId: carts.convertedOrderId,
         guestToken: carts.guestToken,
         customerId: carts.customerId,
         recoveryTokenExpiresAt: carts.recoveryTokenExpiresAt,
@@ -338,6 +344,12 @@ export class AbandonedCartService {
       .where(eq(carts.recoveryToken, token));
 
     if (!cart) throw new NotFoundException('Invalid or expired recovery link');
+
+    // A shopper can come back on their own and buy before clicking the
+    // reminder; the link must not reopen a cart that became an order.
+    if (cart.convertedOrderId || cart.status === 'converted') {
+      throw new BadRequestException('This cart has already been ordered');
+    }
 
     if (
       cart.recoveryTokenExpiresAt &&

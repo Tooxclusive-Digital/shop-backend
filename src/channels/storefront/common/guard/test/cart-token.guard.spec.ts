@@ -45,6 +45,7 @@ describe('CartTokenGuard', () => {
     getCartByGuestTokenOrThrow: jest.Mock;
     getCartByIdOnlyOrThrow: jest.Mock;
     refreshCartAccessToken: jest.Mock;
+    resumeIfAbandoned: jest.Mock;
   };
   let checkoutService: { getCheckout: jest.Mock };
 
@@ -53,6 +54,9 @@ describe('CartTokenGuard', () => {
       getCartByGuestTokenOrThrow: jest.fn(),
       getCartByIdOnlyOrThrow: jest.fn(),
       refreshCartAccessToken: jest.fn(),
+      resumeIfAbandoned: jest.fn(async (_companyId: string, c: any) =>
+        c.status === 'abandoned' ? { ...c, status: 'active' } : c,
+      ),
     };
     checkoutService = { getCheckout: jest.fn() };
     return new CartTokenGuard(cartService as any, checkoutService as any);
@@ -229,7 +233,7 @@ describe('CartTokenGuard', () => {
     it('rejects an inactive cart before any token comparison', async () => {
       const guard = build();
       cartService.getCartByIdOnlyOrThrow.mockResolvedValue(
-        cart({ status: 'abandoned' }),
+        cart({ status: 'converted' }),
       );
 
       await expect(
@@ -265,6 +269,100 @@ describe('CartTokenGuard', () => {
         refreshToken: 'refresh',
       });
       expect(r.cartTokenRotated).toBe(true);
+    });
+  });
+
+  /**
+   * "abandoned" marks a cart for the reminder email after an hour of quiet;
+   * it must not cost the shopper their cart. Resuming is only ever done
+   * after the token has been checked.
+   */
+  describe('abandoned carts', () => {
+    it('resumes an abandoned cart found by its own token', async () => {
+      const guard = build();
+      cartService.getCartByGuestTokenOrThrow.mockResolvedValue(
+        cart({ status: 'abandoned' }),
+      );
+
+      const r: any = req({ headers: { 'x-cart-token': 'access-token' } });
+      await expect(guard.canActivate(makeCtx(r))).resolves.toBe(true);
+      expect(cartService.resumeIfAbandoned).toHaveBeenCalledWith(
+        'company-a',
+        expect.objectContaining({ id: 'cart-1', status: 'abandoned' }),
+      );
+      expect(r.cart.status).toBe('active');
+    });
+
+    it('resumes an abandoned cart when its token matches', async () => {
+      const guard = build();
+      cartService.getCartByIdOnlyOrThrow.mockResolvedValue(
+        cart({ status: 'abandoned' }),
+      );
+
+      const r: any = req({
+        headers: { 'x-cart-token': 'access-token' },
+        params: { cartId: 'cart-1' },
+      });
+      await expect(guard.canActivate(makeCtx(r))).resolves.toBe(true);
+      expect(r.cart.status).toBe('active');
+    });
+
+    it('never resumes someone else’s abandoned cart', async () => {
+      const guard = build();
+      cartService.getCartByIdOnlyOrThrow.mockResolvedValue(
+        cart({
+          id: 'cart-victim',
+          status: 'abandoned',
+          guestToken: 'victim-token',
+        }),
+      );
+
+      await expect(
+        guard.canActivate(
+          makeCtx(
+            req({
+              headers: { 'x-cart-token': 'attacker-token' },
+              params: { cartId: 'cart-victim' },
+            }),
+          ),
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      expect(cartService.resumeIfAbandoned).not.toHaveBeenCalled();
+    });
+
+    it('lets an abandoned cart with an expired token refresh, which resumes it', async () => {
+      const guard = build();
+      cartService.getCartByIdOnlyOrThrow.mockResolvedValue(
+        cart({ status: 'abandoned', expiresAt: new Date(Date.now() - HOUR) }),
+      );
+      cartService.refreshCartAccessToken.mockResolvedValue({
+        cart: cart({ status: 'active' }),
+        accessToken: 'fresh-token',
+      });
+
+      const r: any = req({
+        headers: {
+          'x-cart-token': 'access-token',
+          'x-cart-refresh-token': 'refresh',
+        },
+        params: { cartId: 'cart-1' },
+      });
+      await expect(guard.canActivate(makeCtx(r))).resolves.toBe(true);
+      expect(r.cart.status).toBe('active');
+      expect(r.cartToken).toBe('fresh-token');
+    });
+
+    it('still rejects a converted cart', async () => {
+      const guard = build();
+      cartService.getCartByGuestTokenOrThrow.mockResolvedValue(
+        cart({ status: 'converted' }),
+      );
+      await expect(
+        guard.canActivate(
+          makeCtx(req({ headers: { 'x-cart-token': 'access-token' } })),
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      expect(cartService.resumeIfAbandoned).not.toHaveBeenCalled();
     });
   });
 

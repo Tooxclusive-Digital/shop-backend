@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Request } from 'express';
 import { CartService } from 'src/domains/commerce/cart/cart.service';
+import { isResumableCartStatus } from 'src/domains/commerce/cart/services/cart-token.service';
 import { CheckoutService } from 'src/domains/commerce/checkout/checkout.service';
 
 @Injectable()
@@ -66,7 +67,9 @@ export class CartTokenGuard implements CanActivate {
           accessToken,
         );
 
-        if (cart.status !== 'active') {
+        // Abandoned carts get through too — that mark only means a
+        // reminder email went out; the shopper's cart is still theirs.
+        if (!isResumableCartStatus(cart.status)) {
           throw new ForbiddenException('Cart is not active');
         }
 
@@ -94,8 +97,12 @@ export class CartTokenGuard implements CanActivate {
           return true;
         }
 
-        // still valid: just pass through
-        (req as any).cart = cart;
+        // still valid: the cart was found by this very token, so it can be
+        // resumed (refreshCartAccessToken above resumes it on that path).
+        (req as any).cart = await this.cartService.resumeIfAbandoned(
+          companyId,
+          cart,
+        );
         (req as any).cartToken = accessToken;
         (req as any).cartTokenRotated = false;
         return true;
@@ -116,7 +123,7 @@ export class CartTokenGuard implements CanActivate {
       cartId as string,
     );
 
-    if (cart.status !== 'active') {
+    if (!isResumableCartStatus(cart.status)) {
       throw new ForbiddenException('Cart is not active');
     }
 
@@ -127,9 +134,13 @@ export class CartTokenGuard implements CanActivate {
     const accessMatches =
       !!accessToken && !!cart.guestToken && cart.guestToken === accessToken;
 
-    // 1) Happy path: access token matches and not expired
+    // 1) Happy path: access token matches and not expired. Only here, with
+    // the token checked, is an abandoned cart resumed — never before.
     if (accessMatches && !accessExpired) {
-      (req as any).cart = cart;
+      (req as any).cart = await this.cartService.resumeIfAbandoned(
+        companyId,
+        cart,
+      );
       (req as any).cartToken = accessToken;
       (req as any).cartTokenRotated = false;
       return true;

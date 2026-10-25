@@ -87,6 +87,11 @@ export class CartService {
     return this.cartToken.refreshCartAccessToken(args);
   }
 
+  /** Only once the cart's token has been checked; see CartTokenService. */
+  resumeIfAbandoned(companyId: string, cart: any) {
+    return this.cartToken.resumeIfAbandoned(companyId, cart);
+  }
+
   validateOrRotateGuestToken(args: {
     companyId: string;
     cartId: string;

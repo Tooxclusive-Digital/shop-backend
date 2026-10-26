@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -76,6 +77,15 @@ export class CreatePlatformPostDto {
   @Min(0)
   helpOrder?: number;
 
+  /**
+   * Sub-heading within the help section ("Orders", "Till"). An empty string
+   * or null clears it; leaving it out of a PATCH keeps the current one.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  helpGroup?: string | null;
+
   /** The admin_users row authoring this — landing sends its session user id. */
   @IsUUID()
   authorId: string;
@@ -130,4 +140,19 @@ export class UpdatePlatformPostDto {
   @IsInt()
   @Min(0)
   helpOrder?: number;
+
+  /**
+   * Sub-heading within the help section ("Orders", "Till"). An empty string
+   * or null clears it; leaving it out of a PATCH keeps the current one.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  helpGroup?: string | null;
+}
+
+/** A reader's answer to "Was this helpful?" on a help article. */
+export class HelpArticleFeedbackDto {
+  @IsBoolean()
+  helpful: boolean;
 }

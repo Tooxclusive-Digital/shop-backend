@@ -22,6 +22,8 @@ export type CreatePlatformPostInput = {
   seoDescription?: string | null;
   helpSection?: PlatformPostHelpSection | null;
   helpOrder?: number;
+  /** Sub-heading within the section; omitted on a PATCH keeps the current one. */
+  helpGroup?: string | null;
   authorId: string;
 };
 

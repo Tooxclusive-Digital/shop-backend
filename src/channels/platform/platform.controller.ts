@@ -71,6 +71,12 @@ export class PlatformController extends BaseController {
     return this.posts.list();
   }
 
+  /** "Was this helpful?" totals per help article, for the posts list. */
+  @Get('posts/feedback')
+  postFeedback() {
+    return this.posts.feedbackTotals();
+  }
+
   @Get('posts/:id')
   getPost(@Param('id', ParseUUIDPipe) id: string) {
     return this.posts.getById(id);

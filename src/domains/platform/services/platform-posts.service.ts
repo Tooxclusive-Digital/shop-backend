@@ -4,10 +4,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { platformPosts } from 'src/infrastructure/drizzle/schema';
+import {
+  platformPosts,
+  platformPostFeedback,
+} from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import {
   CreatePlatformPostInput,
@@ -32,6 +35,12 @@ function slugify(title: string): string {
  * backend could not see (or invalidate on) landing's changes. Landing now
  * calls the platform channel instead, so this is the only writer.
  */
+/** Trimmed, or null when blank. */
+function cleanGroup(group: string | null | undefined): string | null {
+  const trimmed = group?.trim();
+  return trimmed ? trimmed : null;
+}
+
 @Injectable()
 export class PlatformPostsService {
   constructor(
@@ -48,6 +57,7 @@ export class PlatformPostsService {
    */
   private async invalidate(slug?: string) {
     await this.cache.del('platform-posts:help-index');
+    await this.cache.del('platform-posts:help-search-index');
     if (slug) await this.cache.del(`platform-posts:slug:${slug}`);
   }
 
@@ -96,6 +106,8 @@ export class PlatformPostsService {
         helpSection:
           input.category === 'how_to' ? (input.helpSection ?? null) : null,
         helpOrder: input.helpOrder ?? 0,
+        helpGroup:
+          input.category === 'how_to' ? cleanGroup(input.helpGroup) : null,
         authorId: input.authorId,
       })
       .returning();
@@ -132,6 +144,14 @@ export class PlatformPostsService {
         helpSection:
           input.category === 'how_to' ? (input.helpSection ?? null) : null,
         helpOrder: input.helpOrder ?? 0,
+        // Unlike the other fields, a group left out of the request is kept:
+        // scripted edits that send the post's older shape must not wipe it.
+        helpGroup:
+          input.category !== 'how_to'
+            ? null
+            : input.helpGroup === undefined
+              ? existing.helpGroup
+              : cleanGroup(input.helpGroup),
         updatedAt: new Date(),
       })
       .where(eq(platformPosts.id, id))
@@ -140,6 +160,19 @@ export class PlatformPostsService {
     await this.invalidate(updated.slug);
 
     return updated;
+  }
+
+  /** Yes and No answers per post, for the support admin's posts list. */
+  async feedbackTotals() {
+    return this.db
+      .select({
+        postId: platformPostFeedback.postId,
+        yes: sql<number>`count(*) filter (where ${platformPostFeedback.helpful})::int`,
+        no: sql<number>`count(*) filter (where not ${platformPostFeedback.helpful})::int`,
+      })
+      .from(platformPostFeedback)
+      .groupBy(platformPostFeedback.postId)
+      .execute();
   }
 
   async delete(id: string) {

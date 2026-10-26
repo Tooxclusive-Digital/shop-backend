@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, eq, sql, desc } from 'drizzle-orm';
+import { STATUSES_KEPT_ON_FULL_PAYMENT } from 'src/domains/commerce/orders/order-status-rules';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -71,6 +72,13 @@ function assertEvidenceMime(mimeType: string) {
     throw new BadRequestException('Evidence must be a PDF or image');
   }
 }
+
+// The order statuses a fully paid invoice leaves alone (see
+// STATUSES_KEPT_ON_FULL_PAYMENT), as a parameter list for the UPDATEs below.
+const KEPT_ON_FULL_PAYMENT_SQL = sql.join(
+  STATUSES_KEPT_ON_FULL_PAYMENT.map((s) => sql`${s}`),
+  sql`, `,
+);
 
 @Injectable()
 export class PaymentService {
@@ -576,21 +584,26 @@ export class PaymentService {
       const newBalance = Math.max(totalMinor - newPaid, 0);
       const newStatus = newBalance === 0 ? 'paid' : 'partially_paid';
 
+      // The order's status after this payment, for its history: 'paid',
+      // or the status it kept (an order awaiting dispatch stays so).
+      let orderStatusAfter: string | null = null;
       if (newBalance === 0 && inv.orderId) {
-        await tx.execute(
+        const updated = await tx.execute(
           sql`
           UPDATE orders
           SET paid_at = COALESCE(paid_at, NOW()),
               updated_at = NOW(),
               status = CASE
-                WHEN status IN ('fulfilled', 'dispatched', 'completed', 'cancelled')
+                WHEN status IN (${KEPT_ON_FULL_PAYMENT_SQL})
                 THEN status
                 ELSE 'paid'
               END
           WHERE id = ${inv.orderId}
             AND company_id = ${companyId}
+          RETURNING status
         ` as any,
         );
+        orderStatusAfter = (updated as any)?.rows?.[0]?.status ?? null;
       }
 
       if (inv.orderId) {
@@ -599,7 +612,7 @@ export class PaymentService {
           orderId: inv.orderId,
           type: 'payment_recorded',
           fromStatus: null,
-          toStatus: newBalance === 0 ? 'paid' : null,
+          toStatus: orderStatusAfter,
           actorUserId: userId,
           message: `Recorded ${dto.method} payment of ${(requestedMinor / 100).toFixed(2)} ${currency} against invoice${newBalance === 0 ? ' — invoice fully paid' : ''}`,
         });
@@ -1105,7 +1118,7 @@ export class PaymentService {
       SET paid_at = COALESCE(paid_at, NOW()),
           updated_at = NOW(),
           status = CASE
-            WHEN status IN ('fulfilled', 'dispatched', 'completed', 'cancelled')
+            WHEN status IN (${KEPT_ON_FULL_PAYMENT_SQL})
             THEN status
             ELSE 'paid'
           END

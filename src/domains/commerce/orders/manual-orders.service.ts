@@ -38,6 +38,7 @@ import { UpdateManualOrderItemInput } from './input/update-manual-order-item.typ
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
 import { effectiveFulfillmentModel } from './fulfillment-model';
+import { assertOrderTotalsEditable } from './order-status-rules';
 import {
   isInvoicingEnabled,
   INVOICING_ENABLED_SETTING_KEY,
@@ -338,6 +339,7 @@ export class ManualOrdersService {
           `Cannot apply discount to a ${ord.status} order`,
         );
       }
+      assertOrderTotalsEditable(ord.status);
 
       const subtotal = Number(ord.subtotal ?? 0);
 
@@ -405,6 +407,7 @@ export class ManualOrdersService {
       if (this.isLockedStatus(ord.status)) {
         throw new BadRequestException(`Cannot modify a ${ord.status} order`);
       }
+      assertOrderTotalsEditable(ord.status);
 
       await tx
         .update(orders)
@@ -585,6 +588,7 @@ export class ManualOrdersService {
           `Cannot modify items on a ${ord.status} order`,
         );
       }
+      assertOrderTotalsEditable(ord.status);
 
       const origin = (ord as any).originInventoryLocationId;
       if (!origin) {
@@ -891,6 +895,7 @@ export class ManualOrdersService {
           `Cannot modify items on a ${ord.status} order`,
         );
       }
+      assertOrderTotalsEditable(ord.status);
 
       const qty = Math.trunc(Number(input.quantity ?? 1));
       if (qty <= 0) throw new BadRequestException('Quantity must be > 0');
@@ -1000,6 +1005,7 @@ export class ManualOrdersService {
           `Cannot modify items on a ${ord.status} order`,
         );
       }
+      assertOrderTotalsEditable(ord.status);
       if (!ord) throw new NotFoundException('Order not found');
       if (!this.isEditableStatus(ord.status)) {
         throw new BadRequestException('Order is not editable');
@@ -1185,6 +1191,7 @@ export class ManualOrdersService {
           `Cannot modify items on a ${ord.status} order`,
         );
       }
+      assertOrderTotalsEditable(ord.status);
       if (!ord) throw new NotFoundException('Order not found');
       if (!this.isEditableStatus(ord.status)) {
         throw new BadRequestException('Order is not editable');
@@ -1303,6 +1310,7 @@ export class ManualOrdersService {
           `Cannot modify items on a ${ord.status} order`,
         );
       }
+      assertOrderTotalsEditable(ord.status);
       if (!this.isEditableStatus(ord.status)) {
         throw new BadRequestException('Order is not editable');
       }
@@ -1415,6 +1423,7 @@ export class ManualOrdersService {
           `Cannot modify items on a ${ord.status} order`,
         );
       }
+      assertOrderTotalsEditable(ord.status);
       if (!this.isEditableStatus(ord.status)) {
         throw new BadRequestException('Order is not editable');
       }
@@ -1542,6 +1551,7 @@ export class ManualOrdersService {
           `Cannot modify items on a ${ord.status} order`,
         );
       }
+      assertOrderTotalsEditable(ord.status);
       if (!this.isEditableStatus(ord.status)) {
         throw new BadRequestException('Order is not editable');
       }

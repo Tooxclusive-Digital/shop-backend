@@ -25,6 +25,7 @@ import {
   sumQtyByVariant,
 } from '../inventory/services/inventory-stock.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { statusAfterDispatchCancelled } from './order-status-rules';
 import { DispatchNotificationService } from 'src/domains/notification/email/services/dispatch-notification.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 
@@ -542,9 +543,27 @@ export class OrderDispatchService {
         )
         .execute();
 
-      // Revert order back to paid so it can be re-dispatched
-      const previousStatus =
-        (order as any).fulfillmentModel === 'lay_buy' ? 'lay_buy' : 'paid';
+      // Back to the status it was requested from, so it can be dispatched
+      // again. This used to test fulfillmentModel === 'lay_buy', which no
+      // order has (lay-buy is a status), so an unpaid lay-buy order came
+      // back as paid.
+      const [requested] = await tx
+        .select({ fromStatus: orderEvents.fromStatus })
+        .from(orderEvents)
+        .where(
+          and(
+            eq(orderEvents.companyId, companyId),
+            eq(orderEvents.orderId, orderId),
+            eq(orderEvents.type, 'dispatch_requested'),
+          ),
+        )
+        .orderBy(desc(orderEvents.createdAt))
+        .limit(1)
+        .execute();
+      const previousStatus = statusAfterDispatchCancelled(
+        requested?.fromStatus,
+        order.paidAt,
+      );
 
       await tx
         .update(orders)

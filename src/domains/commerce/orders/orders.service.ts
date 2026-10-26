@@ -54,6 +54,7 @@ import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { RecordOrderPaymentInput } from './input/record-order-payment.type';
 import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
 import { orderAddressFromSaved } from './order-address';
+import { assertOrderTotalsEditable } from './order-status-rules';
 import { toStorefrontOrderView } from './storefront-order-view';
 
 @Injectable()
@@ -1709,6 +1710,7 @@ export class OrdersService {
           `Cannot update shipping on a ${order.status} order`,
         );
       }
+      assertOrderTotalsEditable(order.status);
 
       if (shippingAmount < 0) {
         throw new BadRequestException('Shipping amount cannot be negative');

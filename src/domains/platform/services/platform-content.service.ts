@@ -6,6 +6,7 @@ import { CacheService } from 'src/infrastructure/cache/cache.service';
 import {
   platformPosts,
   platformPostCategoryEnum,
+  platformPostFeedback,
 } from 'src/infrastructure/drizzle/schema';
 
 type PlatformPostCategory =
@@ -47,6 +48,33 @@ const IN_PRODUCT_CATEGORIES: PlatformPostCategory[] = [
  * versioned helper — writes happen entirely outside this backend, so
  * there's no bump signal to invalidate on; the TTL alone bounds staleness.
  */
+const ENTITIES: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&apos;': "'",
+  '&nbsp;': ' ',
+  '&rsquo;': "'",
+  '&lsquo;': "'",
+  '&ldquo;': '"',
+  '&rdquo;': '"',
+  '&mdash;': '—',
+  '&ndash;': '–',
+  '&rarr;': '→',
+};
+
+/** An article body's HTML as plain text, for searching. */
+export function htmlToText(html: string): string {
+  return html
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&[a-z#0-9]+;/gi, (e) => ENTITIES[e.toLowerCase()] ?? ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 @Injectable()
 export class PlatformContentService {
   constructor(
@@ -126,6 +154,7 @@ export class PlatformContentService {
             excerpt: platformPosts.excerpt,
             helpSection: platformPosts.helpSection,
             helpOrder: platformPosts.helpOrder,
+            helpGroup: platformPosts.helpGroup,
             publishedAt: platformPosts.publishedAt,
             updatedAt: platformPosts.updatedAt,
           })
@@ -145,6 +174,77 @@ export class PlatformContentService {
           .execute(),
       { ttlSeconds: CACHE_TTL_SECONDS },
     );
+  }
+
+  /**
+   * The help index with each article's text, for the help centre's search.
+   * Server-to-server only (the support site searches on its own server and
+   * sends the browser just the matches), so the bodies never reach a reader
+   * who didn't search. Text is the body with its markup stripped; headings
+   * are listed separately because a match there is worth more.
+   */
+  async helpSearchIndex() {
+    return this.cache.getOrSetCache(
+      'platform-posts:help-search-index',
+      async () => {
+        const rows = await this.db
+          .select({
+            id: platformPosts.id,
+            title: platformPosts.title,
+            slug: platformPosts.slug,
+            excerpt: platformPosts.excerpt,
+            helpSection: platformPosts.helpSection,
+            helpGroup: platformPosts.helpGroup,
+            body: platformPosts.body,
+          })
+          .from(platformPosts)
+          .where(
+            and(
+              PUBLISHED_WHERE,
+              eq(platformPosts.category, 'how_to'),
+              sql`${platformPosts.helpSection} IS NOT NULL`,
+            ),
+          )
+          .orderBy(platformPosts.helpSection, platformPosts.helpOrder)
+          .execute();
+
+        return rows.map(({ body, ...row }) => ({
+          ...row,
+          headings: [...body.matchAll(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi)].map(
+            (m) => htmlToText(m[1]),
+          ),
+          text: htmlToText(body),
+        }));
+      },
+      { ttlSeconds: CACHE_TTL_SECONDS },
+    );
+  }
+
+  /**
+   * Records a "Was this helpful?" answer. Only published help articles take
+   * one, so the endpoint can't be used to write against drafts or other
+   * kinds of post.
+   */
+  async recordHelpFeedback(postId: string, helpful: boolean) {
+    const [post] = await this.db
+      .select({ id: platformPosts.id })
+      .from(platformPosts)
+      .where(
+        and(
+          eq(platformPosts.id, postId),
+          PUBLISHED_WHERE,
+          eq(platformPosts.category, 'how_to'),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!post) throw new NotFoundException('Article not found');
+
+    await this.db
+      .insert(platformPostFeedback)
+      .values({ postId, helpful })
+      .execute();
+    return { ok: true };
   }
 
   async getBySlug(slug: string) {

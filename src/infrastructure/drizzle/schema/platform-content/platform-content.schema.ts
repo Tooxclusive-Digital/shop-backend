@@ -8,8 +8,10 @@ import {
   timestamp,
   uniqueIndex,
   index,
+  boolean,
 } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
+import { defaultId } from '../../id';
 
 /**
  * Platform-owned content: how-tos, feature updates, testimonials about
@@ -100,6 +102,10 @@ export const platformPosts = pgTable(
     // Manual ordering within a section; ties fall back to publishedAt, so
     // leaving every article at 0 still yields newest-first.
     helpOrder: integer('help_order').notNull().default(0),
+    // Optional sub-heading within a section ("Orders", "Till"), so a long
+    // section reads as a few short lists. Articles without one are listed
+    // first, under no heading.
+    helpGroup: varchar('help_group', { length: 80 }),
 
     // lightweight SEO, mirrors blogPosts
     seoTitle: varchar('seo_title', { length: 70 }),
@@ -135,3 +141,23 @@ export const platformPostsRelations = relations(platformPosts, ({ one }) => ({
     references: [adminUsers.id],
   }),
 }));
+
+/**
+ * One "Was this helpful?" answer on a help article. Anonymous: no reader id
+ * is stored, so this measures articles, not people. Throttled at the
+ * endpoint rather than deduplicated here.
+ */
+export const platformPostFeedback = pgTable(
+  'platform_post_feedback',
+  {
+    id: uuid('id').primaryKey().$defaultFn(defaultId),
+    postId: uuid('post_id')
+      .notNull()
+      .references(() => platformPosts.id, { onDelete: 'cascade' }),
+    helpful: boolean('helpful').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index('platform_post_feedback_post_idx').on(t.postId, t.createdAt)],
+);

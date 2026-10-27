@@ -50,6 +50,8 @@ describe('PaystackAutoRenewService', () => {
   let plans: Record<string, jest.Mock>;
   let credits: { topUp: jest.Mock };
   let config: Record<string, string>;
+  let recipients: { forCompany: jest.Mock };
+  let notifications: { sendPastDue: jest.Mock };
   let insertReturning: jest.Mock;
   let selectRows: any[];
   let db: any;
@@ -101,6 +103,17 @@ describe('PaystackAutoRenewService', () => {
     };
     credits = { topUp: jest.fn() };
     config = { PAYSTACK_AUTO_RENEW_ENABLED: 'true' };
+    recipients = {
+      forCompany: jest.fn().mockResolvedValue([
+        {
+          email: 'amaka@ivorylane.test',
+          firstName: 'Amaka',
+          lastName: 'Okoye',
+          companyName: 'Ivory Lane',
+        },
+      ]),
+    };
+    notifications = { sendPastDue: jest.fn() };
 
     insertReturning = jest.fn().mockResolvedValue([{ id: 'invoice-1' }]);
     selectRows = [];
@@ -125,6 +138,8 @@ describe('PaystackAutoRenewService', () => {
       plans as any,
       credits as any,
       { get: (key: string) => config[key] } as any,
+      recipients as any,
+      notifications as any,
     );
   });
 
@@ -468,6 +483,15 @@ describe('PaystackAutoRenewService', () => {
       await service.onPaymentFailed(failed);
 
       expect(subscriptions.markPastDue).toHaveBeenCalledTimes(1);
+      expect(notifications.sendPastDue).toHaveBeenCalledTimes(1);
+      expect(notifications.sendPastDue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: 'amaka@ivorylane.test',
+          planName: 'Starter',
+          cardDeclined: true,
+          daysUntilExpiry: 9,
+        }),
+      );
     });
 
     it('alerts on a subscription charge from a customer with no auto-renew', async () => {

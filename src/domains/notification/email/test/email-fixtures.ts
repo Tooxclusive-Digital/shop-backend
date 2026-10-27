@@ -481,6 +481,16 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       daysUntilExpiry: 3,
     }),
 
+  subscriptionCardDeclined: () =>
+    subscriptionPastDueHtml({
+      companyName: 'Ivory Lane',
+      ownerName: 'Amaka',
+      planName: 'Growth',
+      fixPaymentUrl: 'https://app.salescenta.com/billing',
+      daysUntilExpiry: 9,
+      cardDeclined: true,
+    }),
+
   subscriptionTrialEnded: () =>
     subscriptionTrialEndedHtml({
       companyName: 'Ivory Lane',

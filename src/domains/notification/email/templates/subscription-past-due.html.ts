@@ -6,6 +6,9 @@ export interface SubscriptionPastDueTemplateData {
   planName: string;
   fixPaymentUrl: string;
   daysUntilExpiry: number;
+  /** Paystack auto-renew couldn't charge the card. Sent once, when the
+   *  renewal fails; the reminders that follow use the plain version. */
+  cardDeclined?: boolean;
 }
 
 /**
@@ -26,7 +29,9 @@ export const subscriptionPastDueHtml = (
     preheader: `Your SalesCenta payment didn't go through. Your account will be suspended in ${days} unless it's sorted.`,
     eyebrow: d.companyName,
     headline: 'Your payment didn’t go through',
-    intro: `${esc(d.ownerName)}, the payment for the ${strong(d.planName)} plan on ${strong(d.companyName)} failed.`,
+    intro: d.cardDeclined
+      ? `${esc(d.ownerName)}, we couldn't charge your card for this period of the ${strong(d.planName)} plan on ${strong(d.companyName)}. Your bank may have declined it, or the card may have expired.`
+      : `${esc(d.ownerName)}, the payment for the ${strong(d.planName)} plan on ${strong(d.companyName)} failed.`,
     blocks: [
       {
         type: 'callout',
@@ -34,11 +39,17 @@ export const subscriptionPastDueHtml = (
         title: `Your account will be suspended in ${days}`,
         html: enterprise
           ? 'Download the invoice from Billing & Subscription and pay by transfer before then. It has the payment details, our TIN and the VAT breakdown.'
-          : 'Renew from Billing & Subscription before then to keep your account running.',
+          : d.cardDeclined
+            ? 'Pay from Billing & Subscription before then, with the same card or another one. Auto-renew carries on from there.'
+            : 'Renew from Billing & Subscription before then to keep your account running.',
       },
       {
         type: 'button',
-        label: enterprise ? 'Download invoice' : 'Renew now',
+        label: enterprise
+          ? 'Download invoice'
+          : d.cardDeclined
+            ? 'Pay now'
+            : 'Renew now',
         href: d.fixPaymentUrl,
       },
     ],

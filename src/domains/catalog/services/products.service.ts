@@ -117,23 +117,16 @@ export class ProductsService {
   // ----------------- Helpers -----------------
 
   // Storefront stock displays must reflect what online checkout can actually
-  // draw from (the store's single warehouse location) — not a sum across
-  // every location, which also counts retail/pickup-only stock the
-  // storefront customer can never buy against. Falls back to no location
-  // filter (old, wider behavior) if no warehouse is configured, so a
-  // misconfigured store doesn't hard-crash catalog browsing.
-  private async resolveOnlineLocationId(
+  // draw from (the store's locations that ship online orders, see
+  // pickOnlineOrigin) — not a sum across every location, which also counts
+  // shop stock the storefront customer can never buy against. Empty means
+  // no location filter (old, wider behavior), so a store with every
+  // location switched off doesn't hard-crash catalog browsing.
+  private async resolveOnlineLocationIds(
     companyId: string,
     storeId: string,
-  ): Promise<string | null> {
-    try {
-      return await this.inventoryAvailability.getWarehouseLocationId(
-        companyId,
-        storeId,
-      );
-    } catch {
-      return null;
-    }
+  ): Promise<string[]> {
+    return this.inventoryAvailability.getOnlineLocationIds(companyId, storeId);
   }
 
   private generateVariantSku(
@@ -1141,7 +1134,7 @@ export class ProductsService {
         } else if (sort === 'name_desc') {
           orderBy = [sql`${products.name} DESC`, sql`${products.id} DESC`];
         } else {
-          const sortLocationId = await this.resolveOnlineLocationId(
+          const sortLocationIds = await this.resolveOnlineLocationIds(
             companyId,
             storeId,
           );
@@ -1151,7 +1144,7 @@ export class ProductsService {
             LEFT JOIN ${inventoryItems}
               ON ${inventoryItems.companyId} = ${productVariants.companyId}
              AND ${inventoryItems.productVariantId} = ${productVariants.id}
-             ${sortLocationId ? sql`AND ${inventoryItems.locationId} = ${sortLocationId}` : sql``}
+             ${sortLocationIds.length ? sql`AND ${inArray(inventoryItems.locationId, sortLocationIds)}` : sql``}
             WHERE ${productVariants.companyId} = ${products.companyId}
               AND ${productVariants.productId} = ${products.id}
               AND ${productVariants.deletedAt} IS NULL
@@ -1176,10 +1169,10 @@ export class ProductsService {
 
         const productIds = page.map((p) => p.id);
 
-        // Scope stock to the location online checkout actually fulfils
-        // from (see resolveOnlineLocationId) — otherwise this "stock" badge
+        // Scope stock to the locations online checkout actually fulfils
+        // from (see resolveOnlineLocationIds) — otherwise this "stock" badge
         // includes retail/pickup-only inventory customers can't buy online.
-        const onlineLocationId = await this.resolveOnlineLocationId(
+        const onlineLocationIds = await this.resolveOnlineLocationIds(
           companyId,
           storeId,
         );
@@ -1237,8 +1230,8 @@ export class ProductsService {
             and(
               eq(inventoryItems.companyId, companyId),
               eq(inventoryItems.productVariantId, productVariants.id),
-              onlineLocationId
-                ? eq(inventoryItems.locationId, onlineLocationId)
+              onlineLocationIds.length
+                ? inArray(inventoryItems.locationId, onlineLocationIds)
                 : undefined,
             ),
           )
@@ -1493,8 +1486,8 @@ export class ProductsService {
                 and(
                   eq(inventoryItems.companyId, companyId),
                   inArray(inventoryItems.productVariantId, variantIds),
-                  onlineLocationId
-                    ? eq(inventoryItems.locationId, onlineLocationId)
+                  onlineLocationIds.length
+                    ? inArray(inventoryItems.locationId, onlineLocationIds)
                     : undefined,
                 ),
               )
@@ -1764,9 +1757,9 @@ export class ProductsService {
       }
     }
 
-    // ✅ Variant stock (SELLABLE stock only) — scoped to the location online
+    // ✅ Variant stock (SELLABLE stock only) — scoped to the locations online
     // checkout actually fulfils from, so this number never overstates what a
-    // storefront customer can really buy (see resolveOnlineLocationId).
+    // storefront customer can really buy (see resolveOnlineLocationIds).
     const variantIds = (product.variants ?? [])
       .map((v) => v.id)
       .filter(Boolean);
@@ -1774,7 +1767,7 @@ export class ProductsService {
     const stockByVariantId = new Map<string, number>();
 
     if (variantIds.length) {
-      const onlineLocationId = await this.resolveOnlineLocationId(
+      const onlineLocationIds = await this.resolveOnlineLocationIds(
         companyId,
         (product as any).storeId,
       );
@@ -1796,8 +1789,8 @@ export class ProductsService {
           and(
             eq(inventoryItems.companyId, companyId),
             inArray(inventoryItems.productVariantId, variantIds),
-            onlineLocationId
-              ? eq(inventoryItems.locationId, onlineLocationId)
+            onlineLocationIds.length
+              ? inArray(inventoryItems.locationId, onlineLocationIds)
               : undefined,
           ),
         )
@@ -3320,7 +3313,7 @@ export class ProductsService {
       );
 
       if (allVariantIds.length) {
-        const onlineLocationId = await this.resolveOnlineLocationId(
+        const onlineLocationIds = await this.resolveOnlineLocationIds(
           companyId,
           storeId,
         );
@@ -3340,8 +3333,8 @@ export class ProductsService {
             and(
               eq(inventoryItems.companyId, companyId),
               inArray(inventoryItems.productVariantId, allVariantIds),
-              onlineLocationId
-                ? eq(inventoryItems.locationId, onlineLocationId)
+              onlineLocationIds.length
+                ? inArray(inventoryItems.locationId, onlineLocationIds)
                 : undefined,
             ),
           )
@@ -3445,7 +3438,7 @@ export class ProductsService {
       // Sellable stock per variant is available minus reserved minus the
       // safety-stock buffer, floored at 0 — same formula the admin
       // inventory page and cart hard-check use.
-      const onlineLocationId = await this.resolveOnlineLocationId(
+      const onlineLocationIds = await this.resolveOnlineLocationIds(
         companyId,
         storeId,
       );
@@ -3468,8 +3461,8 @@ export class ProductsService {
           and(
             eq(inventoryItems.companyId, companyId),
             eq(inventoryItems.productVariantId, productVariants.id),
-            onlineLocationId
-              ? eq(inventoryItems.locationId, onlineLocationId)
+            onlineLocationIds.length
+              ? inArray(inventoryItems.locationId, onlineLocationIds)
               : undefined,
           ),
         )
@@ -3785,10 +3778,10 @@ export class ProductsService {
       }
     }
 
-    // Scope stock to the location online checkout actually fulfils from
-    // (see resolveOnlineLocationId) — otherwise this badge includes
+    // Scope stock to the locations online checkout actually fulfils from
+    // (see resolveOnlineLocationIds) — otherwise this badge includes
     // retail/pickup-only inventory customers can't buy online.
-    const onlineLocationId = await this.resolveOnlineLocationId(
+    const onlineLocationIds = await this.resolveOnlineLocationIds(
       companyId,
       storeId,
     );
@@ -3842,8 +3835,8 @@ export class ProductsService {
         and(
           eq(inventoryItems.companyId, companyId),
           eq(inventoryItems.productVariantId, productVariants.id),
-          onlineLocationId
-            ? eq(inventoryItems.locationId, onlineLocationId)
+          onlineLocationIds.length
+            ? inArray(inventoryItems.locationId, onlineLocationIds)
             : undefined,
         ),
       )
@@ -4005,8 +3998,8 @@ export class ProductsService {
             and(
               eq(inventoryItems.companyId, companyId),
               inArray(inventoryItems.productVariantId, variantIds),
-              onlineLocationId
-                ? eq(inventoryItems.locationId, onlineLocationId)
+              onlineLocationIds.length
+                ? inArray(inventoryItems.locationId, onlineLocationIds)
                 : undefined,
             ),
           )

@@ -140,6 +140,8 @@ export class InventoryLocationsService {
         postalCode: dto.postalCode,
         country: dto.country,
         isActive: dto.isActive ?? true,
+        fulfillsOnlineOrders:
+          dto.fulfillsOnlineOrders ?? dto.type === 'warehouse',
       })
       .returning()
       .execute();
@@ -205,6 +207,7 @@ export class InventoryLocationsService {
 
             isActive: inventoryLocations.isActive, // optional but useful
             // isPrimary: inventoryLocations.isPrimary, // include ONLY if this column exists
+            fulfillsOnlineOrders: inventoryLocations.fulfillsOnlineOrders,
           })
           .from(inventoryLocations)
           .where(
@@ -249,6 +252,8 @@ export class InventoryLocationsService {
         postalCode: dto.postalCode ?? existing.postalCode,
         country: dto.country ?? existing.country,
         isActive: dto.isActive === undefined ? existing.isActive : dto.isActive,
+        fulfillsOnlineOrders:
+          dto.fulfillsOnlineOrders ?? existing.fulfillsOnlineOrders,
       })
       .where(
         and(
@@ -373,6 +378,7 @@ export class InventoryLocationsService {
             postalCode: inventoryLocations.postalCode,
             country: inventoryLocations.country,
             isActive: inventoryLocations.isActive,
+            fulfillsOnlineOrders: inventoryLocations.fulfillsOnlineOrders,
             createdAt: inventoryLocations.createdAt,
             updatedAt: inventoryLocations.updatedAt,
           })
@@ -403,6 +409,7 @@ export class InventoryLocationsService {
             isActive: inventoryLocations.isActive,
             name: inventoryLocations.name,
             type: inventoryLocations.type, // warehouse | store
+            fulfillsOnlineOrders: inventoryLocations.fulfillsOnlineOrders,
           })
           .from(inventoryLocations)
           .where(

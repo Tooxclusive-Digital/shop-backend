@@ -34,6 +34,12 @@ export const inventoryLocations = pgTable(
     // ✅ single “default” location per store for your auto-allocation
     isDefault: boolean('is_default').notNull().default(false),
 
+    // Whether online orders can ship from here (see pickOnlineOrigin).
+    // Warehouses on, shops off, unless the merchant says otherwise.
+    fulfillsOnlineOrders: boolean('fulfills_online_orders')
+      .notNull()
+      .default(false),
+
     addressLine1: text('address_line1'),
     addressLine2: text('address_line2'),
     city: text('city'),

@@ -1,6 +1,6 @@
 // cart-totals.service.ts
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
@@ -8,8 +8,6 @@ import { User } from 'src/domains/iam/types/user.type';
 
 import {
   carts,
-  inventoryItems,
-  inventoryLocations,
   shippingRateTiers,
   shippingRates,
   shippingZoneLocations,
@@ -84,6 +82,7 @@ export class CartTotalsService {
 
       resolvedOriginLocationId = await this.resolveOriginInventoryLocationId(
         companyId,
+        storeId,
         locationInputItems,
       );
     }
@@ -364,45 +363,13 @@ export class CartTotalsService {
   }
 
   // -----------------------------
-  // MOVED: assertHasWarehouse (unchanged)
-  // -----------------------------
-  private async assertHasWarehouse(companyId: string) {
-    const row = await this.db.query.inventoryLocations.findFirst({
-      where: and(
-        eq(inventoryLocations.companyId, companyId),
-        eq(inventoryLocations.type, 'warehouse'),
-        eq(inventoryLocations.isActive, true),
-      ),
-    });
-
-    if (!row) {
-      throw new BadRequestException(
-        'No warehouse configured. Please create an active warehouse location to fulfill online orders.',
-      );
-    }
-  }
-
-  // -----------------------------
-  // MOVED: getWarehouseLocationId (unchanged)
-  // -----------------------------
-  private async getWarehouseLocationId(companyId: string, storeId: string) {
-    const warehouse = await this.db.query.inventoryLocations.findFirst({
-      where: and(
-        eq(inventoryLocations.companyId, companyId),
-        eq(inventoryLocations.storeId, storeId),
-        eq(inventoryLocations.type, 'warehouse'),
-      ),
-    });
-    if (!warehouse)
-      throw new BadRequestException('Warehouse location not configured');
-    return warehouse.id;
-  }
-
-  // -----------------------------
-  // MOVED: resolveOriginInventoryLocationId (unchanged)
+  // Where the cart would ship from before there's an address: the best
+  // online location that has everything (see pickOnlineOrigin). Checkout
+  // picks again once it knows the customer's state.
   // -----------------------------
   private async resolveOriginInventoryLocationId(
     companyId: string,
+    storeId: string,
     items: Array<{ variantId: string | null; quantity: number }>,
   ): Promise<string | null> {
     const missingVariant = items.some((it) => !it.variantId);
@@ -417,84 +384,19 @@ export class CartTotalsService {
         quantity: Number(it.quantity ?? 0),
       })),
     );
+    if (expandedItems.length === 0) return null;
 
-    const requiredQtyByVariant = new Map<string, number>();
-    for (const it of expandedItems) {
-      requiredQtyByVariant.set(
-        it.variantId,
-        (requiredQtyByVariant.get(it.variantId) ?? 0) + it.quantity,
+    const choice = await this.inventoryAvailability.pickOnlineOrigin(
+      companyId,
+      storeId,
+      expandedItems,
+    );
+    if (!choice) {
+      throw new BadRequestException(
+        'This store is not taking online orders right now.',
       );
     }
-
-    const variantIds = Array.from(requiredQtyByVariant.keys());
-    if (variantIds.length === 0) return null;
-
-    await this.assertHasWarehouse(companyId);
-
-    const rows = await this.db
-      .select({
-        variantId: inventoryItems.productVariantId,
-        locationId: inventoryItems.locationId,
-        available: inventoryItems.available,
-        reserved: inventoryItems.reserved,
-        safetyStock: inventoryItems.safetyStock,
-      })
-      .from(inventoryItems)
-      .innerJoin(
-        inventoryLocations,
-        eq(inventoryLocations.id, inventoryItems.locationId),
-      )
-      .where(
-        and(
-          eq(inventoryItems.companyId, companyId),
-          inArray(inventoryItems.productVariantId, variantIds),
-
-          eq(inventoryLocations.companyId, companyId),
-          eq(inventoryLocations.type, 'warehouse'),
-          eq(inventoryLocations.isActive, true),
-        ),
-      )
-      .execute();
-
-    if (rows.length === 0) return null;
-
-    const sellableByLocation = new Map<string, Map<string, number>>();
-    for (const r of rows) {
-      const sellable =
-        Number(r.available ?? 0) -
-        Number(r.reserved ?? 0) -
-        Number(r.safetyStock ?? 0);
-
-      const locMap =
-        sellableByLocation.get(r.locationId) ?? new Map<string, number>();
-
-      locMap.set(r.variantId, Math.max(locMap.get(r.variantId) ?? 0, sellable));
-      sellableByLocation.set(r.locationId, locMap);
-    }
-
-    let bestLocationId: string | null = null;
-    let bestScore = -Infinity;
-
-    for (const [locationId, locMap] of sellableByLocation.entries()) {
-      let ok = true;
-      let score = 0;
-
-      for (const [variantId, requiredQty] of requiredQtyByVariant.entries()) {
-        const sellable = locMap.get(variantId) ?? 0;
-        if (sellable < requiredQty) {
-          ok = false;
-          break;
-        }
-        score += sellable - requiredQty;
-      }
-
-      if (ok && score > bestScore) {
-        bestScore = score;
-        bestLocationId = locationId;
-      }
-    }
-
-    return bestLocationId;
+    return choice.fillsAll ? choice.locationId : null;
   }
 
   // -----------------------------

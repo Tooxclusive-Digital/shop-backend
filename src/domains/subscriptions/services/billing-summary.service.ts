@@ -9,12 +9,14 @@ import {
   subscriptionInvoices,
 } from 'src/infrastructure/drizzle/schema';
 import { SubscriptionPlansService } from './subscription-plans.service';
+import { PaystackAutoRenewService } from './paystack-auto-renew.service';
 
 @Injectable()
 export class BillingSummaryService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly plans: SubscriptionPlansService,
+    private readonly autoRenew: PaystackAutoRenewService,
   ) {}
 
   async get(companyId: string) {
@@ -44,7 +46,12 @@ export class BillingSummaryService {
       this.plans.getAll(),
     ]);
 
-    const sub = subRows[0] ?? null;
+    // The stored card is only for charging from the backend; it doesn't
+    // go to the browser.
+    const row = subRows[0] ?? null;
+    const sub = row
+      ? (({ paystackAuthorizationCode: _card, ...rest }) => rest)(row)
+      : null;
     const plan = sub
       ? (allPlans.find((p) => p.id === sub.planId) ?? null)
       : null;
@@ -54,6 +61,11 @@ export class BillingSummaryService {
       plans: allPlans,
       topups,
       invoices,
+      // The checkout's auto-renew checkbox shows only while this is true
+      // (the kill switch), and for a plan and cycle with a Paystack plan.
+      autoRenewAvailable: this.autoRenew.isEnabledFor(companyId),
+      autoRenewOn:
+        row?.billingProvider === 'paystack' && !!row.paystackSubscriptionCode,
     };
   }
 }

@@ -63,6 +63,10 @@ export const companySubscriptions = pgTable(
     paystackCustomerCode: text('paystack_customer_code'),
     paystackSubscriptionCode: text('paystack_subscription_code'),
     paystackEmailToken: text('paystack_email_token'), // for managing sub via Paystack
+    // The reusable card from the payment that set auto-renew up. Kept after
+    // auto-renew is turned off, so it can be turned back on without paying
+    // again.
+    paystackAuthorizationCode: text('paystack_authorization_code'),
 
     // Which rail owns this row's billing lifecycle — governs whether
     // cron/renewal/cancel code should call Paystack's API or defer to
@@ -110,6 +114,11 @@ export const companySubscriptions = pgTable(
     // non-Google row (NULL here) coexists freely.
     uniqueIndex('company_subscriptions_google_purchase_token_uq').on(
       t.googlePurchaseToken,
+    ),
+    // Same again for Paystack auto-renewal: a Paystack subscription belongs
+    // to one company, which is how its webhooks find the row.
+    uniqueIndex('company_subscriptions_paystack_sub_code_uq').on(
+      t.paystackSubscriptionCode,
     ),
   ],
 );

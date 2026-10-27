@@ -96,6 +96,49 @@ describe('PaystackWebhookController', () => {
     expect(walletPayouts.handleTransferEvent).not.toHaveBeenCalled();
   };
 
+  describe('plan auto-renewal beside the storefronts', () => {
+    it('routes a storefront checkout charge to its checkout, never billing', async () => {
+      await deliver(charge({ metadata: { attemptId: ATTEMPT_ID } }));
+      expect(cardPayments.confirmById).toHaveBeenCalledWith(ATTEMPT_ID);
+      expect(billing.handleEvent).not.toHaveBeenCalled();
+    });
+
+    it('routes a charge made by a Paystack subscription to billing', async () => {
+      await deliver(
+        charge({
+          metadata: { invoice_action: 'create' },
+          plan: { plan_code: 'PLN_1' },
+        }),
+      );
+      expect(billing.handleEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'charge.success',
+          data: expect.objectContaining({
+            metadata: { invoice_action: 'create' },
+          }),
+        }),
+      );
+      expect(cardPayments.confirmById).not.toHaveBeenCalled();
+      expect(paymentLinks.confirmPaystackPayment).not.toHaveBeenCalled();
+    });
+
+    it('sends a charge with no billing or storefront marker nowhere', async () => {
+      await deliver(
+        charge({ metadata: { referrer: 'https://paystack.com/x' } }),
+      );
+      nothingHandled();
+    });
+
+    it.each(['invoice.create', 'invoice.update', 'subscription.not_renew'])(
+      'routes %s to billing',
+      async (event) => {
+        await deliver({ event, data: { subscription_code: 'SUB_1' } });
+        expect(billing.handleEvent).toHaveBeenCalledTimes(1);
+        expect(cardPayments.confirmById).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   describe('signature', () => {
     it('declines a delivery not signed with our key', async () => {
       await expect(

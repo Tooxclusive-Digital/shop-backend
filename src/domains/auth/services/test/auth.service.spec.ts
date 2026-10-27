@@ -10,6 +10,7 @@ import { PinoLogger } from 'nestjs-pino';
 
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { AuthService } from 'src/domains/auth/services/auth.service';
+import { PaystackAutoRenewService } from 'src/domains/subscriptions/services/paystack-auto-renew.service';
 import { UserService } from 'src/domains/auth/services/user.service';
 import { TokenGeneratorService } from 'src/domains/auth/services/token-generator.service';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
@@ -168,6 +169,10 @@ describe('AuthService', () => {
         {
           provide: CacheService,
           useValue: { bumpCompanyVersion: jest.fn().mockResolvedValue(1) },
+        },
+        {
+          provide: PaystackAutoRenewService,
+          useValue: { disableForCompany: jest.fn().mockResolvedValue(true) },
         },
       ],
     }).compile();

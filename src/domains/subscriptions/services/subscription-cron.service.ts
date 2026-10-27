@@ -21,6 +21,7 @@ import { SubscriptionNotificationService } from 'src/domains/notification/email/
 import { areTrialEmailsMuted } from 'src/domains/notification/email/trial-emails';
 import { format } from 'date-fns';
 import { priceForCycle, BILLING_CYCLES } from '../billing-cycle';
+import { PaystackAutoRenewService } from './paystack-auto-renew.service';
 
 @Injectable()
 export class SubscriptionCronService {
@@ -32,6 +33,7 @@ export class SubscriptionCronService {
     private readonly notifications: SubscriptionNotificationService,
     private readonly invoicing: SubscriptionInvoicingService,
     private readonly notificationPrefs: NotificationPreferencesService,
+    private readonly autoRenew: PaystackAutoRenewService,
   ) {}
 
   // ── Run daily at midnight ─────────────────────────────────
@@ -39,6 +41,20 @@ export class SubscriptionCronService {
   async processExpiredSubscriptions() {
     const now = new Date();
     this.logger.log('[SubscriptionCron] Checking expired subscriptions...');
+
+    // Paystack auto-renewal first. Renewals a webhook missed are recorded
+    // before anything below can mark a paid company past due (the three
+    // 9am jobs run in no fixed order, which is why this isn't its own
+    // @Cron). Then any company we've stopped billing that Paystack may
+    // still charge is retried.
+    try {
+      await this.autoRenew.reconcileDue(now);
+      await this.autoRenew.stopCutOffSubscriptions();
+    } catch (err: any) {
+      this.logger.error(
+        `[SubscriptionCron][ALERT] Paystack auto-renew sweep failed: ${err?.message}`,
+      );
+    }
 
     // ── Day 0: period just ended — send invoice, keep active ──
     // Compare dates (not timestamps) so a midnight period_end isn't missed
@@ -62,6 +78,9 @@ export class SubscriptionCronService {
         and(
           eq(companySubscriptions.status, 'active'),
           sql`${companySubscriptions.currentPeriodEnd}::date = (now() - interval '1 day')::date`,
+          // Auto-renewing: Paystack charges the card, so there's nothing to
+          // ask them to pay. A failed charge makes the row past due.
+          isNull(companySubscriptions.paystackSubscriptionCode),
         ),
       )
       .execute();
@@ -191,6 +210,8 @@ export class SubscriptionCronService {
       .execute();
 
     for (const { companyId } of expiredPastDue) {
+      // Stop Paystack first: an expired plan must never be charged.
+      await this.autoRenew.disableForCompany(companyId, 'expired');
       await this.subscriptions.markExpired(companyId);
       this.logger.log(`[SubscriptionCron] Past due expired: ${companyId}`);
     }

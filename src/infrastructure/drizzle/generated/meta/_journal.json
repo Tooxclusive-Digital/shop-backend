@@ -1135,6 +1135,13 @@
       "when": 1793043358154,
       "tag": "0161_help_group_and_feedback",
       "breakpoints": true
+    },
+    {
+      "idx": 162,
+      "version": "7",
+      "when": 1793100626303,
+      "tag": "0162_paystack_auto_renew",
+      "breakpoints": true
     }
   ]
 }

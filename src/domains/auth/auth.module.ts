@@ -15,6 +15,7 @@ import { LoginVerificationService } from './services/login-verification.service'
 import { InvitationsService } from './services/invitations.service';
 import { SessionsService } from './services/sessions.service';
 import { UserStoreAccessService } from './services/user-store-access.service';
+import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
 
 @Module({
   imports: [
@@ -27,6 +28,8 @@ import { UserStoreAccessService } from './services/user-store-access.service';
       }),
       inject: [ConfigService],
     }),
+    // Deleting an account stops its Paystack auto-renewal first.
+    SubscriptionsModule,
   ],
   providers: [
     UserService,

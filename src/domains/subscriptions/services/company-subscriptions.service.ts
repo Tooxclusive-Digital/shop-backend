@@ -1,6 +1,6 @@
 // src/domains/subscriptions/services/company-subscriptions.service.ts
 import { Injectable, Inject, Logger, NotFoundException } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { companySubscriptions } from 'src/infrastructure/drizzle/schema';
@@ -117,6 +117,39 @@ export class CompanySubscriptionsService {
     return sub ?? null;
   }
 
+  // Paystack's subscription and invoice webhooks name the subscription,
+  // never the company; this is how they find the row.
+  async getByPaystackSubscriptionCode(subscriptionCode: string) {
+    const [sub] = await this.db
+      .select()
+      .from(companySubscriptions)
+      .where(
+        eq(companySubscriptions.paystackSubscriptionCode, subscriptionCode),
+      )
+      .limit(1)
+      .execute();
+
+    return sub ?? null;
+  }
+
+  // A renewal's charge.success names only the customer, so this finds the
+  // auto-renewing row that customer pays for.
+  async getAutoRenewingByPaystackCustomer(customerCode: string) {
+    const [sub] = await this.db
+      .select()
+      .from(companySubscriptions)
+      .where(
+        and(
+          eq(companySubscriptions.paystackCustomerCode, customerCode),
+          isNotNull(companySubscriptions.paystackSubscriptionCode),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    return sub ?? null;
+  }
+
   // ── Get with plan — cached ────────────────────────────────
   async getWithPlan(companyId: string) {
     return this.cache.getOrSetVersioned(
@@ -142,6 +175,7 @@ export class CompanySubscriptionsService {
       paystackSubscriptionCode?: string;
       paystackCustomerCode?: string;
       paystackEmailToken?: string;
+      paystackAuthorizationCode?: string;
       appleOriginalTransactionId?: string;
       appleTransactionId?: string;
       googlePurchaseToken?: string;
@@ -192,6 +226,8 @@ export class CompanySubscriptionsService {
           providerRefs?.paystackSubscriptionCode ?? null,
         paystackCustomerCode: providerRefs?.paystackCustomerCode ?? null,
         paystackEmailToken: providerRefs?.paystackEmailToken ?? null,
+        paystackAuthorizationCode:
+          providerRefs?.paystackAuthorizationCode ?? null,
         appleOriginalTransactionId:
           providerRefs?.appleOriginalTransactionId ?? null,
         appleTransactionId: providerRefs?.appleTransactionId ?? null,
@@ -210,7 +246,13 @@ export class CompanySubscriptionsService {
   }
 
   // ── Renew subscription ────────────────────────────────────
-  async renew(companyId: string): Promise<void> {
+  // `periodEnd` is for Paystack auto-renewal: the next period ends when
+  // Paystack next charges (its next_payment_date), which drifts from our
+  // own month arithmetic (Paystack caps the billing day at the 28th).
+  async renew(
+    companyId: string,
+    options?: { periodEnd?: Date },
+  ): Promise<void> {
     const sub = await this.getByCompanyOrThrow(companyId);
     const now = new Date();
 
@@ -222,7 +264,8 @@ export class CompanySubscriptionsService {
       ? new Date(sub.currentPeriodEnd)
       : now;
 
-    const periodEnd = addBillingCycle(baseDate, sub.billingCycle);
+    const periodEnd =
+      options?.periodEnd ?? addBillingCycle(baseDate, sub.billingCycle);
 
     await this.db
       .update(companySubscriptions)
@@ -240,6 +283,55 @@ export class CompanySubscriptionsService {
     this.logger.log(
       `[Subscriptions] Renewed for company ${companyId} — next due ${periodEnd.toISOString()}`,
     );
+  }
+
+  // ── Paystack auto-renewal references ──────────────────────
+  // Auto-renew is on exactly when a Paystack row has a subscription code.
+  async setPaystackSubscription(
+    companyId: string,
+    refs: {
+      subscriptionCode: string;
+      emailToken: string;
+      authorizationCode: string | null;
+    },
+  ): Promise<void> {
+    await this.db
+      .update(companySubscriptions)
+      .set({
+        paystackSubscriptionCode: refs.subscriptionCode,
+        paystackEmailToken: refs.emailToken,
+        paystackAuthorizationCode: refs.authorizationCode,
+        updatedAt: new Date(),
+      })
+      .where(eq(companySubscriptions.companyId, companyId))
+      .execute();
+
+    await this.bust(companyId);
+  }
+
+  // Clears only the named subscription, so a late event for an old one
+  // can't switch off the subscription that replaced it. The card is kept
+  // so auto-renew can be turned back on.
+  async clearPaystackSubscription(
+    companyId: string,
+    subscriptionCode: string,
+  ): Promise<void> {
+    await this.db
+      .update(companySubscriptions)
+      .set({
+        paystackSubscriptionCode: null,
+        paystackEmailToken: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(companySubscriptions.companyId, companyId),
+          eq(companySubscriptions.paystackSubscriptionCode, subscriptionCode),
+        ),
+      )
+      .execute();
+
+    await this.bust(companyId);
   }
 
   // ── Mark past due ─────────────────────────────────────────

@@ -221,14 +221,13 @@ export class AppleSubscriptionPaymentService {
     this.logger.log(
       `[AppleSubscriptionPayment] Company ${companyId} switched from Paystack to Apple`,
     );
-    // Only recurring Paystack plans (monthly/annual) carry a subscription
-    // code — quarterly/semiannual are periodic one-time charges with
-    // nothing to cancel on Paystack's side.
+    // Only a company on Paystack auto-renew has a subscription code; a
+    // one-off card payment leaves nothing to stop on Paystack's side.
     if (!previous.paystackSubscriptionCode || !previous.paystackEmailToken) {
       return;
     }
     try {
-      await this.billingPaystack.cancelSubscription(
+      await this.billingPaystack.disableSubscription(
         previous.paystackSubscriptionCode,
         previous.paystackEmailToken,
       );

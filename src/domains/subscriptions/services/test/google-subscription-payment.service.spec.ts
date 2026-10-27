@@ -40,7 +40,7 @@ describe('GoogleSubscriptionPaymentService', () => {
     activate: jest.Mock;
     cancel: jest.Mock;
   };
-  let billingPaystack: { cancelSubscription: jest.Mock };
+  let billingPaystack: { disableSubscription: jest.Mock };
   let credits: { topUp: jest.Mock };
   let insertedRows: unknown[];
   let recordedRows: unknown[];
@@ -63,7 +63,7 @@ describe('GoogleSubscriptionPaymentService', () => {
       cancel: jest.fn().mockResolvedValue(undefined),
     };
     billingPaystack = {
-      cancelSubscription: jest.fn().mockResolvedValue({ success: true }),
+      disableSubscription: jest.fn().mockResolvedValue({ success: true }),
     };
     credits = { topUp: jest.fn().mockResolvedValue(undefined) };
 
@@ -124,7 +124,7 @@ describe('GoogleSubscriptionPaymentService', () => {
       expect(db.insert).not.toHaveBeenCalled();
       expect(subscriptions.activate).not.toHaveBeenCalled();
       expect(subscriptions.cancel).not.toHaveBeenCalled();
-      expect(billingPaystack.cancelSubscription).not.toHaveBeenCalled();
+      expect(billingPaystack.disableSubscription).not.toHaveBeenCalled();
       expect(googleIap.acknowledgePurchase).not.toHaveBeenCalled();
     });
 
@@ -158,12 +158,12 @@ describe('GoogleSubscriptionPaymentService', () => {
 
       await svc.confirmPurchase('company-a', 'token-1');
 
-      expect(billingPaystack.cancelSubscription).toHaveBeenCalledWith(
+      expect(billingPaystack.disableSubscription).toHaveBeenCalledWith(
         'SUB_123',
         'tok_abc',
       );
       expect(
-        billingPaystack.cancelSubscription.mock.invocationCallOrder[0],
+        billingPaystack.disableSubscription.mock.invocationCallOrder[0],
       ).toBeGreaterThan(subscriptions.activate.mock.invocationCallOrder[0]);
       // activate() overwrites the row, so marking it cancelled would
       // cancel the Google subscription just activated.
@@ -178,14 +178,14 @@ describe('GoogleSubscriptionPaymentService', () => {
       await expect(svc.confirmPurchase('company-a', 'token-1')).rejects.toThrow(
         'db down',
       );
-      expect(billingPaystack.cancelSubscription).not.toHaveBeenCalled();
+      expect(billingPaystack.disableSubscription).not.toHaveBeenCalled();
       expect(subscriptions.cancel).not.toHaveBeenCalled();
     });
 
     it('still activates when the Paystack cancel call fails', async () => {
       const svc = build();
       subscriptions.getByCompany.mockResolvedValue(activePaystack);
-      billingPaystack.cancelSubscription.mockRejectedValue(
+      billingPaystack.disableSubscription.mockRejectedValue(
         new Error('Paystack API down'),
       );
 
@@ -204,7 +204,7 @@ describe('GoogleSubscriptionPaymentService', () => {
       });
 
       await svc.confirmPurchase('company-a', 'token-1');
-      expect(billingPaystack.cancelSubscription).not.toHaveBeenCalled();
+      expect(billingPaystack.disableSubscription).not.toHaveBeenCalled();
       expect(subscriptions.activate).toHaveBeenCalled();
     });
   });

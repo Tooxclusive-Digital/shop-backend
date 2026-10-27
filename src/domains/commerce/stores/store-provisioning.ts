@@ -35,6 +35,7 @@ export async function insertDefaultWarehouse(
       type: 'warehouse',
       isDefault: true,
       isActive: true,
+      fulfillsOnlineOrders: true,
       createdAt: new Date(),
       updatedAt: new Date(),
     } as any)

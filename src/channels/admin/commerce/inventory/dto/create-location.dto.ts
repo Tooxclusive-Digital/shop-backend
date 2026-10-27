@@ -57,4 +57,9 @@ export class CreateLocationDto {
   @IsOptional()
   @IsBoolean()
   isDefault?: boolean;
+
+  // Left out: on for a warehouse, off for anything else.
+  @IsOptional()
+  @IsBoolean()
+  fulfillsOnlineOrders?: boolean;
 }

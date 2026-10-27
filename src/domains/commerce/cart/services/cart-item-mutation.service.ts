@@ -18,7 +18,6 @@ import {
   products,
   productVariants,
   productOptions,
-  inventoryLocations,
 } from 'src/infrastructure/drizzle/schema';
 
 import { CartQueryService } from './cart-query.service';
@@ -46,6 +45,41 @@ export class CartItemMutationService {
     private readonly bundleComponentsService: BundleComponentsService,
     private readonly discountValidation: DiscountValidationService,
   ) {}
+
+  /**
+   * An online cart has no fixed location yet: checkout picks one once it
+   * knows the customer's state (see pickOnlineOrigin). Until then a line
+   * only needs one location that ships online orders to cover it. Tries
+   * them warehouse first and returns the first that passes `check`, or
+   * rethrows the last refusal.
+   */
+  private async onlineOriginFor(
+    companyId: string,
+    storeId: string,
+    check: (locationId: string) => Promise<unknown>,
+  ): Promise<string> {
+    const locationIds = await this.availability.getOnlineLocationIds(
+      companyId,
+      storeId,
+    );
+    if (!locationIds.length) {
+      throw new BadRequestException(
+        'This store is not taking online orders right now.',
+      );
+    }
+
+    let refusal: unknown;
+    for (const locationId of locationIds) {
+      try {
+        await check(locationId);
+        return locationId;
+      } catch (err) {
+        if (!(err instanceof BadRequestException)) throw err;
+        refusal = err;
+      }
+    }
+    throw refusal;
+  }
 
   async applyDiscountCode(
     companyId: string,
@@ -227,9 +261,18 @@ export class CartItemMutationService {
     let originLocationId = cart.originInventoryLocationId;
 
     if (cart.channel === 'online') {
-      originLocationId = await this.availability.getWarehouseLocationId(
+      originLocationId = await this.onlineOriginFor(
         companyId,
         storeId,
+        async (locationId) => {
+          if (!dto.variantId) return;
+          await this.availability.assertAvailable(
+            companyId,
+            locationId,
+            dto.variantId,
+            desiredQty,
+          );
+        },
       );
 
       if (!cart.originInventoryLocationId) {
@@ -446,11 +489,30 @@ export class CartItemMutationService {
       throw new BadRequestException('Bundle has no variant configured');
     }
 
+    const mergeWhere = and(
+      eq(cartItems.companyId, companyId),
+      eq(cartItems.cartId, cartId),
+      eq(cartItems.variantId, bundleVariant.id),
+    );
+    const existingRow = await this.db.query.cartItems.findFirst({
+      where: mergeWhere,
+    });
+    const existingQty = Number(existingRow?.quantity ?? 0);
+    const desiredQty = existingQty + incomingQty;
+
     let originLocationId = cart.originInventoryLocationId;
     if (cart.channel === 'online') {
-      originLocationId = await this.availability.getWarehouseLocationId(
+      originLocationId = await this.onlineOriginFor(
         companyId,
         storeId,
+        (locationId) =>
+          this.bundleAvailability.assertSelectionAvailable(
+            companyId,
+            locationId,
+            dto.bundleProductId,
+            dto.selections,
+            desiredQty,
+          ),
       );
       if (!cart.originInventoryLocationId) {
         await this.db
@@ -463,17 +525,6 @@ export class CartItemMutationService {
     if (!originLocationId) {
       throw new BadRequestException('Cart has no origin location configured');
     }
-
-    const mergeWhere = and(
-      eq(cartItems.companyId, companyId),
-      eq(cartItems.cartId, cartId),
-      eq(cartItems.variantId, bundleVariant.id),
-    );
-    const existingRow = await this.db.query.cartItems.findFirst({
-      where: mergeWhere,
-    });
-    const existingQty = Number(existingRow?.quantity ?? 0);
-    const desiredQty = existingQty + incomingQty;
 
     await this.bundleAvailability.assertSelectionAvailable(
       companyId,
@@ -695,18 +746,29 @@ export class CartItemMutationService {
 
     let originLocationId = cart.originInventoryLocationId;
 
+    const bundleSelections = (existing.metadata as any)?.bundleSelections;
+
     if (cart.channel === 'online') {
-      // keep your current behavior (warehouse per store)
-      const warehouse = await this.db.query.inventoryLocations.findFirst({
-        where: and(
-          eq(inventoryLocations.companyId, companyId),
-          eq(inventoryLocations.storeId, storeId),
-          eq(inventoryLocations.type, 'warehouse'),
-        ),
-      });
-      if (!warehouse)
-        throw new BadRequestException('Warehouse location not configured');
-      originLocationId = warehouse.id;
+      const variantId = existing.variantId;
+      originLocationId = await this.onlineOriginFor(
+        companyId,
+        storeId,
+        (locationId) =>
+          Array.isArray(bundleSelections)
+            ? this.bundleAvailability.assertSelectionAvailable(
+                companyId,
+                locationId,
+                existing.productId,
+                bundleSelections,
+                dto.quantity,
+              )
+            : this.availability.assertAvailable(
+                companyId,
+                locationId,
+                variantId,
+                dto.quantity,
+              ),
+      );
 
       if (!cart.originInventoryLocationId) {
         await this.db
@@ -723,8 +785,6 @@ export class CartItemMutationService {
       if (!originLocationId)
         throw new BadRequestException('POS cart requires an origin location');
     }
-
-    const bundleSelections = (existing.metadata as any)?.bundleSelections;
 
     if (originLocationId && Array.isArray(bundleSelections)) {
       // Premium bundle row — its own variantId is just a price-less

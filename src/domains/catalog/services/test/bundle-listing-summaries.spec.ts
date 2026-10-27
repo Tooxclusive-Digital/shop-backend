@@ -31,7 +31,7 @@ describe('BundleAvailabilityService.getListingSummaries', () => {
     Object.assign(svc, {
       db: { select },
       inventoryAvailability: {
-        getWarehouseLocationId: jest.fn().mockResolvedValue('loc-online'),
+        getOnlineLocationIds: jest.fn().mockResolvedValue(['loc-online']),
       },
       ...overrides,
     });

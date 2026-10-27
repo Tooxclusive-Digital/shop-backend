@@ -11,4 +11,5 @@ export type UpdateLocationInput = {
   country?: string;
   isActive?: boolean;
   isDefault?: boolean;
+  fulfillsOnlineOrders?: boolean;
 };

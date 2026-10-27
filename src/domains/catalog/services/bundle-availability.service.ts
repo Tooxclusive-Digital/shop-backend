@@ -61,23 +61,16 @@ export class BundleAvailabilityService {
     private readonly inventoryAvailability: InventoryAvailabilityService,
   ) {}
 
-  // Mirrors ProductsService.resolveOnlineLocationId: storefront stock/price
-  // must reflect what online checkout can actually fulfil from (the single
-  // warehouse location), never a company-wide sum. Falls back to no
-  // location filter if no warehouse is configured, so browsing a bundle
-  // doesn't hard-crash for a misconfigured store.
-  private async resolveOnlineLocationId(
+  // Mirrors ProductsService.resolveOnlineLocationIds: storefront stock/price
+  // must reflect what online checkout can actually fulfil from (the
+  // locations that ship online orders), never a company-wide sum. Empty
+  // means no location filter, so browsing a bundle still works for a store
+  // with every location switched off.
+  private async resolveOnlineLocationIds(
     companyId: string,
     storeId: string,
-  ): Promise<string | null> {
-    try {
-      return await this.inventoryAvailability.getWarehouseLocationId(
-        companyId,
-        storeId,
-      );
-    } catch {
-      return null;
-    }
+  ): Promise<string[]> {
+    return this.inventoryAvailability.getOnlineLocationIds(companyId, storeId);
   }
 
   async getAvailability(
@@ -273,14 +266,14 @@ export class BundleAvailabilityService {
     );
     const stockByStore = new Map<string | null, Map<string, number>>();
     for (const storeId of storeIds) {
-      const locationId = storeId
-        ? await this.resolveOnlineLocationId(companyId, storeId)
-        : null;
+      const locationIds = storeId
+        ? await this.resolveOnlineLocationIds(companyId, storeId)
+        : [];
       stockByStore.set(
         storeId,
         await this.sellableStockByVariant(
           companyId,
-          locationId,
+          locationIds,
           variants.map((v) => v.id),
         ),
       );
@@ -375,7 +368,7 @@ export class BundleAvailabilityService {
   /** Sellable units per variant — available − reserved − safety stock, floored at 0. */
   private async sellableStockByVariant(
     companyId: string,
-    locationId: string | null,
+    locationIds: string[],
     variantIds: string[],
   ): Promise<Map<string, number>> {
     if (!variantIds.length) return new Map();
@@ -396,7 +389,9 @@ export class BundleAvailabilityService {
         and(
           eq(inventoryItems.companyId, companyId),
           inArray(inventoryItems.productVariantId, variantIds),
-          locationId ? eq(inventoryItems.locationId, locationId) : undefined,
+          locationIds.length
+            ? inArray(inventoryItems.locationId, locationIds)
+            : undefined,
         ),
       )
       .groupBy(inventoryItems.productVariantId)
@@ -419,7 +414,7 @@ export class BundleAvailabilityService {
    */
   private async attachVariantStock(
     companyId: string,
-    onlineLocationId: string | null,
+    onlineLocationIds: string[],
     productsWithVariants: (ProductWithRelations & {
       variants?: any[];
     })[],
@@ -446,8 +441,8 @@ export class BundleAvailabilityService {
         and(
           eq(inventoryItems.companyId, companyId),
           inArray(inventoryItems.productVariantId, variantIds),
-          onlineLocationId
-            ? eq(inventoryItems.locationId, onlineLocationId)
+          onlineLocationIds.length
+            ? inArray(inventoryItems.locationId, onlineLocationIds)
             : undefined,
         ),
       )
@@ -551,13 +546,13 @@ export class BundleAvailabilityService {
       },
     })) as unknown as (ProductWithRelations & { variants?: any[] })[];
 
-    const onlineLocationId = await this.resolveOnlineLocationId(
+    const onlineLocationIds = await this.resolveOnlineLocationIds(
       companyId,
       bundle.storeId as string,
     );
     await this.attachVariantStock(
       companyId,
-      onlineLocationId,
+      onlineLocationIds,
       componentProducts,
     );
 

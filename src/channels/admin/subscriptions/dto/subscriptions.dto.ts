@@ -1,5 +1,6 @@
 // src/channels/admin/subscriptions/dto/subscriptions.dto.ts
 import {
+  IsBoolean,
   IsString,
   IsNotEmpty,
   IsOptional,
@@ -42,6 +43,11 @@ export class InitiateSubscriptionDto {
     message: 'callbackUrl must be a URL address',
   })
   callbackUrl?: string;
+
+  // The auto-renew checkbox at checkout. Absent means off.
+  @IsOptional()
+  @IsBoolean()
+  autoRenew?: boolean;
 }
 
 export class InitiateTopupDto {

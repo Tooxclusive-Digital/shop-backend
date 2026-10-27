@@ -15,6 +15,7 @@ import { PaystackRefundsService } from 'src/domains/billing/payment/services/pay
 import { getPlatformSecretKey } from 'src/domains/billing/payment/services/paystack-platform.config';
 import { BillingPaystackService } from 'src/domains/subscriptions/services/billing-paystack.service';
 import { SubscriptionWebhookService } from 'src/domains/subscriptions/services/subscription-webhook.service';
+import { isSubscriptionCharge } from 'src/domains/subscriptions/services/paystack-auto-renew.service';
 import { CheckoutCardPaymentService } from 'src/domains/commerce/checkout/checkout-card-payment.service';
 import { WalletPayoutsService } from 'src/domains/billing/wallet/wallet-payouts.service';
 import { BookingPaymentsService } from 'src/domains/booking/services/booking-payments.service';
@@ -153,7 +154,8 @@ export class PaystackWebhookController extends BaseController {
       return;
     }
 
-    // Paystack subscription and invoice events; billing logs and ignores them.
+    // Paystack subscription and invoice events: plan auto-renewal. No
+    // storefront uses Paystack subscriptions.
     if (type.startsWith('subscription.') || type.startsWith('invoice.')) {
       await this.billing.handleEvent(event);
       return;
@@ -219,6 +221,15 @@ export class PaystackWebhookController extends BaseController {
       this.logger.log(
         `[PaystackWebhook] ${reference} for booking payment ${metadata.bookingAttemptId}: ${outcome?.state ?? 'no such payment'}`,
       );
+      return;
+    }
+
+    // A renewal charged by a Paystack subscription (plan auto-renewal),
+    // marked by Paystack's own invoice_action metadata. Checked last, after
+    // every storefront branch, so checkout, link and booking charges route
+    // exactly as they did before auto-renewal existed.
+    if (isSubscriptionCharge(metadata)) {
+      await this.billing.handleEvent({ ...event, data: { ...data, metadata } });
       return;
     }
 

@@ -28,6 +28,7 @@ import { CompanySettingsService } from 'src/domains/company-settings/company-set
 import { SessionsService } from './sessions.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { PaystackAutoRenewService } from 'src/domains/subscriptions/services/paystack-auto-renew.service';
 import {
   walletOwedMinor,
   wipeCompany,
@@ -51,6 +52,7 @@ export class AuthService {
     private readonly logger: PinoLogger,
     private readonly aws: AwsService,
     private readonly cache: CacheService,
+    private readonly autoRenew: PaystackAutoRenewService,
   ) {}
 
   // -----------------------------
@@ -407,6 +409,19 @@ export class AuthService {
         const owed = `₦${(owedMinor / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`;
         throw new BadRequestException(
           `SalesCenta still owes you ${owed} from international sales. You can delete your account once it has been paid out to your bank.`,
+        );
+      }
+
+      // A Paystack auto-renew subscription isn't deleted with the company:
+      // Paystack would keep charging the card, and the code that could stop
+      // it goes with the company row. So it's stopped first, or not at all.
+      const stopped = await this.autoRenew.disableForCompany(
+        user.companyId,
+        'account deleted',
+      );
+      if (!stopped) {
+        throw new BadRequestException(
+          "We couldn't stop your plan's automatic card payments just now. Please try again in a few minutes.",
         );
       }
 

@@ -23,6 +23,8 @@ import { CompanySubscriptionsService } from './company-subscriptions.service';
 import { SubscriptionPlansService } from './subscription-plans.service';
 import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { isEnterprisePlan } from '../plan-tier';
+import { BillingRecipientsService } from './billing-recipients.service';
+import { SubscriptionNotificationService } from 'src/domains/notification/email/services/subscription-notification.service';
 import { creditsForCycle, priceForCycle } from '../billing-cycle';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -96,6 +98,8 @@ export class PaystackAutoRenewService {
     private readonly plans: SubscriptionPlansService,
     private readonly credits: CreditService,
     private readonly config: ConfigService,
+    private readonly recipients: BillingRecipientsService,
+    private readonly notifications: SubscriptionNotificationService,
   ) {}
 
   // ── Kill switch ───────────────────────────────────────────
@@ -632,6 +636,29 @@ export class PaystackAutoRenewService {
       await this.subscriptions.markPastDue(row.companyId);
       this.logger.warn(
         `[PaystackAutoRenew] ${row.companyId}: renewal charge failed (${data?.invoice_code ?? 'no invoice'}); past due`,
+      );
+      await this.sendCardDeclined(row);
+    }
+  }
+
+  // Once, when the renewal first fails. The past-due reminders on days
+  // 3 to 9 follow as for any other unpaid plan; expiry is day 9.
+  private async sendCardDeclined(row: CompanySubscription): Promise<void> {
+    try {
+      const plan = await this.plans.getById(row.planId);
+      for (const r of await this.recipients.forCompany(row.companyId)) {
+        await this.notifications.sendPastDue({
+          email: r.email,
+          ownerName: `${r.firstName} ${r.lastName}`.trim(),
+          companyName: r.companyName,
+          planName: plan.name,
+          daysUntilExpiry: 9,
+          cardDeclined: true,
+        });
+      }
+    } catch (err: any) {
+      this.logger.error(
+        `[PaystackAutoRenew] ${row.companyId}: card-declined email failed: ${err?.message}`,
       );
     }
   }

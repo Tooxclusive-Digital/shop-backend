@@ -45,6 +45,7 @@ import { SetCheckoutShippingInput } from './input/set-checkout-shipping.type';
 import { SetCheckoutPickupInput } from './input/set-checkout-pickup.type';
 import { ListCheckoutsInput } from './input/list-checkouts.type';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
+import { InventoryAvailabilityService } from '../inventory/services/inventory-availability.service';
 import { randomUUID } from 'crypto';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { CompleteCheckoutInput } from './input/complete-checkout.type';
@@ -112,6 +113,7 @@ export class CheckoutService {
     private readonly subscriptions: CompanySubscriptionsService,
     private readonly companySettings: CompanySettingsService,
     private readonly adminCustomers: AdminCustomersService,
+    private readonly availability: InventoryAvailabilityService,
   ) {}
 
   /**
@@ -1458,7 +1460,6 @@ export class CheckoutService {
     this.assertNotExpiredOrThrow(co);
     await this.assertSubscriptionUsableOrThrow(companyId);
     this.assertDeliveryReady(co, false);
-    const origin = await this.resolveOriginInTx(tx, companyId, co);
 
     const items = await tx
       .select()
@@ -1472,8 +1473,11 @@ export class CheckoutService {
       .execute();
     if (!items.length) throw new BadRequestException('Checkout has no items');
 
+    const effects = await this.stockEffectsInTx(tx, companyId, items);
+    const origin = await this.resolveOriginInTx(tx, companyId, co, effects);
+
     const needed = new Map<string, number>();
-    for (const effect of await this.stockEffectsInTx(tx, companyId, items)) {
+    for (const effect of effects) {
       needed.set(
         effect.variantId,
         (needed.get(effect.variantId) ?? 0) + effect.quantity,
@@ -1569,13 +1573,27 @@ export class CheckoutService {
     }
   }
 
-  // Where the stock leaves from: the pickup point's inventory location, or the checkout's own origin.
+  // Where the stock leaves from: the pickup point's inventory location; for
+  // an online delivery, the best online location for the customer's state
+  // (see pickOnlineOrigin); otherwise the checkout's own origin.
   private async resolveOriginInTx(
     tx: any,
     companyId: string,
     co: CheckoutRow,
+    effects: StockShortfall[],
   ): Promise<string> {
     let origin = (co.originInventoryLocationId as any) ?? null;
+
+    if (co.deliveryMethodType !== 'pickup' && co.channel !== 'pos') {
+      const choice = await this.availability.pickOnlineOrigin(
+        companyId,
+        co.storeId,
+        effects,
+        (co.shippingAddress as any)?.state ?? null,
+        tx,
+      );
+      if (choice) origin = choice.locationId;
+    }
 
     if (co.deliveryMethodType === 'pickup') {
       const pickup = await tx.query.pickupLocations.findFirst({
@@ -1836,8 +1854,18 @@ export class CheckoutService {
       // 4) Enforce delivery selections
       this.assertDeliveryReady(co, dto?.paymentMethodType === 'whatsapp');
 
-      // 5) Determine origin (tight pickup rules)
-      const origin = await this.resolveOriginInTx(tx, companyId, co);
+      // 5) Determine origin (tight pickup rules; online orders by address)
+      const stockEffectItems = await this.stockEffectsInTx(
+        tx,
+        companyId,
+        items,
+      );
+      const origin = await this.resolveOriginInTx(
+        tx,
+        companyId,
+        co,
+        stockEffectItems,
+      );
 
       const paymentMethodType = dto?.paymentMethodType;
       const paymentProvider = dto?.paymentProvider ?? null;
@@ -2064,12 +2092,6 @@ export class CheckoutService {
       }
 
       // 7) Inventory commit AFTER order exists
-      const stockEffectItems = await this.stockEffectsInTx(
-        tx,
-        companyId,
-        items,
-      );
-
       const holdsStock = channel === 'online' || isWhatsAppCheckout;
       // Only an unpaid order's hold runs out; a paid one keeps its stock.
       const holdExpiresAt =

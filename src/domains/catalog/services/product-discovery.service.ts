@@ -33,18 +33,11 @@ export class ProductDiscoveryService {
     private readonly inventoryAvailability: InventoryAvailabilityService,
   ) {}
 
-  private async resolveOnlineLocationId(
+  private async resolveOnlineLocationIds(
     companyId: string,
     storeId: string,
-  ): Promise<string | null> {
-    try {
-      return await this.inventoryAvailability.getWarehouseLocationId(
-        companyId,
-        storeId,
-      );
-    } catch {
-      return null;
-    }
+  ): Promise<string[]> {
+    return this.inventoryAvailability.getOnlineLocationIds(companyId, storeId);
   }
 
   // ---------------------------------------------------------------------------
@@ -447,7 +440,7 @@ export class ProductDiscoveryService {
     // 2b) Stock aggregate (sellable units at the online-fulfilling
     // location) — same scoping as products.service.ts's listProducts, so
     // the "in stock" signal is consistent across list endpoints.
-    const onlineLocationId = await this.resolveOnlineLocationId(
+    const onlineLocationIds = await this.resolveOnlineLocationIds(
       companyId,
       storeId,
     );
@@ -476,8 +469,8 @@ export class ProductDiscoveryService {
         and(
           eq(inventoryItems.companyId, companyId),
           eq(inventoryItems.productVariantId, productVariants.id),
-          onlineLocationId
-            ? eq(inventoryItems.locationId, onlineLocationId)
+          onlineLocationIds.length
+            ? inArray(inventoryItems.locationId, onlineLocationIds)
             : undefined,
         ),
       )

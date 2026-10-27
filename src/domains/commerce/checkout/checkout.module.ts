@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { CheckoutService } from './checkout.service';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
+import { InventoryAvailabilityService } from '../inventory/services/inventory-availability.service';
 import { ShippingOptionsService } from '../../fulfillment/shipping/services/shipping-options.service';
 import { InventoryLocationsService } from '../inventory/services/inventory-locations.service';
 import { ApiKeysService } from '../../iam/api-keys/api-keys.service';
@@ -22,6 +23,7 @@ import { CustomersModule } from 'src/domains/customers/customers.module';
   providers: [
     CheckoutService,
     InventoryStockService,
+    InventoryAvailabilityService,
     ShippingOptionsService,
     InventoryLocationsService,
     ApiKeysService,

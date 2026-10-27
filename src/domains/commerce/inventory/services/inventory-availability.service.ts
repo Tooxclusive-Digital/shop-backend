@@ -1,5 +1,5 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -9,6 +9,11 @@ import {
   productVariants,
   bundleItems,
 } from 'src/infrastructure/drizzle/schema';
+import {
+  OnlineOriginCandidate,
+  OnlineOriginChoice,
+  rankOnlineOrigins,
+} from '../online-origin';
 
 @Injectable()
 export class InventoryAvailabilityService {
@@ -139,23 +144,111 @@ export class InventoryAvailabilityService {
   }
 
   /**
-   * Used by Cart (online channel)
+   * This store's locations that online orders can ship from, oldest
+   * first. Empty when the merchant has switched every one off.
    */
-  async getWarehouseLocationId(companyId: string, storeId: string) {
-    const warehouse = await this.db.query.inventoryLocations.findFirst({
-      where: and(
-        eq(inventoryLocations.companyId, companyId),
-        eq(inventoryLocations.storeId, storeId),
-        eq(inventoryLocations.type, 'warehouse'),
-        eq(inventoryLocations.isActive, true),
-      ),
-    });
+  async getOnlineLocations(
+    companyId: string,
+    storeId: string,
+    exec: db = this.db,
+  ): Promise<OnlineOriginCandidate[]> {
+    return exec
+      .select({
+        id: inventoryLocations.id,
+        type: inventoryLocations.type,
+        region: inventoryLocations.region,
+      })
+      .from(inventoryLocations)
+      .where(
+        and(
+          eq(inventoryLocations.companyId, companyId),
+          eq(inventoryLocations.storeId, storeId),
+          eq(inventoryLocations.isActive, true),
+          eq(inventoryLocations.fulfillsOnlineOrders, true),
+          isNull(inventoryLocations.deletedAt),
+        ),
+      )
+      .orderBy(asc(inventoryLocations.createdAt))
+      .execute();
+  }
 
-    if (!warehouse) {
-      throw new BadRequestException('Warehouse location not configured');
+  /**
+   * The same locations, warehouse first: what the storefront counts as
+   * stock, and what a cart checks against before there's an address.
+   */
+  async getOnlineLocationIds(
+    companyId: string,
+    storeId: string,
+  ): Promise<string[]> {
+    const locations = await this.getOnlineLocations(companyId, storeId);
+    return rankOnlineOrigins(locations, new Map(), new Map()).map(
+      (c) => c.locationId,
+    );
+  }
+
+  /**
+   * Where an online order ships from: the best of this store's online
+   * locations for these items and this destination (see
+   * rankOnlineOrigins). `items` are stock effects, bundles already
+   * expanded. Null when the store has no online location.
+   */
+  async pickOnlineOrigin(
+    companyId: string,
+    storeId: string,
+    items: { variantId: string; quantity: number }[],
+    destinationState?: string | null,
+    exec: db = this.db,
+  ): Promise<OnlineOriginChoice | null> {
+    const locations = await this.getOnlineLocations(companyId, storeId, exec);
+    if (!locations.length) return null;
+
+    const required = new Map<string, number>();
+    for (const it of items) {
+      required.set(
+        it.variantId,
+        (required.get(it.variantId) ?? 0) + it.quantity,
+      );
     }
 
-    return warehouse.id;
+    const sellable = new Map<string, Map<string, number>>();
+    if (required.size > 0) {
+      const rows = await exec
+        .select({
+          locationId: inventoryItems.locationId,
+          variantId: inventoryItems.productVariantId,
+          available: inventoryItems.available,
+          reserved: inventoryItems.reserved,
+          safetyStock: inventoryItems.safetyStock,
+        })
+        .from(inventoryItems)
+        .where(
+          and(
+            eq(inventoryItems.companyId, companyId),
+            inArray(
+              inventoryItems.locationId,
+              locations.map((l) => l.id),
+            ),
+            inArray(inventoryItems.productVariantId, [...required.keys()]),
+          ),
+        )
+        .execute();
+
+      for (const r of rows) {
+        const byVariant = sellable.get(r.locationId) ?? new Map();
+        byVariant.set(
+          r.variantId,
+          Number(r.available ?? 0) -
+            Number(r.reserved ?? 0) -
+            Number(r.safetyStock ?? 0),
+        );
+        sellable.set(r.locationId, byVariant);
+      }
+    }
+
+    return (
+      rankOnlineOrigins(locations, sellable, required, destinationState)[0] ??
+      null
+    );
   }
 
   /**
@@ -243,65 +336,5 @@ export class InventoryAvailabilityService {
     }
 
     return expanded;
-  }
-
-  /**
-   * Used when cart has multiple items (origin resolution)
-   */
-  async resolveBestOrigin(
-    companyId: string,
-    items: { variantId: string; quantity: number }[],
-  ): Promise<string | null> {
-    if (!items.length) return null;
-
-    const expandedItems = await this.expandBundleItems(companyId, items);
-    const variantIds = expandedItems.map((i) => i.variantId);
-
-    const rows = await this.db
-      .select({
-        locationId: inventoryItems.locationId,
-        variantId: inventoryItems.productVariantId,
-        available: inventoryItems.available,
-        reserved: inventoryItems.reserved,
-        safetyStock: inventoryItems.safetyStock,
-      })
-      .from(inventoryItems)
-      .innerJoin(
-        inventoryLocations,
-        eq(inventoryLocations.id, inventoryItems.locationId),
-      )
-      .where(
-        and(
-          eq(inventoryItems.companyId, companyId),
-          inArray(inventoryItems.productVariantId, variantIds),
-          eq(inventoryLocations.type, 'warehouse'),
-          eq(inventoryLocations.isActive, true),
-        ),
-      )
-      .execute();
-
-    const byLocation = new Map<string, Map<string, number>>();
-
-    for (const r of rows) {
-      const sellable =
-        Number(r.available ?? 0) -
-        Number(r.reserved ?? 0) -
-        Number(r.safetyStock ?? 0);
-
-      if (!byLocation.has(r.locationId)) {
-        byLocation.set(r.locationId, new Map());
-      }
-
-      byLocation.get(r.locationId)!.set(r.variantId, sellable);
-    }
-
-    for (const [locationId, stock] of byLocation.entries()) {
-      const ok = expandedItems.every(
-        (i) => (stock.get(i.variantId) ?? 0) >= i.quantity,
-      );
-      if (ok) return locationId;
-    }
-
-    return null;
   }
 }

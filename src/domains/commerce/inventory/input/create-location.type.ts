@@ -11,4 +11,5 @@ export type CreateLocationInput = {
   country?: string;
   isActive?: boolean;
   isDefault?: boolean;
+  fulfillsOnlineOrders?: boolean;
 };

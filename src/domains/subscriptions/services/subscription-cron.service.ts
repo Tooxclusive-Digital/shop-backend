@@ -1,6 +1,6 @@
 // src/domains/subscriptions/services/subscription-cron.service.ts
 import { Injectable, Logger } from '@nestjs/common';
-import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
+import { BillingRecipientsService } from './billing-recipients.service';
 import { SubscriptionInvoicingService } from '../invoices/subscription-invoicing.service';
 import { Cron } from '@nestjs/schedule';
 import { Inject } from '@nestjs/common';
@@ -9,13 +9,10 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   companySubscriptions,
   subscriptionPlans,
-  users,
-  companies,
-  companyRoles,
   stores,
   storeDomains,
 } from 'src/infrastructure/drizzle/schema';
-import { and, eq, inArray, lte, gte, ne, sql, isNull, desc } from 'drizzle-orm';
+import { and, eq, lte, gte, ne, sql, isNull, desc } from 'drizzle-orm';
 import { CompanySubscriptionsService } from './company-subscriptions.service';
 import { SubscriptionNotificationService } from 'src/domains/notification/email/services/subscription-notification.service';
 import { areTrialEmailsMuted } from 'src/domains/notification/email/trial-emails';
@@ -32,7 +29,7 @@ export class SubscriptionCronService {
     private readonly subscriptions: CompanySubscriptionsService,
     private readonly notifications: SubscriptionNotificationService,
     private readonly invoicing: SubscriptionInvoicingService,
-    private readonly notificationPrefs: NotificationPreferencesService,
+    private readonly recipients: BillingRecipientsService,
     private readonly autoRenew: PaystackAutoRenewService,
   ) {}
 
@@ -404,34 +401,7 @@ export class SubscriptionCronService {
    * Owners and accountants (or just the given roles) who haven't turned
    * billing emails off, always keeping at least one owner.
    */
-  private async getBillingRecipients(
-    companyId: string,
-    roles: string[] = ['owner', 'accountant'],
-  ) {
-    const rows = await this.db
-      .select({
-        userId: users.id,
-        email: users.email,
-        firstName: users.firstName,
-        lastName: users.lastName,
-        companyName: companies.name,
-        isOwner: sql<boolean>`${companyRoles.name} = 'owner'`,
-      })
-      .from(users)
-      .innerJoin(companies, eq(users.companyId, companies.id))
-      .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
-      .where(
-        and(
-          eq(users.companyId, companyId),
-          eq(users.isActive, true),
-          // Owner is too busy in a lot of these companies to see billing
-          // reminders in time — accountant (if the company has one) gets
-          // them too so payment lapses actually get caught.
-          inArray(companyRoles.name, roles),
-        ),
-      )
-      .execute();
-
-    return this.notificationPrefs.filterEmailRecipients(rows, 'billing');
+  private getBillingRecipients(companyId: string, roles?: string[]) {
+    return this.recipients.forCompany(companyId, roles);
   }
 }

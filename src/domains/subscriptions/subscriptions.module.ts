@@ -21,6 +21,7 @@ import { GoogleIapService } from './services/google-iap.service';
 import { GoogleSubscriptionPaymentService } from './services/google-subscription-payment.service';
 import { GoogleWebhookService } from './services/google-webhook.service';
 import { PaystackAutoRenewService } from './services/paystack-auto-renew.service';
+import { BillingRecipientsService } from './services/billing-recipients.service';
 
 @Module({
   imports: [HttpModule, CreditModule, NotificationModule],
@@ -43,6 +44,7 @@ import { PaystackAutoRenewService } from './services/paystack-auto-renew.service
     GoogleSubscriptionPaymentService,
     GoogleWebhookService, // ← new
     PaystackAutoRenewService,
+    BillingRecipientsService,
   ],
   exports: [
     SubscriptionInvoicePdfService,
@@ -62,6 +64,7 @@ import { PaystackAutoRenewService } from './services/paystack-auto-renew.service
     GoogleSubscriptionPaymentService,
     GoogleWebhookService, // ← new
     PaystackAutoRenewService,
+    BillingRecipientsService,
   ],
 })
 export class SubscriptionsModule {}

@@ -131,18 +131,23 @@ export class SubscriptionNotificationService {
     companyName: string;
     planName: string;
     daysUntilExpiry: number;
+    /** An automatic Paystack renewal was declined. */
+    cardDeclined?: boolean;
   }): Promise<void> {
     try {
       await this.resend.client.emails.send({
         to: input.email,
         from: FROM,
-        subject: 'Your SalesCenta subscription needs attention',
+        subject: input.cardDeclined
+          ? "We couldn't charge your card for SalesCenta"
+          : 'Your SalesCenta subscription needs attention',
         html: subscriptionPastDueHtml({
           companyName: input.companyName,
           ownerName: input.ownerName,
           planName: input.planName,
           fixPaymentUrl: BILLING_URL,
           daysUntilExpiry: input.daysUntilExpiry,
+          cardDeclined: input.cardDeclined,
         }),
       });
 

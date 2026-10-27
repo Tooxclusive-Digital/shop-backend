@@ -381,6 +381,11 @@ export class SubscriptionPaymentService {
         planName: plan.name,
         billingCycle: sub.billingCycle,
         type: 'subscription_payment', // ← same type so webhook/verify handles it
+        // A past-due company on auto-renew pays its failed renewal here.
+        // It chose auto-renew and hasn't turned it off, so the payment
+        // replaces the stuck subscription with a fresh one, instead of
+        // leaving it off.
+        autoRenew: !!sub.paystackSubscriptionCode,
       },
     });
 

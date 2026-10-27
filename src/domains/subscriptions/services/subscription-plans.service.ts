@@ -91,6 +91,55 @@ export class SubscriptionPlansService {
     return { plan, billingCycle };
   }
 
+  /** The Paystack plan that auto-renews (plan, cycle), or null if there's
+   *  none yet, in which case auto-renew is unavailable for that cycle. */
+  paystackPlanCodeFor(
+    plan: typeof subscriptionPlans.$inferSelect,
+    billingCycle: BillingCycle,
+  ): string | null {
+    const code = {
+      monthly: plan.paystackMonthlyPlanCode,
+      quarterly: plan.paystackQuarterlyPlanCode,
+      semiannual: plan.paystackSemiannualPlanCode,
+      annual: plan.paystackAnnualPlanCode,
+    }[billingCycle];
+    return code?.trim() || null;
+  }
+
+  /** Resolves a Paystack plan code back to (plan, billingCycle), mirroring
+   *  getByAppleProductId: each cycle has its own Paystack plan. */
+  async getByPaystackPlanCode(planCode: string): Promise<{
+    plan: typeof subscriptionPlans.$inferSelect;
+    billingCycle: BillingCycle;
+  } | null> {
+    const [plan] = await this.db
+      .select()
+      .from(subscriptionPlans)
+      .where(
+        or(
+          eq(subscriptionPlans.paystackMonthlyPlanCode, planCode),
+          eq(subscriptionPlans.paystackQuarterlyPlanCode, planCode),
+          eq(subscriptionPlans.paystackSemiannualPlanCode, planCode),
+          eq(subscriptionPlans.paystackAnnualPlanCode, planCode),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    if (!plan) return null;
+
+    const billingCycle: BillingCycle =
+      plan.paystackMonthlyPlanCode === planCode
+        ? 'monthly'
+        : plan.paystackQuarterlyPlanCode === planCode
+          ? 'quarterly'
+          : plan.paystackSemiannualPlanCode === planCode
+            ? 'semiannual'
+            : 'annual';
+
+    return { plan, billingCycle };
+  }
+
   /**
    * Resolves a Google Play (productId, basePlanId) pair back to (plan,
    * billingCycle).

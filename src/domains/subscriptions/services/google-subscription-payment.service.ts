@@ -217,13 +217,13 @@ export class GoogleSubscriptionPaymentService {
     this.logger.log(
       `[GoogleSubscriptionPayment] Company ${companyId} switched from Paystack to Google Play`,
     );
-    // Only recurring Paystack plans carry a subscription code — periodic
-    // one-time charges have nothing to cancel on Paystack's side.
+    // Only a company on Paystack auto-renew has a subscription code; a
+    // one-off card payment leaves nothing to stop on Paystack's side.
     if (!previous.paystackSubscriptionCode || !previous.paystackEmailToken) {
       return;
     }
     try {
-      await this.billingPaystack.cancelSubscription(
+      await this.billingPaystack.disableSubscription(
         previous.paystackSubscriptionCode,
         previous.paystackEmailToken,
       );

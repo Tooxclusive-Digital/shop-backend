@@ -50,7 +50,12 @@ export const subscriptionPlans = pgTable(
     features: jsonb('features').$type<PlanFeatures>().notNull(),
 
     // Paystack plan codes — created once in Paystack dashboard
+    // Paystack plans for auto-renewal, one per billing cycle, created by
+    // scripts/paystack/sync-billing-plans.ts. Empty until then, and auto-renew
+    // stays off for any cycle without one.
     paystackMonthlyPlanCode: text('paystack_monthly_plan_code'),
+    paystackQuarterlyPlanCode: text('paystack_quarterly_plan_code'),
+    paystackSemiannualPlanCode: text('paystack_semiannual_plan_code'),
     paystackAnnualPlanCode: text('paystack_annual_plan_code'),
 
     // Apple App Store product IDs — one per billing cycle, created once in

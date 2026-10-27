@@ -23,6 +23,18 @@ const sub = (billingProvider: string, status: string) => ({
   status,
 });
 
+const autoRenew = {
+  afterCheckoutPayment: jest.fn(),
+  onCreated: jest.fn(),
+  onPaymentFailed: jest.fn(),
+  onDisabled: jest.fn(),
+  onNotRenew: jest.fn(),
+  onInvoicePaid: jest.fn(),
+  onSubscriptionCharge: jest.fn(),
+};
+
+beforeEach(() => jest.clearAllMocks());
+
 describe('SubscriptionPaymentService — app store double-billing guard', () => {
   let subscriptions: {
     getByCompany: jest.Mock;
@@ -56,6 +68,7 @@ describe('SubscriptionPaymentService — app store double-billing guard', () => 
       { getById: jest.fn().mockResolvedValue(plan) } as any,
       { topUp: jest.fn() } as any,
       { logAction: jest.fn() } as any,
+      autoRenew as any,
     );
   });
 
@@ -171,7 +184,7 @@ describe('SubscriptionPaymentService — which charges can buy a plan', () => {
 
   let db: any;
   let plans: { getById: jest.Mock };
-  let subscriptions: { activate: jest.Mock };
+  let subscriptions: { activate: jest.Mock; getByCompany: jest.Mock };
   let credits: { topUp: jest.Mock };
   let verifyTransaction: jest.Mock;
   let service: SubscriptionPaymentService;
@@ -185,7 +198,10 @@ describe('SubscriptionPaymentService — which charges can buy a plan', () => {
       execute: jest.fn().mockResolvedValue([{ id: 'invoice-1' }]),
     };
     plans = { getById: jest.fn().mockResolvedValue(plan) };
-    subscriptions = { activate: jest.fn() };
+    subscriptions = {
+      activate: jest.fn(),
+      getByCompany: jest.fn().mockResolvedValue(null),
+    };
     credits = { topUp: jest.fn() };
     verifyTransaction = jest.fn();
 
@@ -196,6 +212,7 @@ describe('SubscriptionPaymentService — which charges can buy a plan', () => {
       plans as any,
       credits as any,
       { logAction: jest.fn() } as any,
+      autoRenew as any,
     );
   });
 
@@ -271,6 +288,7 @@ describe('SubscriptionPaymentService — which charges can buy a plan', () => {
         plans as any,
         {} as any,
         service,
+        autoRenew as any,
       );
 
     it('refuses a storefront sale dressed up as a plan payment', async () => {
@@ -292,17 +310,55 @@ describe('SubscriptionPaymentService — which charges can buy a plan', () => {
     });
 
     it.each([
-      'subscription.create',
-      'invoice.payment_failed',
-      'subscription.disable',
-    ])('ignores %s, which our flow never starts', async (event) => {
+      ['subscription.create', 'onCreated'],
+      ['invoice.payment_failed', 'onPaymentFailed'],
+      ['subscription.disable', 'onDisabled'],
+      ['subscription.not_renew', 'onNotRenew'],
+    ] as const)(
+      'hands %s to auto-renew, without activating a plan or adding credits',
+      async (event, handler) => {
+        // Metadata naming a company and plan is ignored: Paystack's
+        // subscription events never carry ours, so anything there was made
+        // up by whoever sent it.
+        await webhook().handleEvent({
+          event,
+          data: { metadata: planMeta, subscription_code: 'SUB_x' },
+        });
+
+        expect(autoRenew[handler]).toHaveBeenCalledTimes(1);
+        expect(subscriptions.activate).not.toHaveBeenCalled();
+        expect(credits.topUp).not.toHaveBeenCalled();
+      },
+    );
+
+    it('passes the card and the auto-renew choice on to setup', async () => {
       await webhook().handleEvent({
-        event,
-        data: { metadata: planMeta, subscription_code: 'SUB_x' },
+        event: 'charge.success',
+        data: charge({
+          metadata: { ...planMeta, autoRenew: true },
+          authorization: {
+            authorization_code: 'AUTH_1',
+            reusable: true,
+            channel: 'card',
+          },
+        }),
       });
 
-      expect(subscriptions.activate).not.toHaveBeenCalled();
-      expect(credits.topUp).not.toHaveBeenCalled();
+      expect(subscriptions.activate).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+        'paystack',
+        expect.objectContaining({ paystackAuthorizationCode: 'AUTH_1' }),
+      );
+      expect(autoRenew.afterCheckoutPayment).toHaveBeenCalledWith(
+        expect.anything(),
+        null,
+        expect.objectContaining({
+          consent: true,
+          card: expect.objectContaining({ authorization_code: 'AUTH_1' }),
+        }),
+      );
     });
   });
 });

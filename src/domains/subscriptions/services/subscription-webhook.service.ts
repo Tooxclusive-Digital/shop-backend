@@ -13,7 +13,10 @@ import {
   BillingCycle,
   billingCycleEnum,
 } from 'src/infrastructure/drizzle/schema/enum.schema';
-import { creditsForCycle } from '../billing-cycle';
+import {
+  isSubscriptionCharge,
+  PaystackAutoRenewService,
+} from './paystack-auto-renew.service';
 
 function toBillingCycle(value: unknown): BillingCycle {
   return billingCycleEnum.enumValues.includes(value as BillingCycle)
@@ -32,6 +35,7 @@ export class SubscriptionWebhookService {
     private readonly plans: SubscriptionPlansService,
     private readonly billingPaystack: BillingPaystackService,
     private readonly subscriptionPayment: SubscriptionPaymentService,
+    private readonly autoRenew: PaystackAutoRenewService,
   ) {}
 
   // ── Validate + parse webhook ──────────────────────────────
@@ -81,7 +85,17 @@ export class SubscriptionWebhookService {
             amountNGN,
             billingChargeFrom(data),
             paystackCustomerCode, // ← pass through
+            {
+              card: data?.authorization ?? null,
+              consent: meta?.autoRenew === true,
+            },
           );
+          break;
+        }
+
+        // A renewal charged by a Paystack subscription.
+        if (isSubscriptionCharge(meta)) {
+          await this.autoRenew.onSubscriptionCharge(data);
           break;
         }
 
@@ -91,62 +105,35 @@ export class SubscriptionWebhookService {
         break;
       }
 
-      // ── Paystack recurring subscriptions ──────────────────
-      // We never create one (plans are paid per cycle at checkout), so these
-      // can only come from a subscription set up outside our flow, and its
-      // metadata would name whichever company the payer chose.
-      case 'subscription.create':
+      // ── Paystack auto-renewal ─────────────────────────────
+      // These carry no metadata; the auto-renew service matches them by
+      // subscription code. A renewal sends invoice.create (already paid) or,
+      // for a late payment of a failed one, invoice.update.
+      case 'invoice.create':
+      case 'invoice.update':
+        if (data?.paid === true || data?.status === 'success') {
+          await this.autoRenew.onInvoicePaid(data);
+        }
+        break;
+
       case 'invoice.payment_failed':
+        await this.autoRenew.onPaymentFailed(data);
+        break;
+
+      case 'subscription.create':
+        await this.autoRenew.onCreated(data);
+        break;
+
+      case 'subscription.not_renew':
+        await this.autoRenew.onNotRenew(data);
+        break;
+
       case 'subscription.disable':
-        this.logger.warn(
-          `[SubscriptionWebhook] Ignoring ${type}: SalesCenta doesn't issue Paystack subscriptions`,
-        );
+        await this.autoRenew.onDisabled(data);
         break;
 
       default:
         this.logger.debug(`[SubscriptionWebhook] Unhandled event: ${type}`);
     }
-  }
-
-  // ── Handle subscription renewal ───────────────────────────
-  // Not used directly — renewals come as charge.success with
-  // meta.type = 'subscription_payment'
-  private async handleSubscriptionRenewal(data: any): Promise<void> {
-    const companyId = data?.metadata?.companyId;
-    if (!companyId) {
-      this.logger.warn('[SubscriptionWebhook] renewal — missing companyId');
-      return;
-    }
-
-    await this.subscriptions.renew(companyId);
-
-    const sub = await this.subscriptions.getByCompany(companyId);
-    if (sub) {
-      await this.topUpPlanCredits(companyId, sub.planId, sub.billingCycle);
-    }
-  }
-
-  // ── Top up plan credits ───────────────────────────────────
-  private async topUpPlanCredits(
-    companyId: string,
-    planId: string,
-    billingCycle: BillingCycle,
-  ): Promise<void> {
-    const plan = await this.plans.getById(planId);
-    if (!plan) return;
-
-    const creditsGranted = creditsForCycle(plan, billingCycle);
-    if (creditsGranted === 0) return;
-
-    await this.credits.topUp(
-      companyId,
-      creditsGranted,
-      'email',
-      `Plan credits — ${plan.name}`,
-    );
-
-    this.logger.log(
-      `[SubscriptionWebhook] Topped up ${creditsGranted} credits for company ${companyId} — plan: ${plan.name}`,
-    );
   }
 }

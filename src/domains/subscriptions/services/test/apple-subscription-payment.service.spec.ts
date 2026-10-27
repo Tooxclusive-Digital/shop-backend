@@ -26,7 +26,7 @@ describe('AppleSubscriptionPaymentService', () => {
     activate: jest.Mock;
     cancel: jest.Mock;
   };
-  let billingPaystack: { cancelSubscription: jest.Mock };
+  let billingPaystack: { disableSubscription: jest.Mock };
   let credits: { topUp: jest.Mock };
   let insertedRows: unknown[];
   // The invoice already holding this transaction, read when the insert
@@ -50,7 +50,7 @@ describe('AppleSubscriptionPaymentService', () => {
       cancel: jest.fn().mockResolvedValue(undefined),
     };
     billingPaystack = {
-      cancelSubscription: jest.fn().mockResolvedValue({ success: true }),
+      disableSubscription: jest.fn().mockResolvedValue({ success: true }),
     };
     credits = { topUp: jest.fn().mockResolvedValue(undefined) };
 
@@ -137,7 +137,7 @@ describe('AppleSubscriptionPaymentService', () => {
       expect(db.insert).not.toHaveBeenCalled();
       expect(subscriptions.activate).not.toHaveBeenCalled();
       expect(subscriptions.cancel).not.toHaveBeenCalled();
-      expect(billingPaystack.cancelSubscription).not.toHaveBeenCalled();
+      expect(billingPaystack.disableSubscription).not.toHaveBeenCalled();
     });
 
     it('allows a re-confirm by the company that already owns the transaction', async () => {
@@ -183,12 +183,12 @@ describe('AppleSubscriptionPaymentService', () => {
 
         await svc.confirmPurchase('company-a', 'jws');
 
-        expect(billingPaystack.cancelSubscription).toHaveBeenCalledWith(
+        expect(billingPaystack.disableSubscription).toHaveBeenCalledWith(
           'SUB_123',
           'tok_abc',
         );
         expect(
-          billingPaystack.cancelSubscription.mock.invocationCallOrder[0],
+          billingPaystack.disableSubscription.mock.invocationCallOrder[0],
         ).toBeGreaterThan(subscriptions.activate.mock.invocationCallOrder[0]);
         // activate() overwrites the row, so marking it cancelled would
         // cancel the Apple subscription just activated.
@@ -209,7 +209,7 @@ describe('AppleSubscriptionPaymentService', () => {
       await expect(svc.confirmPurchase('company-a', 'jws')).rejects.toThrow(
         'db down',
       );
-      expect(billingPaystack.cancelSubscription).not.toHaveBeenCalled();
+      expect(billingPaystack.disableSubscription).not.toHaveBeenCalled();
       expect(subscriptions.cancel).not.toHaveBeenCalled();
     });
 
@@ -224,7 +224,7 @@ describe('AppleSubscriptionPaymentService', () => {
 
       await svc.confirmPurchase('company-a', 'jws');
 
-      expect(billingPaystack.cancelSubscription).not.toHaveBeenCalled();
+      expect(billingPaystack.disableSubscription).not.toHaveBeenCalled();
       expect(subscriptions.activate).toHaveBeenCalled();
     });
 
@@ -236,7 +236,7 @@ describe('AppleSubscriptionPaymentService', () => {
         paystackSubscriptionCode: 'SUB_123',
         paystackEmailToken: 'tok_abc',
       });
-      billingPaystack.cancelSubscription.mockRejectedValue(
+      billingPaystack.disableSubscription.mockRejectedValue(
         new Error('Paystack API down'),
       );
 
@@ -297,7 +297,7 @@ describe('AppleSubscriptionPaymentService', () => {
       await svc.confirmPurchase('company-a', 'jws');
 
       expect(subscriptions.cancel).not.toHaveBeenCalled();
-      expect(billingPaystack.cancelSubscription).not.toHaveBeenCalled();
+      expect(billingPaystack.disableSubscription).not.toHaveBeenCalled();
       expect(subscriptions.activate).toHaveBeenCalledWith(
         'company-a',
         'plan-1',

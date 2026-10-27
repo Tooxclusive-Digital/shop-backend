@@ -39,6 +39,7 @@ import {
 } from './dto/subscriptions.dto';
 import { Request } from 'express';
 import { BillingSummaryService } from 'src/domains/subscriptions/services/billing-summary.service';
+import { PaystackAutoRenewService } from 'src/domains/subscriptions/services/paystack-auto-renew.service';
 
 @Controller('subscriptions')
 @UseGuards(JwtAuthGuard)
@@ -53,6 +54,7 @@ export class SubscriptionsController extends BaseController {
     private readonly subscriptionPayment: SubscriptionPaymentService,
     private readonly billingSummary: BillingSummaryService,
     private readonly invoicePdf: SubscriptionInvoicePdfService,
+    private readonly autoRenew: PaystackAutoRenewService,
   ) {
     super();
   }
@@ -82,17 +84,51 @@ export class SubscriptionsController extends BaseController {
       ],
     );
 
-    return { ...subscription, hasProducts, hasMultipleLocations };
+    // The stored card is only for charging from the backend.
+    const { paystackAuthorizationCode: _card, ...rest } = (subscription ??
+      {}) as Record<string, unknown>;
+    return { ...rest, hasProducts, hasMultipleLocations };
   }
 
   // ── Cancel subscription ───────────────────────────────────
   @Post('cancel')
   @SetMetadata('permissions', ['subscription.manage'])
-  cancelSubscription(
+  async cancelSubscription(
     @CurrentUser() user: User,
     @Body() body: CancelSubscriptionDto,
   ) {
+    // Paystack first, so a cancelled plan is never charged again. If it
+    // can't be stopped now, the code is kept and the daily sweep retries.
+    await this.autoRenew.disableForCompany(user.companyId, 'cancelled');
     return this.subscriptions.cancel(user.companyId, body.reason);
+  }
+
+  // ── Paystack auto-renewal ─────────────────────────────────
+  @Get('auto-renew')
+  @SetMetadata('permissions', ['subscription.read'])
+  getAutoRenew(@CurrentUser() user: User) {
+    return this.autoRenew.status(user.companyId);
+  }
+
+  @Post('auto-renew/off')
+  @SetMetadata('permissions', ['subscription.manage'])
+  async turnAutoRenewOff(@CurrentUser() user: User) {
+    await this.autoRenew.turnOff(user.companyId);
+    return this.billingSummary.get(user.companyId);
+  }
+
+  @Post('auto-renew/on')
+  @SetMetadata('permissions', ['subscription.manage'])
+  async turnAutoRenewOn(@CurrentUser() user: User) {
+    await this.autoRenew.turnOn(user.companyId);
+    return this.billingSummary.get(user.companyId);
+  }
+
+  // Fetched on click: the link expires after 24 hours.
+  @Post('paystack/manage-link')
+  @SetMetadata('permissions', ['subscription.manage'])
+  async getManageLink(@CurrentUser() user: User) {
+    return { link: await this.autoRenew.manageLink(user.companyId) };
   }
 
   // ── Initiate plan subscription ────────────────────────────
@@ -110,6 +146,7 @@ export class SubscriptionsController extends BaseController {
       body.billingCycle,
       body.callbackUrl,
       { id: user.id, ip },
+      body.autoRenew,
     );
   }
 

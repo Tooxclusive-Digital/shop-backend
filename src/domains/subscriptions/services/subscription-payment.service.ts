@@ -26,6 +26,10 @@ import { SubscriptionPlansService } from './subscription-plans.service';
 import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { priceForCycle, creditsForCycle } from '../billing-cycle';
 import { nanoid } from 'nanoid';
+import {
+  PaystackAutoRenewService,
+  type PaystackCard,
+} from './paystack-auto-renew.service';
 
 /** What a verified Paystack charge says about where the money went. */
 export type BillingCharge = {
@@ -71,6 +75,7 @@ export class SubscriptionPaymentService {
     private readonly plans: SubscriptionPlansService,
     private readonly credits: CreditService,
     private readonly audit: AuditLogService,
+    private readonly autoRenew: PaystackAutoRenewService,
   ) {}
 
   // ── Initiate plan subscription payment ───────────────────
@@ -81,6 +86,10 @@ export class SubscriptionPaymentService {
     billingCycle: BillingCycle,
     callbackUrl?: string,
     actor?: { id: string; ip?: string },
+    // Ticked at checkout: charge this card automatically each cycle. Only a
+    // literal true counts, so an old admin build that doesn't send it
+    // leaves auto-renew off.
+    autoRenew?: boolean,
   ) {
     assertNotBilledByAppStore(await this.subscriptions.getByCompany(companyId));
 
@@ -118,6 +127,7 @@ export class SubscriptionPaymentService {
         planName: plan.name,
         billingCycle,
         type: 'subscription_payment',
+        autoRenew: autoRenew === true,
       },
     });
 
@@ -199,6 +209,8 @@ export class SubscriptionPaymentService {
     amountNGN: number,
     charge: BillingCharge,
     paystackCustomerCode?: string, // ← add
+    // The card it was paid with, and whether auto-renew was chosen.
+    autoRenew?: { card: PaystackCard; consent: boolean },
   ): Promise<void> {
     const plan = await this.assertPlanCharge(
       planId,
@@ -236,15 +248,25 @@ export class SubscriptionPaymentService {
       return;
     }
 
+    // activate() clears the Paystack subscription references; the old ones
+    // are needed to stop that subscription once this payment replaces it.
+    const previous = await this.subscriptions.getByCompany(companyId);
+    const card = autoRenew?.card ?? null;
+    const reusableCard =
+      card?.reusable === true && card.channel === 'card'
+        ? card.authorization_code
+        : undefined;
+
     await this.subscriptions.activate(
       companyId,
       planId,
       billingCycle,
       'paystack',
       {
-        // paystackSubscriptionCode not available on a one-time charge
         paystackCustomerCode, // ← save customer code
-        // paystackEmailToken not available on a one-time charge
+        // Kept even without auto-renew, so it can be turned on later
+        // without paying again.
+        paystackAuthorizationCode: reusableCard,
       },
     );
 
@@ -261,6 +283,14 @@ export class SubscriptionPaymentService {
     this.logger.log(
       `[SubscriptionPayment] Confirmed ${plan.name} for company ${companyId}`,
     );
+
+    // Last, after the plan and credits: it never throws, and a problem there
+    // only means no auto-renewal, never an unconfirmed payment.
+    await this.autoRenew.afterCheckoutPayment(companyId, previous, {
+      card,
+      customerCode: paystackCustomerCode,
+      consent: autoRenew?.consent === true,
+    });
   }
 
   async verifyAndConfirm(companyId: string, reference: string): Promise<void> {
@@ -300,6 +330,10 @@ export class SubscriptionPaymentService {
       amountNGN,
       billingChargeFrom(result.raw),
       paystackCustomerCode, // ← pass through
+      {
+        card: result.raw?.authorization ?? null,
+        consent: meta?.autoRenew === true,
+      },
     );
   }
 
@@ -312,6 +346,14 @@ export class SubscriptionPaymentService {
     // ── Get current subscription + plan ──────────────────────
     const sub = await this.subscriptions.getByCompanyOrThrow(companyId);
     assertNotBilledByAppStore(sub);
+    // Paystack charges this card at the period end anyway, so paying now
+    // as well would bill twice. Past due (a failed renewal) may pay by
+    // hand; the payment then replaces the stuck subscription.
+    if (sub.paystackSubscriptionCode && sub.status === 'active') {
+      throw new BadRequestException(
+        'Your plan renews automatically. Turn off auto-renew to pay another way.',
+      );
+    }
     const plan = await this.plans.getById(sub.planId);
 
     if (isEnterprisePlan(plan.name) || plan.name === 'Free') {

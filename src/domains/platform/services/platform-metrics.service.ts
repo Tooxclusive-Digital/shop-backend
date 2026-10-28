@@ -17,6 +17,8 @@ export type MetricsMonth = {
   ordersFulfilled: number;
   fulfilledValue: number;
   payments: number;
+  /** Value of invoices issued that month; shown, never added to sales. */
+  invoiced: number;
   quotes: number;
   signups: number;
   mrr: number;
@@ -36,7 +38,14 @@ export type PlatformMetricsOverview = {
     quotes: number;
     quotesConverted: number;
     invoices: number;
+    /**
+     * What issued invoices are for, and what has been paid against them.
+     * Every invoice is raised from an order, so this is its own figure,
+     * never added to payments or fulfilled orders.
+     */
+    invoicedValue: number;
     invoiceCollected: number;
+    invoiceOutstanding: number;
     merchants: number;
     payingMerchants: number;
     customers: number;
@@ -115,12 +124,21 @@ export class PlatformMetricsService {
         WHERE o.created_at IS NOT NULL AND o.company_id IN ${INCLUDED}
         GROUP BY 1, 2, 3, 4
       `),
-      this.rows<{ currency: string; n: number; paid_minor: string }>(sql`
-        SELECT i.currency, count(*)::int AS n, coalesce(sum(i.paid_minor), 0)::bigint AS paid_minor
+      this.rows<{
+        month: string;
+        currency: string;
+        n: number;
+        total_minor: string;
+        paid_minor: string;
+      }>(sql`
+        SELECT ${lagosMonth(sql`coalesce(i.issued_at, i.created_at)`)} AS month,
+               i.currency, count(*)::int AS n,
+               coalesce(sum(i.total_minor), 0)::bigint AS total_minor,
+               coalesce(sum(i.paid_minor), 0)::bigint AS paid_minor
         FROM invoices i
         WHERE i.type = 'invoice' AND i.status::text IN (${list(ISSUED_INVOICE_STATUSES)})
           AND i.company_id IN ${INCLUDED}
-        GROUP BY 1
+        GROUP BY 1, 2
       `),
       this.rows<{ month: string; n: number; converted: number }>(sql`
         SELECT ${lagosMonth(sql`q.created_at`)} AS month, count(*)::int AS n,
@@ -205,6 +223,7 @@ export class PlatformMetricsService {
           ordersFulfilled: 0,
           fulfilledValue: 0,
           payments: 0,
+          invoiced: 0,
           quotes: 0,
           signups: 0,
           mrr: 0,
@@ -219,6 +238,17 @@ export class PlatformMetricsService {
       if (!m) continue;
       m.payments += toNgn(Number(r.amount_minor) / 100, r.currency);
       paymentCount += r.n;
+    }
+
+    // ── Invoices (kobo) ───────────────────────────────────────────────────
+    let invoicedValue = 0;
+    let invoiceCollected = 0;
+    for (const r of invoices) {
+      const value = toNgn(Number(r.total_minor) / 100, r.currency);
+      invoicedValue += value;
+      invoiceCollected += toNgn(Number(r.paid_minor) / 100, r.currency);
+      const m = byMonth.get(r.month);
+      if (m) m.invoiced += value;
     }
 
     // ── Orders ────────────────────────────────────────────────────────────
@@ -302,10 +332,9 @@ export class PlatformMetricsService {
         quotes: quotes.reduce((a, r) => a + r.n, 0),
         quotesConverted: quotes.reduce((a, r) => a + r.converted, 0),
         invoices: invoices.reduce((a, r) => a + r.n, 0),
-        invoiceCollected: invoices.reduce(
-          (a, r) => a + toNgn(Number(r.paid_minor) / 100, r.currency),
-          0,
-        ),
+        invoicedValue,
+        invoiceCollected,
+        invoiceOutstanding: invoicedValue - invoiceCollected,
         merchants: signups.reduce((a, r) => a + r.n, 0),
         payingMerchants: counts[0]?.paying ?? 0,
         customers: counts[0]?.customers ?? 0,

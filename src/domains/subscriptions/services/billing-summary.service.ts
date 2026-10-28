@@ -66,6 +66,11 @@ export class BillingSummaryService {
       autoRenewAvailable: this.autoRenew.isEnabledFor(companyId),
       autoRenewOn:
         row?.billingProvider === 'paystack' && !!row.paystackSubscriptionCode,
+      // Turn on reuses the card from the last card payment (the same check
+      // as PaystackAutoRenewService.turnOn), so the billing page only
+      // offers it once there is one.
+      autoRenewCardOnFile:
+        !!row?.paystackAuthorizationCode && !!row.paystackCustomerCode,
     };
   }
 }

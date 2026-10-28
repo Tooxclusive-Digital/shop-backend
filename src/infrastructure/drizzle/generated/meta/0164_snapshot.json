@@ -1,5 +1,5 @@
 {
-  "id": "12010e46-0bb4-4e93-a3b0-ebf887fe956f",
+  "id": "84fe927f-ffe8-4946-b853-4284aaa0e103",
   "prevId": "51e40eef-239a-480f-bb82-91cebca574aa",
   "version": "7",
   "dialect": "postgresql",
@@ -21342,7 +21342,7 @@
           "typeSchema": "public",
           "primaryKey": false,
           "notNull": true,
-          "default": "'content'"
+          "default": "'viewer'"
         },
         "created_at": {
           "name": "created_at",
@@ -29725,8 +29725,7 @@
       "schema": "public",
       "values": [
         "owner",
-        "support",
-        "content"
+        "viewer"
       ]
     },
     "public.platform_post_category": {

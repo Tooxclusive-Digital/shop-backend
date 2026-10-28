@@ -4,13 +4,16 @@ import { eq } from 'drizzle-orm';
 import * as bcrypt from 'bcryptjs';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { adminUsers } from 'src/infrastructure/drizzle/schema';
+import { adminRoleEnum, adminUsers } from 'src/infrastructure/drizzle/schema';
 
 export type VerifiedPlatformAdmin = {
   id: string;
   email: string;
   name: string;
+  role: AdminRole;
 };
+
+export type AdminRole = (typeof adminRoleEnum.enumValues)[number];
 
 /**
  * Credential check for platform (not tenant) administrators — the people who
@@ -46,6 +49,6 @@ export class PlatformAuthService {
     const valid = await bcrypt.compare(password, user.passwordHash);
     if (!valid) return null;
 
-    return { id: user.id, email: user.email, name: user.name };
+    return { id: user.id, email: user.email, name: user.name, role: user.role };
   }
 }

@@ -8,6 +8,10 @@ import { PlatformAuthService } from './services/platform-auth.service';
 import { PlatformUploadsService } from './services/platform-uploads.service';
 import { AnnouncementsService } from './services/announcements.service';
 import { PlatformMerchantsService } from './services/platform-merchants.service';
+import { PlatformAdminsService } from './services/platform-admins.service';
+import { PlatformMetricsService } from './services/platform-metrics.service';
+import { PlatformUsageService } from './services/platform-usage.service';
+import { FxModule } from 'src/domains/fx/fx.module';
 
 /**
  * Platform-level concerns: content and admins that belong to the platform
@@ -17,7 +21,7 @@ import { PlatformMerchantsService } from './services/platform-merchants.service'
  * `platform` channel.
  */
 @Module({
-  imports: [CacheModule, NotificationModule],
+  imports: [CacheModule, NotificationModule, FxModule],
   providers: [
     AwsService,
     PlatformContentService,
@@ -26,6 +30,9 @@ import { PlatformMerchantsService } from './services/platform-merchants.service'
     PlatformUploadsService,
     AnnouncementsService,
     PlatformMerchantsService,
+    PlatformAdminsService,
+    PlatformMetricsService,
+    PlatformUsageService,
   ],
   exports: [
     PlatformContentService,
@@ -34,6 +41,9 @@ import { PlatformMerchantsService } from './services/platform-merchants.service'
     PlatformUploadsService,
     AnnouncementsService,
     PlatformMerchantsService,
+    PlatformAdminsService,
+    PlatformMetricsService,
+    PlatformUsageService,
   ],
 })
 export class PlatformModule {}

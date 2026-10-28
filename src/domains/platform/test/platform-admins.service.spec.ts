@@ -8,7 +8,7 @@ import { PlatformAdminsService } from '../services/platform-admins.service';
 
 const OWNER = 'aaaaaaaa-0000-4000-8000-000000000001';
 const OTHER_OWNER = 'aaaaaaaa-0000-4000-8000-000000000002';
-const SUPPORT = 'aaaaaaaa-0000-4000-8000-000000000003';
+const VIEWER = 'aaaaaaaa-0000-4000-8000-000000000003';
 
 type Admin = {
   id: string;
@@ -91,27 +91,27 @@ describe('PlatformAdminsService.setRole', () => {
   it('lets an owner change another admin', async () => {
     const { db, updates, target } = makeDb([
       admin(OWNER, 'owner'),
-      admin(SUPPORT, 'support'),
+      admin(VIEWER, 'viewer'),
     ]);
     const service = new PlatformAdminsService(db as never);
 
-    target(SUPPORT);
-    const result = await service.setRole(OWNER, SUPPORT, 'content');
+    target(VIEWER);
+    const result = await service.setRole(OWNER, VIEWER, 'owner');
 
-    expect(result.role).toBe('content');
-    expect(updates).toEqual([{ id: SUPPORT, role: 'content' }]);
+    expect(result.role).toBe('owner');
+    expect(updates).toEqual([{ id: VIEWER, role: 'owner' }]);
   });
 
   it('refuses anyone who is not an owner', async () => {
     const { db, updates, target } = makeDb([
       admin(OWNER, 'owner'),
-      admin(SUPPORT, 'support'),
+      admin(VIEWER, 'viewer'),
     ]);
     const service = new PlatformAdminsService(db as never);
 
     target(OWNER);
     await expect(
-      service.setRole(SUPPORT, OWNER, 'content'),
+      service.setRole(VIEWER, OWNER, 'viewer'),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(updates).toHaveLength(0);
   });
@@ -119,13 +119,13 @@ describe('PlatformAdminsService.setRole', () => {
   it('will not demote the last owner, even themselves', async () => {
     const { db, updates, target } = makeDb([
       admin(OWNER, 'owner'),
-      admin(SUPPORT, 'support'),
+      admin(VIEWER, 'viewer'),
     ]);
     const service = new PlatformAdminsService(db as never);
 
     target(OWNER);
     await expect(
-      service.setRole(OWNER, OWNER, 'support'),
+      service.setRole(OWNER, OWNER, 'viewer'),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(updates).toHaveLength(0);
   });
@@ -138,17 +138,17 @@ describe('PlatformAdminsService.setRole', () => {
     const service = new PlatformAdminsService(db as never);
 
     target(OWNER);
-    await service.setRole(OWNER, OWNER, 'support');
-    expect(updates).toEqual([{ id: OWNER, role: 'support' }]);
+    await service.setRole(OWNER, OWNER, 'viewer');
+    expect(updates).toEqual([{ id: OWNER, role: 'viewer' }]);
   });
 
   it('reports an unknown admin', async () => {
     const { db, target } = makeDb([admin(OWNER, 'owner')]);
     const service = new PlatformAdminsService(db as never);
 
-    target(SUPPORT);
+    target(VIEWER);
     await expect(
-      service.setRole(OWNER, SUPPORT, 'content'),
+      service.setRole(OWNER, VIEWER, 'viewer'),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 });

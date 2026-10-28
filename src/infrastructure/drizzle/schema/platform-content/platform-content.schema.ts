@@ -58,17 +58,12 @@ export const platformPostHelpSectionEnum = pgEnum(
 );
 
 /**
- * What a support-app user can reach. owner: everything, including business
- * metrics, demo-store wipes and other admins' roles. support: merchants,
- * support access and announcements. content: help-centre posts only.
- * Enforced by the support app, which is the only caller of the platform
- * channel; the backend checks it again for role changes.
+ * What a support-app user can reach. owner: everything. viewer: the
+ * business dashboard only. Enforced by the support app, which is the only
+ * caller of the platform channel; the backend checks it again for role
+ * changes.
  */
-export const adminRoleEnum = pgEnum('admin_role', [
-  'owner',
-  'support',
-  'content',
-]);
+export const adminRoleEnum = pgEnum('admin_role', ['owner', 'viewer']);
 
 export const adminUsers = pgTable(
   'admin_users',
@@ -78,9 +73,9 @@ export const adminUsers = pgTable(
     email: varchar('email', { length: 255 }).notNull(),
     passwordHash: varchar('password_hash', { length: 255 }).notNull(),
     name: varchar('name', { length: 160 }).notNull(),
-    // Least access by default, so an admin added by hand sees posts only
-    // until an owner says otherwise.
-    role: adminRoleEnum('role').notNull().default('content'),
+    // Least access by default, so an admin added by hand sees the
+    // dashboard only until an owner says otherwise.
+    role: adminRoleEnum('role').notNull().default('viewer'),
 
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()

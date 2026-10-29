@@ -123,7 +123,13 @@ export class NotificationsService {
       this.db
         .select({ storeId: userStoreAccess.storeId })
         .from(userStoreAccess)
-        .where(eq(userStoreAccess.userId, userId))
+        .where(
+          and(
+            eq(userStoreAccess.userId, userId),
+            // Taking a store away keeps the row, switched off.
+            eq(userStoreAccess.isActive, true),
+          ),
+        )
         .execute(),
       this.db
         .select({ key: permissions.key })
@@ -164,6 +170,7 @@ export class NotificationsService {
         and(
           eq(userStoreAccess.userId, userId),
           eq(userStoreAccess.storeId, storeId),
+          eq(userStoreAccess.isActive, true),
         ),
       )
       .limit(1)

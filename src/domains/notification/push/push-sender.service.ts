@@ -28,6 +28,7 @@ const inAudience = (storeId: string | null, permission: string | null) => [
         SELECT 1 FROM user_store_access usa
         WHERE usa.user_id = ${deviceTokens.userId}
           AND usa.store_id = ${storeId}
+          AND usa.is_active = true
       )`
     : undefined,
   permission

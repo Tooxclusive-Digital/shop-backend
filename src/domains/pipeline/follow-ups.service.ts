@@ -199,9 +199,16 @@ export class FollowUpsService {
 
   /**
    * What's due today, overdue included: the nav badge. It counts what the
-   * list opens on, so everyone's for those who see every deal.
+   * list opens on, so everyone's for those who see every deal, in the
+   * store the admin's switcher is on.
    */
-  async dueCount(actor: DealActor) {
+  async dueCount(
+    actor: DealActor,
+    query: Pick<FollowUpListQueryInput, 'storeId'> = {},
+  ) {
+    if (query.storeId) {
+      await this.access.assertStoreAccess(actor, query.storeId);
+    }
     const days = followUpDays();
     const [row] = await this.db
       .select({ count: sql<number>`count(*)::int` })
@@ -209,7 +216,10 @@ export class FollowUpsService {
       .innerJoin(deals, eq(deals.id, dealActivities.dealId))
       .where(
         and(
-          this.filters(actor, { whose: this.whose(actor, {}) }),
+          this.filters(actor, {
+            whose: this.whose(actor, {}),
+            storeId: query.storeId,
+          }),
           isNull(dealActivities.doneAt),
           lt(dealActivities.dueAt, days.tomorrowStart),
         ),

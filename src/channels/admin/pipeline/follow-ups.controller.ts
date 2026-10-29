@@ -5,7 +5,11 @@ import { FollowUpsService } from 'src/domains/pipeline/follow-ups.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { FollowUpsEnabledGuard } from './follow-ups-enabled.guard';
-import { FollowUpListQueryDto, TeamActivityQueryDto } from './dto/pipeline.dto';
+import {
+  FollowUpDueCountQueryDto,
+  FollowUpListQueryDto,
+  TeamActivityQueryDto,
+} from './dto/pipeline.dto';
 
 /**
  * Follow-ups across stores. Ticking one off and snoozing it stay on the
@@ -37,7 +41,10 @@ export class FollowUpsController extends BaseController {
   /** Yours due today, overdue included: the nav badge. */
   @Get('due-count')
   @SetMetadata('permissions', ['deals.read'])
-  dueCount(@CurrentUser() user: User) {
-    return this.followUps.dueCount(user);
+  dueCount(
+    @CurrentUser() user: User,
+    @Query() query: FollowUpDueCountQueryDto,
+  ) {
+    return this.followUps.dueCount(user, query);
   }
 }

@@ -317,3 +317,35 @@ export function pluginSettingKey(key: PluginKey): string {
 export function isPluginKey(value: string): value is PluginKey {
   return value in PLUGIN_REGISTRY;
 }
+
+/**
+ * The plugins the mobile app can show. Its Plugins screen looks each one
+ * up in its own list (app/features/settings/plugins/config/plugin-display.ts)
+ * and crashes on a key it doesn't know, so an app already in the stores
+ * must never be sent a newer one. Follow-ups is web-only for now. Add a
+ * key here once an app release supports it.
+ */
+const MOBILE_APP_PLUGIN_KEYS: ReadonlySet<PluginKey> = new Set([
+  'barcodes',
+  'bundles',
+  'loyalty',
+  'payment_links',
+  'campaigns',
+  'blog',
+  'invoicing',
+  'abandoned_carts',
+]);
+
+/**
+ * The plugins to list for a request, by its User-Agent. Browsers (the
+ * admin) always send one with "Mozilla/"; the app's requests come from
+ * the phone's networking stack (okhttp, CFNetwork) and don't, so anything
+ * else gets only what the app can show.
+ */
+export function pluginsForClient<T extends { key: PluginKey }>(
+  rows: T[],
+  userAgent: string | undefined,
+): T[] {
+  if (userAgent?.includes('Mozilla/')) return rows;
+  return rows.filter((row) => MOBILE_APP_PLUGIN_KEYS.has(row.key));
+}

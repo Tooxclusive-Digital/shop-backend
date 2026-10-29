@@ -1,13 +1,35 @@
+import { createHash } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, isNull, lt, sql } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  lt,
+  notInArray,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { notifications } from 'src/infrastructure/drizzle/schema';
+import {
+  companyRolePermissions,
+  notifications,
+  permissions,
+  users,
+  userStoreAccess,
+} from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { CreateNotificationInput } from '../input/create-notification.type';
 import { PushSenderService } from '../push/push-sender.service';
 import { categoryForType } from '../preferences/notification-categories';
+import {
+  AUDIENCE_PERMISSIONS,
+  hiddenTypes,
+  permissionForType,
+} from '../audience/notification-audience';
 import { RealtimeNotificationsService } from '../realtime/realtime-notifications.service';
 
 @Injectable()
@@ -55,6 +77,11 @@ export class NotificationsService {
         body: input.body ?? null,
         data: input.data ?? null,
         createdAt: created.createdAt.toISOString(),
+        // Everyone on the store's channel receives the event, so the
+        // client toasts only when it's addressed to them, or company-wide
+        // and their role can see it (notification-audience.ts).
+        userId: input.userId ?? null,
+        permission: input.userId ? null : permissionForType(input.type),
       },
     });
 
@@ -67,6 +94,8 @@ export class NotificationsService {
       void this.push.send({
         companyId: input.companyId,
         userId: input.userId ?? null,
+        storeId: input.storeId ?? null,
+        type: input.type,
         title: input.title,
         body: input.body ?? null,
         // Carries the entity ids through to the app so tapping the
@@ -81,6 +110,90 @@ export class NotificationsService {
     return created;
   }
 
+  // ── Who sees what ────────────────────────────────────────────────────────
+
+  /**
+   * The stores a person has access to and the company-wide types their
+   * role can't see (notification-audience.ts). Looked up on every read,
+   * since changing someone's stores or role doesn't bump the company's
+   * cache version; `key` puts them in the cache key instead.
+   */
+  private async audienceOf(userId: string) {
+    const [storeRows, permissionRows] = await Promise.all([
+      this.db
+        .select({ storeId: userStoreAccess.storeId })
+        .from(userStoreAccess)
+        .where(eq(userStoreAccess.userId, userId))
+        .execute(),
+      this.db
+        .select({ key: permissions.key })
+        .from(users)
+        .innerJoin(
+          companyRolePermissions,
+          eq(companyRolePermissions.companyRoleId, users.companyRoleId),
+        )
+        .innerJoin(
+          permissions,
+          eq(permissions.id, companyRolePermissions.permissionId),
+        )
+        .where(
+          and(
+            eq(users.id, userId),
+            inArray(permissions.key, AUDIENCE_PERMISSIONS),
+          ),
+        )
+        .execute(),
+    ]);
+
+    const storeIds = storeRows.map((r) => r.storeId).sort();
+    const hidden = hiddenTypes(new Set(permissionRows.map((r) => r.key)));
+    const key = createHash('sha256')
+      .update(`${storeIds.join(',')}|${hidden.join(',')}`)
+      .digest('hex')
+      .slice(0, 16);
+    return { storeIds, hidden, key };
+  }
+
+  /** For the live channel of one store (Pusher auth). */
+  async hasStoreAccess(userId: string, storeId: string): Promise<boolean> {
+    if (!/^[0-9a-f-]{36}$/i.test(storeId)) return false;
+    const rows = await this.db
+      .select({ id: userStoreAccess.id })
+      .from(userStoreAccess)
+      .where(
+        and(
+          eq(userStoreAccess.userId, userId),
+          eq(userStoreAccess.storeId, storeId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    return rows.length > 0;
+  }
+
+  /** Addressed to this person, or company-wide for a store they have
+   *  access to (or no store) and a kind their role can see. */
+  private visibleTo(
+    userId: string,
+    audience: { storeIds: string[]; hidden: string[] },
+  ) {
+    return or(
+      eq(notifications.userId, userId),
+      and(
+        isNull(notifications.userId),
+        or(
+          isNull(notifications.storeId),
+          audience.storeIds.length
+            ? inArray(notifications.storeId, audience.storeIds)
+            : undefined,
+        ),
+        audience.hidden.length
+          ? notInArray(notifications.type, audience.hidden)
+          : undefined,
+      ),
+    );
+  }
+
   // ── List ─────────────────────────────────────────────────────────────────
 
   async list(params: {
@@ -90,6 +203,7 @@ export class NotificationsService {
     offset?: number;
   }) {
     const { companyId, userId, limit = 20, offset = 0 } = params;
+    const audience = await this.audienceOf(userId);
 
     return this.cache.getOrSetVersioned(
       companyId,
@@ -97,6 +211,7 @@ export class NotificationsService {
         'notifications',
         'list',
         `user:${userId}`,
+        `audience:${audience.key}`,
         `limit:${limit}`,
         `offset:${offset}`,
       ],
@@ -107,7 +222,7 @@ export class NotificationsService {
           .where(
             and(
               eq(notifications.companyId, companyId),
-              sql`(${notifications.userId} = ${userId} OR ${notifications.userId} IS NULL)`,
+              this.visibleTo(userId, audience),
             ),
           )
           .orderBy(desc(notifications.createdAt))
@@ -122,10 +237,16 @@ export class NotificationsService {
 
   async unreadCount(params: { companyId: string; userId: string }) {
     const { companyId, userId } = params;
+    const audience = await this.audienceOf(userId);
 
     return this.cache.getOrSetVersioned(
       companyId,
-      ['notifications', 'unread-count', `user:${userId}`],
+      [
+        'notifications',
+        'unread-count',
+        `user:${userId}`,
+        `audience:${audience.key}`,
+      ],
       async () => {
         const [result] = await this.db
           .select({ count: sql<number>`count(*)` })
@@ -133,7 +254,7 @@ export class NotificationsService {
           .where(
             and(
               eq(notifications.companyId, companyId),
-              sql`(${notifications.userId} = ${userId} OR ${notifications.userId} IS NULL)`,
+              this.visibleTo(userId, audience),
               isNull(notifications.readAt),
             ),
           )
@@ -168,6 +289,9 @@ export class NotificationsService {
 
   async markAllAsRead(params: { companyId: string; userId: string }) {
     const { companyId, userId } = params;
+    // Only what this person can see: read state is shared, so marking
+    // another store's notifications would clear them for its own staff.
+    const audience = await this.audienceOf(userId);
 
     await this.db
       .update(notifications)
@@ -175,7 +299,7 @@ export class NotificationsService {
       .where(
         and(
           eq(notifications.companyId, companyId),
-          sql`(${notifications.userId} = ${userId} OR ${notifications.userId} IS NULL)`,
+          this.visibleTo(userId, audience),
           isNull(notifications.readAt),
         ),
       )

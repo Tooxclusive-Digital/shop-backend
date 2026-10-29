@@ -19,6 +19,10 @@ type EmitParams = {
     body: string | null;
     data: Record<string, any> | null;
     createdAt: string;
+    /** The person it's addressed to; null for company-wide. */
+    userId: string | null;
+    /** For company-wide: the permission needed to see it, if any. */
+    permission: string | null;
   };
 };
 

@@ -852,6 +852,14 @@ export class TeamActivityQueryDto {
   limit?: number;
 }
 
+export class FollowUpDueCountQueryDto {
+  /** The store the admin's switcher is on; without it, every store the
+   *  person works in. */
+  @IsOptional()
+  @IsUUID()
+  storeId?: string;
+}
+
 export class FollowUpListQueryDto {
   @IsOptional()
   @IsIn(['due', 'upcoming', 'done'])

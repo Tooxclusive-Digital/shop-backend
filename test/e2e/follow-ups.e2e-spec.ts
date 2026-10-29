@@ -388,6 +388,22 @@ describe('follow-ups lists and reminders', () => {
       });
       expect((await followUps.dueCount(owner)).due).toBeGreaterThan(0);
     });
+
+    it("counts one store's for the badge when the admin is on that store", async () => {
+      for (const store of [storeId, otherStoreId]) {
+        const page = await followUps.list(owner, { storeId: store });
+        expect(await followUps.dueCount(owner, { storeId: store })).toEqual({
+          due: page.counts.overdue + page.counts.today,
+        });
+      }
+      const lagos = await followUps.dueCount(owner, { storeId });
+      const other = await followUps.dueCount(owner, { storeId: otherStoreId });
+      expect(lagos.due + other.due).toBe((await followUps.dueCount(owner)).due);
+      // Someone without the store can't count it, as they can't list it.
+      await expect(
+        followUps.dueCount(repB, { storeId: otherStoreId }),
+      ).rejects.toThrow();
+    });
   });
 
   describe('the 8:00 summary', () => {

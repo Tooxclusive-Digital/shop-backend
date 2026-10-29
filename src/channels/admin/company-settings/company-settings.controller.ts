@@ -7,6 +7,7 @@ import {
   UseGuards,
   Patch,
   Query,
+  Headers,
 } from '@nestjs/common';
 import { MarkOnboardingStepDto } from './dto/mark-onboarding-step.dto';
 import { SetPluginDto } from './dto/set-plugin.dto';
@@ -14,6 +15,7 @@ import { User } from 'src/domains/iam/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
+import { pluginsForClient } from 'src/domains/company-settings/plugins.registry';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 
 @Controller('company-settings')
@@ -105,8 +107,16 @@ export class CompanySettingsController extends BaseController {
    * rather than letting the merchant tap it and get an error back.
    */
   @Get('plugins')
-  async getPlugins(@CurrentUser() user: User) {
-    return this.companySettingsService.getPluginsWithUsage(user.companyId);
+  async getPlugins(
+    @CurrentUser() user: User,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    // The mobile app only gets the plugins it can show (see
+    // pluginsForClient); the admin gets them all.
+    return pluginsForClient(
+      await this.companySettingsService.getPluginsWithUsage(user.companyId),
+      userAgent,
+    );
   }
 
   /**

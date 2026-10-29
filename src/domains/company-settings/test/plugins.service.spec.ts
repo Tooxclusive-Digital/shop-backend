@@ -1,6 +1,10 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { CompanySettingsService } from '../company-settings.service';
-import { PLUGIN_REGISTRY, PLUGIN_KEYS } from '../plugins.registry';
+import {
+  PLUGIN_REGISTRY,
+  PLUGIN_KEYS,
+  pluginsForClient,
+} from '../plugins.registry';
 
 /**
  * The disable guard is the only thing standing between a merchant and
@@ -341,5 +345,38 @@ describe('plugins', () => {
         available: true,
       });
     });
+  });
+});
+
+describe('pluginsForClient', () => {
+  const rows = PLUGIN_KEYS.map((key) => ({ key }));
+  const keys = (ua: string | undefined) =>
+    pluginsForClient(rows, ua).map((r) => r.key);
+
+  it('gives a browser (the admin) every plugin', () => {
+    expect(
+      keys(
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+      ),
+    ).toEqual(PLUGIN_KEYS);
+  });
+
+  it('gives the mobile app only the plugins it can show', () => {
+    for (const ua of [
+      'okhttp/4.12.0',
+      'SalesCenta/12 CFNetwork/1568.200.51 Darwin/24.1.0',
+      undefined,
+    ]) {
+      expect(keys(ua)).not.toContain('follow_ups');
+      expect(keys(ua)).toContain('invoicing');
+    }
+  });
+
+  // A new plugin reaches the app only by being added to the app's list:
+  // an app already in the stores crashes on a key it doesn't know.
+  it('keeps every plugin but follow_ups for the app, until a release adds more', () => {
+    expect(keys('okhttp/4.12.0')).toEqual(
+      PLUGIN_KEYS.filter((k) => k !== 'follow_ups'),
+    );
   });
 });

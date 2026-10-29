@@ -6,6 +6,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { deviceTokens, users } from 'src/infrastructure/drizzle/schema';
 import type { NotificationCategory } from '../preferences/notification-categories';
+import { permissionForType } from '../audience/notification-audience';
 
 /** Leaves out the devices of people who've turned push off for a category. */
 const pushNotOff = (category: NotificationCategory) =>
@@ -16,10 +17,39 @@ const pushNotOff = (category: NotificationCategory) =>
       AND p.push = false
   )`;
 
+/**
+ * For a company-wide push: leaves out the devices of people without access
+ * to the notification's store, or whose role can't see its kind
+ * (notification-audience.ts).
+ */
+const inAudience = (storeId: string | null, permission: string | null) => [
+  storeId
+    ? sql`EXISTS (
+        SELECT 1 FROM user_store_access usa
+        WHERE usa.user_id = ${deviceTokens.userId}
+          AND usa.store_id = ${storeId}
+      )`
+    : undefined,
+  permission
+    ? sql`EXISTS (
+        SELECT 1 FROM company_role_permissions crp
+        JOIN permissions perm ON perm.id = crp.permission_id
+        WHERE crp.company_role_id = ${users.companyRoleId}
+          AND perm.key = ${permission}
+      )`
+    : undefined,
+];
+
 type SendParams = {
   companyId: string;
-  /** null targets everyone in the company (matches notifications.userId). */
+  /** null targets everyone in the company who can see it (matches
+   *  notifications.userId). */
   userId?: string | null;
+  /** For a company-wide push, only people with access to this store. */
+  storeId?: string | null;
+  /** The notification's type; for a company-wide push, only people whose
+   *  role can see that kind of thing. */
+  type?: string | null;
   title: string;
   body?: string | null;
   data?: Record<string, any> | null;
@@ -38,7 +68,8 @@ export class PushSenderService {
 
   /**
    * Fan a notification out to every registered device for the target
-   * user (or the whole company when userId is null). Never throws —
+   * user, or, when userId is null, for everyone in the company with
+   * access to its store whose role can see it. Never throws —
    * push is best-effort and must not fail the business operation that
    * triggered it; the in-app notification row is the source of truth.
    */
@@ -60,6 +91,10 @@ export class PushSenderService {
                 eq(deviceTokens.companyId, params.companyId),
                 eq(users.isActive, true),
                 params.category ? pushNotOff(params.category) : undefined,
+                ...inAudience(
+                  params.storeId ?? null,
+                  permissionForType(params.type),
+                ),
               ),
         )
         .execute();

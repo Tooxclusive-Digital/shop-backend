@@ -130,9 +130,21 @@ export class NotificationsController extends BaseController {
     }
 
     const expectedPrefix = `private-company-${user.companyId}`;
+    const storePrefix = `${expectedPrefix}-store-`;
     if (
       dto.channel_name !== expectedPrefix &&
-      !dto.channel_name.startsWith(`${expectedPrefix}-store-`)
+      !dto.channel_name.startsWith(storePrefix)
+    ) {
+      throw new BadRequestException('Not authorized for this channel');
+    }
+    // A store's channel carries that store's notifications, so only people
+    // with access to the store may listen to it.
+    if (
+      dto.channel_name.startsWith(storePrefix) &&
+      !(await this.notifications.hasStoreAccess(
+        user.id,
+        dto.channel_name.slice(storePrefix.length),
+      ))
     ) {
       throw new BadRequestException('Not authorized for this channel');
     }

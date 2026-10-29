@@ -129,12 +129,13 @@ describe('who a company-wide notification reaches', () => {
        VALUES ($1, $3, 'Ivory Lane', $4, 'NGN'), ($2, $3, 'Ivory Lane Abuja', $5, 'NGN')`,
       [lagos, abuja, companyId, `${name}-a`, `${name}-b`],
     );
-    // Funmi works only in Lagos; Tobi has no store yet.
+    // Funmi works only in Lagos: Abuja was taken away, which keeps the
+    // row switched off. Tobi has no store yet.
     await pool.query(
-      `INSERT INTO user_store_access (id, user_id, store_id)
-       VALUES (gen_random_uuid(), $1, $4), (gen_random_uuid(), $1, $5),
-              (gen_random_uuid(), $2, $4),
-              (gen_random_uuid(), $3, $4), (gen_random_uuid(), $3, $5)`,
+      `INSERT INTO user_store_access (id, user_id, store_id, is_active)
+       VALUES (gen_random_uuid(), $1, $4, true), (gen_random_uuid(), $1, $5, true),
+              (gen_random_uuid(), $2, $4, true), (gen_random_uuid(), $2, $5, false),
+              (gen_random_uuid(), $3, $4, true), (gen_random_uuid(), $3, $5, true)`,
       [ids.owner, ids.salesLagos, ids.inventory, lagos, abuja],
     );
 

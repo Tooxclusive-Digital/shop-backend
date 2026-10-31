@@ -76,9 +76,11 @@ export const orders = pgTable(
       .notNull()
       .default('stock_first')
       .$type<'stock_first' | 'payment_first'>(),
-    deliveryMethodType: varchar('delivery_method_type', { length: 16 })
-      .notNull()
-      .default('shipping'),
+    // How the goods reach the customer: 'shipping' (delivered to an
+    // address), 'pickup' (collected from a pickup location) or 'in_store'
+    // (handed over at the sale, as at the POS). Null until someone decides
+    // for a manual or WhatsApp order.
+    deliveryMethodType: varchar('delivery_method_type', { length: 16 }),
 
     pickupLocationId: uuid('pickup_location_id').references(
       () => pickupLocations.id,

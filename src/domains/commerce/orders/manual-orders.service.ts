@@ -230,7 +230,14 @@ export class ManualOrdersService {
           currency: input.currency,
           storeId,
           customerId: input.customerId ?? null,
-          deliveryMethodType: 'shipping',
+          // A till sale is handed over there and then. Anything else is
+          // a delivery once it has an address, and undecided until then.
+          deliveryMethodType:
+            input.channel === 'pos'
+              ? 'in_store'
+              : input.shippingAddress
+                ? 'shipping'
+                : null,
           shippingAddress: normalizeOrderAddress(
             input.shippingAddress,
             contact ?? null,

@@ -3,6 +3,7 @@ import { StoresService } from '../stores.service';
 import {
   companySubscriptions,
   inventoryLocations,
+  invoiceSeries,
   stores,
   storeDomains,
   storefrontOverrides,
@@ -31,19 +32,30 @@ describe('StoresService.createStore provisioning', () => {
       domainTaken?: boolean;
       /** Answers for the transaction's lookups, in order (base, theme...). */
       txSelects?: unknown[][];
+      /** Invoice prefixes the company's series already use. */
+      invoicePrefixes?: string[];
     } = {},
   ) => {
     const inserted: Array<{ table: unknown; values: any }> = [];
     const updated: Array<{ table: unknown; values: any }> = [];
 
     const tx = {
-      // default base and theme lookups
-      select: () =>
-        chain(
-          opts.txSelects
-            ? (opts.txSelects.shift() ?? [])
-            : [{ id: 'default-id' }],
-        ),
+      // the company's invoice prefixes; otherwise the default base and
+      // theme lookups
+      select: () => ({
+        from: (table: unknown) =>
+          table === invoiceSeries
+            ? chain(
+                (opts.invoicePrefixes ?? ['INV-']).map((prefix) => ({
+                  prefix,
+                })),
+              )
+            : chain(
+                opts.txSelects
+                  ? (opts.txSelects.shift() ?? [])
+                  : [{ id: 'default-id' }],
+              ),
+      }),
       insert: (table: unknown) => {
         const c: Record<string, any> = {};
         c.values = (values: any) => {
@@ -193,6 +205,28 @@ describe('StoresService.createStore provisioning', () => {
     expect(
       inserted.find((i) => i.table === storefrontOverrides)?.values,
     ).toMatchObject({ baseId: 'base-id', themeId: 'calla-id' });
+  });
+
+  it('numbers its invoices under its own store code', async () => {
+    const { svc, inserted } = make();
+
+    await svc.createStore('co-1', payload);
+
+    expect(
+      inserted.find((i) => i.table === invoiceSeries)?.values,
+    ).toMatchObject({ storeId: 'store-1', prefix: 'INV-SHO-', nextNumber: 1 });
+  });
+
+  it('adds a digit when another store already has the code', async () => {
+    const { svc, inserted } = make({
+      invoicePrefixes: ['INV-', 'INV-SHO-', 'inv-sho2-'],
+    });
+
+    await svc.createStore('co-1', payload);
+
+    expect(
+      inserted.find((i) => i.table === invoiceSeries)?.values,
+    ).toMatchObject({ prefix: 'INV-SHO3-' });
   });
 
   it('falls back to the default theme while Calla is not released', async () => {

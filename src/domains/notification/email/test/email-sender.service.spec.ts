@@ -1,4 +1,7 @@
-import { EmailSenderService } from '../services/email-sender.service';
+import {
+  EmailSenderService,
+  sendAsStore,
+} from '../services/email-sender.service';
 import { orderPaymentConfirmedHtml } from '../templates/order-payment-confirmed.html';
 
 /**
@@ -71,5 +74,63 @@ describe('payment received email', () => {
   it('leaves the button out when the store has no site address', () => {
     const html = orderPaymentConfirmedHtml({ ...base, orderUrl: null });
     expect(html).not.toContain('View your order');
+  });
+});
+
+describe('sendAsStore', () => {
+  const emilia = {
+    from: '"Emilia" <hello@emiliaduncan.co.uk>',
+    isCustomDomain: true,
+    fallback: '"Emilia" <hello@salescenta.com>',
+  };
+  const ours = {
+    from: '"LSA Home" <hello@salescenta.com>',
+    isCustomDomain: false,
+    fallback: '"LSA Home" <hello@salescenta.com>',
+  };
+  const payload = { to: 'guest@example.com', subject: 'Hi', html: '<p>Hi</p>' };
+  const resendWith = (...answers: unknown[]) => {
+    const send = jest.fn();
+    for (const a of answers) {
+      if (a instanceof Error) send.mockRejectedValueOnce(a);
+      else send.mockResolvedValueOnce(a);
+    }
+    return { resend: { emails: { send } } as any, send };
+  };
+
+  it("retries on ours when Resend refuses the store's domain", async () => {
+    const { resend, send } = resendWith(
+      { error: { message: 'domain not verified' } },
+      { data: { id: 'msg-2' } },
+    );
+
+    const res = await sendAsStore(resend, emilia, payload);
+
+    expect(send.mock.calls.map((c) => c[0].from)).toEqual([
+      emilia.from,
+      emilia.fallback,
+    ]);
+    expect(res).toEqual({ data: { id: 'msg-2' } });
+  });
+
+  it('retries on ours when the send throws', async () => {
+    const { resend, send } = resendWith(new Error('network'), {
+      data: { id: 'msg-3' },
+    });
+
+    await sendAsStore(resend, emilia, payload);
+
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ from: emilia.fallback }),
+    );
+  });
+
+  it('sends once from ours, and returns what Resend said', async () => {
+    const { resend, send } = resendWith({ error: { message: 'rate limit' } });
+
+    const res = await sendAsStore(resend, ours, payload);
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(res).toEqual({ error: { message: 'rate limit' } });
   });
 });

@@ -59,6 +59,13 @@ describe('storeReplyTo', () => {
       { client: { emails: { send } } } as any,
       branding,
       { getPrimaryStoreUrl: jest.fn(async () => ({ url: null })) } as any,
+      {
+        resolveFrom: jest.fn(async () => ({
+          from: '"LSA Home" <hello@salescenta.com>',
+          isCustomDomain: false,
+          fallback: '"LSA Home" <hello@salescenta.com>',
+        })),
+      } as any,
     );
 
     await svc.sendRecoveryEmail({

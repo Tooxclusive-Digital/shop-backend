@@ -504,14 +504,16 @@ export class AdminCustomersService {
         customer.id,
         companyId,
       );
-      await this.marketingOptInNotification.sendConfirmOptIn(
-        customer.billingEmail!,
-        customer.displayName,
-        companyName,
+      await this.marketingOptInNotification.sendConfirmOptIn({
+        email: customer.billingEmail!,
+        name: customer.displayName,
+        storeName: companyName,
         confirmLink,
         logoUrl,
         replyTo,
-      );
+        companyId,
+        storeId,
+      });
     });
   }
 

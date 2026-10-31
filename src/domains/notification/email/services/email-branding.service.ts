@@ -5,6 +5,7 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { emailSenderConfig, stores } from 'src/infrastructure/drizzle/schema';
 import { StorefrontConfigService } from 'src/domains/storefront-config/services/storefront-config.service';
 import { EmailBrand, storeBrand } from '../layout';
+import { storeReplyTo } from '../store-reply-to';
 
 /**
  * How a store looks at the top and bottom of the mail it sends its
@@ -64,6 +65,21 @@ export class EmailBrandingService {
         `Email branding lookup failed for store=${storeId}: ${err?.message}`,
       );
       return storeBrand(fallbackName);
+    }
+  }
+
+  /** Reply-To for the store's mail to its customers (see storeReplyTo). */
+  async replyToFor(
+    storeId: string | null | undefined,
+  ): Promise<string | undefined> {
+    try {
+      return await storeReplyTo(this.db, storeId);
+    } catch (err: any) {
+      // Like branding, never worth failing a send over.
+      this.logger.warn(
+        `Reply-To lookup failed for store=${storeId}: ${err?.message}`,
+      );
+      return undefined;
     }
   }
 }

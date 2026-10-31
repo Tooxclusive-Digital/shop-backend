@@ -13,11 +13,13 @@ export class MarketingOptInNotificationService {
     companyName: string,
     confirmLink: string,
     logoUrl?: string | null,
+    replyTo?: string,
   ) {
     try {
       await this.resend.client.emails.send({
         to: email,
         from: storeFrom(companyName),
+        replyTo,
         subject: `Would you like to hear from ${companyName}?`,
         html: marketingOptInHtml({ name, companyName, confirmLink, logoUrl }),
       });

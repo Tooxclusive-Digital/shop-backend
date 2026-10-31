@@ -18,9 +18,10 @@ export class AbandonedCartNotificationService {
   ) {}
 
   async sendRecoveryEmail(payload: AbandonedCartEmailPayload): Promise<void> {
-    const [brand, recoveryUrl] = await Promise.all([
+    const [brand, recoveryUrl, replyTo] = await Promise.all([
       this.branding.forStore(payload.storeId, payload.storeName),
       this.recoveryUrlFor(payload),
+      this.branding.replyToFor(payload.storeId),
     ]);
 
     const data: AbandonedCartTemplateData = {
@@ -38,6 +39,7 @@ export class AbandonedCartNotificationService {
       await this.resend.client.emails.send({
         to: [payload.to],
         from: storeFrom(payload.storeName),
+        replyTo,
         subject: `You left something in your cart at ${payload.storeName}`,
         html: abandonedCartHtml(data),
       });

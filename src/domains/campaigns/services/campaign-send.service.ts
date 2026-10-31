@@ -15,6 +15,7 @@ import { EmailSenderConfigService } from './email-sender-config.service';
 import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { ResendProvider } from 'src/domains/notification/email/resend.provider';
 import { CampaignUnsubscribeService } from './campaign-unsubscribe.service';
+import { storeReplyTo } from 'src/domains/notification/email/store-reply-to';
 
 @Injectable()
 export class CampaignSendService {
@@ -39,6 +40,10 @@ export class CampaignSendService {
     const config = await this.emailConfig.getConfigOrThrow(
       companyId,
       campaign.storeId,
+    );
+    // Replies to a campaign go to the shop, not the sending address.
+    const replyTo = await storeReplyTo(this.db, campaign.storeId).catch(
+      () => undefined,
     );
 
     if (!campaign.contentJson) {
@@ -68,6 +73,7 @@ export class CampaignSendService {
     try {
       const result = await this.resend.client.emails.send({
         from: `${config.fromName} <${config.fromEmail}>`,
+        replyTo,
         to: [toEmail],
         subject: `[TEST] ${campaign.subject}`,
         html,
@@ -124,6 +130,10 @@ export class CampaignSendService {
       companyId,
       campaign.storeId,
     );
+    // Replies to a campaign go to the shop, not the sending address.
+    const replyTo = await storeReplyTo(this.db, campaign.storeId).catch(
+      () => undefined,
+    );
 
     // ── Resolve audience ────────────────────────────────────
     const { emails, count } = await this.audience.resolve(
@@ -162,6 +172,7 @@ export class CampaignSendService {
 
           return {
             from: `${config.fromName} <${config.fromEmail}>`,
+            replyTo,
             to: [email],
             subject: campaign.subject,
             headers: {

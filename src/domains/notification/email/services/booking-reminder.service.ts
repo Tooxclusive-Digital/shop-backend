@@ -44,10 +44,14 @@ export class BookingReminderNotificationService {
       data.storeName ?? null,
     );
     const baseUrl = await this.sender.resolveStoreBaseUrl(companyId, storeId);
-    const brand = await this.branding.forStore(storeId, data.storeName);
+    const [brand, replyTo] = await Promise.all([
+      this.branding.forStore(storeId, data.storeName),
+      this.branding.replyToFor(storeId),
+    ]);
 
     const payload = {
       to: toEmail,
+      replyTo,
       subject: `Reminder: ${data.serviceName}`,
       html: bookingReminderHtml({
         ...data,

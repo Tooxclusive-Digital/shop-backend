@@ -26,10 +26,14 @@ export class BookingTransferDueNotificationService {
       input.storeName ?? null,
     );
 
-    const brand = await this.branding.forStore(input.storeId, input.storeName);
+    const [brand, replyTo] = await Promise.all([
+      this.branding.forStore(input.storeId, input.storeName),
+      this.branding.replyToFor(input.storeId),
+    ]);
 
     const payload = {
       to: input.toEmail,
+      replyTo,
       subject: `Transfer to confirm your ${input.serviceName} booking`,
       html: bookingTransferDueHtml({
         serviceName: input.serviceName,

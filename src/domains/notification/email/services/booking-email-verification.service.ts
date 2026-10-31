@@ -13,12 +13,16 @@ export class BookingEmailVerificationNotificationService {
   ) {}
 
   async sendBookingEmailVerification(input: SendBookingEmailVerificationInput) {
-    const brand = await this.branding.forStore(input.storeId, input.storeName);
+    const [brand, replyTo] = await Promise.all([
+      this.branding.forStore(input.storeId, input.storeName),
+      this.branding.replyToFor(input.storeId),
+    ]);
 
     try {
       await this.resend.client.emails.send({
         to: input.toEmail,
         from: storeFrom(input.storeName),
+        replyTo,
         subject: `Your verification code: ${input.code}`,
         html: bookingEmailVerificationHtml({
           code: input.code,

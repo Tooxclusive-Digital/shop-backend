@@ -36,14 +36,16 @@ export class OrderPaymentConfirmedNotificationService {
         this.config.get<string>('NEXT_STOREFRONT_URL') ??
         'https://lsahome.co';
       const orderUrl = `${storefrontUrl}/order/${input.orderId}`;
-      const [brand, receipt] = await Promise.all([
+      const [brand, receipt, replyTo] = await Promise.all([
         this.branding.forStore(input.storeId, input.storeName),
         this.receiptLines(input.companyId, input.orderId),
+        this.branding.replyToFor(input.storeId),
       ]);
 
       await this.resend.client.emails.send({
         to: input.toEmail,
         from: storeFrom(input.storeName),
+        replyTo,
         subject: `Payment received for order ${input.orderNumber}`,
         html: orderPaymentConfirmedHtml({
           orderNumber: input.orderNumber,

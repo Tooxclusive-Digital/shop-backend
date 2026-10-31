@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Resend } from 'resend';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 
 /** Our own sending domain: all mail, unless the store's is verified. */
@@ -60,6 +61,42 @@ export function storeFrom(storeName: string | null | undefined): string {
   );
 }
 
+export type ResolvedFrom = {
+  from: string;
+  isCustomDomain: boolean;
+  fallback: string;
+};
+
+type SendPayload = Parameters<Resend['emails']['send']>[0];
+
+/**
+ * Sends a store's mail from the address resolveFrom picked. Resend refuses a
+ * From on a domain that has lost its verification (in the response, not by
+ * throwing), so a send from the store's own domain is retried once on
+ * salescenta.com. A salescenta.com send is returned as Resend answered.
+ */
+export async function sendAsStore(
+  resend: Resend,
+  sender: ResolvedFrom,
+  payload: Omit<SendPayload, 'from'>,
+) {
+  const send = (from: string) =>
+    resend.emails.send({ ...payload, from } as SendPayload);
+
+  if (!sender.isCustomDomain) return send(sender.from);
+
+  try {
+    const res = await send(sender.from);
+    if (!res.error) return res;
+    throw new Error(res.error.message ?? 'Resend error');
+  } catch (error: any) {
+    console.error(
+      `Send from "${sender.from}" failed (${error?.message}); retrying as ${sender.fallback}`,
+    );
+    return send(sender.fallback);
+  }
+}
+
 /**
  * Resolves the From address for transactional mail on a per-store basis.
  *
@@ -79,11 +116,11 @@ export class EmailSenderService {
    * @param localPart mailbox to send as, e.g. "booking" or "orders".
    */
   async resolveFrom(
-    companyId: string,
+    companyId: string | null | undefined,
     storeId: string | null | undefined,
     localPart: string,
     displayName?: string | null,
-  ): Promise<{ from: string; isCustomDomain: boolean; fallback: string }> {
+  ): Promise<ResolvedFrom> {
     // Keeps the same mailbox on the platform domain (booking@salescenta.com
     // rather than noreply@) so the address still reflects what the mail is
     // about, whichever domain it goes out on.
@@ -92,7 +129,9 @@ export class EmailSenderService {
       `${localPart}@${PLATFORM_DOMAIN}`,
     );
 
-    if (!storeId) return { from: fallback, isCustomDomain: false, fallback };
+    if (!companyId || !storeId) {
+      return { from: fallback, isCustomDomain: false, fallback };
+    }
 
     const host = await this.resolvePrimaryHost(companyId, storeId);
 

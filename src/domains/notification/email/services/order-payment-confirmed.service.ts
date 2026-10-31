@@ -7,7 +7,7 @@ import { ResendProvider } from '../resend.provider';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { orderPaymentConfirmedHtml } from '../templates/order-payment-confirmed.html';
 import { SendOrderPaymentConfirmedEmailInput } from '../../input/order-payment-confirmed.type';
-import { storeFrom } from './email-sender.service';
+import { EmailSenderService, sendAsStore } from './email-sender.service';
 import { EmailBrandingService } from './email-branding.service';
 
 @Injectable()
@@ -17,6 +17,7 @@ export class OrderPaymentConfirmedNotificationService {
     private readonly resend: ResendProvider,
     private readonly stores: StoresService,
     private readonly branding: EmailBrandingService,
+    private readonly sender: EmailSenderService,
   ) {}
 
   async sendOrderPaymentConfirmedEmail(
@@ -33,15 +34,20 @@ export class OrderPaymentConfirmedNotificationService {
       const orderUrl = storeUrl.url
         ? `${storeUrl.url.replace(/\/+$/, '')}/order/${input.orderId}`
         : null;
-      const [brand, receipt, replyTo] = await Promise.all([
+      const [brand, receipt, replyTo, from] = await Promise.all([
         this.branding.forStore(input.storeId, input.storeName),
         this.receiptLines(input.companyId, input.orderId),
         this.branding.replyToFor(input.storeId),
+        this.sender.resolveFrom(
+          input.companyId,
+          input.storeId,
+          'hello',
+          input.storeName,
+        ),
       ]);
 
-      await this.resend.client.emails.send({
+      await sendAsStore(this.resend.client, from, {
         to: input.toEmail,
-        from: storeFrom(input.storeName),
         replyTo,
         subject: `Payment received for order ${input.orderNumber}`,
         html: orderPaymentConfirmedHtml({

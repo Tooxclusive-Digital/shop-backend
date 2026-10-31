@@ -1,27 +1,43 @@
 import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { marketingOptInHtml } from '../templates/marketing-opt-in.html';
-import { storeFrom } from './email-sender.service';
+import { EmailSenderService, sendAsStore } from './email-sender.service';
 
 @Injectable()
 export class MarketingOptInNotificationService {
-  constructor(private readonly resend: ResendProvider) {}
+  constructor(
+    private readonly resend: ResendProvider,
+    private readonly sender: EmailSenderService,
+  ) {}
 
-  async sendConfirmOptIn(
-    email: string,
-    name: string,
-    companyName: string,
-    confirmLink: string,
-    logoUrl?: string | null,
-    replyTo?: string,
-  ) {
+  async sendConfirmOptIn(input: {
+    email: string;
+    name: string;
+    /** The store the customer knows, e.g. Serene rather than LSA Group. */
+    storeName: string;
+    confirmLink: string;
+    logoUrl?: string | null;
+    replyTo?: string;
+    companyId?: string | null;
+    storeId?: string | null;
+  }) {
     try {
-      await this.resend.client.emails.send({
-        to: email,
-        from: storeFrom(companyName),
-        replyTo,
-        subject: `Would you like to hear from ${companyName}?`,
-        html: marketingOptInHtml({ name, companyName, confirmLink, logoUrl }),
+      const from = await this.sender.resolveFrom(
+        input.companyId,
+        input.storeId,
+        'hello',
+        input.storeName,
+      );
+      await sendAsStore(this.resend.client, from, {
+        to: input.email,
+        replyTo: input.replyTo,
+        subject: `Would you like to hear from ${input.storeName}?`,
+        html: marketingOptInHtml({
+          name: input.name,
+          companyName: input.storeName,
+          confirmLink: input.confirmLink,
+          logoUrl: input.logoUrl,
+        }),
       });
     } catch (error: any) {
       console.error(error);

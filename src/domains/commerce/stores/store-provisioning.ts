@@ -3,10 +3,12 @@ import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   inventoryLocations,
+  invoiceSeries,
   storefrontBases,
   storefrontOverrides,
   storefrontThemes,
 } from 'src/infrastructure/drizzle/schema';
+import { receiptStoreCode } from 'src/domains/billing/payment/services/receipt-numbering';
 
 /**
  * What every new store needs to be usable, however it's created (setup's
@@ -135,4 +137,35 @@ export async function insertDraftStorefrontOverride(
     .execute();
 
   return draftOverride;
+}
+
+/**
+ * The invoice prefix for a company's second and later stores, e.g.
+ * "INV-LAG-".
+ *
+ * Invoice numbers are unique across the whole company
+ * (invoices_company_number_uq), but every store numbers its invoices from
+ * 1. Two stores both on "INV-" each reach INV-000001, and whichever issues
+ * it second fails. The store code keeps them apart, the same code receipts
+ * use (RCT-LAG-000001). Stores whose names share their first three letters
+ * get a digit: INV-LAG-, INV-LAG2-. The first store, made by setup, keeps
+ * plain "INV-".
+ */
+export async function storeInvoicePrefix(
+  tx: db,
+  companyId: string,
+  storeName: string,
+) {
+  const rows = await tx
+    .select({ prefix: invoiceSeries.prefix })
+    .from(invoiceSeries)
+    .where(eq(invoiceSeries.companyId, companyId))
+    .execute();
+  const taken = new Set(rows.map((r) => r.prefix.toUpperCase()));
+
+  const code = receiptStoreCode(storeName);
+  for (let n = 1; ; n++) {
+    const prefix = `INV-${code}${n === 1 ? '' : n}-`;
+    if (!taken.has(prefix)) return prefix;
+  }
 }

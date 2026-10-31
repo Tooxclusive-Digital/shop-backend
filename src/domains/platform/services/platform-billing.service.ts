@@ -25,6 +25,7 @@ import {
   SubscriptionChange,
 } from '../billing-rules';
 
+// The audit rows the billing page lists as "Changes made by support".
 const AUDITED_ENTITIES = ['subscription', 'subscription_invoice'];
 
 export type MerchantBilling = {

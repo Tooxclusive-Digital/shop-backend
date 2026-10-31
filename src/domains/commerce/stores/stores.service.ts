@@ -33,6 +33,7 @@ import { isDemoCompany } from 'src/domains/companies/utils/demo-company';
 import {
   insertDefaultWarehouse,
   insertDraftStorefrontOverride,
+  storeInvoicePrefix,
 } from './store-provisioning';
 
 @Injectable()
@@ -210,10 +211,10 @@ export class StoresService {
       // every store in the company falls back to sharing the single global
       // (storeId: null) series seeded at company signup, so a second store's
       // first invoice would continue the first store's sequence instead of
-      // starting its own INV-000001. The allocation query in
-      // InvoiceService already prefers a store-specific series over the
-      // global one when both exist, so this alone is enough to fix it for
-      // any store created from this point on.
+      // starting its own. The allocation query in InvoiceService already
+      // prefers a store-specific series over the global one when both
+      // exist. Its prefix carries a store code (INV-LAG-000001), since
+      // invoice numbers must be unique across the company.
       await tx
         .insert(invoiceSeries)
         .values({
@@ -221,7 +222,7 @@ export class StoresService {
           storeId: store.id,
           year: null,
           name: 'Default',
-          prefix: 'INV-',
+          prefix: await storeInvoicePrefix(tx, companyId, store.name),
           nextNumber: 1,
         })
         .onConflictDoNothing()

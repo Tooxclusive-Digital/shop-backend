@@ -270,7 +270,8 @@ export class SetupService {
       // Store-scoped invoice/order/quote series — see stores.service.ts
       // createStore for why this is needed (without it, this store falls
       // back to sharing the company's global series with every other
-      // store).
+      // store). The first store keeps plain "INV-"; stores added later get
+      // a store code (storeInvoicePrefix).
       await tx
         .insert(invoiceSeries)
         .values({

@@ -11,6 +11,7 @@ import { PlatformMerchantsService } from './services/platform-merchants.service'
 import { PlatformAdminsService } from './services/platform-admins.service';
 import { PlatformMetricsService } from './services/platform-metrics.service';
 import { PlatformUsageService } from './services/platform-usage.service';
+import { PlatformBillingService } from './services/platform-billing.service';
 import { FxModule } from 'src/domains/fx/fx.module';
 
 /**
@@ -33,6 +34,7 @@ import { FxModule } from 'src/domains/fx/fx.module';
     PlatformAdminsService,
     PlatformMetricsService,
     PlatformUsageService,
+    PlatformBillingService,
   ],
   exports: [
     PlatformContentService,
@@ -44,6 +46,7 @@ import { FxModule } from 'src/domains/fx/fx.module';
     PlatformAdminsService,
     PlatformMetricsService,
     PlatformUsageService,
+    PlatformBillingService,
   ],
 })
 export class PlatformModule {}

@@ -305,11 +305,15 @@ export const StorefrontOverridesV1Schema = z
                   })
                   .optional(),
 
+                // The default-v1 base itself ships text and className as
+                // null. Editors resend the resolved pages on every save,
+                // so a store that never set the strip failed any Contact
+                // or About save with "Invalid configuration".
                 bottomStrip: z
                   .object({
                     enabled: z.boolean().optional(),
-                    text: z.string().optional(),
-                    className: z.string().optional(),
+                    text: z.string().nullish(),
+                    className: z.string().nullish(),
                   })
                   .optional(),
 

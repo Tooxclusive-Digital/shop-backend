@@ -230,7 +230,11 @@ export class ManualOrdersService {
           currency: input.currency,
           storeId,
           customerId: input.customerId ?? null,
-          deliveryMethodType: 'shipping',
+          deliveryMethodType: initialDeliveryMethod(
+            input.channel ?? 'manual',
+            isFromQuote,
+            !!input.shippingAddress,
+          ),
           shippingAddress: normalizeOrderAddress(
             input.shippingAddress,
             contact ?? null,
@@ -2501,4 +2505,21 @@ export class ManualOrdersService {
     await this.cache.bumpCompanyVersion(companyId);
     return result;
   }
+}
+
+/**
+ * How a new order starts. A till sale is handed over there and then, and
+ * so is a walk-in (the admin's "Walk-in" channel is 'manual') unless it
+ * was given an address to deliver to. A quote or a WhatsApp/social order
+ * is a delivery once it has an address and undecided until then. A
+ * delivery fee added later makes any of them a delivery.
+ */
+export function initialDeliveryMethod(
+  channel: string,
+  isFromQuote: boolean,
+  hasAddress: boolean,
+): 'shipping' | 'in_store' | null {
+  if (channel === 'pos') return 'in_store';
+  if (hasAddress) return 'shipping';
+  return channel === 'manual' && !isFromQuote ? 'in_store' : null;
 }

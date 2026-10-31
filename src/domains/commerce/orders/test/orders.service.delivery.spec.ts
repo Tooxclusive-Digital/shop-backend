@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { OrdersService } from '../orders.service';
+import { initialDeliveryMethod } from '../manual-orders.service';
 import {
   orderEvents,
   orders,
@@ -232,6 +233,23 @@ describe('OrdersService delivery', () => {
       await svc.updateShippingFee('co-1', 'order-1', 4000);
 
       expect(updates[0]).not.toHaveProperty('shippingMethodLabel');
+    });
+  });
+
+  describe('initialDeliveryMethod', () => {
+    it('starts a till sale and a walk-in in store', () => {
+      expect(initialDeliveryMethod('pos', false, false)).toBe('in_store');
+      expect(initialDeliveryMethod('manual', false, false)).toBe('in_store');
+    });
+
+    it('starts a walk-in given an address as a delivery', () => {
+      expect(initialDeliveryMethod('manual', false, true)).toBe('shipping');
+    });
+
+    it('leaves a quote or a WhatsApp order undecided until it has an address', () => {
+      expect(initialDeliveryMethod('manual', true, false)).toBeNull();
+      expect(initialDeliveryMethod('whatsapp', false, false)).toBeNull();
+      expect(initialDeliveryMethod('whatsapp', false, true)).toBe('shipping');
     });
   });
 });

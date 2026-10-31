@@ -43,10 +43,14 @@ export class BookingConfirmedNotificationService {
       termsUrl = baseUrl ? `${baseUrl}${BOOKING_TERMS_PATH}` : null;
     }
 
-    const brand = await this.branding.forStore(input.storeId, input.storeName);
+    const [brand, replyTo] = await Promise.all([
+      this.branding.forStore(input.storeId, input.storeName),
+      this.branding.replyToFor(input.storeId),
+    ]);
 
     const payload = {
       to: input.toEmail,
+      replyTo,
       subject: `Booking confirmed: ${input.serviceName}`,
       html: bookingConfirmedHtml({
         serviceName: input.serviceName,

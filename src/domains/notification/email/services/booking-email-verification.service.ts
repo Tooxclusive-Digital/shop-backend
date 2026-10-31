@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ResendProvider } from '../resend.provider';
 import { bookingEmailVerificationHtml } from '../templates/booking-email-verification.html';
 import { SendBookingEmailVerificationInput } from '../../input/booking-email-verification.type';
-import { storeFrom } from './email-sender.service';
+import { EmailSenderService, sendAsStore } from './email-sender.service';
 import { EmailBrandingService } from './email-branding.service';
 
 @Injectable()
@@ -10,15 +10,25 @@ export class BookingEmailVerificationNotificationService {
   constructor(
     private readonly resend: ResendProvider,
     private readonly branding: EmailBrandingService,
+    private readonly sender: EmailSenderService,
   ) {}
 
   async sendBookingEmailVerification(input: SendBookingEmailVerificationInput) {
-    const brand = await this.branding.forStore(input.storeId, input.storeName);
+    const [brand, replyTo, from] = await Promise.all([
+      this.branding.forStore(input.storeId, input.storeName),
+      this.branding.replyToFor(input.storeId),
+      this.sender.resolveFrom(
+        input.companyId,
+        input.storeId,
+        'booking',
+        input.storeName,
+      ),
+    ]);
 
     try {
-      await this.resend.client.emails.send({
+      await sendAsStore(this.resend.client, from, {
         to: input.toEmail,
-        from: storeFrom(input.storeName),
+        replyTo,
         subject: `Your verification code: ${input.code}`,
         html: bookingEmailVerificationHtml({
           code: input.code,

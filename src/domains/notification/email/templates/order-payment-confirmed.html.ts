@@ -9,7 +9,8 @@ export interface OrderPaymentConfirmedTemplateData {
   paidAt: string | null;
   storeName?: string;
   brand?: EmailBrand;
-  orderUrl: string;
+  /** The order on the store's own site; no button without one. */
+  orderUrl?: string | null;
   /** When set, a "Download receipt" link is shown alongside the order
    * link — the PDF is also attached directly to this email. */
   receiptPdfUrl?: string | null;
@@ -81,7 +82,11 @@ export const orderPaymentConfirmedHtml = (
           { label: 'Paid on', value: esc(formatDateTime(d.paidAt)) },
         ],
       },
-      { type: 'button', label: 'View your order', href: d.orderUrl },
+      d.orderUrl && {
+        type: 'button',
+        label: 'View your order',
+        href: d.orderUrl,
+      },
       {
         type: 'note',
         html: d.receiptPdfUrl

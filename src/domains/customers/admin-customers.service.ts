@@ -31,6 +31,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { MarketingOptInService } from './marketing-opt-in.service';
 import { MarketingOptInNotificationService } from '../notification/email/services/marketing-opt-in-notification.service';
+import { storeReplyTo } from '../notification/email/store-reply-to';
 
 type Derived = {
   canLogin: boolean;
@@ -477,7 +478,7 @@ export class AdminCustomersService {
     const withEmail = inserted.filter((r) => r.customer.billingEmail);
     if (!withEmail.length) return;
 
-    const [company, store, logoUrl] = await Promise.all([
+    const [company, store, logoUrl, replyTo] = await Promise.all([
       this.db
         .select({ name: companies.name })
         .from(companies)
@@ -493,6 +494,7 @@ export class AdminCustomersService {
             .then((rows) => rows[0])
         : Promise.resolve(undefined),
       this.marketingOptIn.getBrandingLogoUrl(companyId, storeId),
+      storeReplyTo(this.db, storeId).catch(() => undefined),
     ]);
     // Recipients know the store, not the parent company (e.g. Serene vs LSA Group).
     const companyName = store?.name ?? company?.name ?? 'us';
@@ -502,13 +504,16 @@ export class AdminCustomersService {
         customer.id,
         companyId,
       );
-      await this.marketingOptInNotification.sendConfirmOptIn(
-        customer.billingEmail!,
-        customer.displayName,
-        companyName,
+      await this.marketingOptInNotification.sendConfirmOptIn({
+        email: customer.billingEmail!,
+        name: customer.displayName,
+        storeName: companyName,
         confirmLink,
         logoUrl,
-      );
+        replyTo,
+        companyId,
+        storeId,
+      });
     });
   }
 

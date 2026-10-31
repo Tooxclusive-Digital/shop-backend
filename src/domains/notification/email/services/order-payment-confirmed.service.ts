@@ -3,7 +3,6 @@ import { and, asc, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { orderItems, orders } from 'src/infrastructure/drizzle/schema';
-import { ConfigService } from '@nestjs/config';
 import { ResendProvider } from '../resend.provider';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { orderPaymentConfirmedHtml } from '../templates/order-payment-confirmed.html';
@@ -16,7 +15,6 @@ export class OrderPaymentConfirmedNotificationService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly resend: ResendProvider,
-    private readonly config: ConfigService,
     private readonly stores: StoresService,
     private readonly branding: EmailBrandingService,
   ) {}
@@ -26,16 +24,15 @@ export class OrderPaymentConfirmedNotificationService {
   ) {
     try {
       // Each store has its own storefront domain (custom domain or
-      // subdomain) — never a single shared URL for the whole platform.
+      // subdomain), never one shared URL: the env value and the
+      // lsahome.co default this used to fall back on sent other stores'
+      // customers to the wrong site. With no store URL, there's no button.
       const storeUrl = input.storeId
         ? await this.stores.getPrimaryStoreUrl(input.companyId, input.storeId)
         : { url: null };
-
-      const storefrontUrl =
-        storeUrl.url ??
-        this.config.get<string>('NEXT_STOREFRONT_URL') ??
-        'https://lsahome.co';
-      const orderUrl = `${storefrontUrl}/order/${input.orderId}`;
+      const orderUrl = storeUrl.url
+        ? `${storeUrl.url.replace(/\/+$/, '')}/order/${input.orderId}`
+        : null;
       const [brand, receipt, replyTo] = await Promise.all([
         this.branding.forStore(input.storeId, input.storeName),
         this.receiptLines(input.companyId, input.orderId),

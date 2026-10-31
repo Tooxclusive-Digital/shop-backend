@@ -5,11 +5,13 @@ import {
   QuoteSentTemplateData,
 } from '../templates/quote-sent.html';
 import { EmailBrandingService } from './email-branding.service';
-import { storeFrom } from './email-sender.service';
+import { EmailSenderService, sendAsStore } from './email-sender.service';
 
 export type SendQuoteToCustomerEmailInput = QuoteSentTemplateData & {
   toEmail: string;
-  /** Whose logo and colour the email carries. */
+  /** Whose logo and colour the email carries, and whose domain it may
+   *  send from (see VERIFIED_SENDING_DOMAINS). */
+  companyId?: string | null;
   storeId?: string | null;
   /** Where the customer's reply goes: the store's email, else the sender's. */
   replyTo?: string | null;
@@ -21,16 +23,19 @@ export class QuoteSentNotificationService {
   constructor(
     private readonly resend: ResendProvider,
     private readonly branding: EmailBrandingService,
+    private readonly sender: EmailSenderService,
   ) {}
 
   async sendQuoteToCustomer(input: SendQuoteToCustomerEmailInput) {
-    const { toEmail, replyTo, storeId, ...data } = input;
+    const { toEmail, replyTo, companyId, storeId, ...data } = input;
     const store = data.storeName.trim() || 'Store';
-    const brand = await this.branding.forStore(storeId, store);
+    const [brand, from] = await Promise.all([
+      this.branding.forStore(storeId, store),
+      this.sender.resolveFrom(companyId, storeId, 'hello', store),
+    ]);
 
-    await this.resend.client.emails.send({
+    await sendAsStore(this.resend.client, from, {
       to: toEmail,
-      from: storeFrom(store),
       replyTo: replyTo || undefined,
       subject: `Quote ${data.quoteNumber} from ${store}`,
       html: quoteSentHtml({ ...data, storeName: store, brand }),

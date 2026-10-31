@@ -7,7 +7,7 @@ import {
 } from '../templates/abandoned-cart.html';
 import { AbandonedCartEmailPayload } from '../../input/abandoned-cart-email.type';
 import { EmailBrandingService } from './email-branding.service';
-import { storeFrom } from './email-sender.service';
+import { EmailSenderService, sendAsStore } from './email-sender.service';
 
 @Injectable()
 export class AbandonedCartNotificationService {
@@ -15,12 +15,20 @@ export class AbandonedCartNotificationService {
     private readonly resend: ResendProvider,
     private readonly branding: EmailBrandingService,
     private readonly stores: StoresService,
+    private readonly sender: EmailSenderService,
   ) {}
 
   async sendRecoveryEmail(payload: AbandonedCartEmailPayload): Promise<void> {
-    const [brand, recoveryUrl] = await Promise.all([
+    const [brand, recoveryUrl, replyTo, from] = await Promise.all([
       this.branding.forStore(payload.storeId, payload.storeName),
       this.recoveryUrlFor(payload),
+      this.branding.replyToFor(payload.storeId),
+      this.sender.resolveFrom(
+        payload.companyId,
+        payload.storeId,
+        'hello',
+        payload.storeName,
+      ),
     ]);
 
     const data: AbandonedCartTemplateData = {
@@ -35,9 +43,9 @@ export class AbandonedCartNotificationService {
     };
 
     try {
-      await this.resend.client.emails.send({
+      await sendAsStore(this.resend.client, from, {
         to: [payload.to],
-        from: storeFrom(payload.storeName),
+        replyTo,
         subject: `You left something in your cart at ${payload.storeName}`,
         html: abandonedCartHtml(data),
       });

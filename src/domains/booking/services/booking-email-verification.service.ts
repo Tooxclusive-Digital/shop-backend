@@ -66,6 +66,7 @@ export class BookingEmailVerificationService {
     await this.verificationEmail.sendBookingEmailVerification({
       toEmail: email,
       code,
+      companyId,
       storeId,
       storeName,
     });

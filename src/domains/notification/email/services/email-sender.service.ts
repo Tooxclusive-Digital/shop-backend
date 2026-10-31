@@ -1,20 +1,18 @@
 import { Injectable } from '@nestjs/common';
+import { Resend } from 'resend';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 
-/** Platform fallback — used when a store has no verified custom domain. */
+/** Our own sending domain: all mail, unless the store's is verified. */
 const PLATFORM_DOMAIN = 'salescenta.com';
 
 /**
- * Domains that are ours, not a merchant's. A store whose primary domain is
- * one of these (or a subdomain of one) is not a "custom domain" store, so
- * its mail must go out on the platform sender rather than a made-up
- * merchant address.
+ * Store domains verified in SalesCenta's Resend account, so their mail can
+ * go out as the store itself (booking@emiliaduncan.co.uk). Stores don't
+ * send from their own domains as a rule: each one costs a Resend domain
+ * slot and DNS work, and replies reach the store through Reply-To anyway.
+ * A domain is added here only after it is verified in Resend.
  */
-const PLATFORM_DOMAINS = [PLATFORM_DOMAIN, 'salescenta.dev', 'vercel.app'];
-
-function isPlatformDomain(host: string): boolean {
-  return PLATFORM_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`));
-}
+const VERIFIED_SENDING_DOMAINS = ['emiliaduncan.co.uk'];
 
 /**
  * Strips protocol, port, path and any leading "www." so a stored domain
@@ -63,22 +61,52 @@ export function storeFrom(storeName: string | null | undefined): string {
   );
 }
 
+export type ResolvedFrom = {
+  from: string;
+  isCustomDomain: boolean;
+  fallback: string;
+};
+
+type SendPayload = Parameters<Resend['emails']['send']>[0];
+
+/**
+ * Sends a store's mail from the address resolveFrom picked. Resend refuses a
+ * From on a domain that has lost its verification (in the response, not by
+ * throwing), so a send from the store's own domain is retried once on
+ * salescenta.com. A salescenta.com send is returned as Resend answered.
+ */
+export async function sendAsStore(
+  resend: Resend,
+  sender: ResolvedFrom,
+  payload: Omit<SendPayload, 'from'>,
+) {
+  const send = (from: string) =>
+    resend.emails.send({ ...payload, from } as SendPayload);
+
+  if (!sender.isCustomDomain) return send(sender.from);
+
+  try {
+    const res = await send(sender.from);
+    if (!res.error) return res;
+    throw new Error(res.error.message ?? 'Resend error');
+  } catch (error: any) {
+    console.error(
+      `Send from "${sender.from}" failed (${error?.message}); retrying as ${sender.fallback}`,
+    );
+    return send(sender.fallback);
+  }
+}
+
 /**
  * Resolves the From address for transactional mail on a per-store basis.
  *
- * Merchants on a custom domain (registered and verified in Resend) should
- * send as themselves — booking@emiliaduncan.co.uk, not
- * hello@salescenta.com — so the mail matches the brand the guest just
- * booked with and doesn't look like a third party.
+ * A store whose primary domain is in VERIFIED_SENDING_DOMAINS sends as
+ * itself (booking@emiliaduncan.co.uk); every other store sends from the
+ * same mailbox on salescenta.com under its own name.
  *
- * Resend allows any From on a verified domain, so this needs no per-store
- * API key: look up the store's primary domain and build the address.
- *
- * IMPORTANT: the domain must actually be verified in Resend or the send is
- * rejected. Verification is not tracked in store_domains, so this resolver
- * is optimistic — it returns `isCustomDomain` and a `fallback` address, and
- * callers must retry on `fallback` when a send fails (see
- * BookingConfirmedNotificationService for the pattern).
+ * Resend rejects a From on a domain that has lost its verification, so a
+ * custom-domain result also carries `fallback`, and callers retry on it
+ * when a send fails (see BookingConfirmedNotificationService).
  */
 @Injectable()
 export class EmailSenderService {
@@ -88,11 +116,11 @@ export class EmailSenderService {
    * @param localPart mailbox to send as, e.g. "booking" or "orders".
    */
   async resolveFrom(
-    companyId: string,
+    companyId: string | null | undefined,
     storeId: string | null | undefined,
     localPart: string,
     displayName?: string | null,
-  ): Promise<{ from: string; isCustomDomain: boolean; fallback: string }> {
+  ): Promise<ResolvedFrom> {
     // Keeps the same mailbox on the platform domain (booking@salescenta.com
     // rather than noreply@) so the address still reflects what the mail is
     // about, whichever domain it goes out on.
@@ -101,11 +129,13 @@ export class EmailSenderService {
       `${localPart}@${PLATFORM_DOMAIN}`,
     );
 
-    if (!storeId) return { from: fallback, isCustomDomain: false, fallback };
+    if (!companyId || !storeId) {
+      return { from: fallback, isCustomDomain: false, fallback };
+    }
 
     const host = await this.resolvePrimaryHost(companyId, storeId);
 
-    if (!host || isPlatformDomain(host)) {
+    if (!host || !VERIFIED_SENDING_DOMAINS.includes(host)) {
       return { from: fallback, isCustomDomain: false, fallback };
     }
 

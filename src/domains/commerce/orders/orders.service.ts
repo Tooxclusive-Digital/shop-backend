@@ -52,6 +52,7 @@ import { NotificationsService } from 'src/domains/notification/in-app/notificati
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { RecordOrderPaymentInput } from './input/record-order-payment.type';
+import { SetOrderDeliveryInput } from './input/set-order-delivery.type';
 import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
 import { orderAddressFromSaved } from './order-address';
 import { assertOrderTotalsEditable } from './order-status-rules';
@@ -1588,53 +1589,6 @@ export class OrdersService {
         billingAddress = shippingAddress;
       }
 
-      const orderItemsRows = await tx
-        .select({
-          quantity: orderItems.quantity,
-          weight: productVariants.weight,
-        })
-        .from(orderItems)
-        .leftJoin(
-          productVariants,
-          and(
-            eq(productVariants.companyId, orderItems.companyId),
-            eq(productVariants.id, orderItems.variantId),
-          ),
-        )
-        .where(
-          and(
-            eq(orderItems.companyId, companyId),
-            eq(orderItems.orderId, orderId),
-          ),
-        )
-        .execute();
-
-      const totalWeightGrams = orderItemsRows.reduce((sum, row) => {
-        const qty = Number(row.quantity ?? 0);
-        const weight = Number(row.weight ?? 0);
-        return sum + qty * weight;
-      }, 0);
-
-      const shippingQuote = await this.getShippingQuoteForOrder(companyId, {
-        storeId: order.storeId,
-        shippingAddress,
-        totalWeightGrams,
-        shippingRateId: payload.shippingRateId ?? null,
-      });
-
-      const subtotal = Number(order.subtotal ?? 0);
-      const taxTotal = Number(order.taxTotal ?? 0);
-      const discountTotal = Number(order.discountTotal ?? 0);
-      const shippingTotal = Number(shippingQuote.amount ?? 0);
-      const total = subtotal + taxTotal + shippingTotal - discountTotal;
-
-      const subtotalMinor = Number(order.subtotalMinor ?? 0);
-      const taxTotalMinor = Number(order.taxTotalMinor ?? 0);
-      const discountTotalMinor = Number(order.discountTotalMinor ?? 0);
-      const shippingTotalMinor = Math.round(shippingTotal * 100);
-      const totalMinor =
-        subtotalMinor + taxTotalMinor + shippingTotalMinor - discountTotalMinor;
-
       const shippingSnapshot = {
         ...orderAddressFromSaved(shippingAddress, customer),
         isDefaultShipping: shippingAddress.isDefaultShipping ?? false,
@@ -1645,30 +1599,18 @@ export class OrdersService {
         isDefaultBilling: billingAddress.isDefaultBilling ?? false,
       };
 
-      const shippingQuoteSnapshot = shippingQuote
-        ? {
-            zone: null,
-            rate: null,
-            amount: shippingQuote.amount ?? 0,
-            totalWeightGrams,
-          }
-        : null;
-
+      // Only who and where. The delivery fee, method and choice stay as
+      // set: this used to re-quote shipping from a stub that always said
+      // 0, so changing the customer wiped a fee someone had entered. An
+      // order nobody has decided on becomes a delivery once it has an
+      // address; a pickup or in-store order stays one.
       const [updated] = await tx
         .update(orders)
         .set({
           customerId,
-          shippingZoneId: null,
-          selectedShippingRateId: null,
           shippingAddress: shippingSnapshot as any,
           billingAddress: billingSnapshot as any,
-          shippingMethodLabel: null,
-          deliveryMethodType: 'shipping',
-          shippingQuote: shippingQuoteSnapshot as any,
-          shippingTotal: String(shippingTotal) as any,
-          total: String(total) as any,
-          shippingTotalMinor,
-          totalMinor,
+          deliveryMethodType: order.deliveryMethodType ?? 'shipping',
           updatedAt: new Date(),
         })
         .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
@@ -1716,23 +1658,22 @@ export class OrdersService {
         throw new BadRequestException('Shipping amount cannot be negative');
       }
 
-      const subtotalNum = Number(order.subtotal ?? 0);
-      const discountNum = Number(order.discountTotal ?? 0);
-      const shippingTotalMinor = Math.round(shippingAmount * 100);
-      const totalNum = subtotalNum + shippingAmount - discountNum;
-
-      const subtotalMinor = Number((order as any).subtotalMinor ?? 0);
-      const discountTotalMinor = Number((order as any).discountTotalMinor ?? 0);
-      const totalMinor =
-        subtotalMinor + shippingTotalMinor - discountTotalMinor;
+      // A fee means it's being delivered: a till sale with a delivery
+      // charge, or an order someone hadn't decided on yet.
+      const becomesDelivery =
+        shippingAmount > 0 && order.deliveryMethodType !== 'shipping';
 
       await tx
         .update(orders)
         .set({
-          shippingTotal: String(shippingAmount) as any,
-          shippingTotalMinor: shippingTotalMinor as any,
-          total: Math.max(totalNum, 0).toFixed(2) as any,
-          totalMinor: Math.max(totalMinor, 0) as any,
+          ...this.shippingFeeTotals(order, shippingAmount),
+          ...(becomesDelivery
+            ? {
+                deliveryMethodType: 'shipping',
+                pickupLocationId: null,
+                shippingMethodLabel: null,
+              }
+            : {}),
           updatedAt: new Date(),
         })
         .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
@@ -1760,19 +1701,134 @@ export class OrdersService {
     return result;
   }
 
-  private async getShippingQuoteForOrder(
-    _companyId: string,
-    _args: {
-      storeId: string;
-      shippingAddress: {
-        country?: string | null;
-        state?: string | null;
-        city?: string | null;
-      };
-      totalWeightGrams: number;
-      shippingRateId?: string | null;
-    },
+  /**
+   * Record how the order reaches the customer. Shipping keeps the fee it
+   * has unless a new one is given; pickup and in-store orders carry none.
+   * The choice itself can change on any order but a cancelled one (a
+   * fulfilled order's record can still be put right), but a fee change
+   * follows the same rules as the shipping-fee editor. feeChanged tells
+   * the caller to resync the invoice.
+   */
+  async setDelivery(
+    companyId: string,
+    orderId: string,
+    input: SetOrderDeliveryInput,
+    user?: User,
+    ip?: string,
   ) {
-    return { zone: null, rate: null, amount: 0 };
+    const result = await this.db.transaction(async (tx) => {
+      const [order] = await tx
+        .select()
+        .from(orders)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .for('update')
+        .execute();
+
+      if (!order) throw new NotFoundException('Order not found');
+      if (order.status === 'cancelled') {
+        throw new BadRequestException(
+          'Delivery cannot be changed on a cancelled order',
+        );
+      }
+
+      const currentFee = Number(order.shippingTotal ?? 0);
+      const fee = input.type === 'shipping' ? (input.fee ?? currentFee) : 0;
+      if (fee < 0) {
+        throw new BadRequestException('Delivery fee cannot be negative');
+      }
+      const feeChanged = fee !== currentFee;
+      if (feeChanged) {
+        if (
+          ['fulfilled', 'refunded', 'partially_refunded'].includes(order.status)
+        ) {
+          throw new BadRequestException(
+            `The delivery fee cannot change on a ${order.status.replace('_', ' ')} order`,
+          );
+        }
+        assertOrderTotalsEditable(order.status);
+      }
+
+      let pickupLocationId: string | null = null;
+      let label: string | null = null;
+      if (input.type === 'pickup') {
+        const [pickup] = input.pickupLocationId
+          ? await tx
+              .select({ id: pickupLocations.id, name: pickupLocations.name })
+              .from(pickupLocations)
+              .where(
+                and(
+                  eq(pickupLocations.companyId, companyId),
+                  eq(pickupLocations.storeId, order.storeId),
+                  eq(pickupLocations.id, input.pickupLocationId),
+                ),
+              )
+              .limit(1)
+              .execute()
+          : [];
+        if (!pickup) {
+          throw new BadRequestException(
+            "Choose one of this store's pickup locations",
+          );
+        }
+        pickupLocationId = pickup.id;
+        // Same label the online checkout gives a pickup order.
+        label = `Pickup - ${pickup.name}`;
+      } else if (input.type === 'shipping') {
+        label = input.methodLabel?.trim() || null;
+      }
+
+      const [updated] = await tx
+        .update(orders)
+        .set({
+          deliveryMethodType: input.type,
+          pickupLocationId,
+          shippingMethodLabel: label,
+          ...(feeChanged ? this.shippingFeeTotals(order, fee) : {}),
+          updatedAt: new Date(),
+        })
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .returning()
+        .execute();
+
+      const described =
+        input.type === 'in_store'
+          ? 'In store'
+          : input.type === 'pickup'
+            ? label
+            : ['Delivery', label].filter(Boolean).join(' · ');
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId,
+        type: 'delivery_updated',
+        actorUserId: user?.id ?? null,
+        ipAddress: ip ?? null,
+        message: feeChanged
+          ? `Delivery set to ${described}, fee ${fee}`
+          : `Delivery set to ${described}`,
+      });
+
+      return { order: updated, feeChanged };
+    });
+
+    await this.cache.bumpCompanyVersion(companyId);
+    return result;
+  }
+
+  /** The order's totals with its delivery fee set to `amount`. */
+  private shippingFeeTotals(order: typeof orders.$inferSelect, amount: number) {
+    const shippingTotalMinor = Math.round(amount * 100);
+    const totalNum =
+      Number(order.subtotal ?? 0) + amount - Number(order.discountTotal ?? 0);
+    const totalMinor =
+      Number(order.subtotalMinor ?? 0) +
+      shippingTotalMinor -
+      Number(order.discountTotalMinor ?? 0);
+
+    return {
+      shippingTotal: String(amount) as any,
+      shippingTotalMinor: shippingTotalMinor as any,
+      total: Math.max(totalNum, 0).toFixed(2) as any,
+      totalMinor: Math.max(totalMinor, 0) as any,
+    };
   }
 }

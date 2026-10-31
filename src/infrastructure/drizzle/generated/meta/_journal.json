@@ -1156,6 +1156,13 @@
       "when": 1793205703310,
       "tag": "0164_admin_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 165,
+      "version": "7",
+      "when": 1793466333470,
+      "tag": "0165_order_delivery_method",
+      "breakpoints": true
     }
   ]
 }

@@ -19,6 +19,7 @@ import { AddManualOrderItemDto } from './dto/add-manual-order-item.dto';
 import { AddManualOrderCustomItemDto } from './dto/add-manual-order-custom-item.dto';
 import { UpdateManualOrderCustomItemDto } from './dto/update-manual-order-custom-item.dto';
 import { CreateManualOrderDto } from './dto/create-manual-order.dto';
+import { SetOrderDeliveryDto } from './dto/set-order-delivery.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PlanGuard } from '../../common/guards/plan.guard';
 import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
@@ -350,6 +351,27 @@ export class OrdersController extends BaseController {
     );
     await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
     return result;
+  }
+
+  @Patch(':id/delivery')
+  @SetMetadata('permissions', ['orders.update'])
+  async setDelivery(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body() body: SetOrderDeliveryDto,
+    @Ip() ip: string,
+  ) {
+    const { order, feeChanged } = await this.orders.setDelivery(
+      user.companyId,
+      id,
+      body,
+      user,
+      ip,
+    );
+    if (feeChanged) {
+      await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
+    }
+    return order;
   }
 
   @Patch(':id/origin-location')

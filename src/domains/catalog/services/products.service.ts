@@ -47,7 +47,6 @@ import {
   mapProductAttributes,
   mapVariantToWooLike,
 } from '../mappers/product.mapper';
-import { ConfigService } from '@nestjs/config';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
 import { toCdnUrl } from 'src/infrastructure/cdn/to-cdn-url';
 import { BarcodeService } from './barcode.service';
@@ -106,7 +105,6 @@ export class ProductsService {
     private readonly categoryService: CategoriesService,
     private readonly linkedProductsService: LinkedProductsService,
     private readonly aws: AwsService,
-    private readonly configService: ConfigService,
     private readonly inventoryService: InventoryStockService,
     private readonly barcodeService: BarcodeService,
     private readonly companySettings: CompanySettingsService,
@@ -299,8 +297,8 @@ export class ProductsService {
       size = await assertVideoObjectWithinLimit(this.aws, image.key);
     }
 
-    // move from tmp -> final (optional but recommended)
-    // if you don't use tmp, you can skip moveObject and just keep image.key
+    // Uploads now go straight to where they're kept. A tmp/ key is one
+    // presigned before that change, still moved under the product.
     const isTmp = image.key.includes('/tmp/');
     const finalKey = isTmp
       ? `companies/${companyId}/products/${product.id}/${image.fileName ?? `img-${Date.now()}`}`
@@ -311,10 +309,7 @@ export class ProductsService {
           fromKey: image.key,
           toKey: finalKey,
         })
-      : {
-          key: finalKey,
-          url: `https://${this.configService.get('AWS_BUCKET_NAME')}.s3.amazonaws.com/${finalKey}`,
-        };
+      : { key: finalKey, url: this.aws.publicUrlForKey(finalKey) };
 
     // Insert DB row
     const [row] = await tx
@@ -2384,12 +2379,7 @@ export class ProductsService {
 
           const moved = isTmp
             ? await this.aws.moveObject({ fromKey: key, toKey: finalKey })
-            : {
-                key: finalKey,
-                url:
-                  img.url ??
-                  `https://${this.configService.get('AWS_BUCKET_NAME')}.s3.amazonaws.com/${finalKey}`,
-              };
+            : { key: finalKey, url: this.aws.publicUrlForKey(finalKey) };
 
           const mimeType =
             (img.mimeType ?? 'image/jpeg').trim() || 'image/jpeg';

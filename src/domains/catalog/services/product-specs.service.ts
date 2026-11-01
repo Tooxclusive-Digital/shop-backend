@@ -243,7 +243,9 @@ export class ProductSpecsService {
    *
    * Takes the upload's storage key, never a URL, the same way product
    * photos are attached: the key must be one of this company's own
-   * just-uploaded product files, which is then moved under the product.
+   * just-uploaded product files (straight under products/, or tmp/ from
+   * before uploads stopped going there), which is then moved under the
+   * product so replacing the diagram can only ever delete a diagram.
    * The replaced diagram's file is deleted once the new one is saved.
    */
   async setDimensionsImage(
@@ -266,10 +268,11 @@ export class ProductSpecsService {
     }
 
     const key = input.key?.trim() ?? '';
-    if (
-      !key.startsWith(`companies/${companyId}/products/tmp/`) ||
-      key.includes('..')
-    ) {
+    const uploads = `companies/${companyId}/products/`;
+    const name = key.startsWith(uploads)
+      ? key.slice(uploads.length).replace(/^tmp\//, '')
+      : '';
+    if (!name || name.includes('/') || key.includes('..')) {
       throw new BadRequestException('Invalid image key');
     }
 

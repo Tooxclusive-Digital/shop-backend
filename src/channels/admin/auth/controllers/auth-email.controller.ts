@@ -38,7 +38,8 @@ export class AuthEmailController {
   @Post('resend-verification-email')
   @UseInterceptors(ResponseInterceptor)
   async resendVerificationEmail(@CurrentUser() user: User) {
-    return this.verification.generateVerificationToken(user.id);
+    await this.verification.generateVerificationToken(user.id);
+    return { message: 'Verification email sent' };
   }
 
   @UseGuards(ThrottlerGuard)
@@ -83,6 +84,9 @@ export class AuthEmailController {
   @UseInterceptors(ResponseInterceptor)
   @Post('resend-code')
   async resendCode(@Body('tempToken') token: string) {
-    return this.loginVerification.regenerateVerificationToken(token);
+    // The code goes to the inbox only. Returning it here would let anyone
+    // holding the password skip the email step entirely.
+    await this.loginVerification.regenerateVerificationToken(token);
+    return { message: 'Verification code sent' };
   }
 }

@@ -13,10 +13,9 @@ function sanitizeFileName(name: string): string {
  * Cover-image uploads for platform posts — same bucket and credentials as
  * tenant media, under a platform-posts/ prefix.
  *
- * publicRead is pinned OFF. AwsService defaults it on (publicReadEnabled()
- * returns true regardless of AWS_S3_PUBLIC_READ), which sets
- * `ACL: 'public-read'` on the PUT — and this bucket has ACLs disabled
- * (Object Ownership = bucket owner enforced), so that request is rejected.
+ * publicRead is pinned OFF. AwsService otherwise sets `ACL: 'public-read'`
+ * on the PUT unless AWS_S3_PUBLIC_READ=false, and a bucket with ACLs
+ * disabled (Object Ownership = bucket owner enforced) rejects that request.
  * Public read comes from the bucket policy instead, which is how landing-app
  * presigned these uploads before they moved here.
  */

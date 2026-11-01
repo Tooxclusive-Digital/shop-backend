@@ -58,14 +58,17 @@ export class AwsService {
   }
 
   /**
-   * ✅ If your bucket has Object Ownership = "Bucket owner enforced"
-   * ACLs are disabled and MUST NOT be used.
+   * Whether uploads ask S3 for a public-read ACL.
    *
-   * Set AWS_S3_PUBLIC_READ=true only if you actually want public objects and your bucket policy allows it.
-   * Otherwise keep false and serve via signed URLs / CloudFront later.
+   * A bucket with Object Ownership = "Bucket owner enforced" (the default
+   * for new buckets) has ACLs switched off and refuses any upload that asks
+   * for one, so set AWS_S3_PUBLIC_READ=false there and make objects public
+   * with the bucket policy instead. Unset keeps the ACL, which the original
+   * bucket relies on.
    */
   private publicReadEnabled() {
-    return true;
+    const value = this.configService.get<string>('AWS_S3_PUBLIC_READ');
+    return value?.trim().toLowerCase() !== 'false';
   }
 
   async headObject(key: string) {
@@ -397,7 +400,7 @@ export class AwsService {
         Key: key,
         Body: buffer,
         ContentType: mimeType,
-        ACL: 'public-read',
+        ...(this.publicReadEnabled() ? { ACL: 'public-read' } : {}),
       }),
     );
 

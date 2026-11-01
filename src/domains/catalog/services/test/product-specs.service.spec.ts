@@ -105,7 +105,7 @@ describe('ProductSpecsService', () => {
    * the file handling is what keeps a replaced diagram from lingering.
    */
   describe('dimensions diagram', () => {
-    const TMP_KEY = 'companies/co1/products/tmp/abc-diagram.webp';
+    const UPLOAD_KEY = 'companies/co1/products/abc-diagram.webp';
 
     const setup = (existing: {
       dimensionsImageUrl: string | null;
@@ -148,9 +148,11 @@ describe('ProductSpecsService', () => {
     };
 
     it.each([
-      ['another company', 'companies/co2/products/tmp/abc-diagram.webp'],
+      ['another company', 'companies/co2/products/abc-diagram.webp'],
       ['a file already in use', 'companies/co1/products/p9/dimensions/x.webp'],
-      ['a path that climbs out', 'companies/co1/products/tmp/../../co2/x.webp'],
+      ['a product photo', 'companies/co1/products/p9/photo.webp'],
+      ['a path that climbs out', 'companies/co1/products/../co2/x.webp'],
+      ['the uploads folder itself', 'companies/co1/products/'],
     ])('refuses a key from %s', async (_why, key) => {
       const { s, aws } = setup(none);
       await expect(
@@ -163,7 +165,7 @@ describe('ProductSpecsService', () => {
       const { s } = setup(none);
       await expect(
         s.setDimensionsImage('co1', 'p1', {
-          key: TMP_KEY,
+          key: UPLOAD_KEY,
           mimeType: 'image/svg+xml' as any,
         }),
       ).rejects.toThrow(/WebP, PNG or JPEG/);
@@ -174,7 +176,7 @@ describe('ProductSpecsService', () => {
       aws.assertObjectExists.mockRejectedValue(new Error('NotFound'));
       await expect(
         s.setDimensionsImage('co1', 'p1', {
-          key: TMP_KEY,
+          key: UPLOAD_KEY,
           mimeType: 'image/webp',
         }),
       ).rejects.toThrow(/could not be found/);
@@ -184,7 +186,7 @@ describe('ProductSpecsService', () => {
       const { s, saved, aws, cache } = setup(none);
 
       const out = await s.setDimensionsImage('co1', 'p1', {
-        key: TMP_KEY,
+        key: UPLOAD_KEY,
         mimeType: 'image/png',
       });
 
@@ -201,10 +203,23 @@ describe('ProductSpecsService', () => {
       expect(cache.bumpCompanyVersion).toHaveBeenCalledWith('co1');
     });
 
+    it('still takes an upload presigned into tmp/ before the change', async () => {
+      const { s, aws } = setup(none);
+      await s.setDimensionsImage('co1', 'p1', {
+        key: 'companies/co1/products/tmp/abc-diagram.webp',
+        mimeType: 'image/webp',
+      });
+      expect(aws.moveObject).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fromKey: 'companies/co1/products/tmp/abc-diagram.webp',
+        }),
+      );
+    });
+
     it('deletes the diagram it replaces', async () => {
       const { s, aws } = setup(old);
       await s.setDimensionsImage('co1', 'p1', {
-        key: TMP_KEY,
+        key: UPLOAD_KEY,
         mimeType: 'image/webp',
       });
       expect(aws.deleteKeys).toHaveBeenCalledWith([
@@ -217,7 +232,7 @@ describe('ProductSpecsService', () => {
       aws.deleteKeys.mockRejectedValue(new Error('S3 down'));
       await expect(
         s.setDimensionsImage('co1', 'p1', {
-          key: TMP_KEY,
+          key: UPLOAD_KEY,
           mimeType: 'image/webp',
         }),
       ).resolves.toHaveProperty('url');

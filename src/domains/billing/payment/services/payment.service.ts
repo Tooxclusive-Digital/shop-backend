@@ -2187,7 +2187,7 @@ export class PaymentService {
       ? cleanName
       : `${cleanName}${extFromMime}`;
 
-    const key = `companies/${companyId}/payments/${paymentId}/evidence/tmp/${defaultId()}-${finalName}`;
+    const key = `companies/${companyId}/payments/${paymentId}/evidence/${defaultId()}-${finalName}`;
 
     const presign = await this.aws.createPresignedPutUrl({
       key,

@@ -98,12 +98,11 @@ export class MediaService {
           ? cleanName
           : `${cleanName}${extFromMime}`;
 
-        // ✅ media tmp area
-        // keep structure consistent with products
-        // optionally include storeId for isolation
+        // Uploaded straight to where the file is kept: the media library
+        // never moves a file after it's saved.
         const key = storeId
-          ? `companies/${companyId}/stores/${storeId}/media/${folder}/tmp/${defaultId()}-${finalName}`
-          : `companies/${companyId}/media/${folder}/tmp/${defaultId()}-${finalName}`;
+          ? `companies/${companyId}/stores/${storeId}/media/${folder}/${defaultId()}-${finalName}`
+          : `companies/${companyId}/media/${folder}/${defaultId()}-${finalName}`;
 
         return this.aws.createPresignedPutUrl({
           key,
@@ -396,7 +395,7 @@ export class MediaService {
     }
 
     const cleanName = this.sanitizeFileName(fileName ?? 'image.jpg');
-    const toKey = `companies/${companyId}/products/tmp/${defaultId()}-${cleanName}`;
+    const toKey = `companies/${companyId}/products/${defaultId()}-${cleanName}`;
     const copied = await this.aws.copyObject({ fromKey: storageKey, toKey });
 
     return {
@@ -538,7 +537,9 @@ export class MediaService {
           ? cleanName
           : `${cleanName}${extFromMime}`;
 
-        const key = `companies/${companyId}/products/tmp/${defaultId()}-${finalName}`;
+        // Uploaded straight to where the photo is kept, not a tmp/ area
+        // it would have to be moved out of.
+        const key = `companies/${companyId}/products/${defaultId()}-${finalName}`;
 
         return this.aws.createPresignedPutUrl({
           key,

@@ -213,6 +213,14 @@ export class OrdersController extends BaseController {
     return this.orders.recordPayment(user.companyId, id, dto, user.id);
   }
 
+  // Dispatch, direct fulfilment or both for this order, and whether its
+  // origin location has the stock now (a rolled-back dry run).
+  @Get(':id/fulfilment-options')
+  @SetMetadata('permissions', ['orders.read'])
+  getFulfilmentOptions(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.orders.getFulfilmentOptions(user.companyId, id);
+  }
+
   @Post(':id/fulfill')
   @SetMetadata('permissions', ['orders.update'])
   fulfill(

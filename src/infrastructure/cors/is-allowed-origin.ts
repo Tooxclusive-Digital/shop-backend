@@ -1,3 +1,5 @@
+import { isStoreDomainHost } from './store-domain-hosts';
+
 function matchesAllowedHost(hostname: string, rule: string): boolean {
   hostname = hostname.toLowerCase();
 
@@ -37,7 +39,11 @@ export function isAllowedOrigin(origin: string): boolean {
       matchesAllowedHost(host, rule),
     );
 
-    return isPrimaryDomain || isLocalhost || isExtraAllowed;
+    // A merchant's own domain (lsahome.co), from store_domains — no env
+    // change or redeploy when a store gets a custom domain.
+    const isStoreDomain = isStoreDomainHost(host);
+
+    return isPrimaryDomain || isLocalhost || isExtraAllowed || isStoreDomain;
   } catch {
     return false;
   }

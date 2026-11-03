@@ -35,6 +35,7 @@ import {
   insertDraftStorefrontOverride,
   storeInvoicePrefix,
 } from './store-provisioning';
+import { refreshStoreDomainHosts } from 'src/infrastructure/cors/store-domain-hosts';
 
 @Injectable()
 export class StoresService {
@@ -282,6 +283,9 @@ export class StoresService {
     });
 
     await this.cache.bumpCompanyVersion(companyId);
+
+    // So the new domain passes CORS here now, not at the next refresh.
+    void refreshStoreDomainHosts(this.db).catch(() => undefined);
 
     if (user && ip) {
       await this.auditService.logAction({
@@ -704,6 +708,9 @@ export class StoresService {
     });
 
     await this.cache.bumpCompanyVersion(companyId);
+
+    // So the new domain passes CORS here now, not at the next refresh.
+    void refreshStoreDomainHosts(this.db).catch(() => undefined);
 
     // Optional: also bump a global cache version if you're caching host->store globally
     // await this.cache.bumpVersion?.('global'); // depending on your CacheService API

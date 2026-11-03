@@ -25,31 +25,24 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 export class AuthLoginController {
   constructor(private readonly auth: AuthService) {}
 
+  // No auth cookie: the tokens go back in the body and every client sends
+  // them as a bearer header. CORS trusts merchants' own store domains
+  // (infrastructure/cors/store-domain-hosts.ts), which is only safe while
+  // the API takes no ambient credentials.
+  //
   // ThrottlerGuard must be applied explicitly here — ThrottlerModule.forRoot
   // alone does not enforce @Throttle, see other controllers for the same note.
   @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @Post('login')
   @HttpCode(HttpStatus.OK)
-  async login(
-    @Body() dto: LoginDto,
-    @Res({ passthrough: true }) reply: FastifyReply,
-    @Ip() ip: string,
-  ) {
-    const isProd = process.env.NODE_ENV === 'production';
+  async login(@Body() dto: LoginDto, @Ip() ip: string) {
     const result = await this.auth.login(dto, ip);
 
     // short-circuit for 2FA setup/verify
     if ('status' in result) return result;
 
     const { user, backendTokens, permissions, onboardingCompleted } = result;
-
-    reply.setCookie('Authentication', backendTokens.refreshToken, {
-      httpOnly: true,
-      secure: isProd,
-      sameSite: isProd ? 'none' : 'lax',
-      path: '/',
-    });
 
     return {
       success: true,
@@ -65,25 +58,13 @@ export class AuthLoginController {
   @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @Post('google')
   @HttpCode(HttpStatus.OK)
-  async googleLogin(
-    @Body() dto: GoogleLoginDto,
-    @Res({ passthrough: true }) reply: FastifyReply,
-    @Ip() ip: string,
-  ) {
-    const isProd = process.env.NODE_ENV === 'production';
+  async googleLogin(@Body() dto: GoogleLoginDto, @Ip() ip: string) {
     const result = await this.auth.loginWithGoogle(dto.idToken, ip);
 
     // unknown email — the UI routes to registration with the ticket
     if ('status' in result) return result;
 
     const { user, backendTokens, permissions, onboardingCompleted } = result;
-
-    reply.setCookie('Authentication', backendTokens.refreshToken, {
-      httpOnly: true,
-      secure: isProd,
-      sameSite: isProd ? 'none' : 'lax',
-      path: '/',
-    });
 
     return {
       success: true,
@@ -100,22 +81,10 @@ export class AuthLoginController {
   @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @HttpCode(HttpStatus.OK)
   @Post('verify-code')
-  async verifyLogin(
-    @Body() dto: VerifyLoginDto,
-    @Res({ passthrough: true }) reply: FastifyReply,
-    @Ip() ip: string,
-  ) {
-    const isProd = process.env.NODE_ENV === 'production';
+  async verifyLogin(@Body() dto: VerifyLoginDto, @Ip() ip: string) {
     const result = await this.auth.verifyCode(dto.tempToken, dto.code, ip);
 
     const { user, backendTokens, permissions, onboardingCompleted } = result;
-
-    reply.setCookie('Authentication', backendTokens.refreshToken, {
-      httpOnly: true,
-      secure: isProd,
-      sameSite: isProd ? 'none' : 'lax',
-      path: '/',
-    });
 
     return {
       success: true,
@@ -143,7 +112,8 @@ export class AuthLoginController {
   ) {
     const result = await this.auth.logout(user);
 
-    // optionally clear cookie on logout
+    // Login no longer sets this cookie; clearing it removes ones set
+    // before that change.
     reply.clearCookie('Authentication', { path: '/' });
 
     return result;

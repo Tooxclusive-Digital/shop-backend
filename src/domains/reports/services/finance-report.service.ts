@@ -868,26 +868,45 @@ export class FinanceReportService {
     if (q.from) clauses.push(gte(payments.receivedAt, new Date(q.from)));
     if (q.to) clauses.push(lte(payments.receivedAt, new Date(q.to)));
     if (q.storeId) {
-      // Scoped through the invoice, not payments.storeId: that column is
-      // null on almost every payment in production (81 of 85), so
-      // filtering on it directly returns nothing. The invoice a payment
-      // settles does carry the store, and that is the store the money
-      // belongs to anyway.
-      clauses.push(eq(invoices.storeId, q.storeId));
+      // Through the invoice first: payments.storeId is null on most
+      // payments taken in SalesCenta (81 of 85 when this was written), and
+      // the invoice a payment settles carries the store the money belongs
+      // to. A payment with no invoice falls back to its own store, then
+      // its order's: the Shopify history imported for LSA home (payments
+      // on orders, no invoices) was missing from the report entirely.
+      clauses.push(
+        sql`coalesce(${invoices.storeId}, ${payments.storeId}, ${orders.storeId}) = ${q.storeId}`,
+      );
     }
 
     const rows = await this.drizzle
       .select({
         date: sql<string>`${this.day(payments.receivedAt, q)}`,
         method: payments.method,
-        customerId: invoices.customerId,
+        customerId: sql<
+          string | null
+        >`coalesce(${invoices.customerId}, ${orders.customerId})`,
         customer: CUSTOMER_LABEL,
-        invoiceNumber: sql<string>`coalesce(${invoices.number}, '—')`,
+        // The order's number when the payment settles no invoice.
+        invoiceNumber: sql<string>`coalesce(${invoices.number}, ${orders.orderNumber}, '—')`,
         amount: payments.amountMinor,
       })
       .from(payments)
       .leftJoin(invoices, eq(payments.invoiceId, invoices.id))
-      .leftJoin(customers, eq(invoices.customerId, customers.id))
+      .leftJoin(
+        orders,
+        and(
+          eq(orders.id, payments.orderId),
+          eq(orders.companyId, payments.companyId),
+        ),
+      )
+      .leftJoin(
+        customers,
+        eq(
+          customers.id,
+          sql`coalesce(${invoices.customerId}, ${orders.customerId})`,
+        ),
+      )
       .where(and(...clauses))
       .orderBy(desc(payments.receivedAt));
 
@@ -905,7 +924,7 @@ export class FinanceReportService {
         { field: 'date', title: 'Date' },
         { field: 'method', title: 'Method' },
         CUSTOMER_COLUMN,
-        { field: 'invoiceNumber', title: 'Invoice' },
+        { field: 'invoiceNumber', title: 'Invoice / order' },
         { field: 'amount', title: 'Amount', align: 'right', money: true },
       ],
       rows: mapped,

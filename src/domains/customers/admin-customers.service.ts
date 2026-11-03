@@ -1109,18 +1109,7 @@ export class AdminCustomersService {
               ${customers.isActive}              AS "isActive",
               ${customerCredentials.email}       AS "loginEmail",
               ${customerCredentials.isVerified}  AS "isVerified",
-              ${customerCredentials.lastLoginAt} AS "lastLoginAt",
-              (SELECT COUNT(*) FROM orders o
-               WHERE o.customer_id = ${customers.id}
-                 AND o.company_id = ${companyId}
-                 AND o.status NOT IN ('draft','cancelled','refunded')
-              )::int                            AS "orderCount",
-              (SELECT COALESCE(SUM(CASE WHEN o.total_minor > 0 THEN o.total_minor ELSE ROUND(o.total::numeric * 100) END), 0)
-               FROM orders o
-               WHERE o.customer_id = ${customers.id}
-                 AND o.company_id = ${companyId}
-                 AND o.status IN ('paid','fulfilled','awaiting_dispatch','lay_buy')
-              )::bigint                         AS "totalSpendMinor"
+              ${customerCredentials.lastLoginAt} AS "lastLoginAt"
             FROM ${customers}
             LEFT JOIN ${customerCredentials}
               ON ${customerCredentials.companyId} = ${customers.companyId}
@@ -1158,9 +1147,7 @@ export class AdminCustomersService {
               NULL::boolean     AS "isActive",
               NULL::text        AS "loginEmail",
               NULL::boolean     AS "isVerified",
-              NULL::timestamptz AS "lastLoginAt",
-              NULL::int         AS "orderCount",
-              NULL::bigint      AS "totalSpendMinor"
+              NULL::timestamptz AS "lastLoginAt"
             WHERE false
           `
       }
@@ -1190,9 +1177,7 @@ export class AdminCustomersService {
               NULL::boolean                      AS "isActive",
               NULL::text                         AS "loginEmail",
               NULL::boolean                      AS "isVerified",
-              NULL::timestamptz                  AS "lastLoginAt",
-              NULL::int                          AS "orderCount",
-              NULL::bigint                       AS "totalSpendMinor"
+              NULL::timestamptz                  AS "lastLoginAt"
             FROM ${subscribers}
             WHERE ${subscribers.companyId} = ${companyId}
               ${opts.storeId ? sql`AND ${subscribers.storeId} = ${opts.storeId}` : sql``}
@@ -1208,24 +1193,54 @@ export class AdminCustomersService {
           `
           : sql``
       }
+    ),
+    page AS (
+      SELECT *,
+        COUNT(*) OVER() AS "totalCount"
+      FROM people
+      WHERE 1=1
+        ${
+          opts.marketingStatus
+            ? sql`AND "marketingStatus" = ${opts.marketingStatus}`
+            : sql``
+        }
+        ${
+          opts.onlyInactive
+            ? sql`AND "entityType" = 'customer' AND "isActive" = false`
+            : sql``
+        }
+      -- id breaks ties: bulk-imported customers share a createdAt, and
+      -- without it a row can show on two pages or none
+      ORDER BY "createdAt" DESC NULLS LAST, "id" DESC
+      LIMIT ${limit}
+      OFFSET ${offset}
+    ),
+    -- Order stats for this page only, in one pass over the company's
+    -- orders. Worked out per customer inside "people", they ran for every
+    -- customer in the store (6,000+) on every page load.
+    stats AS (
+      SELECT o.customer_id::text AS "id",
+        COUNT(*) FILTER (
+          WHERE o.status NOT IN ('draft','cancelled','refunded')
+        )::int AS "orderCount",
+        COALESCE(SUM(CASE WHEN o.total_minor > 0 THEN o.total_minor ELSE ROUND(o.total::numeric * 100) END) FILTER (
+          WHERE o.status IN ('paid','fulfilled','awaiting_dispatch','lay_buy')
+        ), 0)::bigint AS "totalSpendMinor"
+      FROM orders o
+      WHERE o.company_id = ${companyId}
+        AND o.customer_id IN (
+          SELECT "id"::uuid FROM page WHERE "entityType" = 'customer'
+        )
+      GROUP BY o.customer_id
     )
-    SELECT *,
-      COUNT(*) OVER() AS "totalCount"
-    FROM people
-    WHERE 1=1
-      ${
-        opts.marketingStatus
-          ? sql`AND "marketingStatus" = ${opts.marketingStatus}`
-          : sql``
-      }
-      ${
-        opts.onlyInactive
-          ? sql`AND "entityType" = 'customer' AND "isActive" = false`
-          : sql``
-      }
-    ORDER BY "createdAt" DESC NULLS LAST
-    LIMIT ${limit}
-    OFFSET ${offset};
+    SELECT page.*,
+      CASE WHEN page."entityType" = 'customer'
+        THEN COALESCE(stats."orderCount", 0) END AS "orderCount",
+      CASE WHEN page."entityType" = 'customer'
+        THEN COALESCE(stats."totalSpendMinor", 0) END AS "totalSpendMinor"
+    FROM page
+    LEFT JOIN stats ON stats."id" = page."id"
+    ORDER BY page."createdAt" DESC NULLS LAST, page."id" DESC;
   `);
 
     const list = Array.isArray(rows) ? rows : ((rows as any).rows ?? []);

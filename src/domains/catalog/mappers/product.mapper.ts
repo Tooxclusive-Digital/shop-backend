@@ -11,7 +11,6 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { getEffectivePrice } from '../utils/pricing';
 import { StorefrontProduct } from '../input/products/storefront-product.type';
-import { toCdnUrl } from 'src/infrastructure/cdn/to-cdn-url';
 import { isVideoMime } from '../utils/product-media';
 
 // ---- DB row types ----
@@ -395,7 +394,7 @@ export function mapProductAttributes(product: ProductWithRelations) {
           .sort((a: any, b: any) => (a.position ?? 0) - (b.position ?? 0))
           .map((row: any) => ({
             id: row.image?.id ?? row.imageId,
-            src: toCdnUrl(row.image?.url ?? ''),
+            src: row.image?.url ?? '',
             alt: row.image?.altText ?? null,
           }))
           .filter((img: { src: string }) => !!img.src),
@@ -474,7 +473,7 @@ export function mapVariantToWooLike(
 
   const img = variant.image ?? null;
   const image = img
-    ? { id: img.id, src: toCdnUrl(img.url), alt: img.altText ?? null }
+    ? { id: img.id, src: img.url ?? '', alt: img.altText ?? null }
     : null;
 
   const stock_quantity = Number(variant.stock ?? 0);
@@ -523,7 +522,7 @@ export function mapProductToDetailResponse(
   const video = videoRow
     ? {
         id: videoRow.id,
-        src: toCdnUrl(videoRow.url),
+        src: videoRow.url ?? '',
         mimeType: videoRow.mimeType!,
       }
     : null;
@@ -548,7 +547,7 @@ export function mapProductToDetailResponse(
     new Map(ordered.map((i) => [i.id, i])).values(),
   ).map((img: any) => ({
     id: img.id,
-    src: toCdnUrl(img.url),
+    src: img.url ?? '',
     alt: img.altText ?? null,
   }));
 
@@ -731,7 +730,7 @@ export function mapProductToDetailResponse(
     // specs. Null when it has none, which is most products.
     dimensions_image: product.dimensionsImageUrl
       ? {
-          src: toCdnUrl(product.dimensionsImageUrl),
+          src: product.dimensionsImageUrl ?? '',
           alt: `${product.name} dimensions`,
         }
       : null,
@@ -822,9 +821,9 @@ export function mapProductsListToStorefront(
       average_rating: (p.averageRating ?? 0).toFixed(2),
       rating_count: p.ratingCount ?? 0,
       images: [
-        ...(p.imageUrl ? [{ src: toCdnUrl(p.imageUrl), alt: p.name }] : []),
+        ...(p.imageUrl ? [{ src: p.imageUrl ?? '', alt: p.name }] : []),
         ...(p.secondImageUrl
-          ? [{ src: toCdnUrl(p.secondImageUrl), alt: p.name }]
+          ? [{ src: p.secondImageUrl ?? '', alt: p.name }]
           : []),
       ],
       tags: (p.categories ?? [])
@@ -879,13 +878,13 @@ export function mapProductToCollectionListResponse(
 
   const images = [
     ...(hero
-      ? [{ id: hero.id, src: toCdnUrl(hero.url), alt: hero.altText ?? null }]
+      ? [{ id: hero.id, src: hero.url ?? '', alt: hero.altText ?? null }]
       : []),
     ...(second
       ? [
           {
             id: second.id,
-            src: toCdnUrl(second.url),
+            src: second.url ?? '',
             alt: second.altText ?? null,
           },
         ]

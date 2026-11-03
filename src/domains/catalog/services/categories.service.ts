@@ -27,7 +27,6 @@ import { slugify } from '../utils/slugify';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { MediaService } from 'src/domains/media/media.service';
-import { toCdnUrl } from 'src/infrastructure/cdn/to-cdn-url';
 
 @Injectable()
 export class CategoriesService {
@@ -638,7 +637,7 @@ export class CategoriesService {
         // ✅ rewrite to CDN
         return rows.map((r) => ({
           ...r,
-          imageUrl: toCdnUrl(r.imageUrl),
+          imageUrl: r.imageUrl ?? '',
         }));
       },
     );

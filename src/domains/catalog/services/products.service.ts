@@ -48,7 +48,6 @@ import {
   mapVariantToWooLike,
 } from '../mappers/product.mapper';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
-import { toCdnUrl } from 'src/infrastructure/cdn/to-cdn-url';
 import { BarcodeService } from './barcode.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { BundleAvailabilityService } from './bundle-availability.service';
@@ -1884,7 +1883,7 @@ export class ProductsService {
           slug: c.productSlug,
           quantity: c.quantity,
           image: img
-            ? { id: img.id, src: toCdnUrl(img.url), alt: img.altText ?? null }
+            ? { id: img.id, src: img.url ?? '', alt: img.altText ?? null }
             : null,
         };
       });
@@ -4042,10 +4041,10 @@ export class ProductsService {
 
       const images = [
         ...(b.imageUrl
-          ? [{ id: 'default', src: toCdnUrl(b.imageUrl), alt: null }]
+          ? [{ id: 'default', src: b.imageUrl ?? '', alt: null }]
           : []),
         ...(secondImageUrl
-          ? [{ id: 'second', src: toCdnUrl(secondImageUrl), alt: null }]
+          ? [{ id: 'second', src: secondImageUrl ?? '', alt: null }]
           : []),
       ];
 

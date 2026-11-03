@@ -50,10 +50,19 @@ export class AwsService {
   }
 
   /**
-   * ✅ Region-aware public URL (fixes your eu-west-3 vs s3.amazonaws.com mismatch)
-   * - This is the canonical virtual-hosted style URL.
+   * The address a file is saved and served under: the CDN in front of the
+   * bucket (CDN_BASE_URL, https://cdn.salescenta.com), or the bucket itself
+   * where none is set, as in local development. Saved as is, so each file
+   * has one address in the database and nothing rewrites it on the way
+   * out. Code that needs the key back reads it from the path, which is the
+   * same under either host.
    */
   public publicUrlForKey(key: string) {
+    const cdn = this.configService
+      .get<string>('CDN_BASE_URL')
+      ?.trim()
+      .replace(/\/+$/, '');
+    if (cdn) return `${cdn}/${key}`;
     return `https://${this.bucket()}.s3.${this.region()}.amazonaws.com/${key}`;
   }
 
@@ -389,7 +398,6 @@ export class AwsService {
 
   async uploadBuffer(buffer: Buffer, key: string, mimeType: string) {
     const bucket = this.configService.get('AWS_BUCKET_NAME');
-    const region = this.configService.get('AWS_REGION');
 
     await this.s3Client.send(
       new PutObjectCommand({
@@ -401,7 +409,7 @@ export class AwsService {
       }),
     );
 
-    const url = `https://${bucket}.s3.${region}.amazonaws.com/${key}`;
+    const url = this.publicUrlForKey(key);
     return { key, url };
   }
 }

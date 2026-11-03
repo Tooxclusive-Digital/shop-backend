@@ -1163,6 +1163,13 @@
       "when": 1793466333470,
       "tag": "0165_order_delivery_method",
       "breakpoints": true
+    },
+    {
+      "idx": 166,
+      "version": "7",
+      "when": 1793705490228,
+      "tag": "0166_store_direct_fulfilment",
+      "breakpoints": true
     }
   ]
 }

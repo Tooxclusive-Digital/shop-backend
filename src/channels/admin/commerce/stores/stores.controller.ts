@@ -16,6 +16,7 @@ import { CreateStoreDto } from './dto/create-store.dto';
 import { UpdateStoreDto } from './dto/update-store.dto';
 import { UpdateStoreDomainsDto } from './dto/update-store-domains.dto';
 import { SetStoreBookingsDto } from './dto/set-store-bookings.dto';
+import { SetStoreDirectFulfilmentDto } from './dto/set-store-direct-fulfilment.dto';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -96,6 +97,33 @@ export class StoresController extends BaseController {
     @Body() dto: SetStoreBookingsDto,
   ) {
     return this.storesService.setBookingsEnabled(
+      user.companyId,
+      storeId,
+      dto.enabled,
+    );
+  }
+
+  // Enterprise only: whether this store may fulfil orders without dispatch.
+  @Get(':storeId/direct-fulfilment')
+  @SetMetadata('permissions', ['stores.read'])
+  getStoreDirectFulfilment(
+    @CurrentUser() user: User,
+    @Param('storeId') storeId: string,
+  ) {
+    return this.storesService.getDirectFulfilmentSwitch(
+      user.companyId,
+      storeId,
+    );
+  }
+
+  @Patch(':storeId/direct-fulfilment')
+  @SetMetadata('permissions', ['stores.update'])
+  setStoreDirectFulfilment(
+    @CurrentUser() user: User,
+    @Param('storeId') storeId: string,
+    @Body() dto: SetStoreDirectFulfilmentDto,
+  ) {
+    return this.storesService.setDirectFulfilmentEnabled(
       user.companyId,
       storeId,
       dto.enabled,

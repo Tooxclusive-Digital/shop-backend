@@ -8,6 +8,7 @@ import {
   expenses,
   invoiceLines,
   invoices,
+  orderCustomItems,
   orderItems,
   orders,
   paymentAllocations,
@@ -71,6 +72,53 @@ const CUSTOMER_COLUMN = {
 const LIVE_INVOICE_STATUSES = ['issued', 'partially_paid', 'paid'] as const;
 
 /**
+ * Orders that are a sale: paid, or the goods handed over. Below Enterprise
+ * invoicing is a plugin and off by default, so those merchants' orders are
+ * marked paid with no invoice at all; history imported from another
+ * platform (LSA home's Shopify orders) has none either. The sales reports
+ * read invoices, so without these they showed nothing for those sales.
+ */
+const SOLD_ORDER_STATUSES = [
+  'paid',
+  'awaiting_dispatch',
+  'fulfilled',
+  'dispatched',
+  'completed',
+  'lay_buy',
+  'partially_refunded',
+] as const;
+
+/** An order's money in minor units, from its major-unit columns: older
+ * orders have no *_minor values, and these are always set. */
+const orderMinor = (column: unknown) => sql`round((${column}) * 100)`;
+
+/** Who an order with no invoice was for: its customer, or the name on it. */
+const ORDER_CUSTOMER_LABEL = sql<string>`coalesce(nullif(trim(${customers.displayName}), ''), nullif(trim(${customers.companyName}), ''), nullif(trim(concat_ws(' ', ${customers.firstName}, ${customers.lastName})), ''), nullif(trim(concat_ws(' ', ${orders.billingAddress} ->> 'firstName', ${orders.billingAddress} ->> 'lastName')), ''), 'Unknown customer')`;
+
+/** Adds numeric fields of rows that share a key, keeping the first row's
+ * other fields. */
+function mergeRows<T extends Record<string, unknown>>(
+  rows: T[],
+  key: (row: T) => string,
+  sum: (keyof T)[],
+): T[] {
+  const byKey = new Map<string, T>();
+  for (const row of rows) {
+    const k = key(row);
+    const seen = byKey.get(k);
+    if (!seen) {
+      byKey.set(k, { ...row });
+      continue;
+    }
+    for (const f of sum) {
+      (seen as Record<keyof T, unknown>)[f] =
+        Number(seen[f] ?? 0) + Number(row[f] ?? 0);
+    }
+  }
+  return [...byKey.values()];
+}
+
+/**
  * Finance reporting: tax, sales, payments, credit notes and discounts.
  *
  * These are period reports — each takes a from/to window and answers a
@@ -95,6 +143,34 @@ export class FinanceReportService {
     if (q.to) clauses.push(lte(invoices.issuedAt, new Date(q.to)));
     if (q.storeId) clauses.push(eq(invoices.storeId, q.storeId));
     if (q.customerId) clauses.push(eq(invoices.customerId, q.customerId));
+    return and(...clauses);
+  }
+
+  /**
+   * Shared predicate: sold orders in a window that have no live invoice,
+   * dated by when the order was placed. An order with a live invoice is
+   * counted through that invoice, so nothing is counted twice; one whose
+   * invoice is still a draft counts here until the invoice is issued.
+   */
+  private ordersWithoutInvoice(q: ReportQuery) {
+    const clauses = [
+      eq(orders.companyId, q.companyId),
+      inArray(orders.status, [...SOLD_ORDER_STATUSES]),
+      sql`not exists (
+        select 1 from ${invoices} i
+        where i.order_id = ${orders.id}
+          and i.company_id = ${orders.companyId}
+          and i.type = 'invoice'
+          and i.status in (${sql.join(
+            LIVE_INVOICE_STATUSES.map((st) => sql`${st}`),
+            sql`, `,
+          )})
+      )`,
+    ];
+    if (q.from) clauses.push(gte(orders.createdAt, new Date(q.from)));
+    if (q.to) clauses.push(lte(orders.createdAt, new Date(q.to)));
+    if (q.storeId) clauses.push(eq(orders.storeId, q.storeId));
+    if (q.customerId) clauses.push(eq(orders.customerId, q.customerId));
     return and(...clauses);
   }
 
@@ -142,12 +218,31 @@ export class FinanceReportService {
       .groupBy(invoiceLines.taxName, invoiceLines.taxRateBps)
       .orderBy(desc(invoiceLines.taxRateBps));
 
+    // Orders with no invoice record a tax total but no rate, so they get
+    // a row of their own rather than being guessed into one.
+    const [noInvoice] = await this.drizzle
+      .select({
+        count: sql<string>`count(*)`,
+        base: sql<string>`coalesce(sum(${orderMinor(sql`${orders.subtotal} - ${orders.discountTotal}`)}), 0)`,
+        amount: sql<string>`coalesce(sum(${orderMinor(orders.taxTotal)}), 0)`,
+      })
+      .from(orders)
+      .where(this.ordersWithoutInvoice(q));
+
     const mapped = rows.map((r) => ({
       name: r.name,
       rate: bpsToPercent(r.rateBps),
       base: toMajor(r.base),
       amount: toMajor(r.amount),
     }));
+    if (Number(noInvoice?.count ?? 0) > 0) {
+      mapped.push({
+        name: 'Orders without an invoice',
+        rate: '—',
+        base: toMajor(noInvoice.base),
+        amount: toMajor(noInvoice.amount),
+      });
+    }
 
     return {
       columns: [
@@ -164,7 +259,7 @@ export class FinanceReportService {
         amount: mapped.reduce((s, r) => s + r.amount, 0),
       },
       period: this.period(q),
-      emptyMessage: 'No tax was charged on invoices issued in this period.',
+      emptyMessage: 'Nothing was sold in this period.',
     };
   }
 
@@ -191,20 +286,40 @@ export class FinanceReportService {
       .groupBy(this.day(invoices.issuedAt, q))
       .orderBy(this.day(invoices.issuedAt, q));
 
-    const mapped = rows.map((r) => ({
-      day: r.day,
+    const orderRows = await this.drizzle
+      .select({
+        day: sql<string>`${this.day(orders.createdAt, q)}`,
+        count: sql<string>`count(*)`,
+        gross: sql<string>`sum(${orderMinor(orders.subtotal)})`,
+        discount: sql<string>`sum(${orderMinor(orders.discountTotal)})`,
+        net: sql<string>`sum(${orderMinor(sql`${orders.subtotal} - ${orders.discountTotal}`)})`,
+        tax: sql<string>`sum(${orderMinor(orders.taxTotal)})`,
+        total: sql<string>`sum(${orderMinor(orders.total)})`,
+      })
+      .from(orders)
+      .where(this.ordersWithoutInvoice(q))
+      .groupBy(this.day(orders.createdAt, q));
+
+    const toRow = (r: (typeof rows)[number]) => ({
+      day: String(r.day),
       count: Number(r.count),
       gross: toMajor(r.gross),
       discount: toMajor(r.discount),
       net: toMajor(r.net),
       tax: toMajor(r.tax),
       total: toMajor(r.total),
-    }));
+    });
+    const mapped = mergeRows(
+      [...rows.map(toRow), ...orderRows.map(toRow)],
+      (r) => r.day,
+      ['count', 'gross', 'discount', 'net', 'tax', 'total'],
+    ).sort((a, b) => a.day.localeCompare(b.day));
 
     return {
       columns: [
         { field: 'day', title: 'Date' },
-        { field: 'count', title: 'Invoices', align: 'right' },
+        // Invoices, plus orders sold with no invoice.
+        { field: 'count', title: 'Sales', align: 'right' },
         { field: 'gross', title: 'Gross', align: 'right', money: true },
         { field: 'discount', title: 'Discount', align: 'right', money: true },
         { field: 'net', title: 'Net', align: 'right', money: true },
@@ -222,7 +337,7 @@ export class FinanceReportService {
         total: mapped.reduce((s, r) => s + r.total, 0),
       },
       period: this.period(q),
-      emptyMessage: 'No invoices were issued in this period.',
+      emptyMessage: 'Nothing was sold in this period.',
     };
   }
 
@@ -249,13 +364,51 @@ export class FinanceReportService {
       .groupBy(invoiceLines.description)
       .orderBy(desc(sql`sum(${invoiceLines.lineTotalMinor})`));
 
-    const mapped = rows.map((r) => ({
-      description: r.description,
-      qty: Number(r.qty ?? 0),
-      net: toMajor(r.net),
-      tax: toMajor(r.tax),
-      total: toMajor(r.total),
-    }));
+    // Lines of orders with no invoice: products and custom items. Orders
+    // keep tax on the order, not the line, so these lines carry none.
+    const [orderLines, customLines] = await Promise.all([
+      this.drizzle
+        .select({
+          description: orderItems.name,
+          qty: sql<string>`sum(${orderItems.quantity})`,
+          total: sql<string>`sum(${orderMinor(orderItems.lineTotal)})`,
+        })
+        .from(orderItems)
+        .innerJoin(orders, eq(orderItems.orderId, orders.id))
+        .where(this.ordersWithoutInvoice(q))
+        .groupBy(orderItems.name),
+      this.drizzle
+        .select({
+          description: orderCustomItems.name,
+          qty: sql<string>`sum(${orderCustomItems.quantity})`,
+          total: sql<string>`sum(${orderMinor(orderCustomItems.lineTotal)})`,
+        })
+        .from(orderCustomItems)
+        .innerJoin(orders, eq(orderCustomItems.orderId, orders.id))
+        .where(this.ordersWithoutInvoice(q))
+        .groupBy(orderCustomItems.name),
+    ]);
+
+    const mapped = mergeRows(
+      [
+        ...rows.map((r) => ({
+          description: r.description,
+          qty: Number(r.qty ?? 0),
+          net: toMajor(r.net),
+          tax: toMajor(r.tax),
+          total: toMajor(r.total),
+        })),
+        ...[...orderLines, ...customLines].map((r) => ({
+          description: r.description,
+          qty: Number(r.qty ?? 0),
+          net: toMajor(r.total),
+          tax: 0,
+          total: toMajor(r.total),
+        })),
+      ],
+      (r) => r.description,
+      ['qty', 'net', 'tax', 'total'],
+    ).sort((a, b) => b.total - a.total);
 
     return {
       columns: [
@@ -274,7 +427,7 @@ export class FinanceReportService {
         total: mapped.reduce((s, r) => s + r.total, 0),
       },
       period: this.period(q),
-      emptyMessage: 'Nothing was invoiced in this period.',
+      emptyMessage: 'Nothing was sold in this period.',
     };
   }
 
@@ -815,7 +968,25 @@ export class FinanceReportService {
       .groupBy(sql`coalesce(${invoices.customerId}::text, ${CUSTOMER_LABEL})`)
       .orderBy(desc(sql`sum(${invoices.totalMinor})`));
 
-    const mapped = rows.map((r) => ({
+    const orderRows = await this.drizzle
+      .select({
+        customerId: sql<string | null>`max(${orders.customerId}::text)`,
+        customer: sql<string>`max(${ORDER_CUSTOMER_LABEL})`,
+        count: sql<string>`count(*)`,
+        gross: sql<string>`sum(${orderMinor(orders.subtotal)})`,
+        discount: sql<string>`sum(${orderMinor(orders.discountTotal)})`,
+        net: sql<string>`sum(${orderMinor(sql`${orders.subtotal} - ${orders.discountTotal}`)})`,
+        tax: sql<string>`sum(${orderMinor(orders.taxTotal)})`,
+        total: sql<string>`sum(${orderMinor(orders.total)})`,
+      })
+      .from(orders)
+      .leftJoin(customers, eq(orders.customerId, customers.id))
+      .where(this.ordersWithoutInvoice(q))
+      .groupBy(
+        sql`coalesce(${orders.customerId}::text, ${ORDER_CUSTOMER_LABEL})`,
+      );
+
+    const toRow = (r: (typeof rows)[number]) => ({
       customerId: r.customerId ?? '',
       customer: r.customer,
       count: Number(r.count),
@@ -824,12 +995,19 @@ export class FinanceReportService {
       net: toMajor(r.net),
       tax: toMajor(r.tax),
       total: toMajor(r.total),
-    }));
+    });
+    // One row per customer across their invoices and invoice-less orders.
+    const mapped = mergeRows(
+      [...rows.map(toRow), ...orderRows.map(toRow)],
+      (r) => r.customerId || `name:${r.customer}`,
+      ['count', 'gross', 'discount', 'net', 'tax', 'total'],
+    ).sort((a, b) => b.total - a.total);
 
     return {
       columns: [
         CUSTOMER_COLUMN,
-        { field: 'count', title: 'Invoices', align: 'right' },
+        // Invoices, plus orders sold with no invoice.
+        { field: 'count', title: 'Sales', align: 'right' },
         { field: 'gross', title: 'Gross', align: 'right', money: true },
         { field: 'discount', title: 'Discount', align: 'right', money: true },
         { field: 'net', title: 'Net', align: 'right', money: true },
@@ -847,7 +1025,7 @@ export class FinanceReportService {
         total: mapped.reduce((s, r) => s + r.total, 0),
       },
       period: this.period(q),
-      emptyMessage: 'No customer was invoiced in this period.',
+      emptyMessage: 'Nothing was sold to a customer in this period.',
     };
   }
 

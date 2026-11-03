@@ -942,10 +942,6 @@ export class StoresService {
     await this.cache.bumpCompanyVersion(companyId);
     return { storeId, bookingsEnabled: enabled };
   }
-}
-
-function bookingsInUseReason(count: number) {
-  return `${count} upcoming appointment${count === 1 ? '' : 's'} at this store. Cancel or complete ${count === 1 ? 'it' : 'them'} before turning bookings off.`;
 
   /**
    * Whether staff at this store may fulfil orders straight away rather
@@ -977,4 +973,8 @@ function bookingsInUseReason(count: number) {
     await this.cache.bumpCompanyVersion(companyId);
     return { storeId, enabled };
   }
+}
+
+function bookingsInUseReason(count: number) {
+  return `${count} upcoming appointment${count === 1 ? '' : 's'} at this store. Cancel or complete ${count === 1 ? 'it' : 'them'} before turning bookings off.`;
 }

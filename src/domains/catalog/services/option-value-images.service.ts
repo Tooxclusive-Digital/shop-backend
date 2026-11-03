@@ -17,14 +17,17 @@ import {
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
-import { photosOnly } from '../utils/product-media';
+import {
+  MAX_VARIABLE_PRODUCT_PHOTOS,
+  photosOnly,
+} from '../utils/product-media';
 import { OptionValueImagesInput } from '../input/images/option-value-images.type';
 
 /**
- * A guard against a runaway selection, not a design limit. The product
- * image cap is 25, so no value can legitimately need more.
+ * A guard against a runaway selection, not a design limit: a value can't
+ * need more photos than its product may have.
  */
-const MAX_IMAGES_PER_VALUE = 25;
+const MAX_IMAGES_PER_VALUE = MAX_VARIABLE_PRODUCT_PHOTOS;
 
 /**
  * Which of a product's photos belong to which option value — the five

@@ -122,9 +122,9 @@ export class CreateProductDto {
   // ✅ Images (client-uploaded to S3)
   // -----------------------------
   // No @ArrayMaxSize here — ProductsService.createProduct enforces the
-  // real cap (25 for variable products, 9 otherwise) based on
-  // dto.productType. A flat cap here previously blocked valid 25-image
-  // variable-product submissions with a generic "no more than 9" error
+  // real cap (maxProductPhotos: 40 for variable products, 9 otherwise)
+  // based on dto.productType. A flat cap here previously blocked valid
+  // 25-image variable-product submissions with a generic "no more than 9" error
   // before the request ever reached that correct, productType-aware check.
   @IsOptional()
   @IsArray()

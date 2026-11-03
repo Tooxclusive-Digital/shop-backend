@@ -16,6 +16,20 @@ export const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 
 export const MAX_VIDEOS_PER_PRODUCT = 1;
 
+/**
+ * Photos a product may have (its one video doesn't count). Products with
+ * variants need room for several photos per colour, picked from this
+ * gallery by the variant and colour-gallery pickers.
+ */
+export const MAX_VARIABLE_PRODUCT_PHOTOS = 40;
+export const MAX_SIMPLE_PRODUCT_PHOTOS = 9;
+
+export function maxProductPhotos(productType?: string | null): number {
+  return productType === 'variable'
+    ? MAX_VARIABLE_PRODUCT_PHOTOS
+    : MAX_SIMPLE_PRODUCT_PHOTOS;
+}
+
 export function isVideoMime(mimeType?: string | null): boolean {
   return (mimeType ?? '').trim().toLowerCase().startsWith('video/');
 }

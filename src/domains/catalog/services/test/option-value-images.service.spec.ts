@@ -1,5 +1,6 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { OptionValueImagesService } from '../option-value-images.service';
+import { MAX_VARIABLE_PRODUCT_PHOTOS } from '../../utils/product-media';
 
 /**
  * The ids in a tagging request all arrive from a client, so the
@@ -46,7 +47,10 @@ describe('OptionValueImagesService', () => {
     await expect(
       svc.replaceForOptionValue('co-1', 'prod-1', {
         optionValueId: 'val-navy',
-        imageIds: Array.from({ length: 26 }, (_, i) => `img-${i}`),
+        imageIds: Array.from(
+          { length: MAX_VARIABLE_PRODUCT_PHOTOS + 1 },
+          (_, i) => `img-${i}`,
+        ),
       }),
     ).rejects.toThrow(BadRequestException);
   });

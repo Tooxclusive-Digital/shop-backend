@@ -58,6 +58,7 @@ import {
   assertVideoObjectWithinLimit,
   galleryPositions,
   isVideoMime,
+  maxProductPhotos,
   mediaExtension,
   photosOnly,
   pickDefaultPhoto,
@@ -357,7 +358,7 @@ export class ProductsService {
     // Variable products need headroom for one photo per colour/variant,
     // assigned via the variant image picker — not just a single shared photo.
     const productType = dto.productType ?? 'simple';
-    const maxImages = productType === 'variable' ? 25 : 9;
+    const maxImages = maxProductPhotos(productType);
 
     // The one video a product may have doesn't count towards its photos.
     const photoCount = (dto.images ?? []).filter(
@@ -2243,7 +2244,7 @@ export class ProductsService {
       // ---------------------------------------------------------------------
       if (dto.images) {
         // Same headroom as createProduct — one photo per colour/variant.
-        const maxImages = nextProductType === 'variable' ? 25 : 9;
+        const maxImages = maxProductPhotos(nextProductType);
 
         const incoming = Array.isArray(dto.images) ? dto.images : [];
 

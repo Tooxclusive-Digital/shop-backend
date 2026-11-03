@@ -33,6 +33,7 @@ import {
   media,
   appointments,
   pickupLocations,
+  stores,
 } from 'src/infrastructure/drizzle/schema';
 
 // Fallback image for default variants that have no image of their own.
@@ -57,6 +58,9 @@ import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
 import { orderAddressFromSaved } from './order-address';
 import { assertOrderTotalsEditable } from './order-status-rules';
 import { toStorefrontOrderView } from './storefront-order-view';
+
+/** Thrown to roll back getFulfilmentOptions' dry run of a fulfilment. */
+class DryRunRollback extends Error {}
 
 @Injectable()
 export class OrdersService {
@@ -918,8 +922,9 @@ export class OrdersService {
   }
 
   // ─────────────────────────────────────────────
-  // Direct fulfillment (self-serve tiers only — Starter/Growth/Pro).
-  // Enterprise accounts must use the two-step dispatch workflow.
+  // Direct fulfillment. Self-serve tiers (Starter/Growth/Pro) always;
+  // Enterprise only where the order's store allows it — otherwise
+  // Enterprise uses the two-step dispatch workflow.
   // ─────────────────────────────────────────────
   async fulfillOrder(
     companyId: string,
@@ -927,22 +932,14 @@ export class OrdersService {
     user?: User,
     ip?: string,
   ) {
-    // Plan guard — Enterprise accounts must go through dispatch. Was
-    // previously checking planName === 'Custom', a string that matched no
-    // real plan (the actual Enterprise plan name is 'Enterprise' — see
-    // ENTERPRISE_PLAN_NAME), so this gate never actually fired.
-    const [sub] = await this.db
-      .select({ planName: subscriptionPlans.name })
-      .from(companySubscriptions)
-      .innerJoin(
-        subscriptionPlans,
-        eq(companySubscriptions.planId, subscriptionPlans.id),
-      )
-      .where(eq(companySubscriptions.companyId, companyId))
-      .limit(1)
-      .execute();
-
-    if (isEnterprisePlan(sub?.planName)) {
+    // Plan guard — Enterprise accounts go through dispatch unless the
+    // order's store has stores.direct_fulfilment_enabled on. The strict
+    // stock check at the origin below applies either way.
+    const { directAllowed } = await this.directFulfilmentPolicy(
+      companyId,
+      orderId,
+    );
+    if (!directAllowed) {
       throw new BadRequestException(
         'Enterprise plan accounts use the dispatch workflow. Ask your warehouse team to confirm the dispatch.',
       );
@@ -964,55 +961,7 @@ export class OrdersService {
         );
       }
 
-      const origin = (order as any).originInventoryLocationId as string | null;
-      if (!origin) {
-        throw new BadRequestException(
-          'Order is missing an inventory location — cannot deduct stock',
-        );
-      }
-
-      const note = `Reserved for direct fulfillment of order ${(order as any).orderNumber ?? orderId}`;
-
-      // Holds the sweep expired (then reinstated with a shortfall) must be
-      // back in place before shipping — strict, since what isn't in stock
-      // can't be fulfilled.
-      await this.stock.reReserveExpiredInTx(tx, companyId, orderId, {
-        strict: true,
-        note,
-      });
-
-      // An order that already holds stock is fulfilled from exactly those
-      // reservation rows — for bundles they are the component variants
-      // checkout reserved, not the order's lines, and re-reserving by line
-      // failed on the bundle product itself. Only an order holding nothing
-      // (payment_first, or older data) reserves from its lines first,
-      // summed per variant.
-      if (
-        !(await this.stock.hasActiveReservationsInTx(tx, companyId, orderId))
-      ) {
-        const items = await tx
-          .select()
-          .from(orderItems)
-          .where(
-            and(
-              eq(orderItems.companyId, companyId),
-              eq(orderItems.orderId, orderId),
-            ),
-          )
-          .execute();
-
-        for (const [variantId, qty] of sumQtyByVariant(items)) {
-          await this.stock.reserveForOrderInTx(
-            tx,
-            companyId,
-            orderId,
-            origin,
-            variantId,
-            qty,
-            note,
-          );
-        }
-      }
+      await this.reserveForDirectFulfilmentInTx(tx, companyId, order);
 
       await this.stock.fulfillOrderReservationsInTx(tx, companyId, orderId);
 
@@ -1074,6 +1023,170 @@ export class OrdersService {
     }
 
     return result;
+  }
+
+  /**
+   * Holds every unit the order needs at its origin location, so it can be
+   * fulfilled from there: re-reserves holds the sweep expired, then (for
+   * an order holding nothing) reserves its lines. Strict — throws
+   * BadRequestException when the origin is short. Shared by fulfillOrder
+   * and getFulfilmentOptions' rolled-back dry run, so the order page and
+   * the fulfilment itself can't disagree about stock.
+   */
+  private async reserveForDirectFulfilmentInTx(
+    tx: db,
+    companyId: string,
+    order: typeof orders.$inferSelect,
+  ) {
+    const orderId = order.id;
+    const origin = (order as any).originInventoryLocationId as string | null;
+    if (!origin) {
+      throw new BadRequestException(
+        'Order is missing an inventory location — cannot deduct stock',
+      );
+    }
+
+    const note = `Reserved for direct fulfillment of order ${(order as any).orderNumber ?? orderId}`;
+
+    // Holds the sweep expired (then reinstated with a shortfall) must be
+    // back in place before shipping — strict, since what isn't in stock
+    // can't be fulfilled.
+    await this.stock.reReserveExpiredInTx(tx, companyId, orderId, {
+      strict: true,
+      note,
+    });
+
+    // An order that already holds stock is fulfilled from exactly those
+    // reservation rows — for bundles they are the component variants
+    // checkout reserved, not the order's lines, and re-reserving by line
+    // failed on the bundle product itself. Only an order holding nothing
+    // (payment_first, or older data) reserves from its lines first,
+    // summed per variant.
+    if (!(await this.stock.hasActiveReservationsInTx(tx, companyId, orderId))) {
+      const items = await tx
+        .select()
+        .from(orderItems)
+        .where(
+          and(
+            eq(orderItems.companyId, companyId),
+            eq(orderItems.orderId, orderId),
+          ),
+        )
+        .execute();
+
+      for (const [variantId, qty] of sumQtyByVariant(items)) {
+        await this.stock.reserveForOrderInTx(
+          tx,
+          companyId,
+          orderId,
+          origin,
+          variantId,
+          qty,
+          note,
+        );
+      }
+    }
+  }
+
+  /**
+   * Whether an order may be fulfilled directly: always on plans without
+   * dispatch; on Enterprise (which uses dispatch) only when the order's
+   * store has direct fulfilment switched on.
+   */
+  private async directFulfilmentPolicy(companyId: string, orderId: string) {
+    const [sub] = await this.db
+      .select({ planName: subscriptionPlans.name })
+      .from(companySubscriptions)
+      .innerJoin(
+        subscriptionPlans,
+        eq(companySubscriptions.planId, subscriptionPlans.id),
+      )
+      .where(eq(companySubscriptions.companyId, companyId))
+      .limit(1)
+      .execute();
+    const usesDispatch = isEnterprisePlan(sub?.planName);
+    if (!usesDispatch) return { usesDispatch, directAllowed: true };
+
+    const [row] = await this.db
+      .select({ enabled: stores.directFulfilmentEnabled })
+      .from(orders)
+      .innerJoin(stores, eq(stores.id, orders.storeId))
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .limit(1)
+      .execute();
+    return { usesDispatch, directAllowed: row?.enabled === true };
+  }
+
+  /**
+   * What the order page may offer: dispatch (Enterprise), direct
+   * fulfilment, or both — and whether the origin location has the stock
+   * right now. The stock answer runs fulfillOrder's own reservation in a
+   * transaction that is always rolled back, so nothing is held or moved.
+   */
+  async getFulfilmentOptions(companyId: string, orderId: string) {
+    const [order] = await this.db
+      .select()
+      .from(orders)
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .limit(1)
+      .execute();
+    if (!order) throw new NotFoundException('Order not found');
+
+    const { usesDispatch, directAllowed } = await this.directFulfilmentPolicy(
+      companyId,
+      orderId,
+    );
+
+    let stockAtOrigin: boolean | null = null;
+    let reason: string | null = null;
+    if (
+      directAllowed &&
+      (order.status === 'paid' || order.status === 'lay_buy')
+    ) {
+      try {
+        await this.db.transaction(async (tx) => {
+          const [locked] = await tx
+            .select()
+            .from(orders)
+            .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+            .for('update')
+            .execute();
+          await this.reserveForDirectFulfilmentInTx(tx, companyId, locked);
+          throw new DryRunRollback();
+        });
+      } catch (err) {
+        if (err instanceof DryRunRollback) {
+          stockAtOrigin = true;
+        } else if (err instanceof BadRequestException) {
+          stockAtOrigin = false;
+          reason = await this.shortAtOriginReason(companyId, order);
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    return { usesDispatch, directAllowed, stockAtOrigin, reason };
+  }
+
+  private async shortAtOriginReason(
+    companyId: string,
+    order: typeof orders.$inferSelect,
+  ) {
+    const origin = (order as any).originInventoryLocationId as string | null;
+    if (!origin) return 'This order has no location to ship from.';
+    const [loc] = await this.db
+      .select({ name: inventoryLocations.name })
+      .from(inventoryLocations)
+      .where(
+        and(
+          eq(inventoryLocations.companyId, companyId),
+          eq(inventoryLocations.id, origin),
+        ),
+      )
+      .limit(1)
+      .execute();
+    return `Not enough stock at ${loc?.name?.trim() || 'its location'} for this order.`;
   }
 
   async cancel(

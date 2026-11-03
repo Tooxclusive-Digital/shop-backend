@@ -946,4 +946,35 @@ export class StoresService {
 
 function bookingsInUseReason(count: number) {
   return `${count} upcoming appointment${count === 1 ? '' : 's'} at this store. Cancel or complete ${count === 1 ? 'it' : 'them'} before turning bookings off.`;
+
+  /**
+   * Whether staff at this store may fulfil orders straight away rather
+   * than through dispatch. Only Enterprise accounts use dispatch; the
+   * admin shows the switch to them alone.
+   */
+  async getDirectFulfilmentSwitch(companyId: string, storeId: string) {
+    const [store] = await this.db
+      .select({ enabled: stores.directFulfilmentEnabled })
+      .from(stores)
+      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+      .limit(1)
+      .execute();
+    if (!store) throw new NotFoundException('Store not found');
+    return { storeId, enabled: store.enabled === true };
+  }
+
+  async setDirectFulfilmentEnabled(
+    companyId: string,
+    storeId: string,
+    enabled: boolean,
+  ) {
+    await this.getStoreById(companyId, storeId);
+    await this.db
+      .update(stores)
+      .set({ directFulfilmentEnabled: enabled, updatedAt: new Date() })
+      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+      .execute();
+    await this.cache.bumpCompanyVersion(companyId);
+    return { storeId, enabled };
+  }
 }

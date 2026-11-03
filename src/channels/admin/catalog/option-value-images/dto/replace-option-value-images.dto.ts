@@ -1,4 +1,5 @@
 import { ArrayMaxSize, IsArray, IsUUID } from 'class-validator';
+import { MAX_VARIABLE_PRODUCT_PHOTOS } from 'src/domains/catalog/utils/product-media';
 
 export class ReplaceOptionValueImagesDto {
   /**
@@ -11,7 +12,7 @@ export class ReplaceOptionValueImagesDto {
    * value", which falls the gallery back to the product's own images.
    */
   @IsArray()
-  @ArrayMaxSize(25)
+  @ArrayMaxSize(MAX_VARIABLE_PRODUCT_PHOTOS)
   // v7, not v4: ids come from uuidv7() (see infrastructure/drizzle/id).
   @IsUUID('7', { each: true })
   imageIds: string[];

@@ -57,6 +57,15 @@ const TZ = 'Africa/Lagos';
 // Real merchants: not demo stores, not deleted.
 const INCLUDED = sql`(select id from companies where not is_demo and deleted_at is null)`;
 
+// History a merchant brought from another platform (LSA home's Shopify
+// orders and their payments, imported by SQL on 3 Nov 2026) is theirs to
+// see, but it never went through SalesCenta, so it isn't counted here.
+// Imported orders carry source_type 'shopify'; their payments carry
+// meta.importedFrom. A payment taken in SalesCenta on an imported order
+// still counts.
+const NOT_IMPORTED_ORDER = sql`coalesce(o.source_type, '') <> 'shopify'`;
+const NOT_IMPORTED_PAYMENT = sql`p.meta->>'importedFrom' IS NULL`;
+
 const list = (values: string[]) =>
   sql.join(
     values.map((v) => sql`${v}`),
@@ -99,6 +108,7 @@ export class PlatformMetricsService {
                p.currency, count(*)::int AS n, coalesce(sum(p.amount_minor), 0)::bigint AS amount_minor
         FROM payments p
         WHERE p.status = 'succeeded' AND p.company_id IN ${INCLUDED}
+          AND ${NOT_IMPORTED_PAYMENT}
         GROUP BY 1, 2
       `),
       this.rows<{
@@ -113,6 +123,7 @@ export class PlatformMetricsService {
                o.currency, o.channel, o.status, count(*)::int AS n, coalesce(sum(o.total), 0) AS total
         FROM orders o
         WHERE o.created_at IS NOT NULL AND o.company_id IN ${INCLUDED}
+          AND ${NOT_IMPORTED_ORDER}
         GROUP BY 1, 2, 3, 4
       `),
       this.rows<{ currency: string; n: number; paid_minor: string }>(sql`
@@ -143,6 +154,7 @@ export class PlatformMetricsService {
         SELECT p.company_id, p.currency, coalesce(sum(p.amount_minor), 0)::bigint AS amount_minor
         FROM payments p
         WHERE p.status = 'succeeded' AND p.company_id IN ${INCLUDED}
+          AND ${NOT_IMPORTED_PAYMENT}
         GROUP BY 1, 2
       `),
       this.rows<{

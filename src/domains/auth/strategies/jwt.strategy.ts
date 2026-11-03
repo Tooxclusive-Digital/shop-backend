@@ -15,13 +15,10 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
   ) {
     const secret = config.get<string>('JWT_SECRET');
     super({
-      jwtFromRequest: ExtractJwt.fromExtractors([
-        ExtractJwt.fromAuthHeaderAsBearerToken(),
-        (request: any) =>
-          request?.cookies?.Authentication ||
-          request?.Authentication ||
-          request?.headers.Authentication,
-      ]),
+      // Bearer header only. A token read from a cookie would be sent by the
+      // browser on its own, and CORS lets merchants' store domains call
+      // the API, so any of them could act as a signed-in admin.
+      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
       secretOrKey: secret,
     });

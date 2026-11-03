@@ -21,7 +21,6 @@ import {
   type ProductWithRelations,
 } from '../mappers/product.mapper';
 import { getEffectivePrice } from '../utils/pricing';
-import { toCdnUrl } from 'src/infrastructure/cdn/to-cdn-url';
 import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
 import { BundleComponentSelection } from '../input/bundle-component-selection.type';
 import { applyBundleListingSummaries } from '../mappers/bundle-listing.mapper';
@@ -596,7 +595,7 @@ export class BundleAvailabilityService {
           name: product.name,
           slug: product.slug,
           image: img
-            ? { id: img.id, src: toCdnUrl(img.url), alt: img.altText ?? null }
+            ? { id: img.id, src: img.url ?? '', alt: img.altText ?? null }
             : null,
           quantity: row.quantity,
           attributes,

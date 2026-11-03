@@ -14,7 +14,6 @@ import {
   productReviews,
 } from 'src/infrastructure/drizzle/schema';
 import { AwsService } from 'src/infrastructure/aws/aws.service'; // must have uploadFilePath
-import { toCdnUrl } from 'src/infrastructure/cdn/to-cdn-url';
 import { ExportUtil } from 'src/infrastructure/exports/export.util';
 import { photosOnly } from 'src/domains/catalog/utils/product-media';
 
@@ -227,7 +226,7 @@ export class ProductsReportService {
     const imageUrlsByProduct = new Map<string, string[]>();
     for (const r of imageRows) {
       const list = imageUrlsByProduct.get(r.productId) ?? [];
-      list.push(r.url ? toCdnUrl(r.url) : '');
+      list.push(r.url ? (r.url ?? '') : '');
       imageUrlsByProduct.set(r.productId, list.filter(Boolean));
     }
 
@@ -272,9 +271,7 @@ export class ProductsReportService {
         average_rating: Number(ratings.average_rating ?? 0).toFixed(2),
         rating_count: Number(ratings.rating_count ?? 0),
 
-        default_image_url: p?.defaultImageUrl
-          ? toCdnUrl(p.defaultImageUrl)
-          : '',
+        default_image_url: p?.defaultImageUrl ? (p.defaultImageUrl ?? '') : '',
         image_urls: (imageUrlsByProduct.get(v.productId) ?? []).join(', '),
 
         category_names: (catNamesByProduct.get(v.productId) ?? []).join(', '),

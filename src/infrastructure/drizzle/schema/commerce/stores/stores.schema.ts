@@ -40,6 +40,17 @@ export const stores = pgTable(
      */
     bookingsEnabled: boolean('bookings_enabled').notNull().default(false),
 
+    /**
+     * Enterprise accounts send paid orders through dispatch (an inventory
+     * manager confirms before stock leaves). On, staff at this store may
+     * also fulfil an order straight away when its origin location has
+     * the stock, as other plans do; dispatch stays available beside it.
+     * Ignored for other plans, which always fulfil directly.
+     */
+    directFulfilmentEnabled: boolean('direct_fulfilment_enabled')
+      .notNull()
+      .default(false),
+
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { mode: 'date' }).notNull().defaultNow(),
     deletedAt: timestamp('deleted_at', { mode: 'date' }),

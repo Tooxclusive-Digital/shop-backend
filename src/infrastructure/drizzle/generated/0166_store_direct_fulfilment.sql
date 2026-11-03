@@ -1,0 +1,1 @@
+ALTER TABLE "stores" ADD COLUMN "direct_fulfilment_enabled" boolean DEFAULT false NOT NULL;

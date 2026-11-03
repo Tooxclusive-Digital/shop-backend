@@ -30,6 +30,7 @@ import {
   isReservedDomain,
   reservedDomainMessage,
 } from 'src/domains/commerce/stores/reserved-subdomains';
+import { refreshStoreDomainHosts } from 'src/infrastructure/cors/store-domain-hosts';
 
 @Injectable()
 export class SetupService {
@@ -360,6 +361,9 @@ export class SetupService {
     });
 
     await this.cache.bumpCompanyVersion(companyId);
+
+    // So the new domain passes CORS here now, not at the next refresh.
+    void refreshStoreDomainHosts(this.db).catch(() => undefined);
 
     if (user && ip) {
       await this.auditService.logAction({

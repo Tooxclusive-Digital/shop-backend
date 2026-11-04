@@ -78,7 +78,11 @@ describe('ManualOrdersService.syncInvoiceAfterItems', () => {
   });
 
   it('recalculates the order after creating its first invoice', async () => {
-    results = [[], [{ id: 'order-1', storeId: 'store-1', currency: 'NGN' }]];
+    results = [
+      [],
+      [{ id: 'order-1', storeId: 'store-1', currency: 'NGN' }],
+      [{ id: 'item-1' }],
+    ];
 
     await service.syncInvoiceAfterItems('company-1', 'order-1', {
       tx,
@@ -87,6 +91,43 @@ describe('ManualOrdersService.syncInvoiceAfterItems', () => {
 
     expect(invoiceService.createDraftFromOrder).toHaveBeenCalledTimes(1);
     runsAfter(invoiceService.createDraftFromOrder);
+  });
+
+  it('creates the first invoice when the order has only custom lines', async () => {
+    results = [
+      [],
+      [{ id: 'order-1', storeId: 'store-1', currency: 'NGN' }],
+      [],
+      [{ id: 'custom-1' }],
+    ];
+
+    await service.syncInvoiceAfterItems('company-1', 'order-1', {
+      tx,
+      skipPlanGate: true,
+    });
+
+    expect(invoiceService.createDraftFromOrder).toHaveBeenCalledTimes(1);
+  });
+
+  // Changing an empty order's fulfilment location re-syncs its invoice,
+  // and creating one for an order with no lines threw "Order has no items".
+  it('creates no invoice for an order with no lines yet', async () => {
+    results = [
+      [],
+      [{ id: 'order-1', storeId: 'store-1', currency: 'NGN' }],
+      [],
+      [],
+    ];
+
+    const invoice = await service.syncInvoiceAfterItems(
+      'company-1',
+      'order-1',
+      { tx, skipPlanGate: true },
+    );
+
+    expect(invoice).toBeNull();
+    expect(invoiceService.createDraftFromOrder).not.toHaveBeenCalled();
+    expect(recalc).not.toHaveBeenCalled();
   });
 
   it('leaves the order alone when invoicing is off', async () => {

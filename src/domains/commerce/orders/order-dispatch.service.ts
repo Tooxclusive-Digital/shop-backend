@@ -11,6 +11,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   companyRoles,
+  customers,
   inventoryItems,
   inventoryLocations,
   orderDispatches,
@@ -599,7 +600,8 @@ export class OrderDispatchService {
         dispatch: orderDispatches,
         orderNumber: orders.orderNumber,
         orderStatus: orders.status,
-        customerId: orders.customerId,
+        // From the join, so a deleted customer comes back null.
+        customerId: customers.id,
         shippingAddress: orders.shippingAddress,
         total: orders.total,
         currency: orders.currency,
@@ -626,6 +628,13 @@ export class OrderDispatchService {
         inventoryLocations,
         eq(inventoryLocations.id, orders.originInventoryLocationId),
       )
+      .leftJoin(
+        customers,
+        and(
+          eq(customers.companyId, companyId),
+          eq(customers.id, orders.customerId),
+        ),
+      )
       .where(
         and(
           eq(orderDispatches.companyId, companyId),
@@ -644,6 +653,7 @@ export class OrderDispatchService {
       total: r.total ?? null,
       originLocationName: r.originLocationName ?? null,
       itemCount: Number(r.itemCount ?? 0),
+      customerId: r.customerId ?? null,
       customerName: r.shippingAddress
         ? [
             (r.shippingAddress as any)?.firstName,

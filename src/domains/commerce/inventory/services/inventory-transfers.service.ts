@@ -50,7 +50,7 @@ export type TransferActivity = {
   kind: 'created' | 'status' | 'items' | 'updated';
   fromStatus: string | null;
   toStatus: string | null;
-  /** The note given with a status change. */
+  /** The note given when it was created or its status changed. */
   note: string | null;
   /** On 'created', the lines it started with; on 'items', what changed. */
   itemChanges: TransferActivityItemChange[];
@@ -294,6 +294,8 @@ export class InventoryTransfersService {
           fromLocationId: dto.fromLocationId,
           toLocationId: dto.toLocationId,
           items: dto.items,
+          // A later status change can replace the transfer's note.
+          ...(dto.notes ? { notes: dto.notes } : {}),
         },
       });
     }
@@ -593,13 +595,15 @@ export class InventoryTransfersService {
       const changes = changesOf(log.changes);
       const by =
         [log.firstName, log.lastName].filter(Boolean).join(' ') || null;
+      const note =
+        typeof changes.notes === 'string' ? changes.notes.trim() : '';
       const base = {
         id: log.id,
         at: log.timestamp,
         by,
         fromStatus: null,
         toStatus: null,
-        note: null,
+        note: note || null,
         itemChanges: [],
       };
 
@@ -626,8 +630,6 @@ export class InventoryTransfersService {
       }
 
       if (typeof changes.afterStatus === 'string') {
-        const note =
-          typeof changes.notes === 'string' ? changes.notes.trim() : '';
         return {
           ...base,
           kind: 'status',
@@ -636,7 +638,6 @@ export class InventoryTransfersService {
               ? changes.beforeStatus
               : null,
           toStatus: changes.afterStatus,
-          note: note || null,
         };
       }
 

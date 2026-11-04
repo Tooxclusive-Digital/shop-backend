@@ -1,10 +1,10 @@
 /**
  * A transfer's audit trail on its detail endpoint: newest first, each entry
- * naming who did it; status changes carry the note given with them; and
- * an items edit says what changed against the list before it, not the
- * whole new list. A transfer whose creation predates the log reports its
- * first edit with unknown earlier quantities, and another company's
- * transfer stays out of reach.
+ * naming who did it; creation and status changes carry the note given with
+ * them; and an items edit says what changed against the list before it,
+ * not the whole new list. A transfer whose creation predates the log
+ * reports its first edit with unknown earlier quantities, and another
+ * company's transfer stays out of reach.
  */
 import { randomUUID } from 'crypto';
 import { NotFoundException } from '@nestjs/common';
@@ -115,6 +115,7 @@ describe('transfer activity', () => {
     // As the service writes them: the request's own item list, which may
     // repeat a variant.
     await log(transfer, '2026-11-01T09:00:00Z', 'create', {
+      notes: 'For the Ikoyi window',
       items: [
         { productVariantId: green, quantity: 2 },
         { productVariantId: green, quantity: 3 },
@@ -160,7 +161,7 @@ describe('transfer activity', () => {
     expect(activity.every((a) => a.by === 'Amaka Obi')).toBe(true);
   });
 
-  it('keeps the note given with a status change', async () => {
+  it('keeps the note given at creation and with a status change', async () => {
     const { activity } = await service.getTransferById(t.a.companyId, transfer);
 
     expect(activity[1]).toMatchObject({
@@ -169,6 +170,8 @@ describe('transfer activity', () => {
       note: 'Driver collected at 11',
     });
     expect(activity[0].note).toBeNull();
+    // The note it was created with survives the one that replaced it.
+    expect(activity[3].note).toBe('For the Ikoyi window');
   });
 
   it('says what an items edit changed against the list before it', async () => {

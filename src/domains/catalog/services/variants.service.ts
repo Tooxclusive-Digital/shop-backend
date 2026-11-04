@@ -545,10 +545,9 @@ export class VariantsService {
     const cacheKey = [
       'products',
       'variants',
-      // v4: categoryIds added to the response shape — bumped so a
-      // cached v3 entry (no categoryIds field) is never served to a
-      // client expecting it.
-      'pos-search-v4',
+      // v5: search matches the barcode too — bumped so a cached v4
+      // result for a scanned code (searched without it) isn't served.
+      'pos-search-v5',
       'store',
       storeId,
       'location',
@@ -585,8 +584,12 @@ export class VariantsService {
 
         const tokenConditions = tokens.map((token) => {
           const q = `%${token}%`;
+          // The barcode too: it's what a scanner types, and it can differ
+          // from the SKU (renaming a colour changes the SKU, never a
+          // printed label's code).
           return or(
             ilike(productVariants.sku, q),
+            ilike(productVariants.barcode, q),
             ilike(productVariants.title, q),
             ilike(products.name, q),
             sql`concat_ws(' ', ${products.name}, ${productVariants.title}, ${productVariants.sku}) ILIKE ${q}`,

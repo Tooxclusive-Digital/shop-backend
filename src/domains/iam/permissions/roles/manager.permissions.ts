@@ -53,6 +53,7 @@ export const ManagerPermissions = [
   'locations.create',
   'locations.update',
   'locations.delete',
+  'locations.all',
   'inventory.locations.assign', // Assign locations to stores
 
   // Inventory Transfers

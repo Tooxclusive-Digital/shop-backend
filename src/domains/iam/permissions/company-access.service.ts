@@ -104,12 +104,14 @@ export class CompanyAccessService {
           displayName: companyRoles.displayName,
           // The role works at every location (locations.all), so the Team
           // pages show that instead of location checkboxes.
+          // Spelled out: inside a single-table select drizzle writes columns
+          // unqualified, and "id" would be ambiguous with permissions.id.
           allLocations: sql<boolean>`exists (
-            select 1 from ${companyRolePermissions}
-            inner join ${permissions}
-              on ${permissions.id} = ${companyRolePermissions.permissionId}
-            where ${companyRolePermissions.companyRoleId} = ${companyRoles.id}
-              and ${permissions.key} = 'locations.all'
+            select 1
+              from company_role_permissions crp
+              join permissions p on p.id = crp.permission_id
+             where crp.company_role_id = "company_roles"."id"
+               and p.key = 'locations.all'
           )`,
         })
         .from(companyRoles)

@@ -1999,6 +1999,36 @@ export class ManualOrdersService {
 
       if (!order) throw new NotFoundException('Order not found');
 
+      // Nothing to bill yet. Edits to an empty order (its fulfilment
+      // location, discount, shipping) used to fail here with "Order has
+      // no items" from createDraftFromOrder, after the edit itself had
+      // already saved. The invoice is created once a line is added.
+      const [line] = await tx
+        .select({ id: orderItems.id })
+        .from(orderItems)
+        .where(
+          and(
+            eq(orderItems.companyId, companyId),
+            eq(orderItems.orderId, orderId),
+          ),
+        )
+        .limit(1)
+        .execute();
+      const [customLine] = line
+        ? [line]
+        : await tx
+            .select({ id: orderCustomItems.id })
+            .from(orderCustomItems)
+            .where(
+              and(
+                eq(orderCustomItems.companyId, companyId),
+                eq(orderCustomItems.orderId, orderId),
+              ),
+            )
+            .limit(1)
+            .execute();
+      if (!line && !customLine) return null;
+
       invoice = await this.invoiceService.createDraftFromOrder(
         {
           orderId,

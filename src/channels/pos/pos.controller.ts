@@ -1,4 +1,12 @@
-import { Controller, Get, Post, Query, UseGuards, Body } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Query,
+  UseGuards,
+  Body,
+  Headers,
+} from '@nestjs/common';
 import { User } from 'src/domains/iam/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../admin/common/guards/jwt-auth.guard';
@@ -7,6 +15,7 @@ import { RequirePlanFeature } from '../admin/common/decorator/require-plan-featu
 import { CurrentUser } from '../admin/common/decorator/current-user.decorator';
 import { POSService } from 'src/domains/commerce/orders/pos.service';
 import { POSCheckoutDto } from './dto/pos-checkout.dto';
+import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
 
 /**
  * POS channel — the mobile till and the admin web till's own POS surface
@@ -29,12 +38,25 @@ import { POSCheckoutDto } from './dto/pos-checkout.dto';
 @UseGuards(JwtAuthGuard, PlanGuard)
 @RequirePlanFeature('pos')
 export class POSController extends BaseController {
-  constructor(private readonly posService: POSService) {
+  constructor(
+    private readonly posService: POSService,
+    private readonly locationAccess: LocationAccessService,
+  ) {
     super();
   }
 
   @Post('pos-checkout')
-  async checkout(@CurrentUser() user: User, @Body() dto: POSCheckoutDto) {
+  async checkout(
+    @CurrentUser() user: User,
+    @Body() dto: POSCheckoutDto,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    // Sells only from one of the cashier's locations.
+    await this.locationAccess.assertCanActAt(
+      user,
+      userAgent,
+      dto.originInventoryLocationId,
+    );
     return this.posService.checkout(user.companyId, dto, user);
   }
 

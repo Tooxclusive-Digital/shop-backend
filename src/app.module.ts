@@ -7,6 +7,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { ScheduleModule } from '@nestjs/schedule';
 import { DomainsModule } from './domains/domains.module';
 import { CacheModule } from './infrastructure/cache/cache.module';
+import { LocationAccessModule } from './domains/iam/location-access/location-access.module';
 import { ThrottlerModule, seconds } from '@nestjs/throttler';
 import { ChannelsModule } from './channels/channels.module';
 import { APP_INTERCEPTOR } from '@nestjs/core';
@@ -26,6 +27,7 @@ import { CorsModule } from './infrastructure/cors/cors.module';
     DrizzleModule,
     LoggerModule,
     CacheModule,
+    LocationAccessModule,
     DomainEventsModule,
     CorsModule,
     ConfigModule.forRoot({

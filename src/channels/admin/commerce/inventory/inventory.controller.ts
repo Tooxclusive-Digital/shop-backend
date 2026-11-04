@@ -11,8 +11,10 @@ import {
   SetMetadata,
   UseGuards,
   Query,
+  Headers,
 } from '@nestjs/common';
 import { User } from 'src/domains/iam/types/user.type';
+import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import {
   AdjustInventoryLevelDto,
@@ -44,6 +46,7 @@ export class InventoryController extends BaseController {
     private readonly transfersService: InventoryTransfersService,
     private readonly svc: InventoryLedgerService,
     private readonly inventoryReportService: InventoryReportService,
+    private readonly locationAccess: LocationAccessService,
   ) {
     super();
   }
@@ -147,11 +150,13 @@ export class InventoryController extends BaseController {
   // ----------------- Inventory Items (stock) -----------------
   @Patch('items/level')
   @SetMetadata('permissions', ['inventory.items.update', 'inventory.adjust'])
-  setInventoryLevel(
+  async setInventoryLevel(
     @CurrentUser() user: User,
     @Body() dto: SetInventoryLevelDto,
     @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
   ) {
+    await this.locationAccess.assertCanActAt(user, userAgent, dto.locationId);
     return this.stockService.setInventoryLevel(
       user.companyId,
       dto.productVariantId,
@@ -165,11 +170,13 @@ export class InventoryController extends BaseController {
 
   @Patch('items/adjust')
   @SetMetadata('permissions', ['inventory.items.update', 'inventory.adjust'])
-  adjustInventoryLevel(
+  async adjustInventoryLevel(
     @CurrentUser() user: User,
     @Body() dto: AdjustInventoryLevelDto,
     @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
   ) {
+    await this.locationAccess.assertCanActAt(user, userAgent, dto.locationId);
     return this.stockService.adjustInventoryLevel(
       user.companyId,
       dto.productVariantId,
@@ -223,11 +230,18 @@ export class InventoryController extends BaseController {
   @Post('transfers')
   @RequirePlanFeature('multiLocation')
   @SetMetadata('permissions', ['inventory.transfers.create'])
-  createTransfer(
+  async createTransfer(
     @CurrentUser() user: User,
     @Body() dto: CreateTransferDto,
     @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
   ) {
+    // Stock goes out only from the person's own locations; any can receive.
+    await this.locationAccess.assertCanActAt(
+      user,
+      userAgent,
+      dto.fromLocationId,
+    );
     return this.transfersService.createTransfer(user.companyId, dto, user, ip);
   }
 

@@ -9,6 +9,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { companies } from '../companies/companies.schema';
 import { companyRoles } from './company-roles.schema';
+import { inventoryLocations } from '../commerce/inventory/inventory-locations.schema';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 
 export const users = pgTable(
@@ -53,6 +54,14 @@ export const users = pgTable(
     onboardingCompleted: boolean('onboarding_completed')
       .notNull()
       .default(false),
+
+    // Where the person is working now, kept on the account so it follows
+    // them across devices (the admin used to keep the store in
+    // localStorage). Null means their home location.
+    currentLocationId: uuid('current_location_id').references(
+      () => inventoryLocations.id,
+      { onDelete: 'set null' },
+    ),
   },
   (table) => [
     uniqueIndex('uq_users_email').on(table.email),

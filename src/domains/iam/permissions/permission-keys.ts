@@ -58,6 +58,7 @@ export const PermissionKeys = [
   'locations.create',
   'locations.update',
   'locations.delete',
+  'locations.all', // Act at every location without being assigned, see every location's orders, switch a till's location
   'inventory.locations.assign', // Assign locations to stores
 
   // Inventory Transfers

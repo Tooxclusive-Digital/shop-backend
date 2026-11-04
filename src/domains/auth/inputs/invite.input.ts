@@ -12,6 +12,10 @@ export interface InviteUserInput {
   permissionIds?: string[]; // required if creating
 
   storeIds?: string[];
+
+  // Where they'll work; their stores are added to storeIds.
+  locationIds?: string[];
+  homeLocationId?: string;
 }
 
 export interface AcceptInviteInput {

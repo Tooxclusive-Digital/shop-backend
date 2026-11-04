@@ -5,7 +5,7 @@ import {
   Inject,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, sql, desc } from 'drizzle-orm';
+import { and, eq, sql, desc, type SQL } from 'drizzle-orm';
 import { STATUSES_KEPT_ON_FULL_PAYMENT } from 'src/domains/commerce/orders/order-status-rules';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
@@ -366,12 +366,61 @@ export class PaymentService {
 
   // Get Payments, List Payments, etc. can be added here
 
+  /**
+   * Payments newest first. With a store, its orders' payments plus those on
+   * its invoices that have no order. `q` matches the order #, invoice #,
+   * reference or customer name; `withCount` adds the total, for paging.
+   */
   async listPayments(companyId: string, filter: ListPaymentsQueryInput) {
-    const conditions = [eq(payments.companyId, companyId)];
+    const conditions: SQL[] = [eq(payments.companyId, companyId)];
+
+    // Who paid: the invoice's Bill To, else the linked customer, else the
+    // name on the order's address (a guest checkout).
+    const addressName = (address: typeof orders.shippingAddress) =>
+      sql`nullif(trim(concat_ws(' ', ${address}->>'firstName', ${address}->>'lastName')), '')`;
+    const customerName = sql<string | null>`coalesce(
+      nullif(trim(${invoices.customerSnapshot}->>'name'), ''),
+      nullif(trim(${customers.displayName}), ''),
+      ${addressName(orders.shippingAddress)},
+      ${addressName(orders.billingAddress)}
+    )`;
 
     if (filter.invoiceId)
       conditions.push(eq(payments.invoiceId, filter.invoiceId));
     if (filter.orderId) conditions.push(eq(payments.orderId, filter.orderId));
+    if (filter.storeId)
+      conditions.push(
+        sql`coalesce(${orders.storeId}, ${invoices.storeId}) = ${filter.storeId}`,
+      );
+
+    const q = filter.q?.trim();
+    if (q) {
+      const like = `%${q}%`;
+      conditions.push(sql`(
+        ${orders.orderNumber} ILIKE ${like}
+        OR ${invoices.number} ILIKE ${like}
+        OR ${payments.reference} ILIKE ${like}
+        OR ${payments.providerRef} ILIKE ${like}
+        OR ${customerName} ILIKE ${like}
+      )`);
+    }
+
+    const where = and(...conditions);
+    const invoiceJoin = and(
+      eq(invoices.id, payments.invoiceId),
+      eq(invoices.companyId, payments.companyId),
+    );
+    const orderJoin = and(
+      eq(orders.id, payments.orderId),
+      eq(orders.companyId, payments.companyId),
+    );
+    const customerJoin = and(
+      eq(
+        customers.id,
+        sql`coalesce(${orders.customerId}, ${invoices.customerId})`,
+      ),
+      eq(customers.companyId, payments.companyId),
+    );
 
     let query = this.db
       .select({
@@ -405,45 +454,42 @@ export class PaymentService {
         // ── enriched from order ──
         orderNumber: orders.orderNumber,
         orderStatus: orders.status,
+
+        customerId: sql<
+          string | null
+        >`coalesce(${orders.customerId}, ${invoices.customerId})`,
+        customerName,
       })
       .from(payments)
-      .leftJoin(
-        invoices,
-        and(
-          eq(invoices.id, payments.invoiceId),
-          eq(invoices.companyId, payments.companyId),
-        ),
-      );
+      .leftJoin(invoices, invoiceJoin)
+      .leftJoin(orders, orderJoin)
+      .leftJoin(customers, customerJoin)
+      .where(where)
+      // id breaks ties so pages never repeat or skip a payment
+      .orderBy(desc(payments.createdAt), desc(payments.id))
+      .$dynamic();
 
-    if (filter.storeId) {
-      query = query
-        .innerJoin(
-          orders,
-          and(
-            eq(orders.id, payments.orderId),
-            eq(orders.companyId, payments.companyId),
-          ),
-        )
-        .where(and(...conditions, eq(orders.storeId, filter.storeId))) as any;
-    } else {
-      query = query
-        .leftJoin(
-          orders,
-          and(
-            eq(orders.id, payments.orderId),
-            eq(orders.companyId, payments.companyId),
-          ),
-        )
-        .where(and(...conditions)) as any;
-    }
+    if (filter.limit) query = query.limit(filter.limit);
+    if (filter.offset) query = query.offset(filter.offset);
 
-    // ── ordering + pagination ──
-    query = query.orderBy(desc(payments.createdAt)) as any;
+    const rows = await query.execute();
+    if (!filter.withCount) return rows;
 
-    if (filter.limit) query = query.limit(filter.limit) as any;
-    if (filter.offset) query = query.offset(filter.offset) as any;
+    const [{ count }] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(payments)
+      .leftJoin(invoices, invoiceJoin)
+      .leftJoin(orders, orderJoin)
+      .leftJoin(customers, customerJoin)
+      .where(where)
+      .execute();
 
-    return query.execute();
+    return {
+      rows,
+      count,
+      limit: filter.limit ?? null,
+      offset: filter.offset ?? 0,
+    };
   }
 
   /**

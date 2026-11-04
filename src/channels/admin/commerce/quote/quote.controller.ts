@@ -11,9 +11,11 @@ import {
   Query,
   SetMetadata,
   UseGuards,
+  Headers,
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { User } from 'src/domains/iam/types/user.type';
+import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
 import { CreateQuoteDto } from './dto/create-quote.dto';
 import { UpdateQuoteDto } from './dto/update-quote.dto';
 import { GetQuotesQueryDto } from './dto/get-quotes-query.dto';
@@ -35,6 +37,7 @@ export class QuoteController extends BaseController {
     private readonly quotePdfService: QuotePdfService,
     private readonly quoteBrandingService: QuoteBrandingService,
     private readonly quoteSendService: QuoteSendService,
+    private readonly locationAccess: LocationAccessService,
   ) {
     super();
   }
@@ -241,12 +244,18 @@ export class QuoteController extends BaseController {
    */
   @Post(':quoteId/convert-to-order')
   @SetMetadata('permissions', ['quotes.update']) // or better: ['quotes.convert']
-  convertQuoteToOrder(
+  async convertQuoteToOrder(
     @CurrentUser() user: User,
     @Param('quoteId') quoteId: string,
     @Body() dto: ConvertQuoteToManualOrderDto,
     @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
   ) {
+    await this.locationAccess.assertCanActAt(
+      user,
+      userAgent,
+      dto.originInventoryLocationId,
+    );
     return this.quoteService.convertToManualOrder(
       user.companyId,
       quoteId,

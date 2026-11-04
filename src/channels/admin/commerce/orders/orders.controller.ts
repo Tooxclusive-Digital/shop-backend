@@ -29,6 +29,7 @@ import {
   type OrderLocationScope,
 } from 'src/domains/commerce/orders/orders.service';
 import { ALL_LOCATIONS_PERMISSION } from 'src/domains/auth/services/user-locations.service';
+import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
 import { ManualOrdersService } from 'src/domains/commerce/orders/manual-orders.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { OrderDispatchService } from 'src/domains/commerce/orders/order-dispatch.service';
@@ -65,6 +66,7 @@ export class OrdersController extends BaseController {
     private readonly dispatch: OrderDispatchService,
     private readonly refunds: RefundsService,
     private readonly returnsService: ReturnsService,
+    private readonly locationAccess: LocationAccessService,
   ) {
     super();
   }
@@ -138,12 +140,19 @@ export class OrdersController extends BaseController {
   // outcome. 'exchange' resolution is rejected here — Phase 3.
   @Post('returns/:returnId/process')
   @SetMetadata('permissions', ['orders.refund'])
-  processReturn(
+  async processReturn(
     @CurrentUser() user: User,
     @Param('returnId') returnId: string,
     @Ip() ip: string,
     @Body() body: ProcessReturnDto,
+    @Headers('user-agent') userAgent?: string,
   ) {
+    // Restocks only into the person's own locations.
+    await this.locationAccess.assertCanActAt(
+      user,
+      userAgent,
+      ...(body.items ?? []).map((i) => i.restockLocationId),
+    );
     return this.returnsService.processReturn(
       user.companyId,
       returnId,
@@ -427,7 +436,9 @@ export class OrdersController extends BaseController {
     @Param('id') id: string,
     @Body() body: { locationId: string },
     @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
   ) {
+    await this.locationAccess.assertCanActAt(user, userAgent, body.locationId);
     const result = await this.manualOrdersService.changeOriginLocation(
       user.companyId,
       id,
@@ -499,11 +510,17 @@ export class OrdersController extends BaseController {
 
   @Post('manual')
   @SetMetadata('permissions', ['orders.manual.create'])
-  createManualOrder(
+  async createManualOrder(
     @CurrentUser() user: User,
     @Body() dto: CreateManualOrderDto,
     @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
   ) {
+    await this.locationAccess.assertCanActAt(
+      user,
+      userAgent,
+      dto.originInventoryLocationId,
+    );
     return this.manualOrdersService.createManualOrder(
       user.companyId,
       dto,

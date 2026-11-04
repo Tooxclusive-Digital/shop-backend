@@ -10,6 +10,7 @@ import {
   Ip,
   Patch,
   Delete,
+  Headers,
 } from '@nestjs/common';
 import { User } from 'src/domains/iam/types/user.type';
 import { ListOrdersDto } from './dto/list-orders.dto';
@@ -23,7 +24,11 @@ import { SetOrderDeliveryDto } from './dto/set-order-delivery.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PlanGuard } from '../../common/guards/plan.guard';
 import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
-import { OrdersService } from 'src/domains/commerce/orders/orders.service';
+import {
+  OrdersService,
+  type OrderLocationScope,
+} from 'src/domains/commerce/orders/orders.service';
+import { ALL_LOCATIONS_PERMISSION } from 'src/domains/auth/services/user-locations.service';
 import { ManualOrdersService } from 'src/domains/commerce/orders/manual-orders.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { OrderDispatchService } from 'src/domains/commerce/orders/order-dispatch.service';
@@ -37,6 +42,18 @@ import { CreateRefundDto } from './dto/create-refund.dto';
 import { ReturnsService } from 'src/domains/commerce/orders/returns.service';
 import { CreateReturnDto } from './dto/create-return.dto';
 import { ProcessReturnDto } from './dto/process-return.dto';
+
+/**
+ * Which orders a request may see: people see their own locations' orders
+ * (docs/location-access/plan.md). locations.all sees every one, and the
+ * Expo app is left as it was until its next release (no "Mozilla/" in
+ * its User-Agent, the same test as backend #179's plugin list).
+ */
+function orderScope(user: User, userAgent?: string): OrderLocationScope {
+  if (!userAgent?.includes('Mozilla/')) return null;
+  if (user.permissions?.includes(ALL_LOCATIONS_PERMISSION)) return null;
+  return { userId: user.id };
+}
 
 @Controller('orders')
 @UseGuards(JwtAuthGuard, PlanGuard)
@@ -58,8 +75,16 @@ export class OrdersController extends BaseController {
 
   @Get()
   @SetMetadata('permissions', ['orders.read'])
-  list(@CurrentUser() user: User, @Query() q: ListOrdersDto) {
-    return this.orders.listOrders(user.companyId, q);
+  list(
+    @CurrentUser() user: User,
+    @Query() q: ListOrdersDto,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    return this.orders.listOrders(
+      user.companyId,
+      q,
+      orderScope(user, userAgent),
+    );
   }
 
   // ✅ static routes before :id
@@ -68,8 +93,13 @@ export class OrdersController extends BaseController {
   getStatusCounts(
     @CurrentUser() user: User,
     @Query('storeId') storeId: string,
+    @Headers('user-agent') userAgent?: string,
   ) {
-    return this.orders.getStatusCounts(user.companyId, storeId);
+    return this.orders.getStatusCounts(
+      user.companyId,
+      storeId,
+      orderScope(user, userAgent),
+    );
   }
 
   // ✅ static routes before :id
@@ -165,8 +195,16 @@ export class OrdersController extends BaseController {
 
   @Get(':id')
   @SetMetadata('permissions', ['orders.read'])
-  get(@CurrentUser() user: User, @Param('id') id: string) {
-    return this.orders.getOrder(user.companyId, id);
+  get(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    return this.orders.getOrder(
+      user.companyId,
+      id,
+      orderScope(user, userAgent),
+    );
   }
 
   @Get(':id/dispatch')

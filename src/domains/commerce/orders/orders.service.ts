@@ -5,7 +5,17 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { aliasedTable, and, desc, eq, gte, ilike, or, sql } from 'drizzle-orm';
+import {
+  aliasedTable,
+  and,
+  desc,
+  eq,
+  gte,
+  ilike,
+  isNull,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
@@ -62,6 +72,25 @@ import { toStorefrontOrderView } from './storefront-order-view';
 /** Thrown to roll back getFulfilmentOptions' dry run of a fulfilment. */
 class DryRunRollback extends Error {}
 
+/**
+ * Whose orders a request may see (docs/location-access/plan.md): with a
+ * userId, only orders going out from one of that person's locations, plus
+ * orders with no location yet. Null: no limit (locations.all, or the Expo
+ * app until its next release).
+ */
+export type OrderLocationScope = { userId: string } | null;
+
+function visibleTo(scope: OrderLocationScope | undefined) {
+  if (!scope) return undefined;
+  return or(
+    isNull(orders.originInventoryLocationId),
+    sql`${orders.originInventoryLocationId} in (
+      select ul.location_id from user_locations ul
+       where ul.user_id = ${scope.userId}
+    )`,
+  );
+}
+
 @Injectable()
 export class OrdersService {
   constructor(
@@ -81,11 +110,21 @@ export class OrdersService {
   // -----------------------
   // GET /orders/:id
   // -----------------------
-  async getOrder(companyId: string, orderId: string) {
+  async getOrder(
+    companyId: string,
+    orderId: string,
+    scope?: OrderLocationScope,
+  ) {
     const order = await this.db
       .select()
       .from(orders)
-      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .where(
+        and(
+          eq(orders.companyId, companyId),
+          eq(orders.id, orderId),
+          visibleTo(scope),
+        ),
+      )
       .execute();
 
     if (!order?.[0]) throw new NotFoundException('Order not found');
@@ -458,14 +497,24 @@ export class OrdersService {
    * firing a separate full listOrders() call (with its row fetch + item
    * enrichment) per tab just to read `count`.
    */
-  async getStatusCounts(companyId: string, storeId: string) {
+  async getStatusCounts(
+    companyId: string,
+    storeId: string,
+    scope?: OrderLocationScope,
+  ) {
     const rows = await this.db
       .select({
         status: orders.status,
         count: sql<number>`count(*)`,
       })
       .from(orders)
-      .where(and(eq(orders.companyId, companyId), eq(orders.storeId, storeId)))
+      .where(
+        and(
+          eq(orders.companyId, companyId),
+          eq(orders.storeId, storeId),
+          visibleTo(scope),
+        ),
+      )
       .groupBy(orders.status)
       .execute();
 
@@ -481,13 +530,18 @@ export class OrdersService {
     return { all, byStatus: counts };
   }
 
-  async listOrders(companyId: string, q: ListOrdersInput) {
+  async listOrders(
+    companyId: string,
+    q: ListOrdersInput,
+    scope?: OrderLocationScope,
+  ) {
     const limit = Number(q.limit ?? 50);
     const offset = Number(q.offset ?? 0);
 
     const where = and(
       eq(orders.companyId, companyId),
       eq(orders.storeId, q.storeId),
+      visibleTo(scope),
       q.status ? eq(orders.status, q.status as any) : undefined,
       q.channel ? eq(orders.channel, q.channel as any) : undefined,
       q.fromDate ? gte(orders.createdAt, new Date(q.fromDate)) : undefined,

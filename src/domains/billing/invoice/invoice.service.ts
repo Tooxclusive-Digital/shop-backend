@@ -1457,6 +1457,9 @@ export class InvoiceService {
           updatedAt: invoices.updatedAt,
           meta: invoices.meta,
           customerSnapshot: sql<any>`coalesce(${invoices.customerSnapshot}, ${draftPreview})`,
+          // The joined customer, so the list can link to them; null when
+          // there's none or it has been deleted.
+          customerId: customers.id,
         })
         .from(invoices)
         .leftJoin(orders, orderJoin)

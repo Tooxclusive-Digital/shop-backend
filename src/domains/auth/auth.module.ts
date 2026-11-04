@@ -15,6 +15,7 @@ import { LoginVerificationService } from './services/login-verification.service'
 import { InvitationsService } from './services/invitations.service';
 import { SessionsService } from './services/sessions.service';
 import { UserStoreAccessService } from './services/user-store-access.service';
+import { UserLocationsService } from './services/user-locations.service';
 import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
 
 @Module({
@@ -45,6 +46,7 @@ import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.mod
     InvitationsService,
     SessionsService,
     UserStoreAccessService,
+    UserLocationsService,
   ],
   exports: [
     UserService,
@@ -60,6 +62,7 @@ import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.mod
     InvitationsService,
     SessionsService,
     UserStoreAccessService,
+    UserLocationsService,
   ],
 })
 export class AuthModule {}

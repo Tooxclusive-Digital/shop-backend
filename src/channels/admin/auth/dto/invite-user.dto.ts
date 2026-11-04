@@ -58,4 +58,18 @@ export class InviteUserDto {
   @IsUUID('7', { each: true })
   @IsOptional()
   storeIds?: string[];
+
+  /**
+   * Locations they'll work at. Their stores are added to storeIds, so
+   * clients that only send storeIds keep working.
+   */
+  @IsArray()
+  @IsUUID('7', { each: true })
+  @IsOptional()
+  locationIds?: string[];
+
+  /** One of locationIds; defaults to the first. */
+  @IsUUID('7')
+  @IsOptional()
+  homeLocationId?: string;
 }

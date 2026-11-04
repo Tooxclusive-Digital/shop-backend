@@ -26,6 +26,11 @@ import { Audit } from 'src/channels/admin/audit/audit.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { SyncUserStoresDto } from '../dto/sync-user-stores.dto';
+import {
+  SetCurrentLocationDto,
+  SetUserLocationsDto,
+} from '../dto/user-locations.dto';
+import { UserLocationsService } from 'src/domains/auth/services/user-locations.service';
 
 @UseInterceptors(AuditInterceptor)
 @Controller('auth')
@@ -34,6 +39,7 @@ export class AuthUsersController {
     private readonly user: UserService,
     private readonly invitations: InvitationsService,
     private readonly userStoreAccess: UserStoreAccessService, // 👈
+    private readonly userLocations: UserLocationsService,
   ) {}
 
   // ThrottlerGuard must be applied explicitly here — ThrottlerModule.forRoot
@@ -109,5 +115,58 @@ export class AuthUsersController {
     @Body() dto: SyncUserStoresDto,
   ) {
     return this.userStoreAccess.syncAccess(userId, dto.storeIds, user.id);
+  }
+
+  // ─────────────────────────────────────────────
+  // Locations people work at (docs/location-access/plan.md)
+  // ─────────────────────────────────────────────
+
+  /** The signed-in person's locations and where they're working now. */
+  @UseInterceptors(ResponseInterceptor)
+  @UseGuards(JwtAuthGuard)
+  @Get('my-locations')
+  async getMyLocations(@CurrentUser() user: User) {
+    return this.userLocations.getMyLocations(user);
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(ResponseInterceptor)
+  @UseGuards(JwtAuthGuard)
+  @Patch('my-locations/current')
+  async setCurrentLocation(
+    @CurrentUser() user: User,
+    @Body() dto: SetCurrentLocationDto,
+  ) {
+    return this.userLocations.setCurrentLocation(user, dto.locationId);
+  }
+
+  @UseInterceptors(ResponseInterceptor)
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('roles', ['owner'])
+  @Get(':userId/locations')
+  async getMemberLocations(
+    @CurrentUser() user: User,
+    @Param('userId') userId: string,
+  ) {
+    return this.userLocations.getMemberLocations(user.companyId, userId);
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(ResponseInterceptor)
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('roles', ['owner'])
+  @Audit({ action: 'Updated User Locations', entity: 'User' })
+  @Patch(':userId/locations')
+  async setMemberLocations(
+    @CurrentUser() user: User,
+    @Param('userId') userId: string,
+    @Body() dto: SetUserLocationsDto,
+  ) {
+    return this.userLocations.setMemberLocations(
+      user.companyId,
+      userId,
+      dto,
+      user.id,
+    );
   }
 }

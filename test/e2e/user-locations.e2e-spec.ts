@@ -184,6 +184,33 @@ describe('user locations', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it("says when a member's role works at every location", async () => {
+    expect(
+      (await service.getMemberLocations(t.a.companyId, t.a.userId))
+        .allLocations,
+    ).toBe(false);
+
+    const perm = randomUUID();
+    await pool.query(
+      `INSERT INTO permissions (id, key)
+       SELECT $1, 'locations.all'
+        WHERE NOT EXISTS (SELECT 1 FROM permissions WHERE key = 'locations.all')`,
+      [perm],
+    );
+    await pool.query(
+      `INSERT INTO company_role_permissions (id, company_role_id, permission_id)
+       SELECT $1, u.company_role_id, p.id
+         FROM users u, permissions p
+        WHERE u.id = $2 AND p.key = 'locations.all'`,
+      [randomUUID(), t.a.userId],
+    );
+
+    expect(
+      (await service.getMemberLocations(t.a.companyId, t.a.userId))
+        .allLocations,
+    ).toBe(true);
+  });
+
   it('refuses inactive locations and anything from another company', async () => {
     for (const locationIds of [[closed], [otherLocation]]) {
       await expect(

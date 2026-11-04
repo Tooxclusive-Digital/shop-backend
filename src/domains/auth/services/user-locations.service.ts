@@ -10,7 +10,9 @@ import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  companyRolePermissions,
   inventoryLocations,
+  permissions,
   stores,
   userLocations,
   userStoreAccess,
@@ -158,6 +160,8 @@ export class UserLocationsService {
       .execute();
 
     return {
+      /** Their role has locations.all: assignments don't limit them. */
+      allLocations: await this.roleHasAllLocations(userId),
       locations: rows as PersonLocation[],
       homeLocationId: rows.find((r) => r.isHome)?.id ?? null,
     };
@@ -287,6 +291,29 @@ export class UserLocationsService {
       )
       .orderBy(asc(stores.name), asc(inventoryLocations.name))
       .execute();
+  }
+
+  private async roleHasAllLocations(userId: string) {
+    const [row] = await this.db
+      .select({ id: permissions.id })
+      .from(users)
+      .innerJoin(
+        companyRolePermissions,
+        eq(companyRolePermissions.companyRoleId, users.companyRoleId),
+      )
+      .innerJoin(
+        permissions,
+        eq(permissions.id, companyRolePermissions.permissionId),
+      )
+      .where(
+        and(
+          eq(users.id, userId),
+          eq(permissions.key, ALL_LOCATIONS_PERMISSION),
+        ),
+      )
+      .limit(1)
+      .execute();
+    return !!row;
   }
 
   private async assertMember(companyId: string, userId: string) {

@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, inArray, or, desc } from 'drizzle-orm';
+import { and, asc, eq, inArray, or, desc } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
@@ -30,6 +30,67 @@ import { UpdateTransferItemsInput } from '../input/update-transfer-items.type';
 import { alias } from 'drizzle-orm/pg-core';
 
 type QtyLine = { productVariantId: string; quantity: number };
+
+export type TransferActivityItemChange = {
+  productVariantId: string;
+  productName: string | null;
+  variantTitle: string | null;
+  sku: string | null;
+  /** 0 when the line was added; null when the earlier list isn't on record. */
+  before: number | null;
+  /** 0 when the line was removed. */
+  after: number;
+};
+
+export type TransferActivity = {
+  id: string;
+  at: Date;
+  /** The person's name; null once their account is gone. */
+  by: string | null;
+  kind: 'created' | 'status' | 'items' | 'updated';
+  fromStatus: string | null;
+  toStatus: string | null;
+  /** The note given when it was created or its status changed. */
+  note: string | null;
+  /** On 'created', the lines it started with; on 'items', what changed. */
+  itemChanges: TransferActivityItemChange[];
+};
+
+/** Quantity per variant from an audit entry's item list, as the service
+ *  saves it: duplicate lines summed, empty ones dropped. Null when the
+ *  entry carries no list. */
+function transferLines(raw: unknown): Map<string, number> | null {
+  if (!Array.isArray(raw)) return null;
+  const lines = new Map<string, number>();
+  for (const it of raw) {
+    const id: unknown = it?.productVariantId;
+    const qty = Number(it?.quantity ?? 0);
+    if (typeof id !== 'string' || !Number.isFinite(qty) || qty <= 0) continue;
+    lines.set(id, (lines.get(id) ?? 0) + qty);
+  }
+  return lines;
+}
+
+/** The lines that differ between two lists. With no earlier list to go
+ *  on, every line of the new one is reported with an unknown `before`. */
+function diffTransferLines(
+  prev: Map<string, number> | null,
+  next: Map<string, number>,
+) {
+  const ids = new Set([...(prev?.keys() ?? []), ...next.keys()]);
+  const out: {
+    productVariantId: string;
+    before: number | null;
+    after: number;
+  }[] = [];
+  for (const id of ids) {
+    const before = prev ? (prev.get(id) ?? 0) : null;
+    const after = next.get(id) ?? 0;
+    if (before === after) continue;
+    out.push({ productVariantId: id, before, after });
+  }
+  return out;
+}
 
 @Injectable()
 export class InventoryTransfersService {
@@ -233,6 +294,8 @@ export class InventoryTransfersService {
           fromLocationId: dto.fromLocationId,
           toLocationId: dto.toLocationId,
           items: dto.items,
+          // A later status change can replace the transfer's note.
+          ...(dto.notes ? { notes: dto.notes } : {}),
         },
       });
     }
@@ -425,6 +488,7 @@ export class InventoryTransfersService {
         productVariantId: inventoryTransferItems.productVariantId,
         quantity: inventoryTransferItems.quantity,
         createdAt: inventoryTransferItems.createdAt,
+        productId: products.id,
         productName: products.name,
         variantTitle: productVariants.title,
         sku: productVariants.sku,
@@ -447,7 +511,140 @@ export class InventoryTransfersService {
       .where(eq(inventoryTransferItems.transferId, transferId))
       .execute();
 
-    return { ...transfer, items };
+    const activity = await this.getTransferActivity(companyId, transferId);
+
+    return { ...transfer, items, activity };
+  }
+
+  /**
+   * The transfer's audit trail, newest first: who created it, moved it
+   * between statuses or changed its items, and when. Read from the rows
+   * this service writes to audit_logs, so it covers what happened through
+   * the API, back to the first transfer.
+   *
+   * Items edits are logged as the full new list, so each one is compared
+   * with the list before it to say what actually changed.
+   */
+  private async getTransferActivity(
+    companyId: string,
+    transferId: string,
+  ): Promise<TransferActivity[]> {
+    const logs = await this.db
+      .select({
+        id: auditLogs.id,
+        timestamp: auditLogs.timestamp,
+        action: auditLogs.action,
+        changes: auditLogs.changes,
+        firstName: users.firstName,
+        lastName: users.lastName,
+      })
+      .from(auditLogs)
+      .leftJoin(users, eq(users.id, auditLogs.userId))
+      .where(
+        and(
+          eq(auditLogs.entity, 'inventory_transfer'),
+          eq(auditLogs.entityId, transferId),
+        ),
+      )
+      .orderBy(asc(auditLogs.timestamp), asc(auditLogs.id))
+      .execute();
+
+    if (!logs.length) return [];
+
+    const changesOf = (raw: unknown) =>
+      (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+
+    const variantIds = new Set<string>();
+    for (const log of logs) {
+      for (const id of transferLines(changesOf(log.changes).items)?.keys() ??
+        []) {
+        variantIds.add(id);
+      }
+    }
+
+    const variantRows = variantIds.size
+      ? await this.db
+          .select({
+            id: productVariants.id,
+            title: productVariants.title,
+            sku: productVariants.sku,
+            productName: products.name,
+          })
+          .from(productVariants)
+          .leftJoin(
+            products,
+            and(
+              eq(products.id, productVariants.productId),
+              eq(products.companyId, companyId),
+            ),
+          )
+          .where(
+            and(
+              eq(productVariants.companyId, companyId),
+              inArray(productVariants.id, [...variantIds]),
+            ),
+          )
+          .execute()
+      : [];
+    const variantById = new Map(variantRows.map((v) => [v.id, v]));
+
+    // The lines as of the entry being read; null until one records them.
+    let lines: Map<string, number> | null = null;
+
+    const activity = logs.map((log): TransferActivity => {
+      const changes = changesOf(log.changes);
+      const by =
+        [log.firstName, log.lastName].filter(Boolean).join(' ') || null;
+      const note =
+        typeof changes.notes === 'string' ? changes.notes.trim() : '';
+      const base = {
+        id: log.id,
+        at: log.timestamp,
+        by,
+        fromStatus: null,
+        toStatus: null,
+        note: note || null,
+        itemChanges: [],
+      };
+
+      const next = transferLines(changes.items);
+      if (next) {
+        const itemChanges = diffTransferLines(
+          log.action === 'create' ? new Map() : lines,
+          next,
+        ).map((c) => {
+          const v = variantById.get(c.productVariantId);
+          return {
+            ...c,
+            productName: v?.productName ?? null,
+            variantTitle: v?.title ?? null,
+            sku: v?.sku ?? null,
+          };
+        });
+        lines = next;
+        return {
+          ...base,
+          kind: log.action === 'create' ? 'created' : 'items',
+          itemChanges,
+        };
+      }
+
+      if (typeof changes.afterStatus === 'string') {
+        return {
+          ...base,
+          kind: 'status',
+          fromStatus:
+            typeof changes.beforeStatus === 'string'
+              ? changes.beforeStatus
+              : null,
+          toStatus: changes.afterStatus,
+        };
+      }
+
+      return { ...base, kind: log.action === 'create' ? 'created' : 'updated' };
+    });
+
+    return activity.reverse();
   }
 
   async updateTransferStatus(
@@ -576,6 +773,9 @@ export class InventoryTransfersService {
           transferId: updated.id,
           beforeStatus: existing.status,
           afterStatus: updated.status,
+          // The transfer keeps only the latest note, so the log is where
+          // an earlier one survives.
+          ...(dto.notes ? { notes: dto.notes } : {}),
         },
       });
     }

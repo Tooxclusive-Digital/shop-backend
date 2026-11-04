@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
@@ -102,6 +102,15 @@ export class CompanyAccessService {
           id: companyRoles.id,
           name: companyRoles.name,
           displayName: companyRoles.displayName,
+          // The role works at every location (locations.all), so the Team
+          // pages show that instead of location checkboxes.
+          allLocations: sql<boolean>`exists (
+            select 1 from ${companyRolePermissions}
+            inner join ${permissions}
+              on ${permissions.id} = ${companyRolePermissions.permissionId}
+            where ${companyRolePermissions.companyRoleId} = ${companyRoles.id}
+              and ${permissions.key} = 'locations.all'
+          )`,
         })
         .from(companyRoles)
         .where(eq(companyRoles.companyId, companyId))

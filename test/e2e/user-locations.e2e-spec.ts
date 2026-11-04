@@ -17,6 +17,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from 'src/infrastructure/drizzle/schema';
 import { UserLocationsService } from 'src/domains/auth/services/user-locations.service';
 import { UserStoreAccessService } from 'src/domains/auth/services/user-store-access.service';
+import { CompanyAccessService } from 'src/domains/iam/permissions/company-access.service';
 import { closePool, getPool } from './harness';
 import { cleanupTenants, seedTwoTenants, TwoTenants } from './fixtures';
 
@@ -209,6 +210,28 @@ describe('user locations', () => {
       (await service.getMemberLocations(t.a.companyId, t.a.userId))
         .allLocations,
     ).toBe(true);
+  });
+
+  it('flags the roles that work at every location', async () => {
+    const access = Reflect.construct(CompanyAccessService, [
+      drizzle(pool, { schema }),
+      {
+        getOrSetVersioned: (_c: string, _k: string[], fn: () => unknown) =>
+          fn(),
+      },
+      {},
+    ]) as CompanyAccessService;
+
+    const roles = await access.getRolesByCompany(t.a.companyId);
+    const { rows } = await pool.query(
+      `SELECT company_role_id FROM users WHERE id = $1`,
+      [t.a.userId],
+    );
+    // The previous test gave this person's role locations.all.
+    expect(
+      roles.find((r) => r.id === rows[0].company_role_id)?.allLocations,
+    ).toBe(true);
+    expect(roles.every((r) => typeof r.allLocations === 'boolean')).toBe(true);
   });
 
   it('refuses inactive locations and anything from another company', async () => {

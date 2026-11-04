@@ -1170,6 +1170,13 @@
       "when": 1793705490228,
       "tag": "0166_store_direct_fulfilment",
       "breakpoints": true
+    },
+    {
+      "idx": 167,
+      "version": "7",
+      "when": 1793820920380,
+      "tag": "0167_user_locations",
+      "breakpoints": true
     }
   ]
 }

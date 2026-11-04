@@ -15,6 +15,7 @@ export * from './schema/iam/company-role-permissions.schema';
 export * from './schema/iam/permissions.schema';
 export * from './schema/iam/api-keys.schema';
 export * from './schema/iam/user-store-access.schema';
+export * from './schema/iam/user-locations.schema';
 
 // --- Audit Logs ---
 export * from './schema/audit/audit.schema';

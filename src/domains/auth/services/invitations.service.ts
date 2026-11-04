@@ -22,6 +22,7 @@ import { PermissionsService } from 'src/domains/iam/permissions/permissions.serv
 import { InviteUserInput } from '../inputs';
 import { User } from 'src/domains/iam/types/user.type';
 import { UserStoreAccessService } from './user-store-access.service';
+import { UserLocationsService } from './user-locations.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { assertWithinQuota } from 'src/domains/subscriptions/quota-limit';
 import { isDemoCompany } from 'src/domains/companies/utils/demo-company';
@@ -35,6 +36,7 @@ export class InvitationsService {
     private readonly invitationService: InvitationService,
     private readonly permissionsService: PermissionsService,
     private readonly userStoreAccessService: UserStoreAccessService,
+    private readonly userLocations: UserLocationsService,
     private readonly subscriptions: CompanySubscriptionsService,
     private readonly audit: AuditLogService,
   ) {}
@@ -113,6 +115,21 @@ export class InvitationsService {
       );
     }
 
+    // Checked now, so a bad location fails the invite rather than its
+    // acceptance; their stores go in with the store list.
+    const locationStoreIds = await this.userLocations.storesOfLocations(
+      companyId,
+      dto.locationIds ?? [],
+    );
+    if (
+      dto.homeLocationId &&
+      !(dto.locationIds ?? []).includes(dto.homeLocationId)
+    ) {
+      throw new BadRequestException(
+        'The home location must be one of the chosen locations.',
+      );
+    }
+
     // -----------------------------
     // Create invite token (includes name)
     // -----------------------------
@@ -121,7 +138,9 @@ export class InvitationsService {
       name: dto.name,
       companyId,
       companyRoleId: roleId,
-      storeIds: dto.storeIds, // 👈 add
+      storeIds: [...new Set([...(dto.storeIds ?? []), ...locationStoreIds])],
+      locationIds: dto.locationIds ?? [],
+      homeLocationId: dto.homeLocationId ?? null,
       invitedBy: user.id, // 👈 add (pass this into inviteUser from the controller's @CurrentUser())
     });
 
@@ -180,6 +199,8 @@ export class InvitationsService {
     const companyId = String(decoded?.companyId ?? '');
     const companyRoleId = String(decoded?.companyRoleId ?? '');
     const storeIds: string[] = decoded?.storeIds ?? [];
+    const locationIds: string[] = decoded?.locationIds ?? [];
+    const homeLocationId: string | null = decoded?.homeLocationId ?? null;
     const invitedBy: string | null = decoded?.invitedBy ?? null;
 
     if (!email || !companyId || !companyRoleId) {
@@ -288,6 +309,16 @@ export class InvitationsService {
       await this.userStoreAccessService.grantAccess(
         userId,
         storeIds,
+        invitedBy,
+      );
+    }
+
+    // Locations (and any of their stores not granted above).
+    if (locationIds.length && invitedBy) {
+      await this.userLocations.assign(
+        companyId,
+        userId,
+        { locationIds, homeLocationId },
         invitedBy,
       );
     }

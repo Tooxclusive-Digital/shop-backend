@@ -39,6 +39,7 @@ import {
   companySubscriptions,
   subscriptionPlans,
   inventoryLocations,
+  inventoryReservations,
   services,
   media,
   appointments,
@@ -248,11 +249,19 @@ export class OrdersService {
 
     // Whether the order holds stock now. For Payment First this is the
     // order page's Hold stock / Release stock switch.
-    const stockHeld = await this.stock.hasActiveReservationsInTx(
-      this.db as any,
-      companyId,
-      orderId,
-    );
+    const [heldRow] = await this.db
+      .select({ id: inventoryReservations.id })
+      .from(inventoryReservations)
+      .where(
+        and(
+          eq(inventoryReservations.companyId, companyId),
+          eq(inventoryReservations.orderId, orderId),
+          eq(inventoryReservations.status, 'reserved' as any),
+        ),
+      )
+      .limit(1)
+      .execute();
+    const stockHeld = !!heldRow;
 
     return {
       ...order[0],

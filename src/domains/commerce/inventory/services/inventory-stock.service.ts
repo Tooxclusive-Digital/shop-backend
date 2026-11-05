@@ -14,6 +14,7 @@ import {
   inventoryReservations,
   invoices,
   orderEvents,
+  orderItems,
   orders,
   payments,
   products,
@@ -969,6 +970,285 @@ export class InventoryStockService {
       }
     }
     return shortfalls;
+  }
+
+  /**
+   * Holds up to `qty` of a variant for an order at a location: all of it
+   * when the stock is there, otherwise whatever is left. Returns how many
+   * couldn't be held. For orders whose money has already arrived, which a
+   * shortage mustn't refuse: Payment First takes orders without stock.
+   */
+  async holdUpToInTx(
+    tx: db,
+    companyId: string,
+    orderId: string,
+    locationId: string,
+    productVariantId: string,
+    qty: number,
+    note?: string,
+  ): Promise<number> {
+    if (!Number.isFinite(qty) || qty <= 0) return 0;
+    try {
+      await this.reserveForOrderInTx(
+        tx,
+        companyId,
+        orderId,
+        locationId,
+        productVariantId,
+        qty,
+        note,
+      );
+      return 0;
+    } catch (err) {
+      // A failed guarded UPDATE runs no SQL error, so the transaction
+      // stays usable; anything else is a real failure.
+      if (!(err instanceof BadRequestException)) throw err;
+    }
+
+    const held = await this.reservedQtyForOrderInTx(
+      tx,
+      companyId,
+      orderId,
+      locationId,
+      productVariantId,
+    );
+    const [inv] = await tx
+      .select({
+        available: inventoryItems.available,
+        reserved: inventoryItems.reserved,
+        safetyStock: inventoryItems.safetyStock,
+      })
+      .from(inventoryItems)
+      .where(
+        and(
+          eq(inventoryItems.companyId, companyId),
+          eq(inventoryItems.locationId, locationId),
+          eq(inventoryItems.productVariantId, productVariantId),
+        ),
+      )
+      .execute();
+    const sellable = Math.max(
+      Number(inv?.available ?? 0) -
+        Number(inv?.reserved ?? 0) -
+        Number(inv?.safetyStock ?? 0),
+      0,
+    );
+    const target = Math.min(held + sellable, qty);
+    if (target > held) {
+      await this.reserveForOrderInTx(
+        tx,
+        companyId,
+        orderId,
+        locationId,
+        productVariantId,
+        target,
+        note,
+      );
+    }
+    return qty - Math.max(target, held);
+  }
+
+  /**
+   * Brings an order's hold in line with its lines at one location. Each
+   * variant's total is held there, as much as is in stock. Holds at
+   * other locations, for variants no longer on the order, or above what
+   * the lines need are released. Returns what couldn't be fully held.
+   */
+  async syncOrderHoldToLinesInTx(
+    tx: db,
+    companyId: string,
+    orderId: string,
+    locationId: string,
+    note?: string,
+  ): Promise<Array<{ variantId: string; quantity: number }>> {
+    const items = await tx
+      .select({
+        variantId: orderItems.variantId,
+        quantity: orderItems.quantity,
+      })
+      .from(orderItems)
+      .where(
+        and(
+          eq(orderItems.companyId, companyId),
+          eq(orderItems.orderId, orderId),
+        ),
+      )
+      .execute();
+    const needed = sumQtyByVariant(items);
+
+    const rows = await tx
+      .select()
+      .from(inventoryReservations)
+      .where(
+        and(
+          eq(inventoryReservations.companyId, companyId),
+          eq(inventoryReservations.orderId, orderId),
+          eq(inventoryReservations.status, 'reserved' as any),
+        ),
+      )
+      .execute();
+    for (const r of rows) {
+      const want =
+        r.locationId === locationId ? (needed.get(r.productVariantId) ?? 0) : 0;
+      const excess = Number(r.quantity ?? 0) - want;
+      if (excess > 0) {
+        await this.releaseReservationInTx(
+          tx,
+          companyId,
+          orderId,
+          r.locationId,
+          r.productVariantId,
+          excess,
+          { refType: 'order', refId: orderId },
+          { reservationId: r.id },
+        );
+      }
+    }
+
+    const shortfalls: Array<{ variantId: string; quantity: number }> = [];
+    for (const [variantId, qty] of needed) {
+      const short = await this.holdUpToInTx(
+        tx,
+        companyId,
+        orderId,
+        locationId,
+        variantId,
+        qty,
+        note,
+      );
+      if (short > 0) shortfalls.push({ variantId, quantity: short });
+    }
+    return shortfalls;
+  }
+
+  /**
+   * Whether an order's stock follows its lines through edits: Stock First
+   * orders always hold, and Payment First orders once someone has held
+   * their stock (see holdOrderStockInTx).
+   */
+  async orderHoldsStockInTx(
+    tx: db,
+    companyId: string,
+    order: { id: string; fulfillmentModel?: string | null },
+  ): Promise<boolean> {
+    if (order.fulfillmentModel === 'stock_first') return true;
+    if (order.fulfillmentModel !== 'payment_first') return false;
+    return this.hasActiveReservationsInTx(tx, companyId, order.id);
+  }
+
+  /** Locks a Payment First order that can still have its stock held. */
+  private async lockHoldableOrderInTx(
+    tx: db,
+    companyId: string,
+    orderId: string,
+  ) {
+    const [order] = await tx
+      .select({
+        status: orders.status,
+        fulfillmentModel: orders.fulfillmentModel,
+        originInventoryLocationId: orders.originInventoryLocationId,
+        orderNumber: orders.orderNumber,
+        storeId: orders.storeId,
+      })
+      .from(orders)
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .for('update')
+      .execute();
+
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.fulfillmentModel !== 'payment_first') {
+      throw new BadRequestException(
+        'Only Payment First orders hold stock by hand; Stock First orders hold it from the start.',
+      );
+    }
+    if (['fulfilled', 'cancelled', 'refunded'].includes(order.status)) {
+      throw new BadRequestException(
+        `A ${order.status} order's stock can't be held or released.`,
+      );
+    }
+    if (!order.originInventoryLocationId) {
+      throw new BadRequestException(
+        'Set the fulfilment location before holding stock.',
+      );
+    }
+    return order as typeof order & { originInventoryLocationId: string };
+  }
+
+  /**
+   * Holds a Payment First order's stock at its location, so it can't be
+   * sold to anyone else before dispatch. Payment First holds nothing
+   * until dispatch by default; a person chooses to hold, typically once a
+   * deposit or full payment is in (the order page's Hold stock, or the
+   * till's tick box when taking payment).
+   *
+   * Short stock doesn't refuse: what's there is held and the rest comes
+   * back as shortfalls. Holding again tops up after a restock. From then
+   * on edits, location changes and dispatch keep the hold in step.
+   */
+  async holdOrderStockInTx(
+    tx: db,
+    companyId: string,
+    orderId: string,
+    actorUserId: string | null,
+  ): Promise<{
+    orderNumber: string | null;
+    storeId: string | null;
+    locationId: string;
+    shortfalls: Array<{ variantId: string; quantity: number }>;
+  }> {
+    const order = await this.lockHoldableOrderInTx(tx, companyId, orderId);
+    const label = order.orderNumber ?? orderId;
+
+    const shortfalls = await this.syncOrderHoldToLinesInTx(
+      tx,
+      companyId,
+      orderId,
+      order.originInventoryLocationId,
+      `Held stock for order ${label}`,
+    );
+
+    await tx.insert(orderEvents).values({
+      companyId,
+      orderId,
+      type: 'stock_held',
+      fromStatus: order.status,
+      toStatus: order.status,
+      actorUserId,
+      message: shortfalls.length
+        ? `Stock held, but ${shortfalls.length} item(s) are short at this location. Restock or transfer, then hold again.`
+        : 'Stock held for this order.',
+    } as any);
+
+    return {
+      orderNumber: order.orderNumber ?? null,
+      storeId: order.storeId ?? null,
+      locationId: order.originInventoryLocationId,
+      shortfalls,
+    };
+  }
+
+  /** Lets go of a Payment First order's held stock. */
+  async releaseOrderStockInTx(
+    tx: db,
+    companyId: string,
+    orderId: string,
+    actorUserId: string | null,
+  ): Promise<{ storeId: string | null; locationId: string }> {
+    const order = await this.lockHoldableOrderInTx(tx, companyId, orderId);
+    await this.releaseOrderReservationsInTx(tx, companyId, orderId);
+    await tx.insert(orderEvents).values({
+      companyId,
+      orderId,
+      type: 'stock_released',
+      fromStatus: order.status,
+      toStatus: order.status,
+      actorUserId,
+      message: 'Held stock released.',
+    } as any);
+    return {
+      storeId: order.storeId ?? null,
+      locationId: order.originInventoryLocationId,
+    };
   }
 
   /** Any money received against the order, directly or via its invoice. */

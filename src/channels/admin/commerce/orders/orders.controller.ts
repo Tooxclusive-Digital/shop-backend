@@ -450,6 +450,48 @@ export class OrdersController extends BaseController {
     return result;
   }
 
+  /**
+   * Holds a Payment First order's stock at its location, so it can't be
+   * sold to anyone else before dispatch. Short stock doesn't refuse: what's
+   * there is held and the rest comes back as shortfalls. Holding again
+   * tops up after a restock.
+   */
+  @Post(':id/hold-stock')
+  @SetMetadata('permissions', ['orders.update'])
+  async holdStock(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    const origin = await this.manualOrdersService.originLocationOf(
+      user.companyId,
+      id,
+    );
+    if (origin) {
+      await this.locationAccess.assertCanActAt(user, userAgent, origin);
+    }
+    return this.manualOrdersService.holdStock(user.companyId, id, user, ip);
+  }
+
+  @Post(':id/release-stock')
+  @SetMetadata('permissions', ['orders.update'])
+  async releaseStock(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    const origin = await this.manualOrdersService.originLocationOf(
+      user.companyId,
+      id,
+    );
+    if (origin) {
+      await this.locationAccess.assertCanActAt(user, userAgent, origin);
+    }
+    return this.manualOrdersService.releaseStock(user.companyId, id, user, ip);
+  }
+
   // ─────────────────────────────────────────────
   // Dispatch
   // ─────────────────────────────────────────────

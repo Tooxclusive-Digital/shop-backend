@@ -14,6 +14,7 @@ import {
   customers,
   inventoryItems,
   inventoryLocations,
+  inventoryReservations,
   orderDispatches,
   orderEvents,
   orderItems,
@@ -309,7 +310,12 @@ export class OrderDispatchService {
           )
           .execute();
 
-        await this.assertEnoughStockForDispatch(companyId, origin, items);
+        await this.assertEnoughStockForDispatch(
+          companyId,
+          origin,
+          items,
+          orderId,
+        );
 
         // Summed per variant: reserveForOrderInTx takes the order's total
         // for a variant, so two lines of one variant must be added first.
@@ -777,6 +783,7 @@ export class OrderDispatchService {
       name?: string | null;
       sku?: string | null;
     }>,
+    orderId: string,
   ) {
     const lines = items
       .filter((i) => i.variantId && Number(i.quantity ?? 0) > 0)
@@ -830,13 +837,41 @@ export class OrderDispatchService {
 
     const byVariant = new Map(stockRows.map((r) => [r.productVariantId, r]));
 
+    // What this order already holds here is its own: a Payment First
+    // order holds its stock from its first payment, and that hold is in
+    // `reserved` like anyone else's.
+    const ownHolds = await this.db
+      .select({
+        productVariantId: inventoryReservations.productVariantId,
+        quantity: inventoryReservations.quantity,
+      })
+      .from(inventoryReservations)
+      .where(
+        and(
+          eq(inventoryReservations.companyId, companyId),
+          eq(inventoryReservations.orderId, orderId),
+          eq(inventoryReservations.locationId, locationId),
+          eq(inventoryReservations.status, 'reserved' as any),
+          inArray(inventoryReservations.productVariantId, variantIds),
+        ),
+      )
+      .execute();
+    const ownByVariant = new Map<string, number>();
+    for (const h of ownHolds) {
+      ownByVariant.set(
+        h.productVariantId,
+        (ownByVariant.get(h.productVariantId) ?? 0) + Number(h.quantity ?? 0),
+      );
+    }
+
     const errors: string[] = [];
     for (const [variantId, line] of normalized.entries()) {
       const row = byVariant.get(variantId);
       const available = Number(row?.available ?? 0);
       const reserved = Number(row?.reserved ?? 0);
       const safety = Number(row?.safetyStock ?? 0);
-      const sellable = available - reserved - safety;
+      const sellable =
+        available - reserved - safety + (ownByVariant.get(variantId) ?? 0);
 
       if (sellable < line.quantity) {
         const label =

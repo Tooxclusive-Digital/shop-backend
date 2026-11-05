@@ -490,6 +490,21 @@ export class ManualOrdersService {
       const previousLocationId = ord.originInventoryLocationId;
       if (previousLocationId === newLocationId) return ord;
 
+      // A Payment First order someone has held stock for moves its hold
+      // too, as much as the new location has (it was taken without stock).
+      const movesHold =
+        ord.fulfillmentModel === 'payment_first' &&
+        (await this.stock.hasActiveReservationsInTx(tx, companyId, orderId));
+      if (movesHold) {
+        await this.stock.syncOrderHoldToLinesInTx(
+          tx,
+          companyId,
+          orderId,
+          newLocationId,
+          `Held stock for order ${ord.orderNumber} (location change)`,
+        );
+      }
+
       if (ord.fulfillmentModel === 'stock_first') {
         const items = await tx
           .select({
@@ -549,6 +564,110 @@ export class ManualOrdersService {
 
     await this.cache.bumpCompanyVersion(companyId);
     return result;
+  }
+
+  /** The order's fulfilment location, for checking who may act there. */
+  async originLocationOf(
+    companyId: string,
+    orderId: string,
+  ): Promise<string | null> {
+    const [ord] = await this.db
+      .select({ origin: orders.originInventoryLocationId })
+      .from(orders)
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .execute();
+    if (!ord) throw new NotFoundException('Order not found');
+    return ord.origin ?? null;
+  }
+
+  /**
+   * Holds a Payment First order's stock at its location (the order page's
+   * Hold stock, or the till's tick box when taking payment). What isn't
+   * in stock comes back by item name so the person can restock or move it.
+   */
+  async holdStock(
+    companyId: string,
+    orderId: string,
+    actor?: User,
+    ip?: string,
+    ctx?: { tx?: TxOrDb },
+  ) {
+    const run = async (tx: TxOrDb) => {
+      const res = await this.stock.holdOrderStockInTx(
+        tx as any,
+        companyId,
+        orderId,
+        actor?.id ?? null,
+      );
+      const names = new Map<string, string>();
+      if (res.shortfalls.length) {
+        const lines = await tx
+          .select({ variantId: orderItems.variantId, name: orderItems.name })
+          .from(orderItems)
+          .where(
+            and(
+              eq(orderItems.companyId, companyId),
+              eq(orderItems.orderId, orderId),
+            ),
+          )
+          .execute();
+        for (const l of lines) if (l.variantId) names.set(l.variantId, l.name);
+      }
+      return {
+        held: true,
+        shortfalls: res.shortfalls.map((sf) => ({
+          ...sf,
+          name: names.get(sf.variantId) ?? null,
+        })),
+      };
+    };
+
+    const result = ctx?.tx ? await run(ctx.tx) : await this.db.transaction(run);
+    if (!ctx?.tx) await this.cache.bumpCompanyVersion(companyId);
+
+    if (actor?.id) {
+      await this.audit.logAction({
+        action: 'update',
+        entity: 'order',
+        entityId: orderId,
+        userId: actor.id,
+        details: 'Held stock for order',
+        ipAddress: ip,
+        changes: { companyId, orderId, shortfalls: result.shortfalls },
+      });
+    }
+    return result;
+  }
+
+  /** Lets go of a Payment First order's held stock. */
+  async releaseStock(
+    companyId: string,
+    orderId: string,
+    actor?: User,
+    ip?: string,
+  ) {
+    await this.db.transaction((tx) =>
+      this.stock.releaseOrderStockInTx(
+        tx as any,
+        companyId,
+        orderId,
+        actor?.id ?? null,
+      ),
+    );
+    await this.cache.bumpCompanyVersion(companyId);
+
+    if (actor?.id) {
+      await this.audit.logAction({
+        action: 'update',
+        entity: 'order',
+        entityId: orderId,
+        userId: actor.id,
+        details: 'Released held stock for order',
+        ipAddress: ip,
+        changes: { companyId, orderId },
+      });
+    }
+    return { held: false };
   }
 
   /**
@@ -715,18 +834,38 @@ export class ManualOrdersService {
         .limit(1)
         .execute();
 
+      // A Payment First order with held stock keeps the hold in step with
+      // its lines, as much as is in stock (it takes orders without).
+      const syncHold =
+        ord.fulfillmentModel === 'payment_first' &&
+        (await this.stock.hasActiveReservationsInTx(
+          tx,
+          companyId,
+          input.orderId,
+        ));
+
       if (existing) {
         const newQty = Math.trunc(Number(existing.quantity)) + qty;
         const newLineTotal = unitPrice * newQty;
 
         if (ord.fulfillmentModel === 'stock_first') {
+          // reserveForOrderInTx takes the variant's new TOTAL. Passing
+          // only the added quantity was a no-op whenever the order
+          // already held at least that many.
+          const held = await this.stock.reservedQtyForOrderInTx(
+            tx,
+            companyId,
+            input.orderId,
+            origin,
+            input.variantId,
+          );
           await this.stock.reserveForOrderInTx(
             tx,
             companyId,
             input.orderId,
             origin,
             input.variantId,
-            qty, // only reserve the delta
+            held + qty,
           );
         }
 
@@ -739,6 +878,16 @@ export class ManualOrdersService {
           } as any)
           .where(eq(orderItems.id, existing.id))
           .execute();
+
+        if (syncHold) {
+          await this.stock.syncOrderHoldToLinesInTx(
+            tx,
+            companyId,
+            input.orderId,
+            origin,
+            `Held stock for order ${ord.orderNumber}`,
+          );
+        }
 
         await tx.insert(orderEvents).values({
           companyId,
@@ -812,6 +961,16 @@ export class ManualOrdersService {
         } as any)
         .returning()
         .execute();
+
+      if (syncHold) {
+        await this.stock.syncOrderHoldToLinesInTx(
+          tx,
+          companyId,
+          input.orderId,
+          origin,
+          `Held stock for order ${ord.orderNumber}`,
+        );
+      }
 
       await tx.insert(orderEvents).values({
         companyId,
@@ -1126,6 +1285,21 @@ export class ManualOrdersService {
         )
         .execute();
 
+      // A Payment First order with held stock keeps the hold in step.
+      if (
+        patch.quantity !== undefined &&
+        ord.fulfillmentModel === 'payment_first' &&
+        (await this.stock.hasActiveReservationsInTx(tx, companyId, ord.id))
+      ) {
+        await this.stock.syncOrderHoldToLinesInTx(
+          tx,
+          companyId,
+          ord.id,
+          origin,
+          `Held stock for order ${ord.orderNumber}`,
+        );
+      }
+
       await tx.insert(orderEvents).values({
         companyId,
         orderId: input.orderId,
@@ -1239,6 +1413,20 @@ export class ManualOrdersService {
       }
 
       await tx.delete(orderItems).where(eq(orderItems.id, itemId)).execute();
+
+      // A Payment First order with held stock lets go of the removed line's.
+      if (
+        ord.fulfillmentModel === 'payment_first' &&
+        (await this.stock.hasActiveReservationsInTx(tx, companyId, orderId))
+      ) {
+        await this.stock.syncOrderHoldToLinesInTx(
+          tx,
+          companyId,
+          orderId,
+          origin,
+          `Held stock for order ${ord.orderNumber}`,
+        );
+      }
 
       await tx.insert(orderEvents).values({
         companyId,

@@ -399,18 +399,81 @@ export class POSService {
     const totalMajor = totalMinor / 100;
 
     // payment_first (Enterprise only — see createManualOrder's gate):
-    // the counter is recording a sale to invoice, not a payment that
-    // already happened. Nothing here is paid or fulfilled yet — the
-    // invoice is issued and left pending, and stock is only checked and
-    // reserved later at dispatch (order-dispatch.service.ts's own
-    // payment_first branch), same as any other payment_first order.
-    // Steps 9-10 below (record payment, reserve+fulfill stock) are the
-    // stock_first-only path; skipping them here is the entire
-    // difference between the two fulfillment models at POS checkout.
+    // the counter is recording a sale to invoice. Nothing is fulfilled
+    // here; stock is checked and taken at dispatch
+    // (order-dispatch.service.ts's own payment_first branch), same as any
+    // other payment_first order. Steps 9-10 below (full payment, reserve
+    // and fulfil) are the stock_first path.
+    //
+    // The cashier may take money now, a deposit or the whole total, and
+    // may hold the order's stock at this location so it can't be sold to
+    // anyone else before dispatch. Both are optional: no amount sends
+    // the order to its invoice unpaid, as before.
+    //
     // Requires an invoice: payment_first is Enterprise-only, and Enterprise
     // always has invoicing, so without one the order is stock_first.
     if (dto.fulfillmentModel === 'payment_first' && invoiceId) {
+      const amountPaid = Math.round(Number(dto.amountPaid ?? 0) * 100) / 100;
+      if (amountPaid > totalMajor) {
+        throw new BadRequestException(
+          `Amount paid (${amountPaid.toLocaleString()}) is more than the order total (${totalMajor.toLocaleString()}).`,
+        );
+      }
+
+      let deposit: {
+        paymentId: string;
+        receiptId: string | null;
+        receiptNumber: string | null;
+      } | null = null;
+      if (amountPaid > 0) {
+        const recorded = await this.paymentService.recordInvoicePayment(
+          {
+            invoiceId,
+            amount: amountPaid,
+            currency,
+            method:
+              dto.paymentMethod === 'pos_machine' ? 'pos' : dto.paymentMethod,
+            reference: null,
+            meta: {
+              channel: 'pos',
+              paymentMethod: dto.paymentMethod,
+            },
+          },
+          companyId,
+          actor.id,
+        );
+        deposit = {
+          paymentId: recorded.paymentId,
+          receiptId: recorded.receiptId ?? null,
+          receiptNumber: recorded.receipt?.receiptNumber ?? null,
+        };
+      }
+
       onPaymentRecorded();
+
+      // After the sale is safe: a hold that can't be placed mustn't undo
+      // a sale (and a payment) that has already happened.
+      let stockHeld = false;
+      let holdShortfalls: Array<{
+        variantId: string;
+        quantity: number;
+        name: string | null;
+      }> = [];
+      let holdError: string | null = null;
+      if (dto.holdStock) {
+        try {
+          const held = await this.manualOrders.holdStock(
+            companyId,
+            orderId,
+            actor,
+          );
+          stockHeld = true;
+          holdShortfalls = held.shortfalls;
+        } catch (err) {
+          holdError =
+            err instanceof Error ? err.message : 'Stock could not be held.';
+        }
+      }
 
       if (
         !dto.customerId &&
@@ -424,13 +487,22 @@ export class POSService {
         ).catch(console.error);
       }
 
+      const balanceMajor = Math.round((totalMajor - amountPaid) * 100) / 100;
       this.notifications
         .create({
           companyId,
           storeId: dto.storeId,
           type: 'payment_received',
-          title: 'POS order sent to invoice',
-          body: `${currency} ${totalMajor.toLocaleString()} invoiced — Order #${order.orderNumber}`,
+          title:
+            amountPaid <= 0
+              ? 'POS order sent to invoice'
+              : balanceMajor > 0
+                ? 'POS deposit taken'
+                : 'POS order paid',
+          body:
+            amountPaid <= 0
+              ? `${currency} ${totalMajor.toLocaleString()} invoiced — Order #${order.orderNumber}`
+              : `${currency} ${amountPaid.toLocaleString()} paid of ${totalMajor.toLocaleString()} — Order #${order.orderNumber}`,
           data: {
             orderId,
             orderNumber: order.orderNumber,
@@ -447,11 +519,16 @@ export class POSService {
         orderId,
         orderNumber: order.orderNumber,
         invoiceId,
-        paymentId: null,
-        receiptId: null,
-        receiptNumber: null,
+        paymentId: deposit?.paymentId ?? null,
+        receiptId: deposit?.receiptId ?? null,
+        receiptNumber: deposit?.receiptNumber ?? null,
         totalMinor,
         totalMajor,
+        amountPaidMajor: amountPaid,
+        balanceMajor,
+        stockHeld,
+        holdShortfalls,
+        holdError,
         currency,
         fulfillmentModel: 'payment_first' as const,
       };

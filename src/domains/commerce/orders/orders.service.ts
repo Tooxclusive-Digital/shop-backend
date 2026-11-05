@@ -246,11 +246,20 @@ export class OrdersService {
       .orderBy(desc(orderEvents.createdAt))
       .execute();
 
+    // Whether the order holds stock now. For Payment First this is the
+    // order page's Hold stock / Release stock switch.
+    const stockHeld = await this.stock.hasActiveReservationsInTx(
+      this.db as any,
+      companyId,
+      orderId,
+    );
+
     return {
       ...order[0],
       originLocationName,
       items: [...items, ...customItems],
       events,
+      stockHeld,
     };
   }
 
@@ -1114,9 +1123,13 @@ export class OrdersService {
     // reservation rows — for bundles they are the component variants
     // checkout reserved, not the order's lines, and re-reserving by line
     // failed on the bundle product itself. Only an order holding nothing
-    // (payment_first, or older data) reserves from its lines first,
-    // summed per variant.
-    if (!(await this.stock.hasActiveReservationsInTx(tx, companyId, orderId))) {
+    // (older data) reserves from its lines first, summed per variant.
+    // Payment First always does: its hold comes from its lines, from its
+    // first payment, and may be short of them; reserving tops it up.
+    if (
+      (order as any).fulfillmentModel === 'payment_first' ||
+      !(await this.stock.hasActiveReservationsInTx(tx, companyId, orderId))
+    ) {
       const items = await tx
         .select()
         .from(orderItems)

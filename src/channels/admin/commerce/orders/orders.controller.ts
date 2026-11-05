@@ -12,6 +12,7 @@ import {
   Delete,
   Headers,
 } from '@nestjs/common';
+import { customerAsAppAddress } from 'src/domains/commerce/orders/customer-as-app-address';
 import { User } from 'src/domains/iam/types/user.type';
 import { ListOrdersDto } from './dto/list-orders.dto';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
@@ -204,16 +205,22 @@ export class OrdersController extends BaseController {
 
   @Get(':id')
   @SetMetadata('permissions', ['orders.read'])
-  get(
+  async get(
     @CurrentUser() user: User,
     @Param('id') id: string,
     @Headers('user-agent') userAgent?: string,
   ) {
-    return this.orders.getOrder(
+    const order = await this.orders.getOrder(
       user.companyId,
       id,
       orderScope(user, userAgent),
     );
+    // Browsers (the admin) send "Mozilla/" and read `customer` directly.
+    // The Expo app doesn't read it yet, so it gets the customer in the
+    // order's address when the order has none.
+    return userAgent?.includes('Mozilla/')
+      ? order
+      : customerAsAppAddress(order);
   }
 
   @Get(':id/dispatch')

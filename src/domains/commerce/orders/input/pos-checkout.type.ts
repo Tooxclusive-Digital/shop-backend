@@ -52,6 +52,14 @@ export type POSCheckoutInput = {
    * against the order after the fact. Major units, same as discounts. */
   shippingFee?: number;
 
+  /** Payment First only: a deposit or the whole total taken at the
+   * counter (major units). Omitted or 0 leaves the invoice unpaid. */
+  amountPaid?: number;
+
+  /** Payment First only: hold the order's stock at the till's location
+   * (InventoryStockService.holdOrderStockInTx). */
+  holdStock?: boolean;
+
   /** Client-generated UUID, set only by the mobile till's offline queue
    * (generated the moment the cashier taps "Complete sale", before the
    * request is even attempted). A retried sync for the same queued sale

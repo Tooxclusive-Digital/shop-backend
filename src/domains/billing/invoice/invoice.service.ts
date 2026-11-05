@@ -9,7 +9,7 @@ import {
   Inject,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, sql, isNull, isNotNull, inArray, lt } from 'drizzle-orm';
+import { and, eq, sql, isNull, isNotNull, inArray, lt } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -17,7 +17,6 @@ import {
   invoiceLines,
   taxes,
   invoiceBranding,
-  bankAccounts,
   orders,
   orderItems,
   orderCustomItems,
@@ -29,6 +28,7 @@ import {
 import { InvoiceTotalsService } from './invoice-totals.service';
 import { InvoiceCustomerSnapshot } from './invoice-customer-snapshot';
 import { loadCustomerBillTo } from './load-customer-bill-to';
+import { resolveInvoiceBankAccount } from './invoice-bank-account';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { CreateInvoiceFromOrderInput } from './inputs/create-invoice-from-order.input';
@@ -911,44 +911,14 @@ export class InvoiceService {
 
       const branding = brandingRows[0];
 
-      // Resolve bank account: prefer the explicitly chosen one, fall back to
-      // the first usable for invoices (sorted by sortOrder).
-      //
-      // Reads bank_accounts — the single record of a merchant's bank details.
-      // This previously read company_bank_accounts while the picker that
-      // chose the id already read the new table, so an account selected in
-      // the UI could not be found here at all.
-      let chosenBankAccount: typeof bankAccounts.$inferSelect | null = null;
-      if (dto?.bankAccountId) {
-        const [acc] = await tx
-          .select()
-          .from(bankAccounts)
-          .where(
-            and(
-              eq(bankAccounts.companyId, companyId),
-              eq(bankAccounts.id, dto.bankAccountId),
-            ),
-          )
-          .limit(1)
-          .execute();
-        chosenBankAccount = acc ?? null;
-      }
-
-      if (!chosenBankAccount) {
-        const [acc] = await tx
-          .select()
-          .from(bankAccounts)
-          .where(
-            and(
-              eq(bankAccounts.companyId, companyId),
-              eq(bankAccounts.usableForInvoice, true),
-            ),
-          )
-          .orderBy(asc(bankAccounts.sortOrder), asc(bankAccounts.createdAt))
-          .limit(1)
-          .execute();
-        chosenBankAccount = acc ?? null;
-      }
+      // Reads bank_accounts, the single record of a merchant's bank
+      // details: the picked account, else the store's own, else a
+      // company-wide one (see resolveInvoiceBankAccount).
+      const chosenBankAccount = await resolveInvoiceBankAccount(tx, {
+        companyId,
+        storeId,
+        bankAccountId: dto?.bankAccountId,
+      });
 
       const supplierSnapshot = {
         name: branding?.supplierName ?? 'Your Company',

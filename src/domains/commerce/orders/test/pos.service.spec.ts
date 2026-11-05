@@ -63,6 +63,7 @@ const mockManualOrders = {
   recalculateTotals: jest.fn().mockResolvedValue(undefined),
   isInvoicingEnabled: jest.fn(),
   recalculateTotalsWithTax: jest.fn().mockResolvedValue(undefined),
+  holdStock: jest.fn(),
 };
 
 const mockOrdersService = {
@@ -185,6 +186,7 @@ function resetMocks() {
   // the "invoicing plugin off" block below flips it.
   mockManualOrders.isInvoicingEnabled.mockResolvedValue(true);
   mockManualOrders.recalculateTotalsWithTax.mockResolvedValue(undefined);
+  mockManualOrders.holdStock.mockResolvedValue({ held: true, shortfalls: [] });
 
   mockOrdersService.updateShippingFee.mockResolvedValue(undefined);
 
@@ -369,6 +371,94 @@ describe('POSService', () => {
         }),
       );
       expect(mockCacheService.bumpCompanyVersion).toHaveBeenCalledWith(COMPANY);
+    });
+
+    it('payment_first takes a deposit against the invoice, leaving the balance', async () => {
+      const result: any = await service.checkout(
+        COMPANY,
+        { ...baseDto, fulfillmentModel: 'payment_first', amountPaid: 2000 },
+        actor,
+      );
+
+      expect(mockPaymentService.recordInvoicePayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          invoiceId: mockIssuedInvoice.id,
+          amount: 2000,
+        }),
+        COMPANY,
+        actor.id,
+      );
+      expect(result.paymentId).toBe('payment-1');
+      expect(result.receiptNumber).toBe('RCT-0001');
+      expect(result.amountPaidMajor).toBe(2000);
+      expect(result.balanceMajor).toBe(3000);
+      // A deposit fulfils nothing and holds nothing unless asked.
+      expect(mockStock.fulfillOrderReservationsInTx).not.toHaveBeenCalled();
+      expect(mockManualOrders.holdStock).not.toHaveBeenCalled();
+      expect(result.stockHeld).toBe(false);
+      expect(mockNotifications.create).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'POS deposit taken' }),
+      );
+    });
+
+    it('payment_first holds stock when the cashier ticks it, with what is short', async () => {
+      mockManualOrders.holdStock.mockResolvedValueOnce({
+        held: true,
+        shortfalls: [{ variantId: 'v-1', quantity: 2, name: 'Flove - Taupe' }],
+      });
+      const result: any = await service.checkout(
+        COMPANY,
+        {
+          ...baseDto,
+          fulfillmentModel: 'payment_first',
+          amountPaid: 5000,
+          holdStock: true,
+        },
+        actor,
+      );
+
+      expect(mockManualOrders.holdStock).toHaveBeenCalledWith(
+        COMPANY,
+        ORDER_ID,
+        actor,
+      );
+      expect(result.stockHeld).toBe(true);
+      expect(result.holdShortfalls).toEqual([
+        { variantId: 'v-1', quantity: 2, name: 'Flove - Taupe' },
+      ]);
+      expect(result.balanceMajor).toBe(0);
+    });
+
+    it('payment_first keeps the sale when the hold fails', async () => {
+      mockManualOrders.holdStock.mockRejectedValueOnce(
+        new Error('Set the fulfilment location before holding stock.'),
+      );
+      const result: any = await service.checkout(
+        COMPANY,
+        {
+          ...baseDto,
+          fulfillmentModel: 'payment_first',
+          amountPaid: 1000,
+          holdStock: true,
+        },
+        actor,
+      );
+
+      expect(result.orderId).toBe(ORDER_ID);
+      expect(result.paymentId).toBe('payment-1');
+      expect(result.stockHeld).toBe(false);
+      expect(result.holdError).toMatch(/fulfilment location/);
+    });
+
+    it('payment_first refuses more than the total', async () => {
+      await expect(
+        service.checkout(
+          COMPANY,
+          { ...baseDto, fulfillmentModel: 'payment_first', amountPaid: 6000 },
+          actor,
+        ),
+      ).rejects.toThrow(/more than the order total/);
+      expect(mockPaymentService.recordInvoicePayment).not.toHaveBeenCalled();
     });
   });
 

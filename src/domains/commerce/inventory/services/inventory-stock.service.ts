@@ -1215,7 +1215,7 @@ export class InventoryStockService {
       toStatus: order.status,
       actorUserId,
       message: shortfalls.length
-        ? `Stock held, but ${shortfalls.length} item(s) are short at this location. Restock or transfer, then hold again.`
+        ? `Stock held, but ${shortfalls.length} item(s) are short at this location. Restock or transfer before dispatch.`
         : 'Stock held for this order.',
     } as any);
 

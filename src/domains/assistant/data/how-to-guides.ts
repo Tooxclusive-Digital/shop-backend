@@ -598,16 +598,16 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
       'place an order',
       'add an order',
     ],
-    route: '/sales/orders',
+    route: '/sales/orders/new',
     steps: [
-      'Go to Orders (/sales/orders) and click "Create Manual Order".',
-      'Pick the sales channel (e.g. WhatsApp, Instagram, manual).',
-      'Pick the currency and the inventory location the order ships/is fulfilled from.',
-      'Optionally check "Ready to invoice" to skip the draft stage and issue an invoice immediately.',
-      'Click "Create Order" — this opens the new order\'s detail page, where items, customer, shipping, and payment are added.',
+      'Go to Orders (/sales/orders) and click "Create Manual Order". This opens the New order page (/sales/orders/new).',
+      'Optionally pick a customer; their saved address goes on the order.',
+      "Pick the sales channel (e.g. Walk-in, WhatsApp, Instagram) and the location the order is fulfilled from. The currency is the store's own.",
+      'Click "Add products" to pick products (the stock shown is at that location), then change quantities or prices on each line. "Add custom item" adds a line that isn\'t a product, such as a delivery fee.',
+      'Click "Create order". The order is saved with its items and opens on its detail page, where discounts, shipping and payment are handled.',
     ],
     gotchas:
-      'Requires at least one inventory location already set up for the store. Choosing a fulfillment model (payment-first vs stock-first) is only available on the Enterprise plan.',
+      "Requires at least one inventory location already set up for the store. Choosing a fulfillment model (payment-first vs stock-first) is only available on the Enterprise plan. On a Stock First order every product has to be in stock at the location: if one isn't, nothing is created and the error names the product.",
     mobile: {
       steps: [
         'In the app, go to the Orders tab and tap the "+" button.',

@@ -263,12 +263,87 @@ export class OrdersService {
       .execute();
     const stockHeld = !!heldRow;
 
+    // Who the order is for, so every client can show them even when the
+    // order itself has no address (in-store and till sales usually
+    // don't). Read here rather than by each client from the customer
+    // record.
+    const customer = order[0].customerId
+      ? await this.orderCustomerSummary(companyId, order[0].customerId)
+      : null;
+
     return {
       ...order[0],
       originLocationName,
       items: [...items, ...customItems],
       events,
       stockHeld,
+      customer,
+    };
+  }
+
+  /**
+   * The order's customer for the order page: contact details and their
+   * default shipping and billing addresses, shaped like the order's own
+   * addresses (firstName, address1, city…) so clients render either the
+   * same way. Billing falls back to the shipping address.
+   */
+  private async orderCustomerSummary(companyId: string, customerId: string) {
+    const [c] = await this.db
+      .select({
+        id: customers.id,
+        displayName: customers.displayName,
+        firstName: customers.firstName,
+        lastName: customers.lastName,
+        companyName: customers.companyName,
+        email: customers.billingEmail,
+        phone: customers.phone,
+      })
+      .from(customers)
+      .where(
+        and(eq(customers.companyId, companyId), eq(customers.id, customerId)),
+      )
+      .limit(1)
+      .execute();
+    if (!c) return null;
+
+    const addresses = await this.db
+      .select()
+      .from(customerAddresses)
+      .where(
+        and(
+          eq(customerAddresses.companyId, companyId),
+          eq(customerAddresses.customerId, customerId),
+          or(
+            eq(customerAddresses.isDefaultShipping, true),
+            eq(customerAddresses.isDefaultBilling, true),
+          ),
+        ),
+      )
+      .execute();
+
+    const asOrderAddress = (a: (typeof addresses)[number] | undefined) =>
+      a
+        ? {
+            customerAddressId: a.id,
+            firstName: a.firstName ?? null,
+            lastName: a.lastName ?? null,
+            phone: a.phone ?? null,
+            address1: a.line1,
+            address2: a.line2 ?? null,
+            city: a.city,
+            state: a.state ?? null,
+            postalCode: a.postalCode ?? null,
+            country: a.country,
+          }
+        : null;
+
+    const shipping = addresses.find((a) => a.isDefaultShipping);
+    const billing = addresses.find((a) => a.isDefaultBilling) ?? shipping;
+
+    return {
+      ...c,
+      defaultShippingAddress: asOrderAddress(shipping),
+      defaultBillingAddress: asOrderAddress(billing),
     };
   }
 

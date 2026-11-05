@@ -30,4 +30,14 @@ export type CreateManualOrderInput = {
   zohoEstimateId?: string | null;
   zohoEstimateNumber?: string | null;
   zohoEstimateStatus?: string | null;
+
+  /** Products picked on the create page, added in the same transaction. */
+  items?: { variantId: string; quantity: number; unitPrice?: number | null }[];
+  /** Lines that aren't products, added the same way. */
+  customItems?: {
+    name: string;
+    quantity: number;
+    unitPrice: number;
+    note?: string | null;
+  }[];
 };

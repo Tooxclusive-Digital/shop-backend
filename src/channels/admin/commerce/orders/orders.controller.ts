@@ -570,12 +570,21 @@ export class OrdersController extends BaseController {
       userAgent,
       dto.originInventoryLocationId,
     );
-    return this.manualOrdersService.createManualOrder(
+    const order = await this.manualOrdersService.createManualOrder(
       user.companyId,
       dto,
       user,
       ip,
     );
+    // Items picked on the create page: the invoice follows them, as it
+    // does when they're added on the order page.
+    if (dto.items?.length || dto.customItems?.length) {
+      await this.manualOrdersService.syncInvoiceAfterItems(
+        user.companyId,
+        order.id,
+      );
+    }
+    return order;
   }
 
   @Post('manual/items')

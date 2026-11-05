@@ -155,6 +155,21 @@ export class POSCheckoutDto {
   shippingFee?: number;
 
   /**
+   * Payment First only: money taken at the counter, a deposit or the
+   * whole total (major units). Omitted or 0 sends the order to its
+   * invoice unpaid, as before. Stock First always takes the full total.
+   */
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  amountPaid?: number;
+
+  /** Payment First only: hold the order's stock at the till's location. */
+  @IsOptional()
+  @IsBoolean()
+  holdStock?: boolean;
+
+  /**
    * Set only by the mobile till's offline queue — see
    * POSCheckoutInput.idempotencyKey for the full explanation. A live
    * (online) checkout omits this entirely.

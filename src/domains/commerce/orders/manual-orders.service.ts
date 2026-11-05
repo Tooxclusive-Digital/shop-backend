@@ -303,6 +303,55 @@ export class ManualOrdersService {
         });
       }
 
+      // Items picked on the create page go in with the order, in the same
+      // transaction, so a failure never leaves a half-built order. Stock
+      // First orders reserve each product's stock here, as adding it on
+      // the order page does; a shortfall names the product.
+      for (const item of input.items ?? []) {
+        try {
+          await this.addItem(
+            companyId,
+            {
+              orderId: created.id,
+              variantId: item.variantId,
+              quantity: item.quantity,
+              unitPrice: item.unitPrice ?? undefined,
+            },
+            false,
+            actor,
+            ip,
+            { tx },
+          );
+        } catch (err) {
+          if (!(err instanceof BadRequestException)) throw err;
+          const label = await this.variantLabelInTx(
+            tx,
+            companyId,
+            item.variantId,
+          );
+          throw new BadRequestException(
+            label ? `${label}: ${err.message}` : err.message,
+          );
+        }
+      }
+      for (const item of input.customItems ?? []) {
+        await this.addCustomItem(
+          companyId,
+          {
+            orderId: created.id,
+            storeId,
+            name: item.name,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+            note: item.note ?? null,
+            currency: input.currency,
+          },
+          actor,
+          ip,
+          { tx },
+        );
+      }
+
       // 👇 only flip to pending_payment — invoice sync happens after items are added
       if (input.skipDraft) {
         await this.submitForPayment(companyId, created.id, actor, ip, {
@@ -320,6 +369,29 @@ export class ManualOrdersService {
 
     await this.cache.bumpCompanyVersion(companyId);
     return result;
+  }
+
+  /** "Product - Variant" for error messages, or null if not found. */
+  private async variantLabelInTx(
+    tx: TxOrDb,
+    companyId: string,
+    variantId: string,
+  ): Promise<string | null> {
+    const [row] = await tx
+      .select({ product: products.name, variant: productVariants.title })
+      .from(productVariants)
+      .leftJoin(products, eq(products.id, productVariants.productId))
+      .where(
+        and(
+          eq(productVariants.companyId, companyId),
+          eq(productVariants.id, variantId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!row) return null;
+    const variant = row.variant === 'Default Title' ? null : row.variant;
+    return [row.product, variant].filter(Boolean).join(' - ') || null;
   }
 
   async applyDiscount(

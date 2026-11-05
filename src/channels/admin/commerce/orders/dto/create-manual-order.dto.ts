@@ -6,7 +6,14 @@ import {
   IsIn,
   IsObject,
   IsBoolean,
+  IsArray,
+  IsInt,
+  IsNumber,
+  IsPositive,
+  Min,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 const SALES_CHANNELS = [
   'manual',
   'pos',
@@ -21,6 +28,45 @@ const SALES_CHANNELS = [
   'amazon',
 ] as const;
 type SalesChannel = (typeof SALES_CHANNELS)[number];
+
+/** A product picked on the create page. */
+export class CreateManualOrderItemDto {
+  @IsUUID()
+  variantId!: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  quantity!: number;
+
+  /** Omitted: the variant's price, as when adding an item later. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  unitPrice?: number;
+}
+
+/** A line that isn't a product (a service, a delivery fee…). */
+export class CreateManualOrderCustomItemDto {
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @Type(() => Number)
+  @IsNumber()
+  @IsPositive()
+  unitPrice!: number;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  quantity!: number;
+
+  @IsOptional()
+  @IsString()
+  note?: string | null;
+}
 
 export class CreateManualOrderDto {
   @IsOptional()
@@ -67,4 +113,17 @@ export class CreateManualOrderDto {
   @IsOptional()
   @IsObject()
   billingAddress?: Record<string, any> | null;
+
+  /** Products added on the create page, saved with the order. */
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateManualOrderItemDto)
+  items?: CreateManualOrderItemDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateManualOrderCustomItemDto)
+  customItems?: CreateManualOrderCustomItemDto[];
 }

@@ -270,7 +270,12 @@ export class QuotePdfService {
       entityId: quoteId,
       userId: generatedBy,
       details: 'Generated quote PDF',
-      changes: { companyId, quoteId, storageKey: key, fileUrl: uploaded.url },
+      changes: {
+        companyId,
+        quoteId,
+        storageKey: uploaded.key,
+        fileUrl: uploaded.url,
+      },
     });
 
     return {

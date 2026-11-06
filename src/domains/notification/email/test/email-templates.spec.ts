@@ -1,5 +1,6 @@
 import { extractPlainText } from '../layout/plain-text';
 import { EMAIL_FIXTURES } from './email-fixtures';
+import { orderPaymentConfirmedHtml } from '../templates/order-payment-confirmed.html';
 
 describe('email templates', () => {
   const rendered = Object.entries(EMAIL_FIXTURES).map(
@@ -78,6 +79,27 @@ describe('email templates', () => {
     const { html } = extractPlainText(EMAIL_FIXTURES.passwordReset());
     expect(html).toContain('24 hours');
     expect(html).not.toMatch(/1 hour\b/);
+  });
+
+  it('the payment email greets the customer by name when it has one', () => {
+    const named = extractPlainText(
+      EMAIL_FIXTURES.orderPaymentConfirmed(),
+    ).text!;
+    expect(named).toContain('Hi Adaeze, thanks for your order.');
+
+    const { text } = extractPlainText(
+      orderPaymentConfirmedHtml({
+        orderNumber: 'ORD-000017',
+        amount: 440000,
+        currency: 'NGN',
+        method: 'card_manual',
+        paidAt: '2026-11-06T12:41:43.000Z',
+        storeName: 'Ivory Lane',
+        customerName: '  ',
+      }),
+    );
+    expect(text).toContain('Thanks for your order.');
+    expect(text).not.toContain('Hi ');
   });
 
   it('the credits email never mentions SMS', () => {

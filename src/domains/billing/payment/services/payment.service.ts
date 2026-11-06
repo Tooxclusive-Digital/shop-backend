@@ -178,6 +178,64 @@ export class PaymentService {
     return null;
   }
 
+  /**
+   * The customer's first name, for the email greeting: the online
+   * checkout's own address first (online orders have no customerId), then
+   * the customer record for POS and manual orders.
+   */
+  private async resolveOrderCustomerFirstName(
+    companyId: string,
+    order: { checkout_id?: string | null; customer_id?: string | null },
+  ): Promise<string | null> {
+    if (order.checkout_id) {
+      const [checkout] = await this.db
+        .select({
+          shipping: checkouts.shippingAddress,
+          billing: checkouts.billingAddress,
+        })
+        .from(checkouts)
+        .where(
+          and(
+            eq(checkouts.companyId, companyId),
+            eq(checkouts.id, order.checkout_id),
+          ),
+        )
+        .execute();
+      const name =
+        checkout?.shipping?.firstName ?? checkout?.billing?.firstName;
+      if (typeof name === 'string' && name.trim()) return name.trim();
+    }
+
+    if (order.customer_id) {
+      const [customer] = await this.db
+        .select({ firstName: customers.firstName })
+        .from(customers)
+        .where(
+          and(
+            eq(customers.companyId, companyId),
+            eq(customers.id, order.customer_id),
+          ),
+        )
+        .execute();
+      if (customer?.firstName?.trim()) return customer.firstName.trim();
+    }
+
+    return null;
+  }
+
+  /** The order's store, for payments saved before they carried one. */
+  private async getOrderStoreId(
+    companyId: string,
+    orderId: string,
+  ): Promise<string | null> {
+    const [order] = await this.db
+      .select({ storeId: orders.storeId })
+      .from(orders)
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .execute();
+    return order?.storeId ?? null;
+  }
+
   private async getStore(companyId: string, storeId?: string | null) {
     if (!storeId) return null;
     const [store] = await this.db
@@ -241,12 +299,20 @@ export class PaymentService {
         return;
       }
 
-      const store = await this.getStore(companyId, input.storeId);
+      const storeId =
+        input.storeId ?? (await this.getOrderStoreId(companyId, input.orderId));
+      const [store, customerName] = await Promise.all([
+        this.getStore(companyId, storeId),
+        this.resolveOrderCustomerFirstName(companyId, {
+          checkout_id: input.checkoutId ?? null,
+          customer_id: input.customerId ?? null,
+        }),
+      ]);
 
       await this.paymentConfirmedEmail.sendOrderPaymentConfirmedEmail({
         toEmail: email,
         companyId,
-        storeId: input.storeId ?? null,
+        storeId,
         orderId: input.orderId,
         orderNumber: input.orderNumber,
         amount: input.amountMinor / 100,
@@ -254,6 +320,7 @@ export class PaymentService {
         method: input.method,
         paidAt: input.paidAt,
         storeName: store?.name,
+        customerName,
       });
     } catch (error) {
       console.error('Failed to send order payment confirmed email:', error);
@@ -297,6 +364,7 @@ export class PaymentService {
         orderNumber: orders.orderNumber,
         checkoutId: orders.checkoutId,
         customerId: orders.customerId,
+        storeId: orders.storeId,
       })
       .from(orders)
       .where(
@@ -318,19 +386,26 @@ export class PaymentService {
       );
     }
 
-    const store = await this.getStore(companyId, payment.storeId);
+    // Payments recorded against an invoice used to be saved without a
+    // store; the order still knows it.
+    const storeId = payment.storeId ?? order.storeId ?? null;
+    const [store, customerName] = await Promise.all([
+      this.getStore(companyId, storeId),
+      this.resolveOrderCustomerFirstName(companyId, {
+        checkout_id: order.checkoutId,
+        customer_id: order.customerId,
+      }),
+    ]);
 
     // The email type's method union (bank_transfer/gateway/cash/
     // card_manual/other) is narrower than the payments.method enum
-    // (bank_transfer/pos/cash/manual/gateway) — pre-existing drift, not
-    // introduced here. Map the DB values through, falling back to
-    // "other" for anything the template doesn't have explicit copy for.
+    // (bank_transfer/pos/cash/manual/gateway). 'pos' is the till's card
+    // machine (cash and transfers at the till keep their own methods), so
+    // it reads as Card rather than the bare "Payment".
     const method =
-      payment.method === 'manual'
+      payment.method === 'manual' || payment.method === 'pos'
         ? 'card_manual'
-        : payment.method === 'pos'
-          ? 'other'
-          : payment.method;
+        : payment.method;
 
     // Attach the actual receipt PDF so the customer can grab it straight
     // from the email — no detour back through the storefront just to
@@ -349,7 +424,7 @@ export class PaymentService {
     await this.paymentConfirmedEmail.sendOrderPaymentConfirmedEmail({
       toEmail: email,
       companyId,
-      storeId: payment.storeId ?? null,
+      storeId,
       orderId: order.id,
       orderNumber: order.orderNumber,
       receiptPdfUrl: pdfUrl,
@@ -359,6 +434,7 @@ export class PaymentService {
       paidAt:
         (payment.confirmedAt ?? payment.receivedAt)?.toISOString() ?? null,
       storeName: store?.name,
+      customerName,
     });
 
     return { toEmail: email };
@@ -557,6 +633,9 @@ export class PaymentService {
           companyId,
           orderId: inv.orderId ?? null,
           invoiceId: dto.invoiceId,
+          // Without it the receipt email can't find its store ("Your
+          // store", no logo) and store-scoped payment lists miss it.
+          storeId: inv.storeId ?? null,
           method: dto.method as any,
           status: 'succeeded',
           currency,
@@ -841,7 +920,7 @@ export class PaymentService {
         // No-invoice path — mirrors PaymentService.recordOrderPayment's
         // shape: payment linked directly to the order, no invoice row.
         const [order] = await tx
-          .select({ orderNumber: orders.orderNumber })
+          .select({ orderNumber: orders.orderNumber, storeId: orders.storeId })
           .from(orders)
           .where(
             and(eq(orders.id, dto.orderId), eq(orders.companyId, companyId)),
@@ -856,6 +935,7 @@ export class PaymentService {
             companyId,
             orderId: dto.orderId,
             invoiceId: null,
+            storeId: order.storeId ?? null,
             method: 'gateway',
             status: 'succeeded',
             currency: dto.currency,

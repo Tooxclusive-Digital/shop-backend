@@ -389,6 +389,7 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       method: 'bank_transfer',
       paidAt: '2026-10-13T10:24:00.000Z',
       storeName: 'Ivory Lane',
+      customerName: 'Adaeze',
       brand: STORE,
       orderUrl: 'https://ivorylane.example/order/1',
       receiptPdfUrl: 'https://example.com/receipt.pdf',

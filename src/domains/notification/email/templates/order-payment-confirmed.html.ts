@@ -8,6 +8,8 @@ export interface OrderPaymentConfirmedTemplateData {
   method: 'bank_transfer' | 'gateway' | 'cash' | 'card_manual' | 'other';
   paidAt: string | null;
   storeName?: string;
+  /** The customer's first name, for the greeting; none without it. */
+  customerName?: string | null;
   brand?: EmailBrand;
   /** The order on the store's own site; no button without one. */
   orderUrl?: string | null;
@@ -49,8 +51,7 @@ export const orderPaymentConfirmedHtml = (
     preheader: `We've received ${paid} for order ${d.orderNumber}.`,
     eyebrow: `Order ${d.orderNumber}`,
     headline: 'Payment received',
-    intro:
-      'Thanks for your order. We’ve received your payment and we’re getting it ready.',
+    intro: `${d.customerName?.trim() ? `Hi ${esc(d.customerName.trim())}, thanks` : 'Thanks'} for your order. We’ve received your payment and we’re getting it ready.`,
     blocks: [
       items.length > 0 && {
         type: 'items',

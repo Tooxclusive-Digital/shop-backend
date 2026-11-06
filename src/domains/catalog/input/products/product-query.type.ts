@@ -21,5 +21,11 @@ export type ProductQueryInput = {
   limit?: number;
   offset?: number;
   categoryId?: string;
+  /**
+   * Count stock at this one location instead of the locations online
+   * checkout fulfils from. The Expo app sends the location the person is
+   * working at, so its list says what's on their shelves.
+   */
+  locationId?: string;
   attr?: Record<string, string | string[]>;
 };

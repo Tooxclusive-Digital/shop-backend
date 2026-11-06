@@ -57,6 +57,7 @@ export class OrderPaymentConfirmedNotificationService {
           method: input.method,
           paidAt: input.paidAt,
           storeName: input.storeName,
+          customerName: input.customerName,
           brand,
           ...receipt,
           orderUrl,
@@ -89,6 +90,7 @@ export class OrderPaymentConfirmedNotificationService {
           total: orders.total,
           shipping: orders.shippingTotal,
           discount: orders.discountTotal,
+          deliveryMethod: orders.deliveryMethodType,
         })
         .from(orders)
         .where(and(eq(orders.id, orderId), eq(orders.companyId, companyId)))
@@ -108,9 +110,15 @@ export class OrderPaymentConfirmedNotificationService {
         .execute();
       if (!lines.length) return {};
 
+      // A Delivery row only when there was a delivery: "Free" on a till
+      // sale or a pickup reads as if delivery had been part of the order.
+      // Older orders have no method, so a fee alone still shows.
+      const delivered =
+        order.deliveryMethod === 'shipping' || Number(order.shipping) > 0;
+
       return {
         items: lines,
-        shipping: order.shipping,
+        shipping: delivered ? order.shipping : null,
         discount: order.discount,
         orderTotal: order.total,
       };

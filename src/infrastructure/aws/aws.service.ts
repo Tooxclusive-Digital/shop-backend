@@ -26,6 +26,22 @@ function guessMimeType(filePath: string) {
   return 'application/octet-stream';
 }
 
+/**
+ * A key with a version folder before the file name:
+ * "company-1/invoices/i1/invoice__INV-1.pdf" becomes
+ * "company-1/invoices/i1/<version>/invoice__INV-1.pdf". The file name
+ * people download stays the same; the address is new each time.
+ */
+export function versionedKey(
+  key: string,
+  version: string = Date.now().toString(36),
+): string {
+  const slash = key.lastIndexOf('/');
+  return slash < 0
+    ? `${version}/${key}`
+    : `${key.slice(0, slash)}/${version}/${key.slice(slash + 1)}`;
+}
+
 @Injectable()
 export class AwsService {
   private s3Client = new S3Client({
@@ -145,9 +161,18 @@ export class AwsService {
     return { key, url };
   }
 
+  /**
+   * Saves a generated PDF at a new address every time (versionedKey).
+   * PDFs are regenerated in place (a reissued invoice keeps its id and
+   * number, a quote is edited and downloaded again), and the CDN in front
+   * of the bucket (cdn.salescenta.com) serves the copy it already has for
+   * an address it has seen. With one fixed key per document, downloading
+   * after a reissue gave the old PDF. Use the returned key and url, not
+   * the key passed in.
+   */
   async uploadPublicPdf(params: { key: string; pdfBuffer: Buffer }) {
     return this.uploadPublicObject({
-      key: params.key,
+      key: versionedKey(params.key),
       body: params.pdfBuffer,
       contentType: 'application/pdf',
       ...(this.publicReadEnabled() ? { ACL: 'public-read' } : {}),

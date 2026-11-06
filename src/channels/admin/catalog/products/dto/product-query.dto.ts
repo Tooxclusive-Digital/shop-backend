@@ -65,5 +65,12 @@ export class ProductQueryDto {
   @IsString()
   categoryId?: string;
 
+  /** Count stock at this location rather than the online-fulfilment
+   *  ones (the Expo app's working location). Any UUID version: older
+   *  locations predate v7 ids. */
+  @IsOptional()
+  @IsUUID()
+  locationId?: string;
+
   attr?: Record<string, string | string[]>;
 }

@@ -932,6 +932,24 @@ describe('POSService', () => {
         actor.id,
       );
     });
+
+    it.each([
+      ['cash', 'via cash'],
+      ['pos_machine', 'via POS machine'],
+      ['bank_transfer', 'via bank transfer'],
+    ] as const)(
+      'names %s in plain words in the sale notification',
+      async (paymentMethod, wording) => {
+        await service.checkout(COMPANY, { ...baseDto, paymentMethod }, actor);
+
+        expect(mockNotifications.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: 'POS Sale complete',
+            body: expect.stringContaining(wording),
+          }),
+        );
+      },
+    );
   });
 
   // ── Invoicing plugin off ──────────────────────────────────────────────────────

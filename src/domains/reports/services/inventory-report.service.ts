@@ -1,5 +1,16 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lte,
+  not,
+  sql,
+} from 'drizzle-orm';
+import { neverStockedHere } from 'src/domains/commerce/inventory/stock-rows';
 import { chromium } from 'playwright-chromium';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -259,7 +270,10 @@ export class InventoryReportService {
     opts?: { locationId?: string; storeId?: string; format?: Format },
   ) {
     const format = opts?.format ?? 'csv';
-    const where: any[] = [eq(inventoryItems.companyId, companyId)];
+    const where: any[] = [
+      eq(inventoryItems.companyId, companyId),
+      not(neverStockedHere),
+    ];
     if (opts?.locationId)
       where.push(eq(inventoryItems.locationId, opts.locationId));
     if (opts?.storeId) where.push(eq(inventoryItems.storeId, opts.storeId));
@@ -369,6 +383,7 @@ export class InventoryReportService {
     const where: any[] = [
       eq(inventoryItems.companyId, companyId),
       sql`${inventoryItems.available} <= ${inventoryItems.safetyStock}`,
+      not(neverStockedHere),
     ];
     if (opts?.storeId) where.push(eq(inventoryItems.storeId, opts.storeId));
 
@@ -729,7 +744,10 @@ export class InventoryReportService {
     opts?: { locationId?: string; storeId?: string; format?: Format },
   ) {
     const format = opts?.format ?? 'csv';
-    const where: any[] = [eq(inventoryItems.companyId, companyId)];
+    const where: any[] = [
+      eq(inventoryItems.companyId, companyId),
+      not(neverStockedHere),
+    ];
     if (opts?.locationId)
       where.push(eq(inventoryItems.locationId, opts.locationId));
     if (opts?.storeId) where.push(eq(inventoryItems.storeId, opts.storeId));
@@ -1146,6 +1164,7 @@ export class InventoryReportService {
             AND im.company_id         = ${companyId}
       WHERE ii.company_id = ${companyId}
       GROUP BY p.name, pv.title, pv.sku, il.name, ii.available
+      HAVING ii.available <> 0 OR count(im.id) > 0
       ORDER BY p.name, pv.title, il.name
     `);
 

@@ -2332,17 +2332,9 @@ export class ManualOrdersService {
    * A finished order never gains a new invoice from this.
    */
   async syncInvoiceCustomer(companyId: string, orderId: string) {
-    const [invoice] = await this.db
-      .select({ id: invoices.id, status: invoices.status })
-      .from(invoices)
-      .where(
-        and(eq(invoices.companyId, companyId), eq(invoices.orderId, orderId)),
-      )
-      .orderBy(sql`${invoices.createdAt} DESC` as any)
-      .limit(1)
-      .execute();
+    const invoice = await this.latestInvoice(companyId, orderId);
 
-    if (invoice && invoice.status !== 'draft' && invoice.status !== 'void') {
+    if (invoice && this.invoiceHasGoneOut(invoice.status)) {
       await this.invoiceService.rebillToOrderCustomer(companyId, invoice.id);
       await this.cache.bumpCompanyVersion(companyId);
       return;
@@ -2363,6 +2355,42 @@ export class ManualOrdersService {
     }
 
     await this.syncInvoiceAfterItems(companyId, orderId);
+  }
+
+  /**
+   * Brings an order's invoice up to date after its fulfilment location
+   * changes. An invoice doesn't say where the goods ship from, so one that
+   * has gone out stays exactly as it is: syncInvoiceAfterItems would void it
+   * and start a draft, which is for a change to what was charged.
+   */
+  async syncInvoiceAfterLocationChange(companyId: string, orderId: string) {
+    const invoice = await this.latestInvoice(companyId, orderId);
+
+    if (invoice && this.invoiceHasGoneOut(invoice.status)) {
+      await this.cache.bumpCompanyVersion(companyId);
+      return;
+    }
+
+    await this.syncInvoiceAfterItems(companyId, orderId);
+  }
+
+  private async latestInvoice(companyId: string, orderId: string) {
+    const [invoice] = await this.db
+      .select({ id: invoices.id, status: invoices.status })
+      .from(invoices)
+      .where(
+        and(eq(invoices.companyId, companyId), eq(invoices.orderId, orderId)),
+      )
+      .orderBy(sql`${invoices.createdAt} DESC` as any)
+      .limit(1)
+      .execute();
+
+    return invoice ?? null;
+  }
+
+  // Issued, part-paid or paid: it has a number and may be with the customer.
+  private invoiceHasGoneOut(status: string) {
+    return status !== 'draft' && status !== 'void';
   }
 
   // -------------------------

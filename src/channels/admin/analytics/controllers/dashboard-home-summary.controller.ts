@@ -4,12 +4,12 @@ import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { DashboardHomeSummaryService } from 'src/domains/analytics/services/dashboard-home-summary.service';
+import { homeSummaryFor } from 'src/domains/analytics/services/home-summary-visibility';
 
 /**
- * Unlike the rest of the analytics controllers, this is auth-only — no
- * 'analytics.read' permission gate — because the Overview homepage's
- * summary row and quick-action pills are shown to every role, not just
- * roles with analytics access.
+ * Unlike the rest of the analytics controllers, this is open to every
+ * role, because everyone lands on Overview. What comes back depends on
+ * the role: see homeSummaryFor.
  *
  * GET /api/dashboard/home-summary?from=...&to=...&storeId=...
  */
@@ -27,11 +27,13 @@ export class DashboardHomeSummaryController extends BaseController {
     @Query('to') to: string,
     @Query('storeId') storeId: string,
   ) {
-    return this.homeSummary.homeSummary({
+    const summary = await this.homeSummary.homeSummary({
       companyId: user.companyId,
       storeId,
       from: new Date(from),
       to: new Date(to),
     });
+
+    return homeSummaryFor(summary, user);
   }
 }

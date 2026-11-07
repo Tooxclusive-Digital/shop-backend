@@ -20,6 +20,13 @@ import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { DefaultRolePermissions } from './roles';
 import { User } from 'src/domains/iam/types/user.type';
 
+/** "sales_lead" -> "Sales Lead". */
+const roleDisplayName = (name: string) =>
+  name
+    .split('_')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+
 @Injectable()
 export class CompanyAccessService {
   constructor(
@@ -87,7 +94,13 @@ export class CompanyAccessService {
 
     const insertedRoles = await this.db
       .insert(companyRoles)
-      .values(defaultRoles.map((name) => ({ companyId, name: name as any })))
+      .values(
+        defaultRoles.map((name) => ({
+          companyId,
+          name: name as any,
+          displayName: roleDisplayName(name),
+        })),
+      )
       .returning()
       .execute();
 
@@ -607,10 +620,7 @@ export class CompanyAccessService {
       .filter(([name]) => name !== 'owner')
       .map(([name, permissions]) => ({
         name,
-        displayName: name
-          .split('_')
-          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-          .join(' '),
+        displayName: roleDisplayName(name),
         permissions,
       }));
 

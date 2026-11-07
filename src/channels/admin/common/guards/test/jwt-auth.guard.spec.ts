@@ -1,4 +1,5 @@
-import { ExecutionContext, HttpException } from '@nestjs/common';
+import { ExecutionContext, HttpException, SetMetadata } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { JwtAuthGuard } from '../jwt-auth.guard';
 
 /**
@@ -32,17 +33,17 @@ const statusOf = async (p: Promise<unknown>) => {
 };
 
 describe('JwtAuthGuard', () => {
-  let reflector: { get: jest.Mock };
+  let reflector: { getAllAndOverride: jest.Mock };
   let primaryGuard: { canActivate: jest.Mock };
 
   const build = () => {
-    reflector = { get: jest.fn().mockReturnValue([]) };
+    reflector = { getAllAndOverride: jest.fn().mockReturnValue([]) };
     primaryGuard = { canActivate: jest.fn().mockResolvedValue(true) };
     return new JwtAuthGuard(reflector as any, primaryGuard as any);
   };
 
   const withMetadata = (perms: string[] = [], roles: string[] = []) => {
-    reflector.get.mockImplementation((key: string) =>
+    reflector.getAllAndOverride.mockImplementation((key: string) =>
       key === 'permissions' ? perms : key === 'roles' ? roles : [],
     );
   };
@@ -134,6 +135,54 @@ describe('JwtAuthGuard', () => {
       // Right role, wrong permission — permission check runs first.
       const req = makeReq({ permissions: [], role: 'owner' });
       expect(await statusOf(guard.canActivate(makeCtx(req)))).toBe(403);
+    });
+  });
+
+  // With Nest's real Reflector: a mocked one can't show where the metadata
+  // is actually read from.
+  describe('permissions set on a controller', () => {
+    @SetMetadata('permissions', ['analytics.read'])
+    class Controller {
+      inherits() {}
+
+      @SetMetadata('permissions', ['products.read'])
+      ownList() {}
+    }
+
+    const contextFor = (handler: () => void, user: any) =>
+      ({
+        switchToHttp: () => ({ getRequest: () => makeReq(user) }),
+        getHandler: () => handler,
+        getClass: () => Controller,
+      }) as unknown as ExecutionContext;
+
+    const realGuard = () =>
+      new JwtAuthGuard(new Reflector(), {
+        canActivate: jest.fn().mockResolvedValue(true),
+      } as any);
+
+    it('applies to a route with no list of its own', async () => {
+      const ctx = contextFor(Controller.prototype.inherits, {
+        permissions: [],
+        role: 'sales',
+      });
+      expect(await statusOf(realGuard().canActivate(ctx))).toBe(403);
+    });
+
+    it('lets someone who holds it through', async () => {
+      const ctx = contextFor(Controller.prototype.inherits, {
+        permissions: ['analytics.read'],
+        role: 'manager',
+      });
+      await expect(realGuard().canActivate(ctx)).resolves.toBe(true);
+    });
+
+    it("gives way to a route's own list", async () => {
+      const ctx = contextFor(Controller.prototype.ownList, {
+        permissions: ['products.read'],
+        role: 'sales',
+      });
+      await expect(realGuard().canActivate(ctx)).resolves.toBe(true);
     });
   });
 });

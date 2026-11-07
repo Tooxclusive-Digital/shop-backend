@@ -10,6 +10,9 @@ export interface OrderPaymentConfirmedTemplateData {
   storeName?: string;
   /** The customer's first name, for the greeting; none without it. */
   customerName?: string | null;
+  /** The customer already has the goods, as at a till, so there's nothing
+   * still to get ready. */
+  handedOver?: boolean;
   brand?: EmailBrand;
   /** The order on the store's own site; no button without one. */
   orderUrl?: string | null;
@@ -36,6 +39,18 @@ const METHOD_LABEL: Record<string, string> = {
   other: 'Payment',
 };
 
+/** The email's subject: a thank-you to the customer, by name when we have it. */
+export const orderPaymentConfirmedSubject = (d: {
+  customerName?: string | null;
+  storeName?: string;
+}) => {
+  const name = d.customerName?.trim();
+  if (name) return `Thank you for your order, ${name}`;
+  return d.storeName
+    ? `Thank you for your order from ${d.storeName}`
+    : 'Thank you for your order';
+};
+
 export const orderPaymentConfirmedHtml = (
   d: OrderPaymentConfirmedTemplateData,
 ): string => {
@@ -44,14 +59,20 @@ export const orderPaymentConfirmedHtml = (
     formatAmount(v, d.currency);
   const items = d.items ?? [];
   const store = d.storeName ?? 'the store';
+  const name = d.customerName?.trim();
+  const intro = d.handedOver
+    ? `${name ? `Hi ${esc(name)}, thank you` : 'Thank you'} for your order${d.storeName ? ` from ${esc(d.storeName)}` : ''}. We hope you enjoy it.`
+    : `${name ? `Hi ${esc(name)}, thanks` : 'Thanks'} for your order. We’ve received your payment and we’re getting it ready.`;
 
   return renderEmail({
     brand: d.brand ?? storeBrand(d.storeName),
-    title: 'Payment received',
-    preheader: `We've received ${paid} for order ${d.orderNumber}.`,
+    title: 'Thank you for your order',
+    preheader: d.handedOver
+      ? `Thank you for your order from ${store}.`
+      : `We've received ${paid} for order ${d.orderNumber}.`,
     eyebrow: `Order ${d.orderNumber}`,
-    headline: 'Payment received',
-    intro: `${d.customerName?.trim() ? `Hi ${esc(d.customerName.trim())}, thanks` : 'Thanks'} for your order. We’ve received your payment and we’re getting it ready.`,
+    headline: 'Thank you for your order',
+    intro,
     blocks: [
       items.length > 0 && {
         type: 'items',

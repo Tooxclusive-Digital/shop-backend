@@ -5,7 +5,6 @@ import {
   Post,
   Query,
   Res,
-  SetMetadata,
   UseGuards,
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
@@ -20,6 +19,8 @@ import { HistoryQueryDto } from './dto/history-query.dto';
 import { isAllowedOrigin } from 'src/infrastructure/cors/is-allowed-origin';
 import { RateMessageDto } from './dto/rate-message.dto';
 
+// Open to every role. What Zuri can read depends on the person: see
+// assistant-tool-access.ts.
 @Controller('admin/assistant')
 @UseGuards(JwtAuthGuard)
 export class AssistantController extends BaseController {
@@ -28,7 +29,6 @@ export class AssistantController extends BaseController {
   }
 
   @Get('history')
-  @SetMetadata('permissions', ['analytics.read'])
   getHistory(@CurrentUser() user: User, @Query() query: HistoryQueryDto) {
     return this.assistantChat.getHistory(
       user.companyId,
@@ -38,7 +38,6 @@ export class AssistantController extends BaseController {
   }
 
   @Post('chat')
-  @SetMetadata('permissions', ['analytics.read'])
   // ThrottlerGuard must be applied explicitly here — ThrottlerModule.forRoot
   // in app.module.ts only registers limits, it isn't bound as a global
   // APP_GUARD anywhere in this codebase, so @Throttle alone is a no-op
@@ -50,6 +49,7 @@ export class AssistantController extends BaseController {
       user.companyId,
       dto.storeId,
       user.id,
+      user.permissions,
       dto.message,
       dto.channel ?? 'web',
       dto.pageContext,
@@ -57,7 +57,6 @@ export class AssistantController extends BaseController {
   }
 
   @Post('feedback')
-  @SetMetadata('permissions', ['analytics.read'])
   @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   async rateMessage(@CurrentUser() user: User, @Body() dto: RateMessageDto) {
@@ -72,7 +71,6 @@ export class AssistantController extends BaseController {
   }
 
   @Post('chat/stream')
-  @SetMetadata('permissions', ['analytics.read'])
   @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   async chatStream(
@@ -105,6 +103,7 @@ export class AssistantController extends BaseController {
         user.companyId,
         dto.storeId,
         user.id,
+        user.permissions,
         dto.message,
         dto.channel ?? 'web',
         dto.pageContext,

@@ -13,6 +13,7 @@ import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { ExportUtil } from 'src/infrastructure/exports/export.util';
 import * as Handlebars from 'handlebars';
 import { buildSalesCentaPoweredByFooter } from 'src/infrastructure/utils/salescenta-footer';
+import { humanLabel } from '../report-labels';
 
 type Col = { field: string; title: string };
 type Format = 'csv' | 'excel' | 'pdf';
@@ -243,7 +244,7 @@ export class InvoiceReportService {
 
     const paymentRows = paymentRaw.map((r) => ({
       date: fmtDate(r.createdAt),
-      method: r.method ?? '',
+      method: r.method ? humanLabel(r.method) : '',
       reference: r.reference ?? '',
       amount: fmtMinor(Number(r.amountMinor ?? 0)),
     }));

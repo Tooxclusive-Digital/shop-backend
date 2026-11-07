@@ -35,6 +35,8 @@ import { NotificationsService } from 'src/domains/notification/in-app/notificati
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { OrderPaymentConfirmedNotificationService } from 'src/domains/notification/email/services/order-payment-confirmed.service';
 import { PaymentReceiptService } from './payment-receipt.service';
+import { paymentMethodInSentence } from '../payment-method-label';
+import { humanLabel } from 'src/domains/reports/report-labels';
 import {
   nextReceiptNumberTx,
   resolveReceiptStoreIdTx,
@@ -398,8 +400,7 @@ export class PaymentService {
     ]);
 
     // The email type's method union (bank_transfer/gateway/cash/
-    // card_manual/other) is narrower than the payments.method enum
-    // (bank_transfer/pos/cash/manual/gateway). 'pos' is the till's card
+    // card_manual/other) has no pos or manual. 'pos' is the till's card
     // machine (cash and transfers at the till keep their own methods), so
     // it reads as Card rather than the bare "Payment".
     const method =
@@ -636,7 +637,7 @@ export class PaymentService {
           // Without it the receipt email can't find its store ("Your
           // store", no logo) and store-scoped payment lists miss it.
           storeId: inv.storeId ?? null,
-          method: dto.method as any,
+          method: dto.method,
           status: 'succeeded',
           currency,
           amountMinor: requestedMinor,
@@ -739,7 +740,7 @@ export class PaymentService {
           fromStatus: null,
           toStatus: orderStatusAfter,
           actorUserId: userId,
-          message: `Recorded ${dto.method} payment of ${(requestedMinor / 100).toFixed(2)} ${currency} against invoice${newBalance === 0 ? ' — invoice fully paid' : ''}`,
+          message: `Recorded ${paymentMethodInSentence(dto.method)} payment of ${(requestedMinor / 100).toFixed(2)} ${currency} against invoice${newBalance === 0 ? ' — invoice fully paid' : ''}`,
         });
       }
 
@@ -2092,7 +2093,7 @@ export class PaymentService {
         fromStatus: order.status ?? null,
         toStatus: isOrderNowFullyPaid ? 'paid' : (order.status ?? null),
         actorUserId: confirmedByUserId ?? null,
-        message: `${provider} payment confirmed (ref: ${providerRef})${isOrderNowFullyPaid ? ' — order fully paid' : ' — deposit received'}`,
+        message: `${humanLabel(provider)} payment confirmed (ref: ${providerRef})${isOrderNowFullyPaid ? ' — order fully paid' : ' — deposit received'}`,
       });
 
       // 7) create receipt (idempotent)
@@ -2575,7 +2576,7 @@ export class PaymentService {
           companyId,
           orderId: dto.orderId,
           invoiceId: null,
-          method: dto.method as any,
+          method: dto.method,
           status: 'succeeded',
           currency,
           amountMinor: requestedMinor,
@@ -2632,7 +2633,7 @@ export class PaymentService {
         fromStatus: (order as any).status ?? null,
         toStatus: fullyPaid ? 'paid' : ((order as any).status ?? null),
         actorUserId: userId,
-        message: `Recorded ${dto.method} payment of ${(requestedMinor / 100).toFixed(2)} ${currency}${fullyPaid ? ' — order fully paid' : ''}`,
+        message: `Recorded ${paymentMethodInSentence(dto.method)} payment of ${(requestedMinor / 100).toFixed(2)} ${currency}${fullyPaid ? ' — order fully paid' : ''}`,
       });
 
       await this.auditService.logAction({

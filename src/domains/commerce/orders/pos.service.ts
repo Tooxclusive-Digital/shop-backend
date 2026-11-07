@@ -29,6 +29,7 @@ import {
 import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
 import { POSCheckoutInput } from './input/pos-checkout.type';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
+import { paymentMethodInSentence } from 'src/domains/billing/payment/payment-method-label';
 
 type DaySummaryRow = { method: string; amount_minor: unknown; count: unknown };
 
@@ -683,7 +684,7 @@ export class POSService {
         storeId: dto.storeId,
         type: 'payment_received',
         title: 'POS Sale complete',
-        body: `${currency} ${totalMajor.toLocaleString()} via ${dto.paymentMethod} — Order #${order.orderNumber}`,
+        body: `${currency} ${totalMajor.toLocaleString()} via ${paymentMethodInSentence(method)} — Order #${order.orderNumber}`,
         data: {
           orderId,
           orderNumber: order.orderNumber,

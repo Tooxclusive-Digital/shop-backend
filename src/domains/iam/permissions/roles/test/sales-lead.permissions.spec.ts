@@ -4,6 +4,7 @@ import { DefaultRolePermissions } from '../index';
 import { ManagerPermissions } from '../manager.permissions';
 import { SalesPermissions } from '../sales.permissions';
 import { SalesLeadPermissions } from '../sales-lead.permissions';
+import { WarehouseStaffPermissions } from '../warehouse-staff.permissions';
 
 describe('Sales Lead role', () => {
   const added = SalesLeadPermissions.filter(
@@ -33,5 +34,16 @@ describe('Sales Lead role', () => {
 
   it('uses real permission keys', () => {
     expect(PermissionKeys).toEqual(expect.arrayContaining(added));
+  });
+});
+
+describe('Warehouse Staff role', () => {
+  it('can open Dispatches, which is how they fulfil orders', () => {
+    expect(WarehouseStaffPermissions).toContain('inventory.dispatches.read');
+  });
+
+  it('fulfils through dispatches, without general order editing', () => {
+    expect(WarehouseStaffPermissions).toContain('fulfillment.manage');
+    expect(WarehouseStaffPermissions).not.toContain('orders.update');
   });
 });

@@ -2,7 +2,11 @@ import {
   EmailSenderService,
   sendAsStore,
 } from '../services/email-sender.service';
-import { orderPaymentConfirmedHtml } from '../templates/order-payment-confirmed.html';
+import {
+  orderPaymentConfirmedHtml,
+  orderPaymentConfirmedSubject,
+} from '../templates/order-payment-confirmed.html';
+import { goodsHandedOver } from '../services/order-payment-confirmed.service';
 
 /**
  * Stores send from salescenta.com under their own name. Only a domain
@@ -74,6 +78,95 @@ describe('payment received email', () => {
   it('leaves the button out when the store has no site address', () => {
     const html = orderPaymentConfirmedHtml({ ...base, orderUrl: null });
     expect(html).not.toContain('View your order');
+  });
+
+  it('thanks a customer who already has the goods', () => {
+    const html = orderPaymentConfirmedHtml({
+      ...base,
+      customerName: 'Ms Jumoke',
+      handedOver: true,
+    });
+
+    expect(html).toContain('Thank you for your order');
+    expect(html).toContain(
+      'Hi Ms Jumoke, thank you for your order from LSA Home. We hope you enjoy it.',
+    );
+    expect(html).not.toContain('getting it ready');
+    expect(html).not.toContain('Payment received');
+  });
+
+  it('still says the order is being got ready when it is', () => {
+    const html = orderPaymentConfirmedHtml({
+      ...base,
+      customerName: 'Ms Jumoke',
+    });
+
+    expect(html).toContain('getting it ready');
+  });
+
+  it('works without a name', () => {
+    const html = orderPaymentConfirmedHtml({ ...base, handedOver: true });
+
+    expect(html).toContain('Thank you for your order from LSA Home.');
+  });
+});
+
+describe('orderPaymentConfirmedSubject', () => {
+  it("carries the customer's name", () => {
+    expect(
+      orderPaymentConfirmedSubject({
+        customerName: ' Ms Jumoke ',
+        storeName: 'LSA Home',
+      }),
+    ).toBe('Thank you for your order, Ms Jumoke');
+  });
+
+  it('falls back to the store, then to neither', () => {
+    expect(orderPaymentConfirmedSubject({ storeName: 'LSA Home' })).toBe(
+      'Thank you for your order from LSA Home',
+    );
+    expect(orderPaymentConfirmedSubject({})).toBe('Thank you for your order');
+  });
+});
+
+describe('goodsHandedOver', () => {
+  const till = {
+    status: 'paid',
+    channel: 'pos',
+    fulfillmentModel: 'stock_first',
+    deliveryMethod: 'in_store',
+  };
+
+  it('is true for a till sale, before the till marks it fulfilled', () => {
+    expect(goodsHandedOver(till)).toBe(true);
+  });
+
+  it('is true once any order is finished', () => {
+    expect(
+      goodsHandedOver({ ...till, channel: 'online', status: 'fulfilled' }),
+    ).toBe(true);
+  });
+
+  it('is false while a till order waits for dispatch', () => {
+    expect(
+      goodsHandedOver({ ...till, fulfillmentModel: 'payment_first' }),
+    ).toBe(false);
+  });
+
+  it('is false for a till sale being delivered', () => {
+    expect(goodsHandedOver({ ...till, deliveryMethod: 'shipping' })).toBe(
+      false,
+    );
+  });
+
+  it('is false for an online order still to ship', () => {
+    expect(
+      goodsHandedOver({
+        ...till,
+        channel: 'online',
+        deliveryMethod: 'shipping',
+      }),
+    ).toBe(false);
   });
 });
 

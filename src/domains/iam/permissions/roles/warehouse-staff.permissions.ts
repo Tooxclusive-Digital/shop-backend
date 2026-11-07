@@ -20,8 +20,10 @@ export const WarehouseStaffPermissions = [
   // Locations — view only
   'locations.read',
 
-  // Orders — fulfillment focus
+  // Orders — fulfillment focus. They fulfil by confirming dispatches, so
+  // they need the Dispatches page rather than orders.update.
   'orders.read',
+  'inventory.dispatches.read',
   'fulfillment.manage',
   'fulfillment.manage_returns',
 

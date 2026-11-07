@@ -5,6 +5,7 @@ import {
   ASSISTANT_TOOL_SCHEMAS,
   AssistantToolsService,
 } from './assistant-tools.service';
+import { canUseTool, toolsFor } from './assistant-tool-access';
 import { AssistantHistoryService } from './assistant-history.service';
 import { AssistantLogService } from './assistant-log.service';
 import { GoodExample, LoggedToolCall } from '../input/assistant-log.type';
@@ -84,6 +85,15 @@ function buildPageContextMessage(
     },
   ];
 }
+
+// For a role that doesn't get every tool. Without it the prompt's "point
+// them to the page" rule sends people to pages they can't open.
+const LIMITED_ROLE_MESSAGE: OpenAI.Chat.Completions.ChatCompletionMessageParam =
+  {
+    role: 'system',
+    content:
+      "This person's role doesn't include all of the store's data, so some tools aren't available to you. If they ask for something you have no tool for, tell them plainly that their role doesn't include it and that the store owner can help. Don't guess, and don't link them to a page for it.",
+  };
 
 // Turns manually-rated "good" past replies into a few-shot preamble. These
 // are a STYLE reference (tone, format, brevity) only — the example
@@ -218,6 +228,7 @@ export class AssistantChatService {
     companyId: string,
     storeId: string,
     userId: string,
+    permissions: string[],
     userMessage: string,
     channel: 'web' | 'mobile' = 'web',
     pageContext?: PageContext,
@@ -226,9 +237,14 @@ export class AssistantChatService {
     loggedToolCalls: LoggedToolCall[];
     earlyReply: string | null;
   }> {
+    const tools = toolsFor(permissions);
+    const limited = tools.length < ASSISTANT_TOOL_SCHEMAS.length;
+
+    // Good examples are real past replies with real figures in them, so
+    // they only go to someone who can see those figures anyway.
     const [priorTurns, goodExamples] = await Promise.all([
       this.history.get(companyId, storeId, userId),
-      this.log.getGoodExamples(companyId),
+      limited ? [] : this.log.getGoodExamples(companyId),
     ]);
     const turns: ChatTurn[] = [
       ...priorTurns,
@@ -237,6 +253,7 @@ export class AssistantChatService {
 
     const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
       { role: 'system', content: SYSTEM_PROMPT },
+      ...(limited ? [LIMITED_ROLE_MESSAGE] : []),
       ...buildGoodExampleMessages(goodExamples),
       ...buildPageContextMessage(pageContext),
       ...turns.map((t) => ({ role: t.role, content: t.content }) as const),
@@ -258,7 +275,7 @@ export class AssistantChatService {
       const completion = await this.client.chat.completions.create({
         model: this.model,
         messages,
-        tools: ASSISTANT_TOOL_SCHEMAS,
+        tools,
         // On the last allowed pass, stop offering tools — otherwise the model
         // can spend it requesting data it will never receive, leaving
         // unanswered tool_calls as the last message, which the final call
@@ -305,11 +322,14 @@ export class AssistantChatService {
         // companyId/storeId always come from the authenticated request, never
         // from the model's own arguments — prevents a prompt-injected message
         // from asking the assistant to read another company's data.
-        const result = await this.tools.runTool(call.function.name, args, {
-          companyId,
-          storeId,
-          channel,
-        });
+        // Only offered tools should come back, but a model can name any.
+        const result = canUseTool(call.function.name, permissions)
+          ? await this.tools.runTool(call.function.name, args, {
+              companyId,
+              storeId,
+              channel,
+            })
+          : { error: "This person's role doesn't include this data." };
 
         loggedToolCalls.push({ name: call.function.name, args, result });
 
@@ -360,6 +380,7 @@ export class AssistantChatService {
     companyId: string,
     storeId: string,
     userId: string,
+    permissions: string[],
     userMessage: string,
     channel: 'web' | 'mobile' = 'web',
     pageContext?: PageContext,
@@ -370,6 +391,7 @@ export class AssistantChatService {
         companyId,
         storeId,
         userId,
+        permissions,
         userMessage,
         channel,
         pageContext,
@@ -422,6 +444,7 @@ export class AssistantChatService {
     companyId: string,
     storeId: string,
     userId: string,
+    permissions: string[],
     userMessage: string,
     channel: 'web' | 'mobile' = 'web',
     pageContext?: PageContext,
@@ -436,6 +459,7 @@ export class AssistantChatService {
         companyId,
         storeId,
         userId,
+        permissions,
         userMessage,
         channel,
         pageContext,

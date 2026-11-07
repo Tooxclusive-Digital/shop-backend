@@ -400,8 +400,7 @@ export class PaymentService {
     ]);
 
     // The email type's method union (bank_transfer/gateway/cash/
-    // card_manual/other) is narrower than the payments.method enum
-    // (bank_transfer/pos/cash/manual/gateway). 'pos' is the till's card
+    // card_manual/other) has no pos or manual. 'pos' is the till's card
     // machine (cash and transfers at the till keep their own methods), so
     // it reads as Card rather than the bare "Payment".
     const method =
@@ -638,7 +637,7 @@ export class PaymentService {
           // Without it the receipt email can't find its store ("Your
           // store", no logo) and store-scoped payment lists miss it.
           storeId: inv.storeId ?? null,
-          method: dto.method as any,
+          method: dto.method,
           status: 'succeeded',
           currency,
           amountMinor: requestedMinor,
@@ -2577,7 +2576,7 @@ export class PaymentService {
           companyId,
           orderId: dto.orderId,
           invoiceId: null,
-          method: dto.method as any,
+          method: dto.method,
           status: 'succeeded',
           currency,
           amountMinor: requestedMinor,

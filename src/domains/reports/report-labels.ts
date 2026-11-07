@@ -9,6 +9,7 @@
 /** Labels that title-casing alone would get wrong. */
 const SPECIAL: Record<string, string> = {
   bank_transfer: 'Bank Transfer',
+  card_manual: 'Card',
   pos: 'POS',
   ar: 'AR',
   vat: 'VAT',

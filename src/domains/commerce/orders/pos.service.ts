@@ -29,6 +29,7 @@ import {
 import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
 import { POSCheckoutInput } from './input/pos-checkout.type';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
+import { paymentMethodInSentence } from 'src/domains/billing/payment/payment-method-label';
 
 type DaySummaryRow = { method: string; amount_minor: unknown; count: unknown };
 
@@ -36,13 +37,6 @@ type DaySummaryRow = { method: string; amount_minor: unknown; count: unknown };
  * card doesn't reshuffle as the day goes on. Anything else (e.g. an invoice
  * for a payment-first sale paid online) is appended after. */
 const POS_SUMMARY_METHODS = ['cash', 'pos', 'bank_transfer'];
-
-/** How each till payment reads in a sentence, e.g. "via POS machine". */
-const POS_PAYMENT_LABELS: Record<POSCheckoutInput['paymentMethod'], string> = {
-  cash: 'cash',
-  pos_machine: 'POS machine',
-  bank_transfer: 'bank transfer',
-};
 
 export function buildPosDaySummary(
   taken: DaySummaryRow[],
@@ -690,7 +684,7 @@ export class POSService {
         storeId: dto.storeId,
         type: 'payment_received',
         title: 'POS Sale complete',
-        body: `${currency} ${totalMajor.toLocaleString()} via ${POS_PAYMENT_LABELS[dto.paymentMethod]} — Order #${order.orderNumber}`,
+        body: `${currency} ${totalMajor.toLocaleString()} via ${paymentMethodInSentence(method)} — Order #${order.orderNumber}`,
         data: {
           orderId,
           orderNumber: order.orderNumber,

@@ -67,7 +67,10 @@ import { RecordOrderPaymentInput } from './input/record-order-payment.type';
 import { SetOrderDeliveryInput } from './input/set-order-delivery.type';
 import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
 import { orderAddressFromSaved } from './order-address';
-import { assertOrderTotalsEditable } from './order-status-rules';
+import {
+  assertOrderTotalsEditable,
+  isFinishedOrder,
+} from './order-status-rules';
 import { toStorefrontOrderView } from './storefront-order-view';
 
 /** Thrown to roll back getFulfilmentOptions' dry run of a fulfilment. */
@@ -1745,7 +1748,7 @@ export class OrdersService {
         throw new NotFoundException('Order not found');
       }
 
-      if (order.status === 'fulfilled' || order.status === 'cancelled') {
+      if (order.status === 'cancelled') {
         throw new BadRequestException(
           'Customer/shipping cannot be changed for this order status',
         );
@@ -1824,6 +1827,43 @@ export class OrdersService {
           ),
         )
         .execute();
+
+      // A finished sale or a till sale only needs to say who it was for. Its
+      // addresses, delivery and fee stay as they are, and the customer
+      // doesn't need an address saved: a shop often adds one with a phone
+      // number after the sale. Loyalty stays out of this too: the money has
+      // already been taken, so a late customer earns nothing on the sale.
+      const customerOnly =
+        isFinishedOrder(order.status) ||
+        order.channel === 'pos' ||
+        (!customerAddressRows.length && !payload.shippingAddressId);
+
+      if (customerOnly) {
+        const [updated] = await tx
+          .update(orders)
+          .set({ customerId, updatedAt: new Date() })
+          .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+          .returning()
+          .execute();
+
+        const name =
+          customer.displayName?.trim() ||
+          customer.billingEmail?.trim() ||
+          'a customer';
+
+        await tx.insert(orderEvents).values({
+          companyId,
+          orderId,
+          type: 'customer_updated',
+          actorUserId: user?.id ?? null,
+          ipAddress: ip ?? null,
+          message: order.customerId
+            ? `Customer changed to ${name}`
+            : `Customer added: ${name}`,
+        });
+
+        return updated;
+      }
 
       if (!customerAddressRows.length) {
         throw new BadRequestException('Customer has no saved addresses');

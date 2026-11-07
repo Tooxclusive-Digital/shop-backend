@@ -5,10 +5,35 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { orderItems, orders } from 'src/infrastructure/drizzle/schema';
 import { ResendProvider } from '../resend.provider';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
-import { orderPaymentConfirmedHtml } from '../templates/order-payment-confirmed.html';
+import { isFinishedOrder } from 'src/domains/commerce/orders/order-status-rules';
+import {
+  orderPaymentConfirmedHtml,
+  orderPaymentConfirmedSubject,
+} from '../templates/order-payment-confirmed.html';
 import { SendOrderPaymentConfirmedEmailInput } from '../../input/order-payment-confirmed.type';
 import { EmailSenderService, sendAsStore } from './email-sender.service';
 import { EmailBrandingService } from './email-branding.service';
+
+/**
+ * Whether the customer already has the goods. The goods have gone on a
+ * finished order, and a till sale leaves with the customer: the email goes
+ * out before the till marks it fulfilled, so the status alone can't say. A
+ * till sale that's being delivered, or Payment First (which waits for
+ * dispatch), is still to come.
+ */
+export function goodsHandedOver(order: {
+  status: string;
+  channel: string | null;
+  fulfillmentModel: string | null;
+  deliveryMethod: string | null;
+}) {
+  if (isFinishedOrder(order.status)) return true;
+  return (
+    order.channel === 'pos' &&
+    order.fulfillmentModel !== 'payment_first' &&
+    order.deliveryMethod !== 'shipping'
+  );
+}
 
 @Injectable()
 export class OrderPaymentConfirmedNotificationService {
@@ -49,7 +74,10 @@ export class OrderPaymentConfirmedNotificationService {
       await sendAsStore(this.resend.client, from, {
         to: input.toEmail,
         replyTo,
-        subject: `Payment received for order ${input.orderNumber}`,
+        subject: orderPaymentConfirmedSubject({
+          customerName: input.customerName,
+          storeName: input.storeName,
+        }),
         html: orderPaymentConfirmedHtml({
           orderNumber: input.orderNumber,
           amount: input.amount ?? 0,
@@ -91,12 +119,16 @@ export class OrderPaymentConfirmedNotificationService {
           shipping: orders.shippingTotal,
           discount: orders.discountTotal,
           deliveryMethod: orders.deliveryMethodType,
+          status: orders.status,
+          channel: orders.channel,
+          fulfillmentModel: orders.fulfillmentModel,
         })
         .from(orders)
         .where(and(eq(orders.id, orderId), eq(orders.companyId, companyId)))
         .limit(1)
         .execute();
       if (!order) return {};
+      const handedOver = goodsHandedOver(order);
 
       const lines = await this.db
         .select({
@@ -108,7 +140,7 @@ export class OrderPaymentConfirmedNotificationService {
         .where(eq(orderItems.orderId, orderId))
         .orderBy(asc(orderItems.createdAt))
         .execute();
-      if (!lines.length) return {};
+      if (!lines.length) return { handedOver };
 
       // A Delivery row only when there was a delivery: "Free" on a till
       // sale or a pickup reads as if delivery had been part of the order.
@@ -117,6 +149,7 @@ export class OrderPaymentConfirmedNotificationService {
         order.deliveryMethod === 'shipping' || Number(order.shipping) > 0;
 
       return {
+        handedOver,
         items: lines,
         shipping: delivered ? order.shipping : null,
         discount: order.discount,

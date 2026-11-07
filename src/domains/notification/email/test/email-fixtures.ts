@@ -402,6 +402,22 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       orderTotal: '45000',
     }),
 
+  orderPaymentConfirmedAtTill: () =>
+    orderPaymentConfirmedHtml({
+      orderNumber: 'ORD-000215',
+      amount: 75000,
+      currency: 'NGN',
+      method: 'card_manual',
+      paidAt: '2026-10-13T10:24:00.000Z',
+      storeName: 'Ivory Lane',
+      customerName: 'Adaeze',
+      brand: STORE,
+      handedOver: true,
+      receiptPdfUrl: 'https://example.com/receipt.pdf',
+      items: [{ name: 'Memory foam pillow', quantity: 1, total: '75000' }],
+      orderTotal: '75000',
+    }),
+
   passwordReset: () =>
     passwordResetHtml({
       name: 'Amaka',

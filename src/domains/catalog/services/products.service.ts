@@ -127,6 +127,20 @@ export class ProductsService {
     return this.inventoryAvailability.getOnlineLocationIds(companyId, storeId);
   }
 
+  /**
+   * Where a product list counts stock: the one location asked for (the
+   * Expo app sends the person's working location), or by default the
+   * locations online checkout fulfils from.
+   */
+  private async stockLocationIds(
+    companyId: string,
+    storeId: string,
+    locationId?: string,
+  ): Promise<string[]> {
+    if (locationId) return [locationId];
+    return this.resolveOnlineLocationIds(companyId, storeId);
+  }
+
   private generateVariantSku(
     productId: string,
     variantId: string,
@@ -883,6 +897,7 @@ export class ProductsService {
           sort: sort ?? null,
           limit,
           offset,
+          locationId: query.locationId ?? null,
         }),
       ],
       async () => {
@@ -1025,6 +1040,7 @@ export class ProductsService {
           keyset,
           channel: query.channel ?? null,
           categoryIds: query.categoryIds ?? null,
+          locationId: query.locationId ?? null,
         }),
       ],
       async () => {
@@ -1129,9 +1145,10 @@ export class ProductsService {
         } else if (sort === 'name_desc') {
           orderBy = [sql`${products.name} DESC`, sql`${products.id} DESC`];
         } else {
-          const sortLocationIds = await this.resolveOnlineLocationIds(
+          const sortLocationIds = await this.stockLocationIds(
             companyId,
             storeId,
+            query.locationId,
           );
           const stockExpr = sql`(
             SELECT COALESCE(SUM(${inventoryItems.available}), 0)
@@ -1167,9 +1184,12 @@ export class ProductsService {
         // Scope stock to the locations online checkout actually fulfils
         // from (see resolveOnlineLocationIds) — otherwise this "stock" badge
         // includes retail/pickup-only inventory customers can't buy online.
-        const onlineLocationIds = await this.resolveOnlineLocationIds(
+        // A location asked for (the app's working location) counts that
+        // location's stock instead.
+        const onlineLocationIds = await this.stockLocationIds(
           companyId,
           storeId,
+          query.locationId,
         );
 
         // 2) Stock + price aggregates per product (includes sale range).

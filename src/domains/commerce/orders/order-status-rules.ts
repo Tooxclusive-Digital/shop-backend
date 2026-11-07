@@ -21,6 +21,22 @@ export function assertOrderTotalsEditable(status: string) {
   }
 }
 
+const FINISHED_ORDER_STATUSES = [
+  'fulfilled',
+  'dispatched',
+  'completed',
+  'refunded',
+  'partially_refunded',
+];
+
+/**
+ * The sale is over: the goods have gone. What it was for and where it went
+ * are history, though who it was for can still be put right.
+ */
+export function isFinishedOrder(status: string) {
+  return FINISHED_ORDER_STATUSES.includes(status);
+}
+
 /**
  * Statuses a payment that settles an order's invoice leaves alone; every
  * other status becomes 'paid'. A lay-buy order paid while it waits for the

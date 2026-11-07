@@ -389,10 +389,7 @@ export class OrdersController extends BaseController {
       ip,
     );
 
-    await this.manualOrdersService.syncInvoiceAfterItems(
-      user.companyId,
-      orderId,
-    );
+    await this.manualOrdersService.syncInvoiceCustomer(user.companyId, orderId);
     return result;
   }
 

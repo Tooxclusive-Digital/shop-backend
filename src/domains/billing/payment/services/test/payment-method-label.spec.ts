@@ -1,5 +1,6 @@
 /// <reference types="jest" />
 import { paymentMethodEnum } from 'src/infrastructure/drizzle/schema/enum.schema';
+import { humanLabel } from 'src/domains/reports/report-labels';
 import {
   customerPaymentMethodLabel,
   paymentMethodInSentence,
@@ -7,7 +8,7 @@ import {
 } from '../../payment-method-label';
 
 describe('payment method labels', () => {
-  it.each([...paymentMethodEnum.enumValues, 'card_manual', 'other'])(
+  it.each(paymentMethodEnum.enumValues)(
     '%s never shows as it is stored',
     (method) => {
       for (const label of [
@@ -36,6 +37,19 @@ describe('payment method labels', () => {
       expect(customerPaymentMethodLabel(method)).toBe('Card');
     },
   );
+
+  // Every form that records a payment offers these. A value the database
+  // refuses is a 500 for whoever picks it.
+  it.each(['bank_transfer', 'cash', 'card_manual', 'other'])(
+    'can save %s',
+    (method) => {
+      expect(paymentMethodEnum.enumValues).toContain(method);
+    },
+  );
+
+  it('reads as Card in reports too', () => {
+    expect(humanLabel('card_manual')).toBe('Card');
+  });
 
   it('still reads properly for a method added later', () => {
     expect(paymentMethodLabel('mobile_money')).toBe('Mobile Money');

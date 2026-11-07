@@ -38,7 +38,10 @@ import { UpdateManualOrderItemInput } from './input/update-manual-order-item.typ
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
 import { effectiveFulfillmentModel } from './fulfillment-model';
-import { assertOrderTotalsEditable } from './order-status-rules';
+import {
+  assertOrderTotalsEditable,
+  isFinishedOrder,
+} from './order-status-rules';
 import {
   isInvoicingEnabled,
   INVOICING_ENABLED_SETTING_KEY,
@@ -2320,6 +2323,48 @@ export class ManualOrdersService {
 
     return invoice;
   }
+
+  /**
+   * Brings an order's invoice up to date after its customer or addresses
+   * change. An invoice that has gone out keeps its number, status, lines and
+   * payments and just bills the new customer: syncInvoiceAfterItems would
+   * void it and start a draft, which is for a change to what was charged.
+   * A finished order never gains a new invoice from this.
+   */
+  async syncInvoiceCustomer(companyId: string, orderId: string) {
+    const [invoice] = await this.db
+      .select({ id: invoices.id, status: invoices.status })
+      .from(invoices)
+      .where(
+        and(eq(invoices.companyId, companyId), eq(invoices.orderId, orderId)),
+      )
+      .orderBy(sql`${invoices.createdAt} DESC` as any)
+      .limit(1)
+      .execute();
+
+    if (invoice && invoice.status !== 'draft' && invoice.status !== 'void') {
+      await this.invoiceService.rebillToOrderCustomer(companyId, invoice.id);
+      await this.cache.bumpCompanyVersion(companyId);
+      return;
+    }
+
+    if (invoice?.status !== 'draft') {
+      const [order] = await this.db
+        .select({ status: orders.status })
+        .from(orders)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .limit(1)
+        .execute();
+
+      if (order && isFinishedOrder(order.status)) {
+        await this.cache.bumpCompanyVersion(companyId);
+        return;
+      }
+    }
+
+    await this.syncInvoiceAfterItems(companyId, orderId);
+  }
+
   // -------------------------
   // Internal helpers
   // -------------------------

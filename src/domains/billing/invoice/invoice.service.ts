@@ -347,6 +347,43 @@ export class InvoiceService {
     return loadCustomerBillTo(tx, companyId, customerId);
   }
 
+  /**
+   * Bills an invoice that has gone out to its order's current customer, in
+   * place. Its number, status, lines and payments stay as they are, so
+   * nothing needs reissuing, and the next PDF prints the new Bill To.
+   */
+  async rebillToOrderCustomer(companyId: string, invoiceId: string) {
+    const [invoice] = await this.db
+      .select({
+        orderId: invoices.orderId,
+        customerId: invoices.customerId,
+      })
+      .from(invoices)
+      .where(and(eq(invoices.companyId, companyId), eq(invoices.id, invoiceId)))
+      .limit(1)
+      .execute();
+
+    if (!invoice) throw new NotFoundException('Invoice not found');
+
+    const customerId = await this.currentCustomerIdTx(this.db, companyId, {
+      orderId: invoice.orderId ?? null,
+      customerId: invoice.customerId ?? null,
+    });
+    if (!customerId) return;
+
+    const customerSnapshot = await this.buildCustomerSnapshotTx(
+      this.db,
+      companyId,
+      customerId,
+    );
+
+    await this.db
+      .update(invoices)
+      .set({ customerId, customerSnapshot, updatedAt: new Date() })
+      .where(and(eq(invoices.companyId, companyId), eq(invoices.id, invoiceId)))
+      .execute();
+  }
+
   async syncFromOrder(
     orderId: string,
     companyId: string,

@@ -52,6 +52,7 @@ import { BarcodeService } from './barcode.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { BundleAvailabilityService } from './bundle-availability.service';
 import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
+import { trackVariantsAtLocations } from 'src/domains/commerce/inventory/stock-rows';
 import {
   assertVideoMimeAllowed,
   assertVideoObjectWithinLimit,
@@ -634,6 +635,12 @@ export class ProductsService {
           ip,
           { tx, skipCacheBump: true, skipAudit: true },
         );
+
+        await trackVariantsAtLocations(tx, {
+          companyId,
+          storeId: dto.storeId,
+          variantIds: [variant.id],
+        });
       }
 
       // 6) ✅ If BUNDLE: create its own sellable variant (no inventory —
@@ -2823,6 +2830,12 @@ export class ProductsService {
             .execute();
 
           variantId = variant.id;
+
+          await trackVariantsAtLocations(tx, {
+            companyId,
+            storeId: p.storeId,
+            variantIds: [variant.id],
+          });
         }
 
         // Inventory: only update when caller sends values

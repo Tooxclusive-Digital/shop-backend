@@ -39,34 +39,7 @@ describe('InventoryStockService.getLowStockItems', () => {
     service = module.get<InventoryStockService>(InventoryStockService);
   });
 
-  it('returns only rows where lowStock is true', async () => {
-    jest
-      .spyOn(service, 'getInventoryOverview')
-      .mockResolvedValue([
-        { sku: 'LOW-1', lowStock: true } as any,
-        { sku: 'OK-1', lowStock: false } as any,
-        { sku: 'LOW-2', lowStock: true } as any,
-      ]);
-
-    const result = await service.getLowStockItems(COMPANY_ID, STORE_ID);
-
-    expect(result).toEqual([
-      { sku: 'LOW-1', lowStock: true },
-      { sku: 'LOW-2', lowStock: true },
-    ]);
-  });
-
-  it('returns an empty array when nothing is low on stock', async () => {
-    jest
-      .spyOn(service, 'getInventoryOverview')
-      .mockResolvedValue([{ sku: 'OK-1', lowStock: false } as any]);
-
-    const result = await service.getLowStockItems(COMPANY_ID, STORE_ID);
-
-    expect(result).toEqual([]);
-  });
-
-  it('passes companyId/storeId/locationId through to getInventoryOverview', async () => {
+  it('asks getInventoryOverview for low rows only, for this store and location', async () => {
     const spy = jest
       .spyOn(service, 'getInventoryOverview')
       .mockResolvedValue([]);
@@ -76,6 +49,7 @@ describe('InventoryStockService.getLowStockItems', () => {
     expect(spy).toHaveBeenCalledWith(COMPANY_ID, {
       storeId: STORE_ID,
       locationId: 'loc-1',
+      lowStockOnly: true,
       limit: 200,
     });
   });

@@ -20,6 +20,7 @@ import { User } from 'src/domains/iam/types/user.type';
 import { CreateLocationInput } from '../input/create-location.type';
 import { UpdateLocationInput } from '../input/update-location.type';
 import { UpdateStoreLocationsInput } from '../input/update-store-locations.type';
+import { trackVariantsAtLocations } from '../stock-rows';
 
 @Injectable()
 export class InventoryLocationsService {
@@ -146,6 +147,12 @@ export class InventoryLocationsService {
       .returning()
       .execute();
 
+    await trackVariantsAtLocations(this.db, {
+      companyId,
+      storeId: loc.storeId,
+      locationId: loc.id,
+    });
+
     await this.cache.bumpCompanyVersion(companyId);
 
     if (user && ip) {
@@ -266,6 +273,15 @@ export class InventoryLocationsService {
 
     if (!updated) {
       throw new NotFoundException('Location not found');
+    }
+
+    // Back on: pick up the variants added while it was off.
+    if (!existing.isActive && updated.isActive) {
+      await trackVariantsAtLocations(this.db, {
+        companyId,
+        storeId: updated.storeId,
+        locationId: updated.id,
+      });
     }
 
     await this.cache.bumpCompanyVersion(companyId);

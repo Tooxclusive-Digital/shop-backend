@@ -330,27 +330,22 @@ export class NudgesService {
     store: { id: string; companyId: string; currency: string | null },
     periodKey: string,
   ) {
-    const [lowStockItems, topSellers] = await Promise.all([
-      this.inventoryStock.getLowStockItems(store.companyId, store.id),
-      this.extendedAnalytics.abcClassification({
-        companyId: store.companyId,
-        storeId: store.id,
-        from: new Date(
-          Date.now() - TOP_SELLER_LOOKBACK_DAYS * 24 * 60 * 60 * 1000,
-        ),
-        to: new Date(),
-        limit: TOP_SELLER_LIMIT,
-      }),
-    ]);
+    const topSellers = await this.extendedAnalytics.abcClassification({
+      companyId: store.companyId,
+      storeId: store.id,
+      from: new Date(
+        Date.now() - TOP_SELLER_LOOKBACK_DAYS * 24 * 60 * 60 * 1000,
+      ),
+      to: new Date(),
+      limit: TOP_SELLER_LIMIT,
+    });
 
-    if (!lowStockItems.length || !topSellers.length) return null;
-
-    const topVariantIds = new Set(
-      topSellers.map((t) => t.variantId).filter(Boolean),
-    );
-
-    const hits = lowStockItems.filter((item) =>
-      topVariantIds.has(item.variantId),
+    // Best seller first, and judged on the whole store's stock: a top
+    // seller kept at a shop isn't low because the warehouse has none.
+    const hits = await this.inventoryStock.getLowStockAcrossStore(
+      store.companyId,
+      store.id,
+      topSellers.flatMap((t) => (t.variantId ? [t.variantId] : [])),
     );
     if (!hits.length) return null;
 

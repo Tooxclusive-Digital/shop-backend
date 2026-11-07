@@ -5,7 +5,17 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, ilike, isNotNull, lt, or, sql } from 'drizzle-orm';
+import {
+  and,
+  eq,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
@@ -25,6 +35,14 @@ import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { InventoryLocationsService } from './inventory-locations.service';
 import { InventoryLedgerService } from './inventory-ledger.service';
+import { neverStockedHere } from '../stock-rows';
+
+/**
+ * The fewest rows the inventory list returns. Admin and the app read a
+ * location's whole list in one go, and every variant has a row at every
+ * location, so a smaller request would quietly drop products.
+ */
+export const MIN_OVERVIEW_ROWS = 1000;
 
 type SetInventoryOptions = {
   tx?: db;
@@ -39,6 +57,7 @@ type InventoryOverviewQuery = {
   limit?: number;
   offset?: number;
   storeId?: string; // future use
+  lowStockOnly?: boolean;
 };
 
 type Ref =
@@ -266,20 +285,18 @@ export class InventoryStockService {
       after = inserted;
 
       // first time stock is set — log as initial stock entry
-      if (!opts?.skipCacheBump) {
-        await this.ledger.logInTx(tx as db, {
-          companyId,
-          locationId,
-          productVariantId,
-          type: 'adjustment',
-          deltaAvailable: quantity,
-          ref: null,
-          note: `Initial stock set (${quantity} units)`,
-          actorUserId: user?.id ?? null,
-          ipAddress: ip ?? null,
-          meta: { quantity, safetyStock, reason: 'initial_stock_set' },
-        });
-      }
+      await this.ledger.logInTx(tx as db, {
+        companyId,
+        locationId,
+        productVariantId,
+        type: 'adjustment',
+        deltaAvailable: quantity,
+        ref: null,
+        note: `Initial stock set (${quantity} units)`,
+        actorUserId: user?.id ?? null,
+        ipAddress: ip ?? null,
+        meta: { quantity, safetyStock, reason: 'initial_stock_set' },
+      });
     } else {
       before = existing;
       const [updated] = await tx
@@ -298,7 +315,7 @@ export class InventoryStockService {
       const delta = quantity - Number(existing.available);
 
       // only log if something actually changed
-      if (delta !== 0 && !opts?.skipCacheBump) {
+      if (delta !== 0) {
         await this.ledger.logInTx(tx as db, {
           companyId,
           locationId,
@@ -427,7 +444,14 @@ export class InventoryStockService {
   }
 
   async getInventoryOverview(companyId: string, query: InventoryOverviewQuery) {
-    const { search, status, storeId, limit = 50, offset = 0 } = query;
+    const {
+      search,
+      status,
+      storeId,
+      limit = 50,
+      offset = 0,
+      lowStockOnly = false,
+    } = query;
 
     if (!storeId) throw new BadRequestException('storeId is required');
 
@@ -453,6 +477,8 @@ export class InventoryStockService {
       String(limit),
       'offset',
       String(offset),
+      'lowStockOnly',
+      String(lowStockOnly),
     ];
 
     return this.cache.getOrSetVersioned(companyId, cacheKey, async () => {
@@ -517,6 +543,7 @@ export class InventoryStockService {
           reserved: inventoryItems.reserved,
           safetyStock: inventoryItems.safetyStock,
           updatedAt: inventoryItems.updatedAt,
+          notStocked: neverStockedHere,
         })
         .from(inventoryItems) // ✅ start from inventoryItems to guarantee location-scoped results
         .innerJoin(
@@ -552,6 +579,12 @@ export class InventoryStockService {
             eq(inventoryItems.storeId, storeId),
             // optional filters:
             ...(status ? [eq(products.status, status)] : []),
+            ...(lowStockOnly
+              ? [
+                  sql`${inventoryItems.available} - ${inventoryItems.reserved} <= ${inventoryItems.safetyStock}`,
+                  sql`NOT ${neverStockedHere}`,
+                ]
+              : []),
             ...(search?.trim()
               ? [
                   or(
@@ -587,29 +620,91 @@ export class InventoryStockService {
           inStock: sellable,
           committed: reserved,
           onHand: available,
-          lowStock: available - reserved <= safetyStock,
+          lowStock: !r.notStocked && available - reserved <= safetyStock,
         };
       });
     });
   }
 
-  // Thin filter over getInventoryOverview's already-computed `lowStock` flag
-  // (available - reserved <= safetyStock) — reuses its exact query/caching
-  // instead of duplicating the join, so a chat/assistant tool (or anything
-  // else) asking "what's low on stock" gets the same numbers the admin
-  // inventory page already shows.
+  // getInventoryOverview filtered to its `lowStock` rule (available -
+  // reserved <= safetyStock, leaving out "Not stocked" rows) in the query
+  // itself, so the limit counts low rows rather than cutting the list off
+  // by name first. Same query and caching as the admin inventory page, so
+  // a chat/assistant tool gets the numbers that page shows.
   async getLowStockItems(
     companyId: string,
     storeId: string,
     locationId?: string,
   ) {
-    const rows = await this.getInventoryOverview(companyId, {
+    return this.getInventoryOverview(companyId, {
       storeId,
       locationId,
+      lowStockOnly: true,
       limit: 200,
     });
+  }
 
-    return rows.filter((r) => r.lowStock);
+  /**
+   * Which of these variants are short across the whole store, in the order
+   * given. Stock at any active location counts, so a top seller kept at a
+   * shop isn't called low because the warehouse has none. Variants that
+   * have never been stocked anywhere are left out.
+   */
+  async getLowStockAcrossStore(
+    companyId: string,
+    storeId: string,
+    variantIds: string[],
+  ) {
+    if (!variantIds.length) return [];
+
+    const rows = await this.db
+      .select({
+        productId: products.id,
+        productName: products.name,
+        variantId: productVariants.id,
+        variantTitle: productVariants.title,
+        sellable: sql<string>`sum(${inventoryItems.available} - ${inventoryItems.reserved} - ${inventoryItems.safetyStock})`,
+      })
+      .from(inventoryItems)
+      .innerJoin(
+        inventoryLocations,
+        and(
+          eq(inventoryLocations.id, inventoryItems.locationId),
+          eq(inventoryLocations.isActive, true),
+          isNull(inventoryLocations.deletedAt),
+        ),
+      )
+      .innerJoin(
+        productVariants,
+        eq(productVariants.id, inventoryItems.productVariantId),
+      )
+      .innerJoin(products, eq(products.id, productVariants.productId))
+      .where(
+        and(
+          eq(inventoryItems.companyId, companyId),
+          eq(inventoryItems.storeId, storeId),
+          inArray(inventoryItems.productVariantId, variantIds),
+        ),
+      )
+      .groupBy(
+        products.id,
+        products.name,
+        productVariants.id,
+        productVariants.title,
+      )
+      .having(
+        sql`sum(${inventoryItems.available} - ${inventoryItems.reserved} - ${inventoryItems.safetyStock}) <= 0
+          AND bool_or(NOT ${neverStockedHere})`,
+      )
+      .execute();
+
+    const byVariant = new Map(rows.map((r) => [r.variantId, r]));
+    return variantIds.flatMap((variantId) => {
+      const row = byVariant.get(variantId);
+      if (!row) return [];
+      const { sellable, ...item } = row;
+      return [{ ...item, inStock: Math.max(0, Number(sellable)) }];
+    });
   }
 
   // --------------------------

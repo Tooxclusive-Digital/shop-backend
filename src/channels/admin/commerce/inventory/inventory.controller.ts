@@ -26,7 +26,10 @@ import {
   UpdateTransferStatusDto,
 } from './dto';
 import { InventoryLocationsService } from 'src/domains/commerce/inventory/services/inventory-locations.service';
-import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
+import {
+  InventoryStockService,
+  MIN_OVERVIEW_ROWS,
+} from 'src/domains/commerce/inventory/services/inventory-stock.service';
 import { InventoryTransfersService } from 'src/domains/commerce/inventory/services/inventory-transfers.service';
 import { InventoryLedgerService } from 'src/domains/commerce/inventory/services/inventory-ledger.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
@@ -202,7 +205,7 @@ export class InventoryController extends BaseController {
       locationId,
       search,
       status,
-      limit: limit ? Number(limit) : 50,
+      limit: Math.max(Number(limit) || 0, MIN_OVERVIEW_ROWS),
       offset: offset ? Number(offset) : 0,
       storeId,
     });

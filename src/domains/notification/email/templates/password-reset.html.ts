@@ -3,7 +3,7 @@ import { PLATFORM_BRAND, esc, link, renderEmail } from '../layout';
 export interface PasswordResetTemplateData {
   name: string;
   verifyLink: string;
-  /** salescenta://reset-password/:token — opens the mobile app directly when tapped from a phone. */
+  /** salescenta://reset-password/:token. Only opens on a phone with the app installed, so it's the second option. */
   appLink?: string;
 }
 
@@ -16,15 +16,18 @@ export const passwordResetHtml = (d: PasswordResetTemplateData): string =>
     headline: 'Reset your password',
     intro: `Hi ${esc(d.name)}, we got a request to reset the password for your SalesCenta account.`,
     blocks: [
+      // The web link leads: it works in any browser, where the app's own
+      // scheme does nothing on a computer or a phone without the app, and
+      // some mail apps drop it.
       {
         type: 'button',
         label: 'Reset password',
-        href: d.appLink ?? d.verifyLink,
-        showLink: !d.appLink,
+        href: d.verifyLink,
+        showLink: true,
       },
       d.appLink && {
         type: 'note',
-        html: `On a computer? ${link('Reset it in your browser instead', d.verifyLink)}.`,
+        html: `Using the SalesCenta app on your phone? ${link('Reset it in the app', d.appLink)}.`,
       },
       {
         type: 'note',

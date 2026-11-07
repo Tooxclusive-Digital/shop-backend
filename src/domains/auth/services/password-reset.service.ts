@@ -50,8 +50,8 @@ export class PasswordResetService {
     const inviteLink = `${this.configService.get(
       'CLIENT_URL',
     )}/reset-password/${token}`;
-    // Opens the mobile app directly (registered "salescenta" scheme) when
-    // tapped from a phone's mail client — falls back to the web link above.
+    // Opens the mobile app (registered "salescenta" scheme), but only on a
+    // phone that has it, so the email offers it second to the web link.
     const appLink = `salescenta://reset-password/${token}`;
 
     await this.passwordResetEmailService.sendPasswordResetEmail(

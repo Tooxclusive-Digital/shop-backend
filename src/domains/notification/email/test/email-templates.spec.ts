@@ -75,6 +75,16 @@ describe('email templates', () => {
     expect(text).toContain('expires in 10 minutes');
   });
 
+  it('the password reset button opens the web page, with the app as a second option', () => {
+    const { html, text } = extractPlainText(EMAIL_FIXTURES.passwordReset());
+    const button = html.match(/<a href="([^"]+)"[^>]*>Reset password<\/a>/);
+    expect(button?.[1]).toBe('https://app.salescenta.com/reset-password/abc');
+    expect(html).toContain('href="salescenta://reset-password/abc"');
+    expect(
+      text!.indexOf('https://app.salescenta.com/reset-password/abc'),
+    ).toBeLessThan(text!.indexOf('salescenta://reset-password/abc'));
+  });
+
   it('the password reset says 24 hours everywhere', () => {
     const { html } = extractPlainText(EMAIL_FIXTURES.passwordReset());
     expect(html).toContain('24 hours');

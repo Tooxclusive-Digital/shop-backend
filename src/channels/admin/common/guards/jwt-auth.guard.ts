@@ -49,9 +49,13 @@ export class JwtAuthGuard implements CanActivate {
       this.handleUnauthorized(request, 'User does not exist');
     }
 
-    // Check permissions from metadata
+    // Check permissions from metadata: a route's own list, or its
+    // controller's when it has none.
     const requiredPermissions =
-      this.reflector.get<string[]>('permissions', context.getHandler()) || [];
+      this.reflector.getAllAndOverride<string[]>('permissions', [
+        context.getHandler(),
+        context.getClass(),
+      ]) || [];
 
     if (requiredPermissions.length > 0) {
       const hasPermission = requiredPermissions.every((perm) =>
@@ -72,7 +76,10 @@ export class JwtAuthGuard implements CanActivate {
     // PrimaryGuard/JwtStrategy, not a fixed 'super_admin' concept), so this
     // was silently unenforced everywhere it was applied.
     const requiredRoles =
-      this.reflector.get<string[]>('roles', context.getHandler()) || [];
+      this.reflector.getAllAndOverride<string[]>('roles', [
+        context.getHandler(),
+        context.getClass(),
+      ]) || [];
 
     if (requiredRoles.length > 0) {
       const hasRole = !!user?.role && requiredRoles.includes(user.role);

@@ -450,7 +450,10 @@ export class OrdersController extends BaseController {
       user,
       ip,
     );
-    await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
+    await this.manualOrdersService.syncInvoiceAfterLocationChange(
+      user.companyId,
+      id,
+    );
     return result;
   }
 

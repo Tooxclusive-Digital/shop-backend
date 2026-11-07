@@ -37,6 +37,13 @@ type DaySummaryRow = { method: string; amount_minor: unknown; count: unknown };
  * for a payment-first sale paid online) is appended after. */
 const POS_SUMMARY_METHODS = ['cash', 'pos', 'bank_transfer'];
 
+/** How each till payment reads in a sentence, e.g. "via POS machine". */
+const POS_PAYMENT_LABELS: Record<POSCheckoutInput['paymentMethod'], string> = {
+  cash: 'cash',
+  pos_machine: 'POS machine',
+  bank_transfer: 'bank transfer',
+};
+
 export function buildPosDaySummary(
   taken: DaySummaryRow[],
   refunded: DaySummaryRow[],
@@ -683,7 +690,7 @@ export class POSService {
         storeId: dto.storeId,
         type: 'payment_received',
         title: 'POS Sale complete',
-        body: `${currency} ${totalMajor.toLocaleString()} via ${dto.paymentMethod} — Order #${order.orderNumber}`,
+        body: `${currency} ${totalMajor.toLocaleString()} via ${POS_PAYMENT_LABELS[dto.paymentMethod]} — Order #${order.orderNumber}`,
         data: {
           orderId,
           orderNumber: order.orderNumber,

@@ -749,7 +749,7 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
       'Leave "Location is active" checked, then click "Create Location".',
     ],
     gotchas:
-      'Only name and type are required. This is a plain list of stock locations — there is no separate "default/origin" flag here (pickup locations and manual orders pick from this same list when choosing where stock comes from).',
+      'Only name and type are required. This is a plain list of stock locations — there is no separate "default/origin" flag here (pickup locations and manual orders pick from this same list when choosing where stock comes from). Every product is listed at a new location straight away at 0, marked "Not stocked", so stock can be added there directly with no transfer first.',
     mobile: {
       steps: [
         'In the app, go to the More tab \u2192 Locations and tap the "+" button.',

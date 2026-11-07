@@ -18,6 +18,7 @@ import {
   productCategories,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { trackVariantsAtLocations } from 'src/domains/commerce/inventory/stock-rows';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { isVideoMime } from '../utils/product-media';
@@ -190,6 +191,12 @@ export class VariantsService {
       })
       .returning()
       .execute();
+
+    await trackVariantsAtLocations(this.db, {
+      companyId,
+      storeId: created.storeId,
+      variantIds: [created.id],
+    });
 
     const hasSale =
       created.salePrice != null && String(created.salePrice).trim() !== '';
@@ -1195,6 +1202,12 @@ export class VariantsService {
         return updated;
       }),
     );
+
+    await trackVariantsAtLocations(this.db, {
+      companyId,
+      storeId: product.storeId,
+      variantIds: inserted.map((v) => v.id),
+    });
 
     // Auto-generate barcodes non-blocking — after SKUs are set, and
     // only for merchants who use barcodes at all. Each call renders a

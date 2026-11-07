@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lte, not, sql } from 'drizzle-orm';
+import { neverStockedHere } from 'src/domains/commerce/inventory/stock-rows';
 import { alias } from 'drizzle-orm/pg-core';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -73,7 +74,10 @@ export class OperationsReportService {
 
   /** What is on hand, per variant per location. */
   async stockSnapshotData(q: ReportQuery): Promise<ReportData> {
-    const clauses = [eq(inventoryItems.companyId, q.companyId)];
+    const clauses = [
+      eq(inventoryItems.companyId, q.companyId),
+      not(neverStockedHere),
+    ];
     if (q.storeId) clauses.push(eq(inventoryItems.storeId, q.storeId));
     if (q.locationId) clauses.push(eq(inventoryItems.locationId, q.locationId));
 
@@ -138,6 +142,7 @@ export class OperationsReportService {
     const clauses = [
       eq(inventoryItems.companyId, q.companyId),
       sql`${inventoryItems.available} <= ${inventoryItems.safetyStock}`,
+      not(neverStockedHere),
     ];
     if (q.storeId) clauses.push(eq(inventoryItems.storeId, q.storeId));
     if (q.locationId) clauses.push(eq(inventoryItems.locationId, q.locationId));
@@ -410,7 +415,10 @@ export class OperationsReportService {
    * left out — the same rule the profit report uses.
    */
   async stockValuationData(q: ReportQuery): Promise<ReportData> {
-    const clauses = [eq(inventoryItems.companyId, q.companyId)];
+    const clauses = [
+      eq(inventoryItems.companyId, q.companyId),
+      not(neverStockedHere),
+    ];
     if (q.storeId) clauses.push(eq(inventoryItems.storeId, q.storeId));
     if (q.locationId) clauses.push(eq(inventoryItems.locationId, q.locationId));
 

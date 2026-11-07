@@ -35,6 +35,8 @@ import { NotificationsService } from 'src/domains/notification/in-app/notificati
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { OrderPaymentConfirmedNotificationService } from 'src/domains/notification/email/services/order-payment-confirmed.service';
 import { PaymentReceiptService } from './payment-receipt.service';
+import { paymentMethodInSentence } from '../payment-method-label';
+import { humanLabel } from 'src/domains/reports/report-labels';
 import {
   nextReceiptNumberTx,
   resolveReceiptStoreIdTx,
@@ -739,7 +741,7 @@ export class PaymentService {
           fromStatus: null,
           toStatus: orderStatusAfter,
           actorUserId: userId,
-          message: `Recorded ${dto.method} payment of ${(requestedMinor / 100).toFixed(2)} ${currency} against invoice${newBalance === 0 ? ' — invoice fully paid' : ''}`,
+          message: `Recorded ${paymentMethodInSentence(dto.method)} payment of ${(requestedMinor / 100).toFixed(2)} ${currency} against invoice${newBalance === 0 ? ' — invoice fully paid' : ''}`,
         });
       }
 
@@ -2092,7 +2094,7 @@ export class PaymentService {
         fromStatus: order.status ?? null,
         toStatus: isOrderNowFullyPaid ? 'paid' : (order.status ?? null),
         actorUserId: confirmedByUserId ?? null,
-        message: `${provider} payment confirmed (ref: ${providerRef})${isOrderNowFullyPaid ? ' — order fully paid' : ' — deposit received'}`,
+        message: `${humanLabel(provider)} payment confirmed (ref: ${providerRef})${isOrderNowFullyPaid ? ' — order fully paid' : ' — deposit received'}`,
       });
 
       // 7) create receipt (idempotent)
@@ -2632,7 +2634,7 @@ export class PaymentService {
         fromStatus: (order as any).status ?? null,
         toStatus: fullyPaid ? 'paid' : ((order as any).status ?? null),
         actorUserId: userId,
-        message: `Recorded ${dto.method} payment of ${(requestedMinor / 100).toFixed(2)} ${currency}${fullyPaid ? ' — order fully paid' : ''}`,
+        message: `Recorded ${paymentMethodInSentence(dto.method)} payment of ${(requestedMinor / 100).toFixed(2)} ${currency}${fullyPaid ? ' — order fully paid' : ''}`,
       });
 
       await this.auditService.logAction({

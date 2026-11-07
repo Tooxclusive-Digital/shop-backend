@@ -30,6 +30,7 @@ import {
   nextReceiptNumberTx,
   resolveReceiptStoreIdTx,
 } from './receipt-numbering';
+import { customerPaymentMethodLabel } from '../payment-method-label';
 
 @Injectable()
 export class PaymentReceiptService {
@@ -63,17 +64,6 @@ export class PaymentReceiptService {
 
     if (!row) throw new NotFoundException('No payment found for this order');
     return row.id;
-  }
-
-  private methodLabel(method: string) {
-    const map: Record<string, string> = {
-      bank_transfer: 'Bank Transfer',
-      cash: 'Cash',
-      card_manual: 'Card',
-      other: 'Other',
-      gateway: 'Gateway',
-    };
-    return map[method] ?? method;
   }
 
   private formatMinor(amountMinor: number, currency: string) {
@@ -333,7 +323,7 @@ export class PaymentReceiptService {
         amountMinor: Number((p as any).amountMinor ?? 0),
         currency,
         method: (p as any).method,
-        methodLabel: this.methodLabel(String((p as any).method)),
+        methodLabel: customerPaymentMethodLabel(String((p as any).method)),
         reference: (p as any).reference ?? null,
       },
       invoice: inv

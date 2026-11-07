@@ -1,5 +1,6 @@
 import { EmailBrand, esc, renderEmail, storeBrand } from '../layout';
 import { formatAmount, formatDateTime } from './format';
+import { customerPaymentMethodLabel } from 'src/domains/billing/payment/payment-method-label';
 
 export interface OrderPaymentConfirmedTemplateData {
   orderNumber: string;
@@ -30,14 +31,6 @@ export interface OrderPaymentConfirmedTemplateData {
   discount?: number | string | null;
   orderTotal?: number | string | null;
 }
-
-const METHOD_LABEL: Record<string, string> = {
-  bank_transfer: 'Bank transfer',
-  gateway: 'Card',
-  cash: 'Cash',
-  card_manual: 'Card',
-  other: 'Payment',
-};
 
 /** The email's subject: a thank-you to the customer, by name when we have it. */
 export const orderPaymentConfirmedSubject = (d: {
@@ -100,7 +93,10 @@ export const orderPaymentConfirmedHtml = (
         type: 'facts',
         rows: [
           { label: 'Amount paid', value: esc(paid), strong: true },
-          { label: 'Paid by', value: esc(METHOD_LABEL[d.method] ?? d.method) },
+          {
+            label: 'Paid by',
+            value: esc(customerPaymentMethodLabel(d.method)),
+          },
           { label: 'Paid on', value: esc(formatDateTime(d.paidAt)) },
         ],
       },

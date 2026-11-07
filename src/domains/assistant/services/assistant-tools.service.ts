@@ -18,6 +18,7 @@ import { TaxService } from 'src/domains/billing/tax/tax.service';
 import { ProductContentGenerationService } from './product-content-generation.service';
 import { SeoGenerationService } from './seo-generation.service';
 import { HOW_TO_GUIDES } from '../data/how-to-guides';
+import { paymentMethodLabel } from 'src/domains/billing/payment/payment-method-label';
 
 // Every tool call is scoped by companyId/storeId taken from the
 // AUTHENTICATED request, never from model-supplied arguments — see
@@ -643,6 +644,9 @@ export class AssistantToolsService {
     const { amountMinor, ...rest } = payment;
     return {
       ...rest,
+      ...(typeof rest.method === 'string'
+        ? { method: paymentMethodLabel(rest.method) }
+        : {}),
       amount: typeof amountMinor === 'number' ? amountMinor / 100 : amountMinor,
     };
   }

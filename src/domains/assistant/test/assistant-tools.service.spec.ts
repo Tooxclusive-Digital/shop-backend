@@ -312,6 +312,28 @@ describe('AssistantToolsService', () => {
       expect(result[0]).not.toHaveProperty('amountMinor');
     });
 
+    it('names get_recent_payments methods in plain words', async () => {
+      mockCommerceAnalytics.latestPayments.mockResolvedValue([
+        {
+          orderNumber: 'ORD-000058',
+          amountMinor: 100,
+          method: 'bank_transfer',
+        },
+        { orderNumber: 'ORD-000059', amountMinor: 100, method: 'pos' },
+      ]);
+
+      const result = (await service.runTool(
+        'get_recent_payments',
+        { range: '30d' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      )) as Record<string, unknown>[];
+
+      expect(result.map((p) => p.method)).toEqual([
+        'Bank transfer',
+        'POS machine',
+      ]);
+    });
+
     it('normalizes nested grossCards/recentOrders/latestPayments/topProducts inside get_store_overview', async () => {
       mockCommerceAnalytics.overview.mockResolvedValue({
         grossCards: { grossSalesMinor: 10000 },

@@ -61,6 +61,8 @@ export const paymentMethodEnum = pgEnum('payment_method', [
   'cash',
   'manual',
   'gateway',
+  'card_manual',
+  'other',
 ]);
 
 export const paymentStatusEnum = pgEnum('payment_status', [

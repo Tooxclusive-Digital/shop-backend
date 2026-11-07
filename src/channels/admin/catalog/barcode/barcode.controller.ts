@@ -55,6 +55,7 @@ export class BarcodeController extends BaseController {
   }
 
   @Get('lookup/pos')
+  @SetMetadata('permissions', ['products.read'])
   async lookupByBarcodeForPOS(
     @CurrentUser() user: User,
     @Query('value') value: string,
@@ -75,7 +76,9 @@ export class BarcodeController extends BaseController {
 
   // Generate PDF label sheet for multiple variants
   // POST /api/catalog/barcodes/labels/pdf
+  // Printing labels changes nothing, so it doesn't need products.update.
   @Post('labels/pdf')
+  @SetMetadata('permissions', ['products.read'])
   @RequirePlanFeature('barcodes')
   async generateLabelsPdf(
     @CurrentUser() user: User,

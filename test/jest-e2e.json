@@ -6,7 +6,8 @@
   "transform": { "^.+\\.(t|j)s$": "ts-jest" },
   "moduleNameMapper": {
     "^src/(.*)$": "<rootDir>/../src/$1",
-    "^expo-server-sdk$": "<rootDir>/stubs/expo-server-sdk.js"
+    "^expo-server-sdk$": "<rootDir>/stubs/expo-server-sdk.js",
+    "^png-to-ico$": "<rootDir>/stubs/png-to-ico.js"
   },
   "testTimeout": 30000,
   "maxWorkers": 1

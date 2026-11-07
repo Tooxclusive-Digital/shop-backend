@@ -12,6 +12,23 @@ const USER_ID = 'c3d4e5f6-0000-4000-8000-000000000003';
 const OTHER_COMPANY_ID = 'ffffffff-0000-4000-8000-000000000009';
 const OTHER_STORE_ID = 'eeeeeeee-0000-4000-8000-000000000008';
 
+// Everything a tool can ask for, so these tests exercise an unrestricted user.
+const EVERY_PERMISSION = [
+  'analytics.read',
+  'orders.read',
+  'billing.payments.read',
+  'billing.invoices.read',
+  'subscription.read',
+  'products.read',
+  'inventory.read',
+  'inventory.transfers.read',
+  'loyalty.read',
+  'campaigns.read',
+  'discounts.read',
+  'shipping.zones.read',
+  'billing.taxes.read',
+];
+
 const mockCreate = jest.fn();
 
 jest.mock('openai', () => {
@@ -73,7 +90,13 @@ describe('AssistantChatService', () => {
       choices: [{ message: { content: 'Hello there', tool_calls: undefined } }],
     });
 
-    const result = await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'hi');
+    const result = await service.chat(
+      COMPANY_ID,
+      STORE_ID,
+      USER_ID,
+      EVERY_PERMISSION,
+      'hi',
+    );
 
     expect(result).toEqual({ message: 'Hello there' });
     expect(mockTools.runTool).not.toHaveBeenCalled();
@@ -110,6 +133,7 @@ describe('AssistantChatService', () => {
       COMPANY_ID,
       STORE_ID,
       USER_ID,
+      EVERY_PERMISSION,
       'how many orders this week',
     );
 
@@ -147,7 +171,13 @@ describe('AssistantChatService', () => {
 
     mockTools.runTool.mockResolvedValue([]);
 
-    await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'low stock please');
+    await service.chat(
+      COMPANY_ID,
+      STORE_ID,
+      USER_ID,
+      EVERY_PERMISSION,
+      'low stock please',
+    );
 
     expect(mockTools.runTool).toHaveBeenCalledWith(
       'get_low_stock_items',
@@ -187,8 +217,96 @@ describe('AssistantChatService', () => {
     mockTools.runTool.mockResolvedValue([]);
 
     await expect(
-      service.chat(COMPANY_ID, STORE_ID, USER_ID, 'low stock'),
+      service.chat(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        EVERY_PERMISSION,
+        'low stock',
+      ),
     ).resolves.toEqual({ message: 'ok' });
+  });
+
+  describe('what a role can read', () => {
+    const SALES = ['orders.read', 'products.read'];
+    const offeredTools = () =>
+      mockCreate.mock.calls[0][0].tools.map((t: any) => t.function.name);
+    const systemText = () =>
+      mockCreate.mock.calls[0][0].messages
+        .filter((m: any) => m.role === 'system')
+        .map((m: any) => m.content)
+        .join(' ');
+
+    it('only offers the model tools this person can use', async () => {
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'hi' } }],
+      });
+
+      await service.chat(COMPANY_ID, STORE_ID, USER_ID, SALES, 'gross sales?');
+
+      expect(offeredTools()).toContain('get_recent_orders');
+      expect(offeredTools()).toContain('get_how_to_guide');
+      expect(offeredTools()).not.toContain('get_sales_summary');
+    });
+
+    it('refuses a tool the model names anyway', async () => {
+      mockCreate.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              role: 'assistant',
+              tool_calls: [
+                {
+                  id: 'call_1',
+                  type: 'function',
+                  function: { name: 'get_sales_summary', arguments: '{}' },
+                },
+              ],
+            },
+          },
+        ],
+      });
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'not in your role' } }],
+      });
+
+      await service.chat(COMPANY_ID, STORE_ID, USER_ID, SALES, 'gross sales?');
+
+      expect(mockTools.runTool).not.toHaveBeenCalled();
+    });
+
+    it('tells Zuri about the limit, and gives no real past replies', async () => {
+      mockLog.getGoodExamples.mockResolvedValue([
+        { userMessage: 'sales?', assistantReply: 'Gross sales were N94M' },
+      ]);
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'hi' } }],
+      });
+
+      await service.chat(COMPANY_ID, STORE_ID, USER_ID, SALES, 'hello');
+
+      expect(systemText()).toContain("role doesn't include");
+      expect(mockLog.getGoodExamples).not.toHaveBeenCalled();
+      expect(
+        JSON.stringify(mockCreate.mock.calls[0][0].messages),
+      ).not.toContain('N94M');
+    });
+
+    it('adds no limit message for someone with every tool', async () => {
+      mockCreate.mockResolvedValueOnce({
+        choices: [{ message: { content: 'hi' } }],
+      });
+
+      await service.chat(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        EVERY_PERMISSION,
+        'hello',
+      );
+
+      expect(systemText()).not.toContain("role doesn't include");
+    });
   });
 
   describe('good examples (few-shot)', () => {
@@ -198,7 +316,13 @@ describe('AssistantChatService', () => {
         choices: [{ message: { content: 'an answer' } }],
       });
 
-      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'a question');
+      await service.chat(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        EVERY_PERMISSION,
+        'a question',
+      );
 
       const sentMessages = mockCreate.mock.calls[0][0].messages;
       // Only the system prompt + the user's own question — no few-shot
@@ -217,7 +341,13 @@ describe('AssistantChatService', () => {
         choices: [{ message: { content: 'an answer' } }],
       });
 
-      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'a new question');
+      await service.chat(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        EVERY_PERMISSION,
+        'a new question',
+      );
 
       const sentMessages = mockCreate.mock.calls[0][0].messages;
       expect(sentMessages).toEqual(
@@ -246,7 +376,13 @@ describe('AssistantChatService', () => {
         choices: [{ message: { content: 'an answer' } }],
       });
 
-      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'a question');
+      await service.chat(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        EVERY_PERMISSION,
+        'a question',
+      );
 
       expect(mockLog.getGoodExamples).toHaveBeenCalledWith(COMPANY_ID);
     });
@@ -262,7 +398,13 @@ describe('AssistantChatService', () => {
         choices: [{ message: { content: 'follow-up answer' } }],
       });
 
-      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'follow-up question');
+      await service.chat(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        EVERY_PERMISSION,
+        'follow-up question',
+      );
 
       const sentMessages = mockCreate.mock.calls[0][0].messages;
       expect(sentMessages).toEqual(
@@ -293,7 +435,13 @@ describe('AssistantChatService', () => {
         choices: [{ message: { content: 'the answer' } }],
       });
 
-      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'a question');
+      await service.chat(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        EVERY_PERMISSION,
+        'a question',
+      );
 
       expect(mockHistory.append).toHaveBeenCalledWith(
         COMPANY_ID,
@@ -332,7 +480,13 @@ describe('AssistantChatService', () => {
         });
       mockTools.runTool.mockResolvedValue({ totalOrders: 3 });
 
-      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'orders this week');
+      await service.chat(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        EVERY_PERMISSION,
+        'orders this week',
+      );
 
       expect(mockHistory.append).toHaveBeenCalledWith(
         COMPANY_ID,
@@ -371,7 +525,13 @@ describe('AssistantChatService', () => {
         choices: [{ message: { content: 'the answer' } }],
       });
 
-      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'a question');
+      await service.chat(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        EVERY_PERMISSION,
+        'a question',
+      );
 
       expect(mockLog.log).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -413,7 +573,13 @@ describe('AssistantChatService', () => {
         });
       mockTools.runTool.mockResolvedValue({ totalOrders: 3 });
 
-      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'orders this week');
+      await service.chat(
+        COMPANY_ID,
+        STORE_ID,
+        USER_ID,
+        EVERY_PERMISSION,
+        'orders this week',
+      );
 
       expect(mockLog.log).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -433,7 +599,7 @@ describe('AssistantChatService', () => {
         choices: [{ message: { content: 'ok' } }],
       });
 
-      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'hi');
+      await service.chat(COMPANY_ID, STORE_ID, USER_ID, EVERY_PERMISSION, 'hi');
 
       const loggedArgs = mockLog.log.mock.calls[0][0];
       expect(loggedArgs.latencyMs).toBeGreaterThanOrEqual(0);
@@ -484,6 +650,7 @@ describe('AssistantChatService', () => {
         COMPANY_ID,
         STORE_ID,
         USER_ID,
+        EVERY_PERMISSION,
         'hi',
       )) {
         if (token.token !== undefined) tokens.push(token.token);
@@ -504,6 +671,7 @@ describe('AssistantChatService', () => {
         COMPANY_ID,
         STORE_ID,
         USER_ID,
+        EVERY_PERMISSION,
         'where can I find invoices',
       )) {
         if (token.token !== undefined) tokens.push(token.token);
@@ -545,6 +713,7 @@ describe('AssistantChatService', () => {
         COMPANY_ID,
         STORE_ID,
         USER_ID,
+        EVERY_PERMISSION,
         'orders this week',
       )) {
         if (token.token !== undefined) tokens.push(token.token);
@@ -591,6 +760,7 @@ describe('AssistantChatService', () => {
         COMPANY_ID,
         STORE_ID,
         USER_ID,
+        EVERY_PERMISSION,
         'a question',
       )) {
         if (token.token !== undefined) tokens.push(token.token);
@@ -656,6 +826,7 @@ describe('AssistantChatService', () => {
         COMPANY_ID,
         STORE_ID,
         USER_ID,
+        EVERY_PERMISSION,
         'orders this week',
       )) {
         if (token.token !== undefined) tokens.push(token.token);
@@ -732,6 +903,7 @@ describe('AssistantChatService', () => {
         COMPANY_ID,
         STORE_ID,
         USER_ID,
+        EVERY_PERMISSION,
         'why did sales drop',
       );
 
@@ -776,6 +948,7 @@ describe('AssistantChatService', () => {
         COMPANY_ID,
         STORE_ID,
         USER_ID,
+        EVERY_PERMISSION,
         'why did sales drop',
       );
 
@@ -798,6 +971,7 @@ describe('AssistantChatService', () => {
         COMPANY_ID,
         STORE_ID,
         USER_ID,
+        EVERY_PERMISSION,
         'what is this?',
         'web',
         {
@@ -822,6 +996,7 @@ describe('AssistantChatService', () => {
         COMPANY_ID,
         STORE_ID,
         USER_ID,
+        EVERY_PERMISSION,
         'why is this late?',
         'web',
         {
@@ -843,7 +1018,7 @@ describe('AssistantChatService', () => {
         choices: [{ message: { content: 'ok', tool_calls: undefined } }],
       });
 
-      await service.chat(COMPANY_ID, STORE_ID, USER_ID, 'hi');
+      await service.chat(COMPANY_ID, STORE_ID, USER_ID, EVERY_PERMISSION, 'hi');
 
       const sent = mockCreate.mock.calls[0][0].messages;
       const injected = sent.filter(

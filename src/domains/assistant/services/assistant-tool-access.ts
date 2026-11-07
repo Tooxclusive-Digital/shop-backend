@@ -1,0 +1,55 @@
+import { ASSISTANT_TOOL_SCHEMAS } from './assistant-tools.service';
+
+/**
+ * Zuri is open to every role, so each tool asks for the same permission as
+ * the page showing that data. Without this, anyone could ask Zuri for the
+ * figures their role hides: the tools read the whole company.
+ *
+ * null means anyone. A tool that isn't listed is refused, so adding one
+ * can't open up data by accident.
+ */
+const TOOL_PERMISSIONS: Record<string, string | null> = {
+  // Help, and copy that's only ever a suggestion
+  get_how_to_guide: null,
+  generate_product_copy: 'products.read',
+  generate_seo_content: 'products.read',
+
+  // Sales figures
+  get_store_overview: 'analytics.read',
+  get_sales_summary: 'analytics.read',
+  get_fulfillment_stats: 'analytics.read',
+  get_top_customers: 'analytics.read',
+  get_new_vs_returning_customers: 'analytics.read',
+  get_orders_by_channel: 'analytics.read',
+
+  // Records people can already open
+  get_recent_orders: 'orders.read',
+  get_abandoned_carts: 'orders.read',
+  get_recent_payments: 'billing.payments.read',
+  get_invoices: 'billing.invoices.read',
+  get_invoice_status_summary: 'billing.invoices.read',
+  get_billing_summary: 'subscription.read',
+  get_products: 'products.read',
+  get_product_status_counts: 'products.read',
+  get_low_stock_items: 'inventory.read',
+  get_stock_by_sku: 'inventory.read',
+  get_inventory_transfers: 'inventory.transfers.read',
+  get_loyalty_summary: 'loyalty.read',
+  get_campaign_performance: 'campaigns.read',
+  get_discount_codes: 'discounts.read',
+  get_shipping_options: 'shipping.zones.read',
+  get_tax_rates: 'billing.taxes.read',
+};
+
+export function canUseTool(name: string, permissions: string[]) {
+  const required = TOOL_PERMISSIONS[name];
+  if (required === undefined) return false;
+  return required === null || permissions.includes(required);
+}
+
+export function toolsFor(permissions: string[]) {
+  return ASSISTANT_TOOL_SCHEMAS.filter(
+    (tool) =>
+      tool.type === 'function' && canUseTool(tool.function.name, permissions),
+  );
+}

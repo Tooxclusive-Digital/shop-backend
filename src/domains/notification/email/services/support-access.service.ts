@@ -39,7 +39,7 @@ export class SupportAccessEmailService {
    *
    * Without this, support has no way to know a request was answered —
    * a merchant approving at 11pm would sit unnoticed until someone
-   * happened to look, and the 24-hour window would be burning.
+   * happened to look, and the access window would be burning.
    */
   async sendDecision(params: {
     email: string;

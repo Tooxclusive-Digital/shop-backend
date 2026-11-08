@@ -72,7 +72,7 @@ export class PublicSupportAccessController {
 
         return page('Access approved', [
           'Our team can work in your store' +
-            (until ? ` until ${until}` : ' for the next 24 hours') +
+            (until ? ` until ${until}` : ' for the next 7 days') +
             '.',
           "You'll see a banner in your dashboard while they're in, and you can end it at any time from there.",
         ]);
@@ -153,7 +153,7 @@ function decisionPage(token: string, reason: string) {
       ${escapeHtml(reason)}
     </p>
     <ul style="font-size:14px;line-height:1.7;color:#475569;margin:0 0 24px 0;padding-left:20px;">
-      <li>They'll have access for 24 hours.</li>
+      <li>They'll have access for 7 days.</li>
       <li>Everything they change is recorded.</li>
       <li>You can end it at any time from your dashboard.</li>
     </ul>

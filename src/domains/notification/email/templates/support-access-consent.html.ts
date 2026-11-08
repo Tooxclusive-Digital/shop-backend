@@ -24,7 +24,7 @@ export const supportAccessConsentHtml = (
       { type: 'quote', html: esc(d.reason) },
       {
         type: 'text',
-        html: `Nothing happens unless you approve. If you do, they’ll have access for ${strong('24 hours')}, and everything they change is recorded. You can end it at any time from your settings.`,
+        html: `Nothing happens unless you approve. If you do, they’ll have access for ${strong('7 days')}, and everything they change is recorded. You can end it at any time from your settings.`,
       },
       { type: 'button', label: 'Review the request', href: d.reviewUrl },
       {

@@ -53,7 +53,7 @@ export class TokenGeneratorService {
    *
    * Access-only: no refresh token is issued, and the refresh endpoint
    * rejects a token carrying `act`. Without that, support could exchange
-   * a bounded 24-hour grant for a clean 4-hour token with no `act` claim
+   * a bounded 7-day grant for a clean 4-hour token with no `act` claim
    * — turning attributed, time-boxed access into unattributed access
    * that renews indefinitely.
    *

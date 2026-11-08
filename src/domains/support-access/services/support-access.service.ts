@@ -33,9 +33,10 @@ const handoffKey = (code: string) => `support-access:handoff:${code}`;
  *  link means support has to email them all over again. */
 const CONSENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** How long support can work once approved. Short on purpose: this clock
- *  is support's own, and they know when they are at their desk. */
-const SESSION_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** How long support can work once approved. 7 days: setting up a store
+ *  takes days of work, and asking the merchant to approve again every day
+ *  stalled it. The merchant can still end it at any time. */
+const SESSION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class SupportAccessService {

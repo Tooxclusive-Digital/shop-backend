@@ -7,7 +7,7 @@ export interface SupportAccessDecidedTemplateData {
   storeName: string;
   reason: string;
   approved: boolean;
-  /** Only set when approved — when the 24-hour window closes. */
+  /** Only set when approved — when the 7-day window closes. */
   expiresAt?: string;
 }
 
@@ -29,7 +29,7 @@ export const supportAccessDecidedHtml = (
       {
         type: 'text',
         html: d.approved
-          ? `You can work in their store until ${strong(d.expiresAt ?? 'the 24 hours are up')}. Everything you change is recorded against your name, and they can end it at any time.`
+          ? `You can work in their store until ${strong(d.expiresAt ?? 'the 7 days are up')}. Everything you change is recorded against your name, and they can end it at any time.`
           : 'No access was granted. If you still need to help, contact them directly before asking again.',
       },
     ],

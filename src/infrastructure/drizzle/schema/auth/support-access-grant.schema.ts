@@ -24,9 +24,9 @@ import { defaultId } from 'src/infrastructure/drizzle/id';
  * - consentExpiresAt: how long the merchant has to click Approve. Long
  *   (7 days), because merchants are slow and inconsistent, and a dead
  *   link means support has to email them all over again.
- * - sessionExpiresAt: how long support can work once approved. Short
- *   (24h), because that clock is support's own and they know when they
- *   are at their desk.
+ * - sessionExpiresAt: how long support can work once approved. 7 days,
+ *   because setting up a store takes days of work; the merchant can end it
+ *   at any time.
  *
  * Nothing here grants access by itself — an active grant is what the
  * impersonation token endpoint requires before it will mint anything.
@@ -68,7 +68,7 @@ export const supportAccessGrants = pgTable(
     /** Null until the merchant approves. */
     consentedAt: timestamp('consented_at', { mode: 'date' }),
 
-    /** Set on approval to consentedAt + 24h. Support may resume freely
+    /** Set on approval to consentedAt + 7 days. Support may resume freely
      *  within this window without emailing the merchant again. */
     sessionExpiresAt: timestamp('session_expires_at', { mode: 'date' }),
 

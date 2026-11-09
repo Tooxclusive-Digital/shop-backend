@@ -13,6 +13,7 @@ import {
   Headers,
 } from '@nestjs/common';
 import { customerAsAppAddress } from 'src/domains/commerce/orders/customer-as-app-address';
+import { actorInAppMessage } from 'src/domains/commerce/orders/actor-in-app-message';
 import { User } from 'src/domains/iam/types/user.type';
 import { ListOrdersDto } from './dto/list-orders.dto';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
@@ -215,12 +216,13 @@ export class OrdersController extends BaseController {
       id,
       orderScope(user, userAgent),
     );
-    // Browsers (the admin) send "Mozilla/" and read `customer` directly.
-    // The Expo app doesn't read it yet, so it gets the customer in the
-    // order's address when the order has none.
+    // Browsers (the admin) send "Mozilla/" and read `customer` and each
+    // event's `actorName` directly. The Expo app reads neither yet, so it
+    // gets the customer in the order's address when the order has none,
+    // and who did each thing in the event's message.
     return userAgent?.includes('Mozilla/')
       ? order
-      : customerAsAppAddress(order);
+      : actorInAppMessage(customerAsAppAddress(order));
   }
 
   @Get(':id/dispatch')

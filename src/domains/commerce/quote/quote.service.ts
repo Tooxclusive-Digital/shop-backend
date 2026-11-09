@@ -385,6 +385,10 @@ export class QuoteService {
 
     const currency = await this.getStoreCurrency(storeId);
 
+    // Each line's saved name, worked out in the transaction below and used
+    // again for the notification email.
+    let lineNames: string[] = items.map((item) => item.name);
+
     const created = await this.db.transaction(async (tx) => {
       const quoteNumber = await this.getNextQuoteNumberTx(
         tx,
@@ -420,22 +424,49 @@ export class QuoteService {
         new Set(items.map((i) => i.variantId).filter(Boolean) as string[]),
       );
 
+      // Product, name and image come from the variant, as addItems does:
+      // the caller's name is only the product's (the admin's New quote
+      // page and the storefront both send it bare, the variant apart), so
+      // lines saved from it had no variant in their name, which the PDF
+      // and a converted order print, and no product.
       const variants = variantIds.length
         ? await tx
             .select({
               id: productVariants.id,
+              productId: productVariants.productId,
+              productName: products.name,
+              title: productVariants.title,
+              imageUrl: sql<
+                string | null
+              >`COALESCE(${productImages.url}, ${defaultImages.url})`,
               price: productVariants.regularPrice,
               salesPrice: productVariants.salePrice,
               currency: productVariants.currency,
             })
             .from(productVariants)
+            .leftJoin(products, eq(products.id, productVariants.productId))
+            .leftJoin(
+              productImages,
+              eq(productImages.id, productVariants.imageId),
+            )
+            .leftJoin(
+              defaultImages,
+              eq(defaultImages.id, products.defaultImageId),
+            )
             .where(inArray(productVariants.id, variantIds))
             .execute()
         : [];
 
       const variantById = new Map<
         string,
-        { unitPrice: number | null; currency: string | null }
+        {
+          productId: string | null;
+          productName: string | null;
+          title: string | null;
+          imageUrl: string | null;
+          unitPrice: number | null;
+          currency: string | null;
+        }
       >(
         variants.map((v) => {
           const hasSalesPrice =
@@ -448,6 +479,11 @@ export class QuoteService {
           return [
             v.id,
             {
+              productId: v.productId ?? null,
+              productName: v.productName ?? null,
+              // A one-variant product's placeholder title isn't a variant.
+              title: v.title && v.title !== 'Default Title' ? v.title : null,
+              imageUrl: v.imageUrl ?? null,
               // unitPriceMinor is a naming leftover — this column actually
               // stores the plain naira decimal from productVariants as-is,
               // no minor-unit conversion.
@@ -464,25 +500,37 @@ export class QuoteService {
         }
       }
 
+      // "Product - Variant", as addItems names a line; a line without a
+      // variant (custom) keeps the name it was sent with.
+      lineNames = items.map((item) => {
+        const variant = item.variantId
+          ? variantById.get(item.variantId)
+          : undefined;
+        if (!variant) return item.name;
+        return [variant.productName || item.name, variant.title]
+          .filter(Boolean)
+          .join(' - ');
+      });
+
       await tx
         .insert(quoteRequestItems)
         .values(
           items.map((item, index) => {
-            const pricing = item.variantId
+            const variant = item.variantId
               ? (variantById.get(item.variantId) ?? null)
               : null;
 
             return {
               quoteRequestId: quote.id,
-              productId: item.productId ?? null,
+              productId: variant?.productId ?? item.productId ?? null,
               variantId: item.variantId ?? null,
-              nameSnapshot: item.name,
-              variantSnapshot: item.variantLabel ?? null,
+              nameSnapshot: lineNames[index],
+              variantSnapshot: item.variantLabel ?? variant?.title ?? null,
               attributes: item.attributes ?? null,
-              imageUrl: item.imageUrl ?? null,
+              imageUrl: item.imageUrl ?? variant?.imageUrl ?? null,
               quantity: item.quantity ?? 1,
               position: index + 1,
-              unitPriceMinor: pricing?.unitPrice ?? null,
+              unitPriceMinor: variant?.unitPrice ?? null,
             } as any;
           }),
         )
@@ -516,8 +564,8 @@ export class QuoteService {
         quoteId: created.id,
         customerEmail: created.customerEmail,
         customerNote: created.customerNote ?? null,
-        items: items.map((it) => ({
-          name: it.name,
+        items: items.map((it, index) => ({
+          name: lineNames[index] ?? it.name,
           quantity: it.quantity,
         })),
       });

@@ -30,6 +30,7 @@ import {
   productImages,
   productVariants,
   orderEvents,
+  users,
   invoices,
   payments,
   paymentFiles,
@@ -238,9 +239,20 @@ export class OrdersService {
       isCustom: true,
     }));
 
-    const events = await this.db
-      .select()
+    const eventRows = await this.db
+      .select({
+        event: orderEvents,
+        actorFirstName: users.firstName,
+        actorLastName: users.lastName,
+      })
       .from(orderEvents)
+      .leftJoin(
+        users,
+        and(
+          eq(users.companyId, companyId),
+          eq(users.id, orderEvents.actorUserId),
+        ),
+      )
       .where(
         and(
           eq(orderEvents.companyId, companyId),
@@ -249,6 +261,14 @@ export class OrdersService {
       )
       .orderBy(desc(orderEvents.createdAt))
       .execute();
+
+    // Who did it, for the order's audit trail on every client. Null for
+    // what no staff member did: a customer's checkout, an automatic job.
+    const events = eventRows.map((r) => ({
+      ...r.event,
+      actorName:
+        [r.actorFirstName, r.actorLastName].filter(Boolean).join(' ') || null,
+    }));
 
     // Whether the order holds stock now. For Payment First this is the
     // order page's Hold stock / Release stock switch.

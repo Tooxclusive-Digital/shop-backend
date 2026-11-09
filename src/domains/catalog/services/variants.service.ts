@@ -385,7 +385,8 @@ export class VariantsService {
       // v3: locationId scoping added — old cached rows under v2 always
       // summed store-wide, so a distinct key is needed once a caller
       // starts asking for a single location's stock.
-      'store-combobox-v3',
+      // v4: deleted variants and products left out; v3 rows may hold them.
+      'store-combobox-v4',
       'store',
       storeId,
       'location',
@@ -409,6 +410,11 @@ export class VariantsService {
         // Only active products are sellable — archived/draft must not
         // surface in order or quote item search.
         eq(products.status, 'active'),
+        // Nor deleted ones, whatever isActive asks for: a variant deleted
+        // when a product's options were rebuilt kept appearing here, and a
+        // quote (then its order) took it, with no stock anywhere.
+        isNull(productVariants.deletedAt),
+        isNull(products.deletedAt),
       ];
 
       if (typeof isActive === 'boolean') {

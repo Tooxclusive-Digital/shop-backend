@@ -1198,6 +1198,13 @@
       "when": 1794338095307,
       "tag": "0170_transfer_steps",
       "breakpoints": true
+    },
+    {
+      "idx": 171,
+      "version": "7",
+      "when": 1794351138625,
+      "tag": "0171_store_to_store_transfers",
+      "breakpoints": true
     }
   ]
 }

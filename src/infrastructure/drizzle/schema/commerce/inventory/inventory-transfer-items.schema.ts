@@ -1,4 +1,11 @@
-import { pgTable, uuid, integer, timestamp, index } from 'drizzle-orm/pg-core';
+import {
+  pgTable,
+  uuid,
+  integer,
+  timestamp,
+  index,
+  boolean,
+} from 'drizzle-orm/pg-core';
 import { inventoryTransfers } from './inventory-transfers.schema';
 import { productVariants } from '../../catalogs/variants.schema';
 import { defaultId } from 'src/infrastructure/drizzle/id';
@@ -31,6 +38,17 @@ export const inventoryTransferItems = pgTable(
     // equals dispatched.
     quantityWrittenOff: integer('quantity_written_off').notNull().default(0),
     quantityReturned: integer('quantity_returned').notNull().default(0),
+
+    // Store to store (docs/transfers/plan.md, phase 3): the variant this
+    // line becomes at the destination, which belongs to another store.
+    // Null on a transfer within one store, and on a cross-store line with
+    // no match yet: dispatch creates one then (a Draft copy).
+    toVariantId: uuid('to_variant_id').references(() => productVariants.id, {
+      onDelete: 'set null',
+    }),
+    // Dispatch created toVariantId's product in the destination store, so
+    // the Receive page can ask someone there to check it and publish it.
+    toVariantCreated: boolean('to_variant_created').notNull().default(false),
 
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
   },

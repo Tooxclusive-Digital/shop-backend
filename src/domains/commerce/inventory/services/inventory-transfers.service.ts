@@ -18,6 +18,8 @@ import {
   auditLogs,
   users,
   inventoryItems,
+  stores,
+  userStoreAccess,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
@@ -40,6 +42,7 @@ import {
   ResolveTransferInput,
   TransferReasonInput,
 } from '../input/transfer-steps.type';
+import { TransferStoreMatchingService } from './transfer-store-matching.service';
 
 export type TransferStatus =
   | 'requested'
@@ -88,7 +91,12 @@ function stillExpectedOf(l: InventoryTransferItemRow) {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-type QtyLine = { productVariantId: string; quantity: number };
+type QtyLine = {
+  productVariantId: string;
+  quantity: number;
+  /** Store to store: the destination store's variant. */
+  toVariantId?: string | null;
+};
 
 export type TransferActivityItemChange = {
   productVariantId: string;
@@ -164,6 +172,7 @@ export class InventoryTransfersService {
     private readonly stockService: InventoryStockService,
     private readonly ledger: InventoryLedgerService,
     private readonly locationAccess: LocationAccessService,
+    private readonly storeMatching: TransferStoreMatchingService,
     private readonly notifications?: NotificationsService,
   ) {}
 
@@ -342,17 +351,182 @@ export class InventoryTransfersService {
 
   private normalizeTransferItems(items: QtyLine[]): QtyLine[] {
     const map = new Map<string, number>();
+    const toVariant = new Map<string, string>();
     for (const it of items ?? []) {
       const qty = Number(it.quantity ?? 0);
       if (!it.productVariantId) continue;
       if (!Number.isFinite(qty) || qty <= 0) continue;
 
       map.set(it.productVariantId, (map.get(it.productVariantId) ?? 0) + qty);
+      if (it.toVariantId && !toVariant.has(it.productVariantId)) {
+        toVariant.set(it.productVariantId, it.toVariantId);
+      }
     }
     return Array.from(map.entries()).map(([productVariantId, quantity]) => ({
       productVariantId,
       quantity,
+      toVariantId: toVariant.get(productVariantId) ?? null,
     }));
+  }
+
+  /**
+   * Each line's variant at the destination. Within one store there's
+   * none. Into another store: the one picked (it must be that store's),
+   * else the one kept from before (an edit), else a match; left null when
+   * there's no match, for dispatch to create.
+   */
+  private async withDestinationVariants(
+    companyId: string,
+    fromLocationId: string,
+    toLocationId: string,
+    items: QtyLine[],
+    kept: Map<string, string | null> = new Map(),
+  ): Promise<QtyLine[]> {
+    const { toStoreId, crossStore } = await this.storeMatching.storesOf(
+      companyId,
+      fromLocationId,
+      toLocationId,
+    );
+    if (!crossStore) return items.map((i) => ({ ...i, toVariantId: null }));
+
+    const picked = items
+      .map((i) => i.toVariantId)
+      .filter((id): id is string => !!id);
+    await this.storeMatching.assertInStore(companyId, picked, toStoreId);
+
+    const resolved = items.map((i) => ({
+      ...i,
+      toVariantId: i.toVariantId ?? kept.get(i.productVariantId) ?? null,
+    }));
+    const open = resolved
+      .filter((i) => !i.toVariantId)
+      .map((i) => i.productVariantId);
+    if (!open.length) return resolved;
+    const matches = await this.storeMatching.match(companyId, open, toStoreId);
+    return resolved.map((i) => ({
+      ...i,
+      toVariantId:
+        i.toVariantId ?? matches.get(i.productVariantId)?.variantId ?? null,
+    }));
+  }
+
+  /**
+   * Store to store, at dispatch (or a receipt of a transfer that never
+   * dispatched): lines still without a destination variant get a Draft
+   * copy in the destination store, and every line's match is saved for
+   * next time. Mutates the lines' toVariantId.
+   */
+  private async ensureDestinationVariants(
+    tx: db,
+    companyId: string,
+    transfer: InventoryTransferRow,
+    lines: InventoryTransferItemRow[],
+  ) {
+    const { toStoreId, crossStore } = await this.storeMatching.storesOf(
+      companyId,
+      transfer.fromLocationId,
+      transfer.toLocationId,
+      tx,
+    );
+    if (!crossStore) return;
+
+    const missing = lines.filter((l) => !l.toVariantId);
+    const created = await this.storeMatching.copyIntoStore(
+      tx,
+      companyId,
+      toStoreId,
+      missing.map((l) => l.productVariantId),
+    );
+    for (const line of missing) {
+      const id = created.get(line.productVariantId);
+      if (!id) continue;
+      line.toVariantId = id;
+      line.toVariantCreated = true;
+      await tx
+        .update(inventoryTransferItems)
+        .set({ toVariantId: id, toVariantCreated: true })
+        .where(eq(inventoryTransferItems.id, line.id))
+        .execute();
+    }
+    await this.storeMatching.saveLinks(
+      tx,
+      companyId,
+      toStoreId,
+      lines
+        .filter((l) => l.toVariantId && !l.toVariantCreated)
+        .map((l) => ({
+          fromVariantId: l.productVariantId,
+          toVariantId: l.toVariantId!,
+        })),
+    );
+  }
+
+  /**
+   * Store to store: the step's person must work in that store as well as
+   * at the location (owners and managers pass the location check
+   * everywhere, not the store one). The Expo app is exempt, as with
+   * locations.
+   */
+  private async assertWorksInStore(
+    actor: TransferActor,
+    storeId: string | null,
+  ) {
+    if (!storeId || !actor.userAgent?.includes('Mozilla/')) return;
+    const [row] = await this.db
+      .select({ id: userStoreAccess.id })
+      .from(userStoreAccess)
+      .where(
+        and(
+          eq(userStoreAccess.userId, actor.user.id),
+          eq(userStoreAccess.storeId, storeId),
+          eq(userStoreAccess.isActive, true),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!row) {
+      throw new ForbiddenException("You don't work in the store this is for.");
+    }
+  }
+
+  /** Lines of a transfer into another store, matched for the new-transfer
+   *  page: each source variant and the destination variant, if any. */
+  async matchForStores(
+    companyId: string,
+    fromLocationId: string,
+    toLocationId: string,
+    variantIds: string[],
+  ) {
+    const { toStoreId, crossStore } = await this.storeMatching.storesOf(
+      companyId,
+      fromLocationId,
+      toLocationId,
+    );
+    if (!crossStore) {
+      return { crossStore: false, toStoreId, lines: [] };
+    }
+    const matches = await this.storeMatching.match(
+      companyId,
+      variantIds,
+      toStoreId,
+    );
+    const described = await this.storeMatching.describe(
+      companyId,
+      [...matches.values()].map((m) => m.variantId),
+    );
+    return {
+      crossStore: true,
+      toStoreId,
+      lines: [...new Set(variantIds)].map((id) => {
+        const m = matches.get(id);
+        return {
+          productVariantId: id,
+          match: m
+            ? { ...described.get(m.variantId), id: m.variantId, how: m.how }
+            : null,
+        };
+      }),
+    };
   }
 
   private async assertEnoughStockForTransfer(
@@ -469,10 +643,15 @@ export class InventoryTransfersService {
     }
 
     // ✅ validate BEFORE creating transfer
-    const normalizedItems = await this.assertEnoughStockForTransfer(
+    const normalizedItems = await this.withDestinationVariants(
       companyId,
       dto.fromLocationId,
-      dto.items ?? [],
+      dto.toLocationId,
+      await this.assertEnoughStockForTransfer(
+        companyId,
+        dto.fromLocationId,
+        dto.items ?? [],
+      ),
     );
 
     const result = await this.db.transaction(async (tx) => {
@@ -497,6 +676,7 @@ export class InventoryTransfersService {
             transferId: transfer.id,
             productVariantId: item.productVariantId,
             quantity: item.quantity,
+            toVariantId: item.toVariantId ?? null,
           })),
         )
         .execute();
@@ -536,8 +716,8 @@ export class InventoryTransfersService {
   async listTransfers(companyId: string, storeId?: string) {
     return this.cache.getOrSetVersioned(
       companyId,
-      // v5: step quantities on each line.
-      ['inventory', 'transfers', 'v5', storeId ?? 'all'],
+      // v6: store names, for transfers between stores.
+      ['inventory', 'transfers', 'v6', storeId ?? 'all'],
       async () => {
         let allowedLocationIds: string[] | null = null;
 
@@ -624,8 +804,14 @@ export class InventoryTransfersService {
         );
 
         const locRows = await this.db
-          .select({ id: inventoryLocations.id, name: inventoryLocations.name })
+          .select({
+            id: inventoryLocations.id,
+            name: inventoryLocations.name,
+            storeId: inventoryLocations.storeId,
+            storeName: stores.name,
+          })
           .from(inventoryLocations)
+          .leftJoin(stores, eq(stores.id, inventoryLocations.storeId))
           .where(
             and(
               eq(inventoryLocations.companyId, companyId),
@@ -635,6 +821,7 @@ export class InventoryTransfersService {
           .execute();
 
         const locNameById = new Map(locRows.map((l) => [l.id, l.name]));
+        const locById = new Map(locRows.map((l) => [l.id, l]));
 
         const itemsByTransferId = new Map<string, typeof items>();
         for (const it of items) {
@@ -654,6 +841,10 @@ export class InventoryTransfersService {
             ...t,
             fromLocationName: locNameById.get(t.fromLocationId) ?? null,
             toLocationName: locNameById.get(t.toLocationId) ?? null,
+            fromStoreId: locById.get(t.fromLocationId)?.storeId ?? null,
+            toStoreId: locById.get(t.toLocationId)?.storeId ?? null,
+            fromStoreName: locById.get(t.fromLocationId)?.storeName ?? null,
+            toStoreName: locById.get(t.toLocationId)?.storeName ?? null,
             items: its.map((it) => ({
               id: it.id,
               productVariantId: it.productVariantId,
@@ -743,6 +934,8 @@ export class InventoryTransfersService {
         quantityDamaged: inventoryTransferItems.quantityDamaged,
         quantityWrittenOff: inventoryTransferItems.quantityWrittenOff,
         quantityReturned: inventoryTransferItems.quantityReturned,
+        toVariantId: inventoryTransferItems.toVariantId,
+        toVariantCreated: inventoryTransferItems.toVariantCreated,
         createdAt: inventoryTransferItems.createdAt,
         productId: products.id,
         productName: products.name,
@@ -768,6 +961,26 @@ export class InventoryTransfersService {
       .execute();
 
     const activity = await this.getTransferActivity(companyId, transferId);
+
+    // Store to store: both stores' names, and what each line becomes.
+    const storeIds = [transfer.fromStoreId, transfer.toStoreId].filter(
+      (id): id is string => !!id,
+    );
+    const storeRows = storeIds.length
+      ? await this.db
+          .select({ id: stores.id, name: stores.name })
+          .from(stores)
+          .where(
+            and(eq(stores.companyId, companyId), inArray(stores.id, storeIds)),
+          )
+          .execute()
+      : [];
+    const storeName = (id: string | null) =>
+      storeRows.find((r) => r.id === id)?.name ?? null;
+    const destination = await this.storeMatching.describe(
+      companyId,
+      items.map((i) => i.toVariantId).filter((id): id is string => !!id),
+    );
 
     // Names for the people behind each step, for "Sent by …, received by …".
     const peopleIds = [
@@ -798,12 +1011,22 @@ export class InventoryTransfersService {
 
     return {
       ...transfer,
+      fromStoreName: storeName(transfer.fromStoreId),
+      toStoreName: storeName(transfer.toStoreId),
+      crossStore:
+        !!transfer.fromStoreId &&
+        !!transfer.toStoreId &&
+        transfer.fromStoreId !== transfer.toStoreId,
       requestedByName: nameOf(transfer.requestedBy),
       dispatchedByName: nameOf(transfer.dispatchedBy),
       receivedByName: nameOf(transfer.receivedBy),
       cancelledByName: nameOf(transfer.cancelledBy),
       items: items.map((it) => ({
         ...it,
+        // Store to store: the destination store's variant, as it's shown.
+        toVariant: it.toVariantId
+          ? (destination.get(it.toVariantId) ?? null)
+          : null,
         // Still to arrive or be settled; what a manager can write off or
         // return.
         quantityShortfall:
@@ -1172,7 +1395,12 @@ export class InventoryTransfersService {
       actor.userAgent,
       dto.toLocationId,
     );
-    const items = this.normalizeTransferItems(dto.items ?? []);
+    const items = await this.withDestinationVariants(
+      companyId,
+      dto.fromLocationId,
+      dto.toLocationId,
+      this.normalizeTransferItems(dto.items ?? []),
+    );
     if (!items.length) {
       throw new BadRequestException('A request needs at least one item');
     }
@@ -1199,6 +1427,7 @@ export class InventoryTransfersService {
             transferId: row.id,
             productVariantId: it.productVariantId,
             quantity: it.quantity,
+            toVariantId: it.toVariantId ?? null,
           })),
         )
         .execute();
@@ -1379,6 +1608,16 @@ export class InventoryTransfersService {
       actor.userAgent,
       found.fromLocationId,
     );
+    const stores = await this.storeMatching.storesOf(
+      companyId,
+      found.fromLocationId,
+      found.toLocationId,
+    );
+    if (stores.crossStore) {
+      await this.assertWorksInStore(actor, stores.fromStoreId);
+      if (dto.receiveNow)
+        await this.assertWorksInStore(actor, stores.toStoreId);
+    }
     if (dto.receiveNow) {
       const perms = actor.user.permissions ?? [];
       if (
@@ -1420,6 +1659,14 @@ export class InventoryTransfersService {
       const names = await this.locationNames(tx, companyId, transfer);
 
       await this.moveOut(tx, companyId, transfer, qtyByLine, names.to);
+      // Into another store: what it becomes there, copied as a Draft
+      // product where that store doesn't have it.
+      await this.ensureDestinationVariants(
+        tx,
+        companyId,
+        transfer,
+        lines.filter((l) => (qtyByLine.get(l.productVariantId) ?? 0) > 0),
+      );
       for (const line of lines) {
         await tx
           .update(inventoryTransferItems)
@@ -1522,6 +1769,13 @@ export class InventoryTransfersService {
       actor.userAgent,
       found.toLocationId,
     );
+    const stores = await this.storeMatching.storesOf(
+      companyId,
+      found.fromLocationId,
+      found.toLocationId,
+    );
+    if (stores.crossStore)
+      await this.assertWorksInStore(actor, stores.toStoreId);
     return this.receive(companyId, transferId, actor, dto.items, dto.notes);
   }
 
@@ -1562,6 +1816,7 @@ export class InventoryTransfersService {
           lines.map((l) => [l.productVariantId, l.quantity]),
         );
         await this.moveOut(tx, companyId, transfer, planned, names.to);
+        await this.ensureDestinationVariants(tx, companyId, transfer, lines);
         for (const line of lines) line.quantityDispatched = line.quantity;
         await tx
           .update(inventoryTransfers)
@@ -1608,7 +1863,11 @@ export class InventoryTransfersService {
         line.quantityDamaged += dmg;
         received += rec;
         damaged += dmg;
-        if (rec) intoStock.set(line.productVariantId, rec);
+        // Into another store, as that store's own variant.
+        if (rec) {
+          const into = line.toVariantId ?? line.productVariantId;
+          intoStock.set(into, (intoStock.get(into) ?? 0) + rec);
+        }
       }
       if (received + damaged === 0) {
         throw new BadRequestException('Receive at least one item.');
@@ -2045,13 +2304,29 @@ export class InventoryTransfersService {
       throw err;
     }
 
+    // Into another store: lines keep the match they had unless a new one
+    // is picked; new lines are matched.
+    const before = await this.db
+      .select({
+        productVariantId: inventoryTransferItems.productVariantId,
+        toVariantId: inventoryTransferItems.toVariantId,
+      })
+      .from(inventoryTransferItems)
+      .where(eq(inventoryTransferItems.transferId, transferId))
+      .execute();
+    const normalized = await this.withDestinationVariants(
+      companyId,
+      existing.fromLocationId,
+      existing.toLocationId,
+      this.normalizeTransferItems(dto.items ?? []),
+      new Map(before.map((b) => [b.productVariantId, b.toVariantId])),
+    );
+
     const result = await this.db.transaction(async (tx) => {
       await tx
         .delete(inventoryTransferItems)
         .where(and(eq(inventoryTransferItems.transferId, transferId)))
         .execute();
-
-      const normalized = this.normalizeTransferItems(dto.items ?? []);
 
       await tx
         .insert(inventoryTransferItems)
@@ -2061,6 +2336,7 @@ export class InventoryTransfersService {
             transferId,
             productVariantId: item.productVariantId,
             quantity: item.quantity,
+            toVariantId: item.toVariantId ?? null,
           })),
         )
         .execute();

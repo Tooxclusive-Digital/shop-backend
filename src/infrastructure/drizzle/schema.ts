@@ -41,6 +41,7 @@ export * from './schema/commerce/stores/store-locations.schema';
 // Inventories
 export * from './schema/commerce/inventory/inventory-transfers.schema';
 export * from './schema/commerce/inventory/inventory-transfer-items.schema';
+export * from './schema/commerce/inventory/variant-links.schema';
 export * from './schema/commerce/inventory/inventory-locations.schema';
 export * from './schema/commerce/inventory/inventory-items.schema';
 export * from './schema/commerce/inventory/inventory-movements.schema';

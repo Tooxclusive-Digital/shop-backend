@@ -16,6 +16,13 @@ class TransferItemInput {
   @IsInt()
   @Min(1)
   quantity: number;
+
+  /** Store to store: the destination store's variant for this line.
+   *  Left out, it's matched (a saved link, barcode, name and options),
+   *  or created as a Draft copy when the transfer is dispatched. */
+  @IsOptional()
+  @IsUUID()
+  toVariantId?: string;
 }
 
 export class CreateTransferDto {

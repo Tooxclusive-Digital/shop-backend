@@ -44,6 +44,13 @@ async function bootstrap() {
 
   // register Fastify plugins via import’d variables
   const fastify = app.getHttpAdapter().getInstance();
+
+  // The matched route's pattern (/api/orders/:id) on the raw request, for
+  // the request log's `route` (logger.module.ts).
+  fastify.addHook('onRequest', (req, _reply, done) => {
+    (req.raw as any).routeTemplate = req.routeOptions?.url;
+    done();
+  });
   await app.register(multipart, {
     limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB max
   });

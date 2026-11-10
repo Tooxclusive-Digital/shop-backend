@@ -4,7 +4,6 @@ import {
   ForbiddenException,
   HttpException,
   Injectable,
-  Logger,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { CustomHttpExceptionResponse } from 'src/infrastructure/interceptor/http-exception-response.interface';
@@ -14,8 +13,6 @@ import * as fs from 'fs';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
-  private readonly logger = new Logger(JwtAuthGuard.name);
-
   constructor(
     private readonly reflector: Reflector,
     private readonly jwtGuard: PrimaryGuard,
@@ -30,7 +27,8 @@ export class JwtAuthGuard implements CanActivate {
       const isAuthenticated = await this.jwtGuard.canActivate(context);
       if (!isAuthenticated) return false;
     } catch (error: any) {
-      this.logger.error(error.message);
+      // Not logged here: the request log already records the 401, and an
+      // error line per missing or expired token buried real errors.
 
       // A revoked or expired support-access grant arrives here as a
       // ForbiddenException. It must stay a 403: the admin client retries
@@ -48,6 +46,12 @@ export class JwtAuthGuard implements CanActivate {
     if (!user) {
       this.handleUnauthorized(request, 'User does not exist');
     }
+
+    // For the request log (logger.module.ts customProps), which reads the
+    // raw request: who this is, including when a permission check below
+    // turns them away.
+    const raw = (request as any).raw ?? request;
+    if (user) raw.logUser = { id: user.id, companyId: user.companyId };
 
     // Check permissions from metadata: a route's own list, or its
     // controller's when it has none.

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { HealthController } from './channels/health/health.controller';
 import { LoggerModule } from './infrastructure/logger';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { DrizzleModule } from './infrastructure/drizzle/drizzle.module';
@@ -19,6 +20,7 @@ import { DomainEventsModule } from './infrastructure/events/domain-events.module
 import { CorsModule } from './infrastructure/cors/cors.module';
 
 @Module({
+  controllers: [HealthController],
   imports: [
     ChannelsModule,
     DomainsModule,

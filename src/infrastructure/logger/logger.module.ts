@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, RequestMethod } from '@nestjs/common';
 import { LoggerModule as PinoLoggerModule } from 'nestjs-pino';
 import crypto from 'crypto';
 import pino from 'pino';
@@ -10,6 +10,10 @@ const ingest = process.env.LOGTAIL_INGEST_HOST; // e.g. s123.eu-nbg-2.betterstac
 @Module({
   imports: [
     PinoLoggerModule.forRoot({
+      // Nest 11's route syntax: the library's default ('*', which the
+      // global prefix makes '/api/*') logged "Unsupported route path"
+      // warnings on every boot.
+      forRoutes: [{ path: '{*splat}', method: RequestMethod.ALL }],
       pinoHttp: {
         // The single lever that decides what reaches Better Stack.
         //
@@ -42,8 +46,14 @@ const ingest = process.env.LOGTAIL_INGEST_HOST; // e.g. s123.eu-nbg-2.betterstac
           version: process.env.APP_VERSION || '0.0.0',
           env: process.env.NODE_ENV || 'development',
           requestId: (req as any).id, // mirrors req.id for easy filtering
-          route: (req as any).route?.path,
+          // The route's pattern (/api/orders/:id), set in main.ts, so
+          // failures group by endpoint rather than by every id.
+          route: (req as any).routeTemplate,
           status: res?.statusCode,
+          // Who made it, set by JwtAuthGuard once the token checks out,
+          // so a stream of 403s says whose they are.
+          userId: (req as any).logUser?.id,
+          companyId: (req as any).logUser?.companyId,
         }),
 
         // keep secrets out
@@ -64,7 +74,9 @@ const ingest = process.env.LOGTAIL_INGEST_HOST; // e.g. s123.eu-nbg-2.betterstac
 
         // reduce noise
         autoLogging: {
-          ignore: (req) => ['/health', '/metrics'].includes(req.url ?? ''),
+          // /api is the apps' 30-second online check (HealthController).
+          ignore: (req) =>
+            ['/health', '/metrics', '/api', '/api/'].includes(req.url ?? ''),
         },
 
         // Grade each request so failures stand out. Successes stay at

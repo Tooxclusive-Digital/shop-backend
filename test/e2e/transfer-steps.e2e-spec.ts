@@ -30,6 +30,9 @@ describe('transfer steps', () => {
   let pool: Pool;
   let service: InventoryTransfersService;
   let t: TwoTenants;
+  const sent: { userId: string; type: string; title: string }[] = [];
+  const receiver = randomUUID();
+  const receiverRole = randomUUID();
   const storeId = randomUUID();
   const warehouse = randomUUID();
   const lekki = randomUUID();
@@ -100,6 +103,9 @@ describe('transfer steps', () => {
     ).rows[0]?.status;
 
   const cleanup = async () => {
+    await pool.query(`DELETE FROM users WHERE email LIKE $1`, [
+      `${E2E_MARKER}-bisi-%`,
+    ]);
     await pool.query(
       `DELETE FROM inventory_movements WHERE company_id IN
          (SELECT id FROM companies WHERE name LIKE $1)`,
@@ -138,6 +144,11 @@ describe('transfer steps', () => {
       stockService,
       ledger,
       new LocationAccessService(db as any),
+      {
+        create: async (n: any) => {
+          sent.push({ userId: n.userId, type: n.type, title: n.title });
+        },
+      },
     ]) as InventoryTransfersService;
 
     t = await seedTwoTenants(pool);
@@ -162,6 +173,37 @@ describe('transfer steps', () => {
        VALUES ($1, $3, $4, $5, 'Green', 'WT-GRN-S', 30000),
               ($2, $3, $4, $5, 'Cream', 'WT-CRM-S', 30000)`,
       [green, cream, companyId, storeId, product],
+    );
+
+    // Someone who works at Lekki and can receive: who a dispatch to Lekki
+    // should reach.
+    await pool.query(
+      `INSERT INTO permissions (id, key) VALUES ($1, 'inventory.transfers.receive')
+       ON CONFLICT (key) DO NOTHING`,
+      [randomUUID()],
+    );
+    await pool.query(
+      `INSERT INTO company_roles (id, company_id, name, is_system) VALUES ($1, $2, 'staff', false)`,
+      [receiverRole, companyId],
+    );
+    await pool.query(
+      `INSERT INTO company_role_permissions (id, company_role_id, permission_id)
+       SELECT $1, $2, id FROM permissions WHERE key = 'inventory.transfers.receive'`,
+      [randomUUID(), receiverRole],
+    );
+    await pool.query(
+      `INSERT INTO users (id, email, password, first_name, company_id, company_role_id, is_verified, is_active)
+       VALUES ($1, $2, 'not-a-real-hash', 'Bisi', $3, $4, true, true)`,
+      [
+        receiver,
+        `${E2E_MARKER}-bisi-${receiver.slice(0, 8)}@example.test`,
+        companyId,
+        receiverRole,
+      ],
+    );
+    await pool.query(
+      `INSERT INTO user_locations (id, company_id, user_id, location_id, is_home) VALUES ($1, $2, $3, $4, true)`,
+      [randomUUID(), companyId, receiver, lekki],
     );
   });
 
@@ -242,6 +284,21 @@ describe('transfer steps', () => {
     await expect(
       service.dispatchTransfer(t.a.companyId, id, {}, as(manager())),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('a dispatch tells the people at the destination who can receive', async () => {
+    sent.length = 0;
+    const id = await draft([[green, 2]]);
+    await service.dispatchTransfer(t.a.companyId, id, {}, as(manager()));
+    // Fire and forget: let the notification calls land.
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sent).toEqual([
+      expect.objectContaining({
+        userId: receiver,
+        type: 'transfer_dispatched',
+        title: 'Stock on its way to Lekki showroom',
+      }),
+    ]);
   });
 
   it('returns a shortfall to the origin', async () => {

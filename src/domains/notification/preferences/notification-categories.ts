@@ -34,7 +34,7 @@ export const CATEGORY_META: Record<
   dispatch: {
     label: 'Dispatch & stock',
     description:
-      'Dispatch requests and updates, and stock running out or oversold.',
+      'Dispatch requests and updates, stock transfers to and from your locations, and stock running out or oversold.',
   },
   bookings: {
     label: 'Bookings',
@@ -78,6 +78,10 @@ const TYPE_CATEGORY: Record<string, NotificationCategory> = {
 
   dispatch_requested: 'dispatch',
   dispatched: 'dispatch',
+  transfer_requested: 'dispatch',
+  transfer_declined: 'dispatch',
+  transfer_dispatched: 'dispatch',
+  transfer_received_short: 'dispatch',
   dispatch_cancelled: 'dispatch',
   stock_oversold: 'dispatch',
   return_restock: 'dispatch',

@@ -16,7 +16,13 @@ export type NotificationType =
   | 'deals_needed_soon'
   // Follow-ups, working together: a deal or a follow-up made yours.
   | 'added_to_deal'
-  | 'follow_up_assigned';
+  | 'follow_up_assigned'
+  // Transfers, each addressed to the people at the location that acts
+  // next (docs/transfers/plan.md).
+  | 'transfer_requested'
+  | 'transfer_declined'
+  | 'transfer_dispatched'
+  | 'transfer_received_short';
 
 export type NotificationChannel = 'in_app' | 'push' | 'both';
 

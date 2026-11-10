@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, inArray, or, desc } from 'drizzle-orm';
+import { and, asc, eq, inArray, or, desc, sql } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
@@ -30,6 +30,8 @@ import { InventoryLedgerService } from './inventory-ledger.service';
 import { UpdateTransferItemsInput } from '../input/update-transfer-items.type';
 import { alias } from 'drizzle-orm/pg-core';
 import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
+import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
+import type { NotificationType } from 'src/domains/notification/input/create-notification.type';
 import { ALL_LOCATIONS_PERMISSION } from 'src/domains/auth/services/user-locations.service';
 import {
   DispatchTransferInput,
@@ -162,7 +164,174 @@ export class InventoryTransfersService {
     private readonly stockService: InventoryStockService,
     private readonly ledger: InventoryLedgerService,
     private readonly locationAccess: LocationAccessService,
+    private readonly notifications?: NotificationsService,
   ) {}
+
+  // -------------------------------------------------------------------
+  // Notifications: to the people at the location that acts next, never
+  // the whole store (docs/transfers/plan.md). Fire and forget, like the
+  // others: a failed notification never fails the step.
+  // -------------------------------------------------------------------
+
+  /**
+   * Active people who work at a location (user_locations) and whose role
+   * has the permission; with withManagers, also those whose role works at
+   * every location (owners, managers) and has it. Not the person who did
+   * the step.
+   */
+  private async peopleAt(
+    companyId: string,
+    locationId: string,
+    permission: string,
+    actorId: string,
+    withManagers = false,
+  ): Promise<string[]> {
+    const rows = await this.db.execute(sql`
+      select distinct u.id
+        from users u
+        join company_role_permissions crp on crp.company_role_id = u.company_role_id
+        join permissions p on p.id = crp.permission_id and p.key = ${permission}
+       where u.company_id = ${companyId}
+         and u.is_active
+         and u.id <> ${actorId}
+         and (
+           exists (select 1 from user_locations ul
+                    where ul.user_id = u.id and ul.location_id = ${locationId})
+           or (${withManagers} and exists (
+                 select 1 from company_role_permissions crp2
+                   join permissions p2 on p2.id = crp2.permission_id
+                  where crp2.company_role_id = u.company_role_id
+                    and p2.key = 'locations.all'))
+         )`);
+    const list = ((rows as any).rows ?? rows) as { id: string }[];
+    return list.map((r) => r.id);
+  }
+
+  private async storeOf(locationId: string) {
+    const loc = await this.db.query.inventoryLocations.findFirst({
+      columns: { storeId: true },
+      where: eq(inventoryLocations.id, locationId),
+    });
+    return loc?.storeId ?? null;
+  }
+
+  private notify(
+    companyId: string,
+    userIds: string[],
+    storeId: string | null,
+    type: NotificationType,
+    title: string,
+    body: string,
+    transferId: string,
+  ) {
+    if (!this.notifications) return;
+    for (const userId of new Set(userIds)) {
+      void this.notifications
+        .create({
+          companyId,
+          storeId,
+          userId,
+          type,
+          title,
+          body,
+          data: { transferId },
+          channel: 'both',
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  /** After a step: tell whoever acts next. Errors are swallowed. */
+  private async notifyAfter(
+    companyId: string,
+    transferId: string,
+    step: 'requested' | 'declined' | 'dispatched' | 'received',
+    actor: TransferActor,
+    reason?: string,
+  ) {
+    try {
+      const t = await this.getTransferById(companyId, transferId);
+      const who =
+        [actor.user.firstName, actor.user.lastName].filter(Boolean).join(' ') ||
+        'Someone';
+      const from = t.fromLocationName ?? 'the origin';
+      const to = t.toLocationName ?? 'the destination';
+      const units = t.items.reduce(
+        (n, l) =>
+          n + (step === 'dispatched' ? l.quantityDispatched : l.quantity),
+        0,
+      );
+
+      if (step === 'requested') {
+        const people = await this.peopleAt(
+          companyId,
+          t.fromLocationId,
+          'inventory.transfers.dispatch',
+          actor.user.id,
+          true,
+        );
+        this.notify(
+          companyId,
+          people,
+          t.fromStoreId,
+          'transfer_requested',
+          `Stock requested for ${to}`,
+          `${who} is asking for ${plural(units, 'unit')} from ${from}.`,
+          transferId,
+        );
+      } else if (step === 'declined') {
+        if (t.requestedBy && t.requestedBy !== actor.user.id) {
+          this.notify(
+            companyId,
+            [t.requestedBy],
+            t.toStoreId,
+            'transfer_declined',
+            `Your request from ${from} was declined`,
+            reason?.trim() || `${who} declined it.`,
+            transferId,
+          );
+        }
+      } else if (step === 'dispatched') {
+        const people = await this.peopleAt(
+          companyId,
+          t.toLocationId,
+          'inventory.transfers.receive',
+          actor.user.id,
+        );
+        this.notify(
+          companyId,
+          people,
+          t.toStoreId,
+          'transfer_dispatched',
+          `Stock on its way to ${to}`,
+          `${plural(units, 'unit')} from ${from}, sent by ${who}.`,
+          transferId,
+        );
+      } else if (step === 'received' && t.status === 'partially_received') {
+        const short = t.items.reduce((n, l) => n + l.quantityShortfall, 0);
+        const damaged = t.items.reduce((n, l) => n + l.quantityDamaged, 0);
+        if (!short) return;
+        const people = await this.peopleAt(
+          companyId,
+          t.fromLocationId,
+          'inventory.transfers.resolve',
+          actor.user.id,
+          true,
+        );
+        this.notify(
+          companyId,
+          people,
+          t.fromStoreId,
+          'transfer_received_short',
+          `Transfer to ${to} arrived short`,
+          `${plural(short, 'unit')} not received${damaged ? ` (${damaged} damaged)` : ''}. Settle it on the transfer.`,
+          transferId,
+        );
+      }
+    } catch {
+      // Never fail the step over a notification.
+    }
+  }
 
   private computeSellable(row: any) {
     const available = Number(row?.available ?? 0);
@@ -1053,6 +1222,7 @@ export class InventoryTransfersService {
         },
       });
     }
+    await this.notifyAfter(companyId, transfer.id, 'requested', actor);
     return this.getTransferById(companyId, transfer.id);
   }
 
@@ -1127,6 +1297,13 @@ export class InventoryTransfersService {
       'requested',
       'cancelled',
       'Request declined',
+      dto.reason,
+    );
+    await this.notifyAfter(
+      companyId,
+      transferId,
+      'declined',
+      actor,
       dto.reason,
     );
     return this.getTransferById(companyId, transferId);
@@ -1284,6 +1461,7 @@ export class InventoryTransfersService {
     if (dto.receiveNow) {
       return this.receiveEverything(companyId, transferId, actor, dto.notes);
     }
+    await this.notifyAfter(companyId, transferId, 'dispatched', actor);
     return this.getTransferById(companyId, transferId);
   }
 
@@ -1489,6 +1667,7 @@ export class InventoryTransfersService {
       summary,
       notes,
     );
+    await this.notifyAfter(companyId, transferId, 'received', actor);
     return this.getTransferById(companyId, transferId);
   }
 

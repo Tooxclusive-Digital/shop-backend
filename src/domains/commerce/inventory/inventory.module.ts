@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { DrizzleModule } from 'src/infrastructure/drizzle/drizzle.module';
 import { CacheModule } from 'src/infrastructure/cache/cache.module';
 import { AuditModule } from 'src/domains/audit/audit.module';
+import { NotificationModule } from 'src/domains/notification/notification.module';
 import { InventoryLocationsService } from './services/inventory-locations.service';
 import { InventoryStockService } from './services/inventory-stock.service';
 import { InventoryTransfersService } from './services/inventory-transfers.service';
@@ -12,7 +13,7 @@ import { InventoryReportService } from 'src/domains/reports/services/inventory-r
 import { InventoryReservationExpiryCronService } from './services/inventory-reservation-expiry.cron.service';
 
 @Module({
-  imports: [DrizzleModule, CacheModule, AuditModule],
+  imports: [DrizzleModule, CacheModule, AuditModule, NotificationModule],
   providers: [
     InventoryLocationsService,
     InventoryStockService,

@@ -20,6 +20,7 @@ export const StaffPermissions = [
   'inventory.adjustments.read',
   'inventory.adjustments.create',
   'inventory.transfers.read',
+  'inventory.transfers.receive',
   'inventory.transfers.update',
 
   // Locations — read only

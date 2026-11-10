@@ -14,6 +14,8 @@ export const WarehouseStaffPermissions = [
 
   // Transfers — execute, not manage
   'inventory.transfers.read',
+  'inventory.transfers.dispatch',
+  'inventory.transfers.receive',
   'inventory.transfers.create',
   'inventory.transfers.update',
 

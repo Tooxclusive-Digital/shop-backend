@@ -16,7 +16,21 @@ export const inventoryTransferItems = pgTable(
       .notNull()
       .references(() => productVariants.id, { onDelete: 'cascade' }), // TODO update this back to str 'restrict' later
 
-    quantity: integer('quantity').notNull(), // > 0
+    // Planned: what the draft (or request) asks for. > 0
+    quantity: integer('quantity').notNull(),
+
+    // What the origin dispatched, never above planned.
+    quantityDispatched: integer('quantity_dispatched').notNull().default(0),
+    // What the destination received into stock, over one or more receipts.
+    quantityReceived: integer('quantity_received').notNull().default(0),
+    // Arrived damaged: recorded at receipt, not put into stock; part of the
+    // shortfall a manager settles.
+    quantityDamaged: integer('quantity_damaged').notNull().default(0),
+    // The shortfall, as a manager settled it: written off, or put back at
+    // the origin. A line is done when received + written off + returned
+    // equals dispatched.
+    quantityWrittenOff: integer('quantity_written_off').notNull().default(0),
+    quantityReturned: integer('quantity_returned').notNull().default(0),
 
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
   },

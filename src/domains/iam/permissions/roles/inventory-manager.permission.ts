@@ -21,6 +21,9 @@ export const InventoryManagerPermissions = [
   // Transfers — full control
   'inventory.transfer',
   'inventory.transfers.read',
+  'inventory.transfers.dispatch',
+  'inventory.transfers.receive',
+  'inventory.transfers.resolve',
   'inventory.transfers.create',
   'inventory.transfers.update',
   'inventory.transfers.delete',

@@ -67,6 +67,12 @@ export const PermissionKeys = [
   'inventory.transfers.create',
   'inventory.transfers.update',
   'inventory.transfers.delete',
+  // The steps, each done by its own side (docs/transfers/plan.md). The
+  // old status change (update) stays for the shipped Expo app.
+  'inventory.transfers.request', // a Sales Lead asks for stock
+  'inventory.transfers.dispatch', // the origin accepts, declines, sends
+  'inventory.transfers.receive', // the destination counts what arrived
+  'inventory.transfers.resolve', // a manager settles a shortfall, recalls
 
   // Inventory Adjustments
   'inventory.adjustments.read',

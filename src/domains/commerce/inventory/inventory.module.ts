@@ -6,6 +6,7 @@ import { AuditModule } from 'src/domains/audit/audit.module';
 import { NotificationModule } from 'src/domains/notification/notification.module';
 import { InventoryLocationsService } from './services/inventory-locations.service';
 import { InventoryStockService } from './services/inventory-stock.service';
+import { TransferStoreMatchingService } from './services/transfer-store-matching.service';
 import { InventoryTransfersService } from './services/inventory-transfers.service';
 import { InventoryLedgerService } from './services/inventory-ledger.service';
 import { InventoryAvailabilityService } from './services/inventory-availability.service';
@@ -18,6 +19,7 @@ import { InventoryReservationExpiryCronService } from './services/inventory-rese
     InventoryLocationsService,
     InventoryStockService,
     InventoryTransfersService,
+    TransferStoreMatchingService,
     InventoryLedgerService,
     InventoryAvailabilityService,
     InventoryReportService,

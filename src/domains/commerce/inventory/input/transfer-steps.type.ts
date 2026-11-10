@@ -3,7 +3,11 @@
 export type RequestTransferInput = {
   fromLocationId: string;
   toLocationId: string;
-  items: { productVariantId: string; quantity: number }[];
+  items: {
+    productVariantId: string;
+    quantity: number;
+    toVariantId?: string | null;
+  }[];
   notes?: string;
 };
 

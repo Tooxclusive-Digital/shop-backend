@@ -19,6 +19,7 @@ import { productVariants } from '../../catalogs/variants.schema';
 import { customers } from '../../customers/customers.schema';
 import { taxes } from '../../billing/tax/taxes.schema';
 import { deals } from '../../pipeline/pipeline.schema';
+import { inventoryLocations } from '../inventory/inventory-locations.schema';
 
 export const quoteRequests = pgTable(
   'quote_requests',
@@ -63,6 +64,14 @@ export const quoteRequests = pgTable(
     // Optional links to downstream objects
     convertedInvoiceId: uuid('converted_invoice_id'),
     convertedOrderId: uuid('converted_order_id'),
+
+    // Where the quote was made: the location its creator was working at.
+    // Null for storefront requests and quotes from before this column;
+    // a converted quote also counts as its order's location. Lists filter
+    // on it (the location dropdown on Quotes).
+    locationId: uuid('location_id').references(() => inventoryLocations.id, {
+      onDelete: 'set null',
+    }),
 
     // The Follow-ups deal this quote was made for. A deal can have several;
     // its current one is the latest not archived. Sending, converting and

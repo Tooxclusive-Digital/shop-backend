@@ -469,6 +469,19 @@ export class PaymentService {
       conditions.push(
         sql`coalesce(${orders.storeId}, ${invoices.storeId}) = ${filter.storeId}`,
       );
+    // The location dropdown: the payment's order's location, else its
+    // invoice's order's, else the invoice's quote's. A payment with none
+    // of these shows only under All locations.
+    if (filter.locationId)
+      conditions.push(
+        sql`coalesce(
+          ${orders.originInventoryLocationId},
+          (select o2.origin_inventory_location_id from orders o2
+            where o2.id = ${invoices.orderId}),
+          (select q.location_id from quote_requests q
+            where q.id = ${invoices.quoteRequestId})
+        ) = ${filter.locationId}::uuid`,
+      );
 
     const q = filter.q?.trim();
     if (q) {

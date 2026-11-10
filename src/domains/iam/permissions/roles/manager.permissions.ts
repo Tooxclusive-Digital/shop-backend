@@ -59,6 +59,9 @@ export const ManagerPermissions = [
   // Inventory Transfers
   'inventory.transfer', // Global permission for transfers
   'inventory.transfers.read',
+  'inventory.transfers.dispatch',
+  'inventory.transfers.receive',
+  'inventory.transfers.resolve',
   'inventory.transfers.create',
   'inventory.transfers.update',
   'inventory.transfers.delete',

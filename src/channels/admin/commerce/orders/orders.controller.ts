@@ -235,6 +235,15 @@ export class OrdersController extends BaseController {
     return this.dispatch.getDispatch(user.companyId, id);
   }
 
+  // The dispatch page's stock warning: the same check the order page
+  // makes, readable by whoever can see dispatches (Warehouse Staff have
+  // no orders.manual.create).
+  @Get(':id/dispatch/stock-check')
+  @SetMetadata('permissions', ['inventory.dispatches.read'])
+  dispatchStockCheck(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.manualOrdersService.checkStockAvailability(user.companyId, id);
+  }
+
   @Get(':id/refunds')
   @SetMetadata('permissions', ['orders.refund'])
   listRefunds(@CurrentUser() user: User, @Param('id') id: string) {

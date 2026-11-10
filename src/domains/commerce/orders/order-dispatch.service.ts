@@ -608,6 +608,8 @@ export class OrderDispatchService {
         orderStatus: orders.status,
         // From the join, so a deleted customer comes back null.
         customerId: customers.id,
+        customerDisplayName: customers.displayName,
+        customerPhone: customers.phone,
         shippingAddress: orders.shippingAddress,
         total: orders.total,
         currency: orders.currency,
@@ -660,14 +662,19 @@ export class OrderDispatchService {
       originLocationName: r.originLocationName ?? null,
       itemCount: Number(r.itemCount ?? 0),
       customerId: r.customerId ?? null,
-      customerName: r.shippingAddress
-        ? [
-            (r.shippingAddress as any)?.firstName,
-            (r.shippingAddress as any)?.lastName,
-          ]
-            .filter(Boolean)
-            .join(' ') || null
-        : null,
+      // The customer's own name first: an in-store or invoice order's
+      // address often has no name on it.
+      customerName:
+        r.customerDisplayName ||
+        (r.shippingAddress
+          ? [
+              (r.shippingAddress as any)?.firstName,
+              (r.shippingAddress as any)?.lastName,
+            ]
+              .filter(Boolean)
+              .join(' ') || null
+          : null),
+      customerPhone: r.customerPhone ?? null,
       shippingAddress: r.shippingAddress ?? null,
     }));
   }
@@ -678,6 +685,16 @@ export class OrderDispatchService {
         dispatch: orderDispatches,
         originInventoryLocationId: orders.originInventoryLocationId,
         originLocationName: inventoryLocations.name,
+        // The dispatch page's header, summary and route.
+        originLocationType: inventoryLocations.type,
+        orderNumber: orders.orderNumber,
+        orderStatus: orders.status,
+        customerId: customers.id,
+        customerDisplayName: customers.displayName,
+        customerPhone: customers.phone,
+        shippingAddress: orders.shippingAddress,
+        total: orders.total,
+        currency: orders.currency,
       })
       .from(orderDispatches)
       .leftJoin(
@@ -687,6 +704,13 @@ export class OrderDispatchService {
       .leftJoin(
         inventoryLocations,
         eq(inventoryLocations.id, orders.originInventoryLocationId),
+      )
+      .leftJoin(
+        customers,
+        and(
+          eq(customers.companyId, companyId),
+          eq(customers.id, orders.customerId),
+        ),
       )
       .where(
         and(
@@ -747,6 +771,24 @@ export class OrderDispatchService {
       ...row.dispatch,
       originInventoryLocationId: row.originInventoryLocationId ?? null,
       originLocationName: row.originLocationName ?? null,
+      originLocationType: row.originLocationType ?? null,
+      orderNumber: row.orderNumber ?? null,
+      orderStatus: row.orderStatus ?? null,
+      customerId: row.customerId ?? null,
+      customerName:
+        row.customerDisplayName ||
+        (row.shippingAddress
+          ? [
+              (row.shippingAddress as any)?.firstName,
+              (row.shippingAddress as any)?.lastName,
+            ]
+              .filter(Boolean)
+              .join(' ') || null
+          : null),
+      customerPhone: row.customerPhone ?? null,
+      shippingAddress: row.shippingAddress ?? null,
+      total: row.total ?? null,
+      currency: row.currency ?? null,
       items: [
         ...items.map((it) => ({
           id: it.id,

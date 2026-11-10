@@ -12,6 +12,7 @@ import {
   UseGuards,
   Query,
   Headers,
+  ForbiddenException,
 } from '@nestjs/common';
 import { User } from 'src/domains/iam/types/user.type';
 import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
@@ -39,6 +40,13 @@ import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.
 import { ListInventoryMovementsDto } from './dto/list-invertory-movements.dto';
 import { InventoryReportService } from 'src/domains/reports/services/inventory-report.service';
 import { UpdateTransferItemsDto } from './dto/update-transfer-items.dto';
+import {
+  DispatchTransferDto,
+  ReceiveTransferDto,
+  RequestTransferDto,
+  ResolveTransferDto,
+  TransferReasonDto,
+} from './dto/transfer-steps.dto';
 
 @Controller('inventory')
 @UseGuards(JwtAuthGuard, PlanGuard)
@@ -248,6 +256,9 @@ export class InventoryController extends BaseController {
     return this.transfersService.createTransfer(user.companyId, dto, user, ip);
   }
 
+  // The old free status change: kept for the shipped Expo app, and mapped
+  // onto the steps below so it can't move stock twice or undo a finished
+  // transfer (InventoryTransfersService.updateTransferStatus).
   @Patch('transfers/:transferId/status')
   @RequirePlanFeature('multiLocation')
   @SetMetadata('permissions', ['inventory.transfers.update'])
@@ -256,6 +267,7 @@ export class InventoryController extends BaseController {
     @Param('transferId') transferId: string,
     @Body() dto: UpdateTransferStatusDto,
     @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
   ) {
     return this.transfersService.updateTransferStatus(
       user.companyId,
@@ -263,24 +275,199 @@ export class InventoryController extends BaseController {
       dto,
       user,
       ip,
+      userAgent,
+    );
+  }
+
+  // ----- The steps, each done by its own side (docs/transfers/plan.md) -----
+
+  /** A Sales Lead asks for stock for a shop they work at. */
+  @Post('transfers/requests')
+  @RequirePlanFeature('multiLocation')
+  @SetMetadata('permissions', ['inventory.transfers.request'])
+  requestTransfer(
+    @CurrentUser() user: User,
+    @Body() dto: RequestTransferDto,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    return this.transfersService.requestTransfer(user.companyId, dto, {
+      user,
+      ip,
+      userAgent,
+    });
+  }
+
+  @Post('transfers/:transferId/accept')
+  @RequirePlanFeature('multiLocation')
+  @SetMetadata('permissions', ['inventory.transfers.dispatch'])
+  acceptTransferRequest(
+    @CurrentUser() user: User,
+    @Param('transferId') transferId: string,
+    @Body() dto: TransferReasonDto,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    return this.transfersService.acceptRequest(
+      user.companyId,
+      transferId,
+      dto,
+      {
+        user,
+        ip,
+        userAgent,
+      },
+    );
+  }
+
+  @Post('transfers/:transferId/decline')
+  @RequirePlanFeature('multiLocation')
+  @SetMetadata('permissions', ['inventory.transfers.dispatch'])
+  declineTransferRequest(
+    @CurrentUser() user: User,
+    @Param('transferId') transferId: string,
+    @Body() dto: TransferReasonDto,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    return this.transfersService.declineRequest(
+      user.companyId,
+      transferId,
+      dto,
+      { user, ip, userAgent },
+    );
+  }
+
+  /** A draft or request, before anything moves. Who may: see the service. */
+  @Post('transfers/:transferId/cancel')
+  @RequirePlanFeature('multiLocation')
+  @SetMetadata('permissions', ['inventory.transfers.read'])
+  cancelTransfer(
+    @CurrentUser() user: User,
+    @Param('transferId') transferId: string,
+    @Body() dto: TransferReasonDto,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    const perms = user.permissions ?? [];
+    if (
+      !perms.includes('inventory.transfers.create') &&
+      !perms.includes('inventory.transfers.dispatch') &&
+      !perms.includes('inventory.transfers.request')
+    ) {
+      throw new ForbiddenException(
+        "You don't have permission to perform this action.",
+      );
+    }
+    return this.transfersService.cancelTransfer(
+      user.companyId,
+      transferId,
+      dto,
+      { user, ip, userAgent },
+    );
+  }
+
+  @Post('transfers/:transferId/dispatch')
+  @RequirePlanFeature('multiLocation')
+  @SetMetadata('permissions', ['inventory.transfers.dispatch'])
+  dispatchTransfer(
+    @CurrentUser() user: User,
+    @Param('transferId') transferId: string,
+    @Body() dto: DispatchTransferDto,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    return this.transfersService.dispatchTransfer(
+      user.companyId,
+      transferId,
+      dto,
+      { user, ip, userAgent },
+    );
+  }
+
+  @Post('transfers/:transferId/receive')
+  @RequirePlanFeature('multiLocation')
+  @SetMetadata('permissions', ['inventory.transfers.receive'])
+  receiveTransfer(
+    @CurrentUser() user: User,
+    @Param('transferId') transferId: string,
+    @Body() dto: ReceiveTransferDto,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    return this.transfersService.receiveTransfer(
+      user.companyId,
+      transferId,
+      dto,
+      { user, ip, userAgent },
+    );
+  }
+
+  @Post('transfers/:transferId/resolve')
+  @RequirePlanFeature('multiLocation')
+  @SetMetadata('permissions', ['inventory.transfers.resolve'])
+  resolveTransfer(
+    @CurrentUser() user: User,
+    @Param('transferId') transferId: string,
+    @Body() dto: ResolveTransferDto,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    return this.transfersService.resolveShortfall(
+      user.companyId,
+      transferId,
+      dto,
+      { user, ip, userAgent },
+    );
+  }
+
+  @Post('transfers/:transferId/recall')
+  @RequirePlanFeature('multiLocation')
+  @SetMetadata('permissions', ['inventory.transfers.resolve'])
+  recallTransfer(
+    @CurrentUser() user: User,
+    @Param('transferId') transferId: string,
+    @Body() dto: TransferReasonDto,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    return this.transfersService.recallTransfer(
+      user.companyId,
+      transferId,
+      dto,
+      { user, ip, userAgent },
     );
   }
 
   @Patch('transfers/:transferId/items')
   @RequirePlanFeature('multiLocation')
-  @SetMetadata('permissions', ['inventory.transfers.update'])
+  // A draft at the origin, or a request by the Sales Lead who made it:
+  // any of these lets someone in, the service checks which.
+  @SetMetadata('permissions', ['inventory.transfers.read'])
   updateTransferItems(
     @CurrentUser() user: User,
     @Param('transferId') transferId: string,
     @Body() dto: UpdateTransferItemsDto,
     @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
   ) {
+    const perms = user.permissions ?? [];
+    if (
+      !['update', 'create', 'dispatch', 'request'].some((p) =>
+        perms.includes(`inventory.transfers.${p}`),
+      )
+    ) {
+      throw new ForbiddenException(
+        "You don't have permission to perform this action.",
+      );
+    }
     return this.transfersService.updateTransferItems(
       user.companyId,
       transferId,
       dto,
       user,
       ip,
+      userAgent,
     );
   }
 

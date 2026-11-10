@@ -12,6 +12,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from 'src/infrastructure/drizzle/schema';
 import { InventoryTransfersService } from 'src/domains/commerce/inventory/services/inventory-transfers.service';
+import { TransferStoreMatchingService } from 'src/domains/commerce/inventory/services/transfer-store-matching.service';
 import { closePool, getPool } from './harness';
 import {
   cleanupTenants,
@@ -69,8 +70,17 @@ describe('transfer activity', () => {
     pool = getPool();
     await cleanup();
     // Reading a transfer only touches the database.
+    const db = drizzle(pool, { schema });
+    // Positional, as Nest would inject them; only the reads are used.
     service = Reflect.construct(InventoryTransfersService, [
-      drizzle(pool, { schema }),
+      db,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      new TransferStoreMatchingService(db as any),
     ]) as InventoryTransfersService;
     t = await seedTwoTenants(pool);
     const companyId = t.a.companyId;

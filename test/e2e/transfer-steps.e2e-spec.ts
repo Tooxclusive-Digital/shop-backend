@@ -13,6 +13,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from 'src/infrastructure/drizzle/schema';
 import { InventoryTransfersService } from 'src/domains/commerce/inventory/services/inventory-transfers.service';
+import { TransferStoreMatchingService } from 'src/domains/commerce/inventory/services/transfer-store-matching.service';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
 import { InventoryLedgerService } from 'src/domains/commerce/inventory/services/inventory-ledger.service';
 import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
@@ -144,6 +145,7 @@ describe('transfer steps', () => {
       stockService,
       ledger,
       new LocationAccessService(db as any),
+      new TransferStoreMatchingService(db as any),
       {
         create: async (n: any) => {
           sent.push({ userId: n.userId, type: n.type, title: n.title });

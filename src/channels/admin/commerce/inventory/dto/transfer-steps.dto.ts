@@ -20,6 +20,13 @@ class RequestLine {
   @IsInt()
   @Min(1)
   quantity: number;
+
+  /** Store to store: the destination store's variant for this line.
+   *  Left out, it's matched (a saved link, barcode, name and options),
+   *  or created as a Draft copy when the transfer is dispatched. */
+  @IsOptional()
+  @IsUUID()
+  toVariantId?: string;
 }
 
 export class RequestTransferDto {
@@ -128,4 +135,17 @@ export class TransferReasonDto {
   @IsString()
   @MaxLength(1000)
   reason?: string;
+}
+
+/** Store to store: the lines to match against the destination store. */
+export class MatchTransferLinesDto {
+  @IsUUID()
+  fromLocationId: string;
+
+  @IsUUID()
+  toLocationId: string;
+
+  @IsArray()
+  @IsUUID('all', { each: true })
+  variantIds: string[];
 }

@@ -13,6 +13,8 @@ import {
   Query,
   Headers,
   ForbiddenException,
+  HttpCode,
+  HttpStatus,
 } from '@nestjs/common';
 import { User } from 'src/domains/iam/types/user.type';
 import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
@@ -44,6 +46,7 @@ import {
   DispatchTransferDto,
   ReceiveTransferDto,
   RequestTransferDto,
+  MatchTransferLinesDto,
   ResolveTransferDto,
   TransferReasonDto,
 } from './dto/transfer-steps.dto';
@@ -236,6 +239,24 @@ export class InventoryController extends BaseController {
     @Param('transferId') transferId: string,
   ) {
     return this.transfersService.getTransferById(user.companyId, transferId);
+  }
+
+  // Store to store: what each line becomes in the destination store, for
+  // the new-transfer and request pages. Reads only.
+  @Post('transfers/match')
+  @HttpCode(HttpStatus.OK)
+  @RequirePlanFeature('multiLocation')
+  @SetMetadata('permissions', ['inventory.transfers.read'])
+  matchTransferLines(
+    @CurrentUser() user: User,
+    @Body() dto: MatchTransferLinesDto,
+  ) {
+    return this.transfersService.matchForStores(
+      user.companyId,
+      dto.fromLocationId,
+      dto.toLocationId,
+      dto.variantIds,
+    );
   }
 
   @Post('transfers')

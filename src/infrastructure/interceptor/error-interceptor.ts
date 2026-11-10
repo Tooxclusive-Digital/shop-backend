@@ -151,7 +151,14 @@ export class ResponseInterceptor implements NestInterceptor {
         },
         remoteAddress: req.socket?.remoteAddress,
       },
-      user: req.cookies?.Authentication ? 'User With Auth Token' : 'Anonymous',
+      // The API is bearer-only, so the old Authentication-cookie check
+      // said "Anonymous" for everyone.
+      user: (req as any).user
+        ? {
+            id: (req as any).user.id,
+            companyId: (req as any).user.companyId,
+          }
+        : 'Anonymous',
       error:
         exception instanceof Error
           ? {

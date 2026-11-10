@@ -389,6 +389,12 @@ export class QuoteService {
     // again for the notification email.
     let lineNames: string[] = items.map((item) => item.name);
 
+    // Made by staff: the location they're working at. Storefront requests
+    // have no one behind them and no location.
+    const locationId = user?.id
+      ? await this.workingLocationOf(user.id, storeId)
+      : null;
+
     const created = await this.db.transaction(async (tx) => {
       const quoteNumber = await this.getNextQuoteNumberTx(
         tx,
@@ -412,6 +418,7 @@ export class QuoteService {
           status: 'new',
           currency,
           dealId: dealId ?? null,
+          locationId,
         })
         .returning()
         .execute();
@@ -1338,7 +1345,46 @@ export class QuoteService {
    * One grouped-count query for every status tab, instead of the admin UI
    * firing a separate full findAll() call per tab just to read `count`.
    */
-  async getStatusCounts(companyId: string, storeId: string) {
+  /**
+   * A quote's location for the location dropdown: where it was made, else
+   * the location of the order it became. Null (storefront requests, older
+   * quotes) shows under every location.
+   */
+  private quoteAt(locationId: string | undefined) {
+    if (!locationId) return undefined;
+    return sql`coalesce(
+      ${quoteRequests.locationId},
+      (select o.origin_inventory_location_id from orders o
+        where o.id = ${quoteRequests.convertedOrderId}),
+      ${locationId}::uuid
+    ) = ${locationId}::uuid`;
+  }
+
+  /**
+   * Where the person creating a quote is working, in its store: their
+   * current location, else their home there, else any of theirs there.
+   */
+  private async workingLocationOf(userId: string, storeId: string) {
+    const rows = await this.db.execute(sql`
+      select coalesce(
+        (select il.id from users u
+           join inventory_locations il on il.id = u.current_location_id
+          where u.id = ${userId} and il.store_id = ${storeId}),
+        (select ul.location_id from user_locations ul
+           join inventory_locations il on il.id = ul.location_id
+          where ul.user_id = ${userId} and il.store_id = ${storeId}
+          order by ul.is_home desc, ul.created_at
+          limit 1)
+      ) as id`);
+    const row = (rows as any).rows?.[0] ?? (rows as any)[0];
+    return (row?.id as string | null) ?? null;
+  }
+
+  async getStatusCounts(
+    companyId: string,
+    storeId: string,
+    locationId?: string,
+  ) {
     const rows = await this.db
       .select({
         status: quoteRequests.status,
@@ -1350,6 +1396,7 @@ export class QuoteService {
           eq(quoteRequests.companyId, companyId),
           eq(quoteRequests.storeId, storeId),
           isNull(quoteRequests.deletedAt),
+          this.quoteAt(locationId),
         ),
       )
       .groupBy(quoteRequests.status)
@@ -1375,6 +1422,7 @@ export class QuoteService {
       eq(quoteRequests.companyId, companyId),
       eq(quoteRequests.storeId, query.storeId),
       isNull(quoteRequests.deletedAt),
+      this.quoteAt(query.locationId),
       query.status ? eq(quoteRequests.status, query.status as any) : undefined,
       query.includeArchived
         ? undefined

@@ -40,4 +40,9 @@ export class ListInvoicesQueryDto {
   @Min(1)
   @Max(500)
   limit?: number = 50;
+
+  /** Only records from this location, plus those with no location. */
+  @IsOptional()
+  @IsUUID()
+  locationId?: string;
 }

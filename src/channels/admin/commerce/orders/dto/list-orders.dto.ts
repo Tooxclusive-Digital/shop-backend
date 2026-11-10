@@ -40,7 +40,7 @@ export class ListOrdersDto {
   @Min(0)
   offset?: number;
 
-  /** Only records from this location, plus those with no location. */
+  /** Only records from this location; none means every location. */
   @IsOptional()
   @IsUUID()
   locationId?: string;

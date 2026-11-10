@@ -105,6 +105,9 @@ export type TransferActivity = {
   /** The person's name; null once their account is gone. */
   by: string | null;
   kind: 'created' | 'status' | 'items' | 'updated';
+  /** The step it was (requested, accepted, declined, dispatched, received,
+   *  resolved, cancelled, recalled); null on entries from before the steps. */
+  step: string | null;
   fromStatus: string | null;
   toStatus: string | null;
   /** The note given when it was created or its status changed. */
@@ -726,6 +729,7 @@ export class InventoryTransfersService {
         id: log.id,
         at: log.timestamp,
         by,
+        step: typeof changes.step === 'string' ? changes.step : null,
         fromStatus: null,
         toStatus: null,
         note: note || null,

@@ -11,7 +11,9 @@ export type RegisterCustomerInput = {
 
 export type CreateCustomerInput = {
   storeId: string;
-  email: string;
+  /** Optional: a customer can be added by name alone. Without one they get
+   * no storefront login invite. */
+  email?: string;
   /** Printed on invoices and quotes; defaults to the contact's name, else the email. */
   displayName?: string;
   companyName?: string;

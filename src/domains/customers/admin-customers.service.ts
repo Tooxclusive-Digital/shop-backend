@@ -126,7 +126,8 @@ export class AdminCustomersService {
     const first = (dto.firstName ?? '').trim();
     const last = (dto.lastName ?? '').trim();
     const name = `${first} ${last}`.trim();
-    return name.length > 0 ? name : this.normalizeEmail(dto.email);
+    if (name.length > 0) return name;
+    return dto.email ? this.normalizeEmail(dto.email) : '';
   }
 
   private generateTempPassword() {
@@ -733,19 +734,34 @@ export class AdminCustomersService {
     dto: CreateCustomerInput,
     actorUserId: string | null,
   ) {
-    const loginEmail = this.normalizeEmail(dto.email);
+    // Email is optional: a customer can be added by name alone. With no
+    // email there's nothing to log in with, so no credentials or invite.
+    const loginEmail = dto.email?.trim()
+      ? this.normalizeEmail(dto.email)
+      : null;
+
+    const displayName =
+      dto.displayName?.trim() ||
+      this.buildDisplayName(dto) ||
+      dto.companyName?.trim() ||
+      '';
+    if (!displayName) {
+      throw new BadRequestException("Enter the customer's name or email.");
+    }
 
     // 1) check if credentials already exist for this login email
-    const [existingCreds] = await this.db
-      .select({ id: customerCredentials.id })
-      .from(customerCredentials)
-      .where(
-        and(
-          eq(customerCredentials.companyId, companyId),
-          eq(customerCredentials.email, loginEmail),
-        ),
-      )
-      .execute();
+    const [existingCreds] = loginEmail
+      ? await this.db
+          .select({ id: customerCredentials.id })
+          .from(customerCredentials)
+          .where(
+            and(
+              eq(customerCredentials.companyId, companyId),
+              eq(customerCredentials.email, loginEmail),
+            ),
+          )
+          .execute()
+      : [];
 
     if (existingCreds) {
       throw new BadRequestException(
@@ -753,21 +769,22 @@ export class AdminCustomersService {
       );
     }
 
-    // 2) generate invite token
-    const payload = {
-      sub: companyId,
-      email: loginEmail,
-      type: 'customer_invite',
-    };
-
-    const token = await this.tokenGeneratorService.generateTempToken(payload);
+    // 2) generate invite token, when there's an email to invite
+    const token = loginEmail
+      ? await this.tokenGeneratorService.generateTempToken({
+          sub: companyId,
+          email: loginEmail,
+          type: 'customer_invite',
+        })
+      : null;
 
     // store only hash
-    const inviteTokenHash = await bcrypt.hash(token, 10);
-    const inviteExpiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24); // 24 hours
+    const inviteTokenHash = token ? await bcrypt.hash(token, 10) : null;
+    const inviteExpiresAt = token
+      ? new Date(Date.now() + 1000 * 60 * 60 * 24) // 24 hours
+      : null;
 
     // 3) create customer (canonical)
-    const displayName = dto.displayName?.trim() || this.buildDisplayName(dto);
 
     // Customer, credentials and any address go in together: a customer
     // with no credentials cannot log in and a half-written record is
@@ -799,19 +816,22 @@ export class AdminCustomersService {
         })
         .execute();
 
-      // 4) create credentials (invite-first: no password yet)
-      await trx
-        .insert(customerCredentials)
-        .values({
-          companyId,
-          customerId: row.id,
-          email: loginEmail,
-          passwordHash: null,
-          isVerified: false,
-          inviteTokenHash,
-          inviteExpiresAt,
-        })
-        .execute();
+      // 4) create credentials (invite-first: no password yet), when there's
+      // an email to log in with
+      if (loginEmail) {
+        await trx
+          .insert(customerCredentials)
+          .values({
+            companyId,
+            customerId: row.id,
+            email: loginEmail,
+            passwordHash: null,
+            isVerified: false,
+            inviteTokenHash,
+            inviteExpiresAt,
+          })
+          .execute();
+      }
 
       // 5) the address, when one was given. Defaulted to both billing and
       // shipping: it is the only address this customer has, so it is what
@@ -862,7 +882,7 @@ export class AdminCustomersService {
               .filter(Boolean)
               .join(', ')
           : null,
-        inviteExpiresAt: inviteExpiresAt.toISOString(),
+        inviteExpiresAt: inviteExpiresAt?.toISOString() ?? null,
       },
     });
 

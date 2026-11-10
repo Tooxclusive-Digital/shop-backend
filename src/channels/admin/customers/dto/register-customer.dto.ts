@@ -109,8 +109,11 @@ export class CreateCustomerDto {
   @IsString()
   storeId: string;
 
+  /** Optional: a customer can be added by name alone (a walk-in, someone
+   * with no email). Without one they get no storefront login invite. */
+  @IsOptional()
   @IsEmail()
-  email: string;
+  email?: string;
 
   /** The name printed on invoices and quotes; defaults to the contact's name, else the email. */
   @IsString()

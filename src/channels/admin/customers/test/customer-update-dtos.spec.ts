@@ -86,6 +86,26 @@ describe('CreateCustomerDto', () => {
   });
 });
 
+describe('CreateCustomerDto without an email', () => {
+  // A walk-in or someone with no email can be added by name alone.
+  it('accepts a customer with just a name', async () => {
+    const dto = plainToInstance(CreateCustomerDto, {
+      storeId: 'store-1',
+      displayName: 'Mama Chidi',
+    });
+    expect(await validate(dto, { whitelist: true })).toEqual([]);
+  });
+
+  it('still refuses an email that is not one', async () => {
+    const dto = plainToInstance(CreateCustomerDto, {
+      storeId: 'store-1',
+      displayName: 'Mama Chidi',
+      email: 'not-an-email',
+    });
+    expect((await validate(dto)).map((e) => e.property)).toEqual(['email']);
+  });
+});
+
 describe('clearable', () => {
   it('leaves a field alone, clears it, or saves it trimmed', () => {
     expect(clearable(undefined)).toBeUndefined();

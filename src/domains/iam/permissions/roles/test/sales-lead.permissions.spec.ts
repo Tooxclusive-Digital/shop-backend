@@ -21,15 +21,29 @@ describe('Sales Lead role', () => {
     );
   });
 
-  it('only adds access to read', () => {
+  // Two writes, both about stock for their own shop (docs/transfers/
+  // plan.md): asking for it, and counting it in when it arrives.
+  const TRANSFER_STEPS = [
+    'inventory.transfers.request',
+    'inventory.transfers.receive',
+  ];
+
+  it('only adds access to read, and the two transfer steps for their shop', () => {
     expect(added.length).toBeGreaterThan(0);
-    for (const key of added) {
+    for (const key of added.filter((k) => !TRANSFER_STEPS.includes(k))) {
       expect(key).toMatch(/\.read(_all)?$/);
     }
+    expect(added).toEqual(expect.arrayContaining(TRANSFER_STEPS));
   });
 
-  it('adds nothing a Manager lacks', () => {
-    expect(ManagerPermissions).toEqual(expect.arrayContaining(added));
+  it('adds nothing a Manager lacks, except asking for stock', () => {
+    // Requests come only from Sales Leads; a manager accepts or declines.
+    expect(ManagerPermissions).toEqual(
+      expect.arrayContaining(
+        added.filter((k) => k !== 'inventory.transfers.request'),
+      ),
+    );
+    expect(ManagerPermissions).not.toContain('inventory.transfers.request');
   });
 
   it('uses real permission keys', () => {

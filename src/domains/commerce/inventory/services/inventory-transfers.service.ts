@@ -1,11 +1,12 @@
 // src/modules/inventory/inventory-transfers.service.ts
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, inArray, or, desc } from 'drizzle-orm';
+import { and, asc, eq, inArray, or, desc, sql } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
@@ -28,6 +29,64 @@ import { InventoryStockService } from './inventory-stock.service';
 import { InventoryLedgerService } from './inventory-ledger.service';
 import { UpdateTransferItemsInput } from '../input/update-transfer-items.type';
 import { alias } from 'drizzle-orm/pg-core';
+import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
+import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
+import type { NotificationType } from 'src/domains/notification/input/create-notification.type';
+import { ALL_LOCATIONS_PERMISSION } from 'src/domains/auth/services/user-locations.service';
+import {
+  DispatchTransferInput,
+  ReceiveTransferInput,
+  RequestTransferInput,
+  ResolveTransferInput,
+  TransferReasonInput,
+} from '../input/transfer-steps.type';
+
+export type TransferStatus =
+  | 'requested'
+  | 'pending'
+  | 'in_transit'
+  | 'partially_received'
+  | 'completed'
+  | 'cancelled';
+
+/** As the admin shows them. */
+const STATUS_LABEL: Record<string, string> = {
+  requested: 'a request',
+  pending: 'a draft',
+  in_transit: 'in transit',
+  partially_received: 'partly received',
+  completed: 'received',
+  cancelled: 'cancelled',
+};
+
+/** Who is doing a step, and from where (the Expo app is told apart by its
+ *  User-Agent, as LocationAccessService does). */
+export type TransferActor = { user: User; ip?: string; userAgent?: string };
+
+type InventoryTransferRow = typeof inventoryTransfers.$inferSelect;
+type InventoryTransferItemRow = typeof inventoryTransferItems.$inferSelect;
+
+/** What hasn't arrived and isn't settled: what a manager can still write
+ *  off or return. Damaged units are part of it until settled. */
+function shortfallOf(l: InventoryTransferItemRow) {
+  return (
+    l.quantityDispatched -
+    l.quantityReceived -
+    l.quantityWrittenOff -
+    l.quantityReturned
+  );
+}
+
+/** What can still be counted in on a receipt: the shortfall less damaged
+ *  units already reported and not yet settled (settling takes damaged
+ *  units first). */
+function stillExpectedOf(l: InventoryTransferItemRow) {
+  const settled = l.quantityWrittenOff + l.quantityReturned;
+  const openDamaged = Math.max(0, l.quantityDamaged - settled);
+  return Math.max(0, shortfallOf(l) - openDamaged);
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 type QtyLine = { productVariantId: string; quantity: number };
 
@@ -48,6 +107,9 @@ export type TransferActivity = {
   /** The person's name; null once their account is gone. */
   by: string | null;
   kind: 'created' | 'status' | 'items' | 'updated';
+  /** The step it was (requested, accepted, declined, dispatched, received,
+   *  resolved, cancelled, recalled); null on entries from before the steps. */
+  step: string | null;
   fromStatus: string | null;
   toStatus: string | null;
   /** The note given when it was created or its status changed. */
@@ -101,7 +163,175 @@ export class InventoryTransfersService {
     private readonly locationsService: InventoryLocationsService,
     private readonly stockService: InventoryStockService,
     private readonly ledger: InventoryLedgerService,
+    private readonly locationAccess: LocationAccessService,
+    private readonly notifications?: NotificationsService,
   ) {}
+
+  // -------------------------------------------------------------------
+  // Notifications: to the people at the location that acts next, never
+  // the whole store (docs/transfers/plan.md). Fire and forget, like the
+  // others: a failed notification never fails the step.
+  // -------------------------------------------------------------------
+
+  /**
+   * Active people who work at a location (user_locations) and whose role
+   * has the permission; with withManagers, also those whose role works at
+   * every location (owners, managers) and has it. Not the person who did
+   * the step.
+   */
+  private async peopleAt(
+    companyId: string,
+    locationId: string,
+    permission: string,
+    actorId: string,
+    withManagers = false,
+  ): Promise<string[]> {
+    const rows = await this.db.execute(sql`
+      select distinct u.id
+        from users u
+        join company_role_permissions crp on crp.company_role_id = u.company_role_id
+        join permissions p on p.id = crp.permission_id and p.key = ${permission}
+       where u.company_id = ${companyId}
+         and u.is_active
+         and u.id <> ${actorId}
+         and (
+           exists (select 1 from user_locations ul
+                    where ul.user_id = u.id and ul.location_id = ${locationId})
+           or (${withManagers} and exists (
+                 select 1 from company_role_permissions crp2
+                   join permissions p2 on p2.id = crp2.permission_id
+                  where crp2.company_role_id = u.company_role_id
+                    and p2.key = 'locations.all'))
+         )`);
+    const list = ((rows as any).rows ?? rows) as { id: string }[];
+    return list.map((r) => r.id);
+  }
+
+  private async storeOf(locationId: string) {
+    const loc = await this.db.query.inventoryLocations.findFirst({
+      columns: { storeId: true },
+      where: eq(inventoryLocations.id, locationId),
+    });
+    return loc?.storeId ?? null;
+  }
+
+  private notify(
+    companyId: string,
+    userIds: string[],
+    storeId: string | null,
+    type: NotificationType,
+    title: string,
+    body: string,
+    transferId: string,
+  ) {
+    if (!this.notifications) return;
+    for (const userId of new Set(userIds)) {
+      void this.notifications
+        .create({
+          companyId,
+          storeId,
+          userId,
+          type,
+          title,
+          body,
+          data: { transferId },
+          channel: 'both',
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  /** After a step: tell whoever acts next. Errors are swallowed. */
+  private async notifyAfter(
+    companyId: string,
+    transferId: string,
+    step: 'requested' | 'declined' | 'dispatched' | 'received',
+    actor: TransferActor,
+    reason?: string,
+  ) {
+    try {
+      const t = await this.getTransferById(companyId, transferId);
+      const who =
+        [actor.user.firstName, actor.user.lastName].filter(Boolean).join(' ') ||
+        'Someone';
+      const from = t.fromLocationName ?? 'the origin';
+      const to = t.toLocationName ?? 'the destination';
+      const units = t.items.reduce(
+        (n, l) =>
+          n + (step === 'dispatched' ? l.quantityDispatched : l.quantity),
+        0,
+      );
+
+      if (step === 'requested') {
+        const people = await this.peopleAt(
+          companyId,
+          t.fromLocationId,
+          'inventory.transfers.dispatch',
+          actor.user.id,
+          true,
+        );
+        this.notify(
+          companyId,
+          people,
+          t.fromStoreId,
+          'transfer_requested',
+          `Stock requested for ${to}`,
+          `${who} is asking for ${plural(units, 'unit')} from ${from}.`,
+          transferId,
+        );
+      } else if (step === 'declined') {
+        if (t.requestedBy && t.requestedBy !== actor.user.id) {
+          this.notify(
+            companyId,
+            [t.requestedBy],
+            t.toStoreId,
+            'transfer_declined',
+            `Your request from ${from} was declined`,
+            reason?.trim() || `${who} declined it.`,
+            transferId,
+          );
+        }
+      } else if (step === 'dispatched') {
+        const people = await this.peopleAt(
+          companyId,
+          t.toLocationId,
+          'inventory.transfers.receive',
+          actor.user.id,
+        );
+        this.notify(
+          companyId,
+          people,
+          t.toStoreId,
+          'transfer_dispatched',
+          `Stock on its way to ${to}`,
+          `${plural(units, 'unit')} from ${from}, sent by ${who}.`,
+          transferId,
+        );
+      } else if (step === 'received' && t.status === 'partially_received') {
+        const short = t.items.reduce((n, l) => n + l.quantityShortfall, 0);
+        const damaged = t.items.reduce((n, l) => n + l.quantityDamaged, 0);
+        if (!short) return;
+        const people = await this.peopleAt(
+          companyId,
+          t.fromLocationId,
+          'inventory.transfers.resolve',
+          actor.user.id,
+          true,
+        );
+        this.notify(
+          companyId,
+          people,
+          t.fromStoreId,
+          'transfer_received_short',
+          `Transfer to ${to} arrived short`,
+          `${plural(short, 'unit')} not received${damaged ? ` (${damaged} damaged)` : ''}. Settle it on the transfer.`,
+          transferId,
+        );
+      }
+    } catch {
+      // Never fail the step over a notification.
+    }
+  }
 
   private computeSellable(row: any) {
     const available = Number(row?.available ?? 0);
@@ -306,7 +536,8 @@ export class InventoryTransfersService {
   async listTransfers(companyId: string, storeId?: string) {
     return this.cache.getOrSetVersioned(
       companyId,
-      ['inventory', 'transfers', 'v4', storeId ?? 'all'],
+      // v5: step quantities on each line.
+      ['inventory', 'transfers', 'v5', storeId ?? 'all'],
       async () => {
         let allowedLocationIds: string[] | null = null;
 
@@ -363,6 +594,9 @@ export class InventoryTransfersService {
             transferId: inventoryTransferItems.transferId,
             productVariantId: inventoryTransferItems.productVariantId,
             quantity: inventoryTransferItems.quantity,
+            quantityDispatched: inventoryTransferItems.quantityDispatched,
+            quantityReceived: inventoryTransferItems.quantityReceived,
+            quantityDamaged: inventoryTransferItems.quantityDamaged,
             productName: products.name,
             variantTitle: productVariants.title,
             sku: productVariants.sku,
@@ -424,6 +658,9 @@ export class InventoryTransfersService {
               id: it.id,
               productVariantId: it.productVariantId,
               quantity: it.quantity,
+              quantityDispatched: it.quantityDispatched,
+              quantityReceived: it.quantityReceived,
+              quantityDamaged: it.quantityDamaged,
               productName: it.productName ?? null,
               variantTitle: it.variantTitle ?? null,
               sku: it.sku ?? null,
@@ -451,8 +688,22 @@ export class InventoryTransfersService {
         createdAt: inventoryTransfers.createdAt,
         updatedAt: inventoryTransfers.updatedAt,
         completedAt: inventoryTransfers.completedAt,
+        requestedBy: inventoryTransfers.requestedBy,
+        requestedAt: inventoryTransfers.requestedAt,
+        dispatchedBy: inventoryTransfers.dispatchedBy,
+        dispatchedAt: inventoryTransfers.dispatchedAt,
+        receivedBy: inventoryTransfers.receivedBy,
+        cancelledBy: inventoryTransfers.cancelledBy,
+        cancelledAt: inventoryTransfers.cancelledAt,
+        cancelReason: inventoryTransfers.cancelReason,
+        stockOut: inventoryTransfers.stockOut,
         fromLocationName: fromLocation.name,
         toLocationName: toLocation.name,
+        // "warehouse" | "store" | …: the transfer page's location icons.
+        fromLocationType: fromLocation.type,
+        toLocationType: toLocation.type,
+        fromStoreId: fromLocation.storeId,
+        toStoreId: toLocation.storeId,
       })
       .from(inventoryTransfers)
       .leftJoin(
@@ -487,6 +738,11 @@ export class InventoryTransfersService {
         transferId: inventoryTransferItems.transferId,
         productVariantId: inventoryTransferItems.productVariantId,
         quantity: inventoryTransferItems.quantity,
+        quantityDispatched: inventoryTransferItems.quantityDispatched,
+        quantityReceived: inventoryTransferItems.quantityReceived,
+        quantityDamaged: inventoryTransferItems.quantityDamaged,
+        quantityWrittenOff: inventoryTransferItems.quantityWrittenOff,
+        quantityReturned: inventoryTransferItems.quantityReturned,
         createdAt: inventoryTransferItems.createdAt,
         productId: products.id,
         productName: products.name,
@@ -513,7 +769,51 @@ export class InventoryTransfersService {
 
     const activity = await this.getTransferActivity(companyId, transferId);
 
-    return { ...transfer, items, activity };
+    // Names for the people behind each step, for "Sent by …, received by …".
+    const peopleIds = [
+      transfer.requestedBy,
+      transfer.dispatchedBy,
+      transfer.receivedBy,
+      transfer.cancelledBy,
+    ].filter((id): id is string => !!id);
+    const people = peopleIds.length
+      ? await this.db
+          .select({
+            id: users.id,
+            firstName: users.firstName,
+            lastName: users.lastName,
+          })
+          .from(users)
+          .where(
+            and(eq(users.companyId, companyId), inArray(users.id, peopleIds)),
+          )
+          .execute()
+      : [];
+    const nameOf = (id: string | null) => {
+      const p = id ? people.find((x) => x.id === id) : undefined;
+      return p
+        ? [p.firstName, p.lastName].filter(Boolean).join(' ') || null
+        : null;
+    };
+
+    return {
+      ...transfer,
+      requestedByName: nameOf(transfer.requestedBy),
+      dispatchedByName: nameOf(transfer.dispatchedBy),
+      receivedByName: nameOf(transfer.receivedBy),
+      cancelledByName: nameOf(transfer.cancelledBy),
+      items: items.map((it) => ({
+        ...it,
+        // Still to arrive or be settled; what a manager can write off or
+        // return.
+        quantityShortfall:
+          it.quantityDispatched -
+          it.quantityReceived -
+          it.quantityWrittenOff -
+          it.quantityReturned,
+      })),
+      activity,
+    };
   }
 
   /**
@@ -601,6 +901,7 @@ export class InventoryTransfersService {
         id: log.id,
         at: log.timestamp,
         by,
+        step: typeof changes.step === 'string' ? changes.step : null,
         fromStatus: null,
         toStatus: null,
         note: note || null,
@@ -647,140 +948,1007 @@ export class InventoryTransfersService {
     return activity.reverse();
   }
 
+  // -------------------------------------------------------------------
+  // The steps (docs/transfers/plan.md). Each is done by its own side and
+  // recorded: who, when, and the quantities. They're the only way a
+  // transfer's status changes; the old free status change maps onto them
+  // (updateTransferStatus, below).
+  // -------------------------------------------------------------------
+
+  /** A step's lock on the transfer and its lines, in a transaction. */
+  private async lockForStep(tx: db, companyId: string, transferId: string) {
+    const [transfer] = await tx
+      .select()
+      .from(inventoryTransfers)
+      .where(
+        and(
+          eq(inventoryTransfers.companyId, companyId),
+          eq(inventoryTransfers.id, transferId),
+        ),
+      )
+      .for('update')
+      .execute();
+    if (!transfer) throw new NotFoundException('Transfer not found');
+
+    const lines = await tx
+      .select()
+      .from(inventoryTransferItems)
+      .where(eq(inventoryTransferItems.transferId, transferId))
+      .execute();
+
+    return { transfer, lines };
+  }
+
+  /** The transfer, outside a transaction, for the checks before a step. */
+  private async findTransfer(companyId: string, transferId: string) {
+    const transfer = await this.db.query.inventoryTransfers.findFirst({
+      where: and(
+        eq(inventoryTransfers.companyId, companyId),
+        eq(inventoryTransfers.id, transferId),
+      ),
+    });
+    if (!transfer) throw new NotFoundException('Transfer not found');
+    return transfer;
+  }
+
+  private assertStatus(
+    transfer: { status: string },
+    allowed: TransferStatus[],
+    action: string,
+  ) {
+    if (!allowed.includes(transfer.status as TransferStatus)) {
+      throw new BadRequestException(
+        `This transfer is ${STATUS_LABEL[transfer.status] ?? transfer.status}, so it can't be ${action}.`,
+      );
+    }
+  }
+
+  /** Acts at either end: resolving and recalling are a manager's at
+   *  either location. */
+  private async assertCanActAtEither(
+    actor: TransferActor,
+    transfer: { fromLocationId: string; toLocationId: string },
+  ) {
+    try {
+      await this.locationAccess.assertCanActAt(
+        actor.user,
+        actor.userAgent,
+        transfer.fromLocationId,
+      );
+    } catch {
+      await this.locationAccess.assertCanActAt(
+        actor.user,
+        actor.userAgent,
+        transfer.toLocationId,
+      );
+    }
+  }
+
+  private async locationNames(
+    tx: db,
+    companyId: string,
+    transfer: { fromLocationId: string; toLocationId: string },
+  ) {
+    const rows = await tx
+      .select({ id: inventoryLocations.id, name: inventoryLocations.name })
+      .from(inventoryLocations)
+      .where(
+        and(
+          eq(inventoryLocations.companyId, companyId),
+          inArray(inventoryLocations.id, [
+            transfer.fromLocationId,
+            transfer.toLocationId,
+          ]),
+        ),
+      )
+      .execute();
+    const byId = new Map(rows.map((r) => [r.id, r.name]));
+    return {
+      from: byId.get(transfer.fromLocationId) ?? 'the origin',
+      to: byId.get(transfer.toLocationId) ?? 'the destination',
+    };
+  }
+
+  /** Stock out of the origin for each line, as dispatched. */
+  private async moveOut(
+    tx: db,
+    companyId: string,
+    transfer: InventoryTransferRow,
+    qtyByLine: Map<string, number>,
+    toName: string,
+  ) {
+    for (const [productVariantId, qty] of qtyByLine) {
+      if (qty <= 0) continue;
+      await this.stockService.adjustInventoryInTx(
+        tx,
+        companyId,
+        productVariantId,
+        transfer.fromLocationId,
+        -qty,
+      );
+      await this.ledger.logInTx(tx, {
+        companyId,
+        locationId: transfer.fromLocationId,
+        productVariantId,
+        type: 'transfer_out',
+        deltaAvailable: -qty,
+        ref: { refType: 'transfer', refId: transfer.id },
+        note: `Transfer out to ${toName}`,
+        meta: { transferId: transfer.id },
+      });
+    }
+  }
+
+  /** Stock into a location: the destination on receipt, or back at the
+   *  origin when a shortfall or a recall returns it. */
+  private async moveIn(
+    tx: db,
+    companyId: string,
+    transferId: string,
+    locationId: string,
+    qtyByLine: Map<string, number>,
+    note: string,
+  ) {
+    for (const [productVariantId, qty] of qtyByLine) {
+      if (qty <= 0) continue;
+      await this.stockService.adjustInventoryInTx(
+        tx,
+        companyId,
+        productVariantId,
+        locationId,
+        qty,
+      );
+      await this.ledger.logInTx(tx, {
+        companyId,
+        locationId,
+        productVariantId,
+        type: 'transfer_in',
+        deltaAvailable: +qty,
+        ref: { refType: 'transfer', refId: transferId },
+        note,
+        meta: { transferId },
+      });
+    }
+  }
+
+  /** Where a transfer stands once a receipt or a settlement lands. */
+  private settledStatus(lines: InventoryTransferItemRow[]): TransferStatus {
+    const done = lines.every((l) => shortfallOf(l) === 0);
+    return done ? 'completed' : 'partially_received';
+  }
+
+  private async logStep(
+    companyId: string,
+    transferId: string,
+    actor: TransferActor,
+    step: string,
+    beforeStatus: string,
+    afterStatus: string,
+    summary: string,
+    note: string | undefined,
+    extra: Record<string, unknown> = {},
+  ) {
+    await this.cache.bumpCompanyVersion(companyId);
+    if (!actor.ip) return;
+    // The shape getTransferActivity reads ("status" entries with a note),
+    // so the admin's and the app's activity trail show each step as it
+    // is. Lines go under `lines`, not `items`: `items` means an edit.
+    await this.auditService.logAction({
+      action: 'update',
+      entity: 'inventory_transfer',
+      entityId: transferId,
+      userId: actor.user.id,
+      ipAddress: actor.ip,
+      details: `Transfer ${step}`,
+      changes: {
+        companyId,
+        transferId,
+        step,
+        beforeStatus,
+        afterStatus,
+        notes: [summary, note?.trim()].filter(Boolean).join(' · '),
+        ...extra,
+      },
+    });
+  }
+
+  /**
+   * A Sales Lead asks for stock for a shop they work at. No stock moves
+   * and none is checked: the origin decides, by accepting (it becomes a
+   * draft they can change and dispatch) or declining.
+   */
+  async requestTransfer(
+    companyId: string,
+    dto: RequestTransferInput,
+    actor: TransferActor,
+  ) {
+    if (dto.fromLocationId === dto.toLocationId) {
+      throw new BadRequestException(
+        'fromLocationId and toLocationId must differ',
+      );
+    }
+    await this.locationAccess.assertCanActAt(
+      actor.user,
+      actor.userAgent,
+      dto.toLocationId,
+    );
+    const items = this.normalizeTransferItems(dto.items ?? []);
+    if (!items.length) {
+      throw new BadRequestException('A request needs at least one item');
+    }
+
+    const transfer = await this.db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(inventoryTransfers)
+        .values({
+          companyId,
+          fromLocationId: dto.fromLocationId,
+          toLocationId: dto.toLocationId,
+          notes: dto.notes,
+          status: 'requested',
+          requestedBy: actor.user.id,
+          requestedAt: new Date(),
+        })
+        .returning()
+        .execute();
+      await tx
+        .insert(inventoryTransferItems)
+        .values(
+          items.map((it) => ({
+            companyId,
+            transferId: row.id,
+            productVariantId: it.productVariantId,
+            quantity: it.quantity,
+          })),
+        )
+        .execute();
+      return row;
+    });
+
+    await this.cache.bumpCompanyVersion(companyId);
+    if (actor.ip) {
+      await this.auditService.logAction({
+        action: 'create',
+        entity: 'inventory_transfer',
+        entityId: transfer.id,
+        userId: actor.user.id,
+        ipAddress: actor.ip,
+        details: 'Requested inventory transfer',
+        changes: {
+          companyId,
+          transferId: transfer.id,
+          step: 'requested',
+          fromLocationId: dto.fromLocationId,
+          toLocationId: dto.toLocationId,
+          items,
+          notes: ['Requested', dto.notes?.trim()].filter(Boolean).join(' · '),
+        },
+      });
+    }
+    await this.notifyAfter(companyId, transfer.id, 'requested', actor);
+    return this.getTransferById(companyId, transfer.id);
+  }
+
+  /** The origin takes a request on: it becomes a draft. */
+  async acceptRequest(
+    companyId: string,
+    transferId: string,
+    dto: TransferReasonInput,
+    actor: TransferActor,
+  ) {
+    const found = await this.findTransfer(companyId, transferId);
+    await this.locationAccess.assertCanActAt(
+      actor.user,
+      actor.userAgent,
+      found.fromLocationId,
+    );
+    await this.db.transaction(async (tx) => {
+      const { transfer } = await this.lockForStep(tx, companyId, transferId);
+      this.assertStatus(transfer, ['requested'], 'accepted');
+      await tx
+        .update(inventoryTransfers)
+        .set({ status: 'pending', updatedAt: new Date() })
+        .where(eq(inventoryTransfers.id, transferId))
+        .execute();
+    });
+    await this.logStep(
+      companyId,
+      transferId,
+      actor,
+      'accepted',
+      'requested',
+      'pending',
+      'Request accepted',
+      dto.reason,
+    );
+    return this.getTransferById(companyId, transferId);
+  }
+
+  /** The origin turns a request down, with a reason for the Sales Lead. */
+  async declineRequest(
+    companyId: string,
+    transferId: string,
+    dto: TransferReasonInput,
+    actor: TransferActor,
+  ) {
+    const found = await this.findTransfer(companyId, transferId);
+    await this.locationAccess.assertCanActAt(
+      actor.user,
+      actor.userAgent,
+      found.fromLocationId,
+    );
+    await this.db.transaction(async (tx) => {
+      const { transfer } = await this.lockForStep(tx, companyId, transferId);
+      this.assertStatus(transfer, ['requested'], 'declined');
+      await tx
+        .update(inventoryTransfers)
+        .set({
+          status: 'cancelled',
+          cancelledBy: actor.user.id,
+          cancelledAt: new Date(),
+          cancelReason: dto.reason?.trim() || null,
+          updatedAt: new Date(),
+        })
+        .where(eq(inventoryTransfers.id, transferId))
+        .execute();
+    });
+    await this.logStep(
+      companyId,
+      transferId,
+      actor,
+      'declined',
+      'requested',
+      'cancelled',
+      'Request declined',
+      dto.reason,
+    );
+    await this.notifyAfter(
+      companyId,
+      transferId,
+      'declined',
+      actor,
+      dto.reason,
+    );
+    return this.getTransferById(companyId, transferId);
+  }
+
+  /**
+   * Called off before anything moved: a draft by the origin, or a request
+   * by whoever asked for it (or the origin).
+   */
+  async cancelTransfer(
+    companyId: string,
+    transferId: string,
+    dto: TransferReasonInput,
+    actor: TransferActor,
+  ) {
+    const found = await this.findTransfer(companyId, transferId);
+    const ownRequest =
+      found.status === 'requested' && found.requestedBy === actor.user.id;
+    if (!ownRequest) {
+      await this.locationAccess.assertCanActAt(
+        actor.user,
+        actor.userAgent,
+        found.fromLocationId,
+      );
+    }
+    const before = await this.db.transaction(async (tx) => {
+      const { transfer } = await this.lockForStep(tx, companyId, transferId);
+      this.assertStatus(transfer, ['requested', 'pending'], 'cancelled');
+      await tx
+        .update(inventoryTransfers)
+        .set({
+          status: 'cancelled',
+          cancelledBy: actor.user.id,
+          cancelledAt: new Date(),
+          cancelReason: dto.reason?.trim() || null,
+          updatedAt: new Date(),
+        })
+        .where(eq(inventoryTransfers.id, transferId))
+        .execute();
+      return transfer.status;
+    });
+    await this.logStep(
+      companyId,
+      transferId,
+      actor,
+      'cancelled',
+      before,
+      'cancelled',
+      'Cancelled',
+      dto.reason,
+    );
+    return this.getTransferById(companyId, transferId);
+  }
+
+  /**
+   * The origin sends it: what actually left, per line (never above what
+   * was planned). The stock leaves the origin now, checked again here.
+   * With receiveNow (an owner or manager at both ends) it's received in
+   * full in the same go, both steps recorded under their name.
+   */
+  async dispatchTransfer(
+    companyId: string,
+    transferId: string,
+    dto: DispatchTransferInput,
+    actor: TransferActor,
+  ) {
+    const found = await this.findTransfer(companyId, transferId);
+    await this.locationAccess.assertCanActAt(
+      actor.user,
+      actor.userAgent,
+      found.fromLocationId,
+    );
+    if (dto.receiveNow) {
+      const perms = actor.user.permissions ?? [];
+      if (
+        !perms.includes(ALL_LOCATIONS_PERMISSION) ||
+        !perms.includes('inventory.transfers.receive')
+      ) {
+        throw new ForbiddenException(
+          'Only an owner or a manager can send and receive in one go.',
+        );
+      }
+    }
+
+    // What leaves per line: as asked, else as planned.
+    const planned = await this.db
+      .select()
+      .from(inventoryTransferItems)
+      .where(eq(inventoryTransferItems.transferId, transferId))
+      .execute();
+    const qtyByLine = this.dispatchQuantities(planned, dto.items);
+    await this.assertEnoughStockForTransfer(
+      companyId,
+      found.fromLocationId,
+      [...qtyByLine].map(([productVariantId, quantity]) => ({
+        productVariantId,
+        quantity,
+      })),
+    );
+
+    const units = [...qtyByLine.values()].reduce((a, b) => a + b, 0);
+    const plannedUnits = planned.reduce((a, l) => a + l.quantity, 0);
+
+    await this.db.transaction(async (tx) => {
+      const { transfer, lines } = await this.lockForStep(
+        tx,
+        companyId,
+        transferId,
+      );
+      this.assertStatus(transfer, ['pending'], 'dispatched');
+      const names = await this.locationNames(tx, companyId, transfer);
+
+      await this.moveOut(tx, companyId, transfer, qtyByLine, names.to);
+      for (const line of lines) {
+        await tx
+          .update(inventoryTransferItems)
+          .set({
+            quantityDispatched: qtyByLine.get(line.productVariantId) ?? 0,
+          })
+          .where(eq(inventoryTransferItems.id, line.id))
+          .execute();
+      }
+      await tx
+        .update(inventoryTransfers)
+        .set({
+          status: 'in_transit',
+          stockOut: true,
+          dispatchedBy: actor.user.id,
+          dispatchedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(inventoryTransfers.id, transferId))
+        .execute();
+    });
+
+    await this.logStep(
+      companyId,
+      transferId,
+      actor,
+      'dispatched',
+      'pending',
+      'in_transit',
+      units === plannedUnits
+        ? `Dispatched ${plural(units, 'unit')}`
+        : `Dispatched ${units} of ${plural(plannedUnits, 'unit')}`,
+      dto.notes,
+      {
+        lines: [...qtyByLine].map(([productVariantId, quantity]) => ({
+          productVariantId,
+          quantity,
+        })),
+      },
+    );
+
+    if (dto.receiveNow) {
+      return this.receiveEverything(companyId, transferId, actor, dto.notes);
+    }
+    await this.notifyAfter(companyId, transferId, 'dispatched', actor);
+    return this.getTransferById(companyId, transferId);
+  }
+
+  private dispatchQuantities(
+    planned: InventoryTransferItemRow[],
+    asked?: { productVariantId: string; quantity: number }[],
+  ) {
+    const byLine = new Map<string, number>();
+    if (!asked) {
+      for (const l of planned) byLine.set(l.productVariantId, l.quantity);
+    } else {
+      const plannedById = new Map(
+        planned.map((l) => [l.productVariantId, l.quantity]),
+      );
+      for (const a of asked) {
+        const max = plannedById.get(a.productVariantId);
+        if (max === undefined) {
+          throw new BadRequestException(
+            `An item that isn't on this transfer can't be dispatched (${a.productVariantId}).`,
+          );
+        }
+        const qty = Number(a.quantity);
+        if (!Number.isInteger(qty) || qty < 0 || qty > max) {
+          throw new BadRequestException(
+            `Dispatch between 0 and ${max} of each item, as planned.`,
+          );
+        }
+        byLine.set(a.productVariantId, qty);
+      }
+      for (const l of planned) {
+        if (!byLine.has(l.productVariantId)) byLine.set(l.productVariantId, 0);
+      }
+    }
+    if (![...byLine.values()].some((q) => q > 0)) {
+      throw new BadRequestException('Dispatch at least one item.');
+    }
+    return byLine;
+  }
+
+  /**
+   * The destination counts what arrived: received (into stock) and
+   * damaged (recorded, not stocked) per line, over one or more receipts.
+   * A transfer marked in transit before dispatch moved stock still has
+   * its stock at the origin: that's taken out first, as planned.
+   */
+  async receiveTransfer(
+    companyId: string,
+    transferId: string,
+    dto: ReceiveTransferInput,
+    actor: TransferActor,
+  ) {
+    const found = await this.findTransfer(companyId, transferId);
+    await this.locationAccess.assertCanActAt(
+      actor.user,
+      actor.userAgent,
+      found.toLocationId,
+    );
+    return this.receive(companyId, transferId, actor, dto.items, dto.notes);
+  }
+
+  /** Receives whatever is still expected on every line. */
+  private async receiveEverything(
+    companyId: string,
+    transferId: string,
+    actor: TransferActor,
+    notes?: string,
+  ) {
+    return this.receive(companyId, transferId, actor, 'all', notes);
+  }
+
+  private async receive(
+    companyId: string,
+    transferId: string,
+    actor: TransferActor,
+    asked: ReceiveTransferInput['items'] | 'all',
+    notes?: string,
+  ) {
+    let summary = '';
+    const { before, after } = await this.db.transaction(async (tx) => {
+      const { transfer, lines } = await this.lockForStep(
+        tx,
+        companyId,
+        transferId,
+      );
+      this.assertStatus(
+        transfer,
+        ['in_transit', 'partially_received'],
+        'received',
+      );
+      const names = await this.locationNames(tx, companyId, transfer);
+
+      // Marked in transit before dispatch moved stock: take it out now.
+      if (!transfer.stockOut) {
+        const planned = new Map(
+          lines.map((l) => [l.productVariantId, l.quantity]),
+        );
+        await this.moveOut(tx, companyId, transfer, planned, names.to);
+        for (const line of lines) line.quantityDispatched = line.quantity;
+        await tx
+          .update(inventoryTransfers)
+          .set({
+            stockOut: true,
+            dispatchedAt: transfer.dispatchedAt ?? new Date(),
+          })
+          .where(eq(inventoryTransfers.id, transferId))
+          .execute();
+      }
+
+      const byId = new Map(lines.map((l) => [l.productVariantId, l]));
+      const receipt =
+        asked === 'all'
+          ? lines.map((l) => ({
+              productVariantId: l.productVariantId,
+              received: stillExpectedOf(l),
+              damaged: 0,
+            }))
+          : asked;
+
+      const intoStock = new Map<string, number>();
+      let received = 0;
+      let damaged = 0;
+      for (const r of receipt) {
+        const line = byId.get(r.productVariantId);
+        if (!line) {
+          throw new BadRequestException(
+            `An item that isn't on this transfer can't be received (${r.productVariantId}).`,
+          );
+        }
+        const rec = Number(r.received ?? 0);
+        const dmg = Number(r.damaged ?? 0);
+        if (![rec, dmg].every((n) => Number.isInteger(n) && n >= 0)) {
+          throw new BadRequestException('Quantities must be whole numbers.');
+        }
+        const expected = stillExpectedOf(line);
+        if (rec + dmg > expected) {
+          throw new BadRequestException(
+            `Only ${expected} more of an item can be received on this transfer.`,
+          );
+        }
+        line.quantityReceived += rec;
+        line.quantityDamaged += dmg;
+        received += rec;
+        damaged += dmg;
+        if (rec) intoStock.set(line.productVariantId, rec);
+      }
+      if (received + damaged === 0) {
+        throw new BadRequestException('Receive at least one item.');
+      }
+
+      await this.moveIn(
+        tx,
+        companyId,
+        transferId,
+        transfer.toLocationId,
+        intoStock,
+        `Transfer in from ${names.from}`,
+      );
+      for (const line of lines) {
+        await tx
+          .update(inventoryTransferItems)
+          .set({
+            quantityDispatched: line.quantityDispatched,
+            quantityReceived: line.quantityReceived,
+            quantityDamaged: line.quantityDamaged,
+          })
+          .where(eq(inventoryTransferItems.id, line.id))
+          .execute();
+      }
+
+      const status = this.settledStatus(lines);
+      await tx
+        .update(inventoryTransfers)
+        .set({
+          status,
+          ...(status === 'completed'
+            ? { completedAt: new Date(), receivedBy: actor.user.id }
+            : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(inventoryTransfers.id, transferId))
+        .execute();
+
+      const short = lines.reduce((n, l) => n + shortfallOf(l), 0);
+      summary = [
+        `Received ${plural(received, 'unit')}`,
+        damaged ? `${damaged} damaged` : '',
+        short && status !== 'completed'
+          ? `${short} still to come or settle`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      return { before: transfer.status, after: status };
+    });
+
+    await this.logStep(
+      companyId,
+      transferId,
+      actor,
+      'received',
+      before,
+      after,
+      summary,
+      notes,
+    );
+    await this.notifyAfter(companyId, transferId, 'received', actor);
+    return this.getTransferById(companyId, transferId);
+  }
+
+  /**
+   * A manager settles what didn't arrive (or arrived damaged): written
+   * off, or put back at the origin. Nothing is settled automatically.
+   */
+  async resolveShortfall(
+    companyId: string,
+    transferId: string,
+    dto: ResolveTransferInput,
+    actor: TransferActor,
+  ) {
+    const found = await this.findTransfer(companyId, transferId);
+    await this.assertCanActAtEither(actor, found);
+
+    let summary = '';
+    const { before, after } = await this.db.transaction(async (tx) => {
+      const { transfer, lines } = await this.lockForStep(
+        tx,
+        companyId,
+        transferId,
+      );
+      this.assertStatus(
+        transfer,
+        ['in_transit', 'partially_received'],
+        'settled',
+      );
+      if (!transfer.stockOut) {
+        throw new BadRequestException(
+          "This transfer's stock hasn't left the origin yet: receive it, or recall it.",
+        );
+      }
+      const names = await this.locationNames(tx, companyId, transfer);
+      const byId = new Map(lines.map((l) => [l.productVariantId, l]));
+
+      const back = new Map<string, number>();
+      let writtenOff = 0;
+      let returned = 0;
+      for (const r of dto.items ?? []) {
+        const line = byId.get(r.productVariantId);
+        if (!line) {
+          throw new BadRequestException(
+            `An item that isn't on this transfer can't be settled (${r.productVariantId}).`,
+          );
+        }
+        const off = Number(r.writeOff ?? 0);
+        const ret = Number(r.returnToOrigin ?? 0);
+        if (![off, ret].every((n) => Number.isInteger(n) && n >= 0)) {
+          throw new BadRequestException('Quantities must be whole numbers.');
+        }
+        const short = shortfallOf(line);
+        if (off + ret > short) {
+          throw new BadRequestException(
+            `Only ${short} of an item is short on this transfer.`,
+          );
+        }
+        line.quantityWrittenOff += off;
+        line.quantityReturned += ret;
+        writtenOff += off;
+        returned += ret;
+        if (ret) back.set(line.productVariantId, ret);
+      }
+      if (writtenOff + returned === 0) {
+        throw new BadRequestException('Settle at least one item.');
+      }
+
+      await this.moveIn(
+        tx,
+        companyId,
+        transferId,
+        transfer.fromLocationId,
+        back,
+        `Returned from a transfer to ${names.to}`,
+      );
+      for (const line of lines) {
+        await tx
+          .update(inventoryTransferItems)
+          .set({
+            quantityWrittenOff: line.quantityWrittenOff,
+            quantityReturned: line.quantityReturned,
+          })
+          .where(eq(inventoryTransferItems.id, line.id))
+          .execute();
+      }
+      const status = this.settledStatus(lines);
+      await tx
+        .update(inventoryTransfers)
+        .set({
+          status,
+          ...(status === 'completed' ? { completedAt: new Date() } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(inventoryTransfers.id, transferId))
+        .execute();
+
+      summary = [
+        writtenOff ? `Wrote off ${plural(writtenOff, 'unit')}` : '',
+        returned ? `returned ${returned} to ${names.from}` : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      summary = summary.charAt(0).toUpperCase() + summary.slice(1);
+      return { before: transfer.status, after: status };
+    });
+
+    await this.logStep(
+      companyId,
+      transferId,
+      actor,
+      'resolved',
+      before,
+      after,
+      summary,
+      dto.notes,
+    );
+    return this.getTransferById(companyId, transferId);
+  }
+
+  /**
+   * A manager calls back a transfer that's in transit and nothing of it
+   * has been received or settled yet: what left goes back to the origin.
+   */
+  async recallTransfer(
+    companyId: string,
+    transferId: string,
+    dto: TransferReasonInput,
+    actor: TransferActor,
+  ) {
+    const found = await this.findTransfer(companyId, transferId);
+    await this.assertCanActAtEither(actor, found);
+
+    await this.db.transaction(async (tx) => {
+      const { transfer, lines } = await this.lockForStep(
+        tx,
+        companyId,
+        transferId,
+      );
+      this.assertStatus(transfer, ['in_transit'], 'recalled');
+      const names = await this.locationNames(tx, companyId, transfer);
+      if (transfer.stockOut) {
+        await this.moveIn(
+          tx,
+          companyId,
+          transferId,
+          transfer.fromLocationId,
+          new Map(lines.map((l) => [l.productVariantId, l.quantityDispatched])),
+          `Recalled from a transfer to ${names.to}`,
+        );
+        for (const line of lines) {
+          await tx
+            .update(inventoryTransferItems)
+            .set({ quantityReturned: line.quantityDispatched })
+            .where(eq(inventoryTransferItems.id, line.id))
+            .execute();
+        }
+      }
+      await tx
+        .update(inventoryTransfers)
+        .set({
+          status: 'cancelled',
+          cancelledBy: actor.user.id,
+          cancelledAt: new Date(),
+          cancelReason: dto.reason?.trim() || null,
+          updatedAt: new Date(),
+        })
+        .where(eq(inventoryTransfers.id, transferId))
+        .execute();
+    });
+
+    await this.logStep(
+      companyId,
+      transferId,
+      actor,
+      'recalled',
+      'in_transit',
+      'cancelled',
+      'Recalled: stock back at the origin',
+      dto.reason,
+    );
+    return this.getTransferById(companyId, transferId);
+  }
+
+  /**
+   * The old free status change, kept for the shipped Expo app and until the
+   * admin moves to the steps. It maps onto them, so it can no longer move
+   * stock twice or take a finished transfer back:
+   *  - in_transit: dispatch everything as planned;
+   *  - completed: receive whatever is still expected (dispatching first if
+   *    it's still a draft);
+   *  - cancelled: cancel a request or draft, or recall a transfer in
+   *    transit that nothing of has been received;
+   *  - pending: accept a request.
+   * In the admin (a browser) each needs that step's permission; the Expo
+   * app keeps the old permission alone until its next release.
+   */
   async updateTransferStatus(
     companyId: string,
     transferId: string,
     dto: UpdateTransferStatusInput,
     user?: User,
     ip?: string,
+    userAgent?: string,
   ) {
-    const result = await this.db.transaction(async (tx) => {
-      const existing = await tx.query.inventoryTransfers.findFirst({
-        where: and(
-          eq(inventoryTransfers.companyId, companyId),
-          eq(inventoryTransfers.id, transferId),
-        ),
-      });
-
-      if (!existing) {
-        throw new NotFoundException('Transfer not found');
+    if (!user) throw new ForbiddenException();
+    const actor: TransferActor = { user, ip, userAgent };
+    const inBrowser = !!userAgent?.includes('Mozilla/');
+    const need = (perm: string) => {
+      if (inBrowser && !(user.permissions ?? []).includes(perm)) {
+        throw new ForbiddenException(
+          "You don't have permission to perform this action.",
+        );
       }
+    };
 
-      const [updated] = await tx
-        .update(inventoryTransfers)
-        .set({
-          status: dto.status,
-          notes: dto.notes ?? existing.notes,
-        })
-        .where(
-          and(
-            eq(inventoryTransfers.companyId, companyId),
-            eq(inventoryTransfers.id, transferId),
-          ),
-        )
-        .returning()
-        .execute();
+    const current = await this.findTransfer(companyId, transferId);
+    if (current.status === dto.status) return current;
 
-      const isNowCompleted = dto.status === 'completed';
-      const wasCompleted = existing.status === 'completed';
-
-      if (isNowCompleted && !wasCompleted) {
-        const items = await tx.query.inventoryTransferItems.findMany({
-          where: eq(inventoryTransferItems.transferId, transferId),
-        });
-
-        // fetch location names once before the loop
-        const locationRows = await tx
-          .select({ id: inventoryLocations.id, name: inventoryLocations.name })
-          .from(inventoryLocations)
-          .where(
-            and(
-              eq(inventoryLocations.companyId, companyId),
-              inArray(inventoryLocations.id, [
-                existing.fromLocationId,
-                existing.toLocationId,
-              ]),
-            ),
-          )
-          .execute();
-
-        const locNameById = new Map(locationRows.map((l) => [l.id, l.name]));
-        const fromName =
-          locNameById.get(existing.fromLocationId) ?? existing.fromLocationId;
-        const toName =
-          locNameById.get(existing.toLocationId) ?? existing.toLocationId;
-
-        for (const item of items) {
-          const qty = Number(item.quantity);
-
-          await this.stockService.adjustInventoryInTx(
-            tx,
-            companyId,
-            item.productVariantId,
-            existing.fromLocationId,
-            -qty,
-          );
-
-          await this.ledger.logInTx(tx, {
-            companyId,
-            locationId: existing.fromLocationId,
-            productVariantId: item.productVariantId,
-            type: 'transfer_out',
-            deltaAvailable: -qty,
-            ref: { refType: 'transfer', refId: transferId },
-            note: `Transfer out to ${toName}`,
-            meta: { transferId },
-          });
-
-          await this.stockService.adjustInventoryInTx(
-            tx,
-            companyId,
-            item.productVariantId,
-            existing.toLocationId,
-            qty,
-          );
-
-          await this.ledger.logInTx(tx, {
-            companyId,
-            locationId: existing.toLocationId,
-            productVariantId: item.productVariantId,
-            type: 'transfer_in',
-            deltaAvailable: +qty,
-            ref: { refType: 'transfer', refId: transferId },
-            note: `Transfer in from ${fromName}`,
-            meta: { transferId },
-          });
-        }
-      }
-
-      return { existing, updated };
-    });
-
-    const { existing, updated } = result;
-
-    await this.cache.bumpCompanyVersion(companyId);
-
-    if (user && ip) {
-      await this.auditService.logAction({
-        action: 'update',
-        entity: 'inventory_transfer',
-        entityId: updated.id,
-        userId: user.id,
-        ipAddress: ip,
-        details: 'Updated inventory transfer status',
-        changes: {
+    switch (dto.status) {
+      case 'in_transit':
+        need('inventory.transfers.dispatch');
+        await this.dispatchTransfer(
           companyId,
-          transferId: updated.id,
-          beforeStatus: existing.status,
-          afterStatus: updated.status,
-          // The transfer keeps only the latest note, so the log is where
-          // an earlier one survives.
-          ...(dto.notes ? { notes: dto.notes } : {}),
-        },
-      });
+          transferId,
+          { notes: dto.notes },
+          actor,
+        );
+        break;
+      case 'completed':
+        need('inventory.transfers.receive');
+        if (current.status === 'pending') {
+          need('inventory.transfers.dispatch');
+          await this.dispatchTransfer(
+            companyId,
+            transferId,
+            { notes: dto.notes },
+            actor,
+          );
+        }
+        await this.locationAccess.assertCanActAt(
+          user,
+          userAgent,
+          current.toLocationId,
+        );
+        await this.receiveEverything(companyId, transferId, actor, dto.notes);
+        break;
+      case 'cancelled':
+        if (current.status === 'in_transit') {
+          need('inventory.transfers.resolve');
+          await this.recallTransfer(
+            companyId,
+            transferId,
+            { reason: dto.notes },
+            actor,
+          );
+        } else {
+          await this.cancelTransfer(
+            companyId,
+            transferId,
+            { reason: dto.notes },
+            actor,
+          );
+        }
+        break;
+      case 'pending':
+        need('inventory.transfers.dispatch');
+        await this.acceptRequest(
+          companyId,
+          transferId,
+          { reason: dto.notes },
+          actor,
+        );
+        break;
+      default:
+        throw new BadRequestException('Unknown status');
     }
 
-    return updated;
+    return this.findTransfer(companyId, transferId);
   }
 
   async updateTransferItems(
@@ -789,6 +1957,7 @@ export class InventoryTransfersService {
     dto: UpdateTransferItemsInput,
     user?: User,
     ip?: string,
+    userAgent?: string,
   ) {
     const existing = await this.db.query.inventoryTransfers.findFirst({
       where: and(
@@ -799,11 +1968,19 @@ export class InventoryTransfersService {
 
     if (!existing) throw new NotFoundException('Transfer not found');
 
-    if (existing.status !== 'pending') {
-      throw new BadRequestException(
-        'Items can only be edited on pending transfers',
+    this.assertStatus(existing, ['requested', 'pending'], 'edited');
+    // A request by whoever asked for it; otherwise at the origin. Owners
+    // and managers pass the location check everywhere.
+    const ownRequest =
+      existing.status === 'requested' && existing.requestedBy === user?.id;
+    if (user && !ownRequest) {
+      await this.locationAccess.assertCanActAt(
+        user,
+        userAgent,
+        existing.fromLocationId,
       );
     }
+    const isRequest = existing.status === 'requested';
 
     const variantIds = (dto.items ?? []).map((i) => i.productVariantId);
 
@@ -833,11 +2010,18 @@ export class InventoryTransfersService {
     const variantById = new Map(variantRows.map((v) => [v.id, v]));
 
     try {
-      await this.assertEnoughStockForTransfer(
-        companyId,
-        existing.fromLocationId,
-        dto.items ?? [],
-      );
+      // A request asks; the origin's stock is checked when it's sent.
+      if (isRequest) {
+        if (!this.normalizeTransferItems(dto.items ?? []).length) {
+          throw new BadRequestException('A request needs at least one item');
+        }
+      } else {
+        await this.assertEnoughStockForTransfer(
+          companyId,
+          existing.fromLocationId,
+          dto.items ?? [],
+        );
+      }
     } catch (err) {
       if (
         err instanceof BadRequestException &&

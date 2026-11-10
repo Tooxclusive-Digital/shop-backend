@@ -97,15 +97,12 @@ function visibleTo(scope: OrderLocationScope | undefined) {
 }
 
 /**
- * The location dropdown on the Orders list: orders going out from that
- * location, plus orders with no location yet (as visibleTo keeps them).
+ * The location dropdown on the Orders list: only orders going out from
+ * that location. Orders with no location show under All locations.
  */
 function atLocation(locationId: string | undefined) {
   if (!locationId) return undefined;
-  return or(
-    isNull(orders.originInventoryLocationId),
-    eq(orders.originInventoryLocationId, locationId),
-  );
+  return eq(orders.originInventoryLocationId, locationId);
 }
 
 @Injectable()

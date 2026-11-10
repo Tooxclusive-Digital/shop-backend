@@ -1348,15 +1348,14 @@ export class QuoteService {
   /**
    * A quote's location for the location dropdown: where it was made, else
    * the location of the order it became. Null (storefront requests, older
-   * quotes) shows under every location.
+   * quotes) shows only under All locations.
    */
   private quoteAt(locationId: string | undefined) {
     if (!locationId) return undefined;
     return sql`coalesce(
       ${quoteRequests.locationId},
       (select o.origin_inventory_location_id from orders o
-        where o.id = ${quoteRequests.convertedOrderId}),
-      ${locationId}::uuid
+        where o.id = ${quoteRequests.convertedOrderId})
     ) = ${locationId}::uuid`;
   }
 

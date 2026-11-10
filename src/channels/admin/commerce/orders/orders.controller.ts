@@ -11,6 +11,7 @@ import {
   Patch,
   Delete,
   Headers,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { customerAsAppAddress } from 'src/domains/commerce/orders/customer-as-app-address';
 import { actorInAppMessage } from 'src/domains/commerce/orders/actor-in-app-message';
@@ -98,11 +99,14 @@ export class OrdersController extends BaseController {
     @CurrentUser() user: User,
     @Query('storeId') storeId: string,
     @Headers('user-agent') userAgent?: string,
+    @Query('locationId', new ParseUUIDPipe({ optional: true }))
+    locationId?: string,
   ) {
     return this.orders.getStatusCounts(
       user.companyId,
       storeId,
       orderScope(user, userAgent),
+      locationId,
     );
   }
 

@@ -12,6 +12,7 @@ import {
   SetMetadata,
   UseGuards,
   Headers,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { User } from 'src/domains/iam/types/user.type';
@@ -54,8 +55,14 @@ export class QuoteController extends BaseController {
   getStatusCounts(
     @CurrentUser() user: User,
     @Query('storeId') storeId: string,
+    @Query('locationId', new ParseUUIDPipe({ optional: true }))
+    locationId?: string,
   ) {
-    return this.quoteService.getStatusCounts(user.companyId, storeId);
+    return this.quoteService.getStatusCounts(
+      user.companyId,
+      storeId,
+      locationId,
+    );
   }
 
   @Get('branding')

@@ -39,4 +39,9 @@ export class GetQuotesQueryDto {
   @Min(1)
   @Max(500)
   limit?: number;
+
+  /** Only records from this location; none means every location. */
+  @IsOptional()
+  @IsUUID()
+  locationId?: string;
 }

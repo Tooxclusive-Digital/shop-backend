@@ -5,6 +5,8 @@ export type ListOrdersInput = {
   search?: string;
   /** ISO datetime — only orders created at/after this instant. */
   fromDate?: string;
+  /** Only records from this location; none means every location. */
+  locationId?: string;
   limit?: number;
   offset?: number;
 };

@@ -1407,6 +1407,16 @@ export class InvoiceService {
     if (opts?.status)
       whereClauses.push(eq(invoices.status, opts.status as any));
     if (opts?.type) whereClauses.push(eq(invoices.type, opts.type as any));
+    // The location dropdown: the invoice's order's location, else its
+    // quote's. An invoice with neither shows under every location.
+    if (opts?.locationId) {
+      whereClauses.push(
+        sql`coalesce(${orders.originInventoryLocationId}, (
+          select q.location_id from quote_requests q
+           where q.id = ${invoices.quoteRequestId}
+        ), ${opts.locationId}::uuid) = ${opts.locationId}::uuid` as any,
+      );
+    }
 
     if (opts?.q && opts.q.trim()) {
       const q = `%${opts.q.trim()}%`;

@@ -96,6 +96,18 @@ function visibleTo(scope: OrderLocationScope | undefined) {
   );
 }
 
+/**
+ * The location dropdown on the Orders list: orders going out from that
+ * location, plus orders with no location yet (as visibleTo keeps them).
+ */
+function atLocation(locationId: string | undefined) {
+  if (!locationId) return undefined;
+  return or(
+    isNull(orders.originInventoryLocationId),
+    eq(orders.originInventoryLocationId, locationId),
+  );
+}
+
 @Injectable()
 export class OrdersService {
   constructor(
@@ -617,6 +629,7 @@ export class OrdersService {
     companyId: string,
     storeId: string,
     scope?: OrderLocationScope,
+    locationId?: string,
   ) {
     const rows = await this.db
       .select({
@@ -629,6 +642,7 @@ export class OrdersService {
           eq(orders.companyId, companyId),
           eq(orders.storeId, storeId),
           visibleTo(scope),
+          atLocation(locationId),
         ),
       )
       .groupBy(orders.status)
@@ -658,6 +672,7 @@ export class OrdersService {
       eq(orders.companyId, companyId),
       eq(orders.storeId, q.storeId),
       visibleTo(scope),
+      atLocation(q.locationId),
       q.status ? eq(orders.status, q.status as any) : undefined,
       q.channel ? eq(orders.channel, q.channel as any) : undefined,
       q.fromDate ? gte(orders.createdAt, new Date(q.fromDate)) : undefined,

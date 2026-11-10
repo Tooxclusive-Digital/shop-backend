@@ -699,6 +699,9 @@ export class InventoryTransfersService {
         stockOut: inventoryTransfers.stockOut,
         fromLocationName: fromLocation.name,
         toLocationName: toLocation.name,
+        // "warehouse" | "store" | …: the transfer page's location icons.
+        fromLocationType: fromLocation.type,
+        toLocationType: toLocation.type,
         fromStoreId: fromLocation.storeId,
         toStoreId: toLocation.storeId,
       })

@@ -225,6 +225,22 @@ describe('store-to-store transfers', () => {
     await closePool();
   });
 
+  it("lists every store's locations as places, whoever is asking", async () => {
+    // No store access needed: a Sales Lead in one store can request from
+    // another, and the people there accept and dispatch.
+    const places = await service.listTransferPlaces(t.a.companyId);
+    const ours = places.filter((p) =>
+      ([homeWarehouse, sereneShop] as string[]).includes(p.id),
+    );
+    expect(ours).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: homeWarehouse, storeName: 'LSA Home' }),
+        expect.objectContaining({ id: sereneShop, storeName: 'Serene' }),
+      ]),
+    );
+    expect(places.every((p) => p.storeId)).toBe(true);
+  });
+
   it('copies an unmatched product into the other store as a Draft at dispatch, and receives onto it', async () => {
     await workIn(homeStore);
     await workIn(sereneStore);

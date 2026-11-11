@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, inArray, or, desc, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, or, desc, sql } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
@@ -487,6 +487,36 @@ export class InventoryTransfersService {
     if (!row) {
       throw new ForbiddenException("You don't work in the store this is for.");
     }
+  }
+
+  /**
+   * Every active location in the company, with its store: the far end of
+   * a transfer (where it goes, or where a request asks from) can be any
+   * of them. Not limited to the person's own stores or locations: the
+   * people there do that end's step, and each step checks they work
+   * there (docs/transfers/plan.md, phase 3).
+   */
+  async listTransferPlaces(companyId: string) {
+    return this.db
+      .select({
+        id: inventoryLocations.id,
+        name: inventoryLocations.name,
+        type: inventoryLocations.type,
+        storeId: inventoryLocations.storeId,
+        storeName: stores.name,
+      })
+      .from(inventoryLocations)
+      .innerJoin(stores, eq(stores.id, inventoryLocations.storeId))
+      .where(
+        and(
+          eq(inventoryLocations.companyId, companyId),
+          eq(inventoryLocations.isActive, true),
+          isNull(inventoryLocations.deletedAt),
+          isNull(stores.deletedAt),
+        ),
+      )
+      .orderBy(asc(stores.name), asc(inventoryLocations.name))
+      .execute();
   }
 
   /** Lines of a transfer into another store, matched for the new-transfer

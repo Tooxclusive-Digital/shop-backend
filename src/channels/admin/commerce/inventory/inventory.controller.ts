@@ -231,6 +231,15 @@ export class InventoryController extends BaseController {
     return this.transfersService.listTransfers(user.companyId, storeId);
   }
 
+  // Where a transfer can go, or a request ask from: every location in the
+  // company, with its store.
+  @Get('transfers/places')
+  @RequirePlanFeature('multiLocation')
+  @SetMetadata('permissions', ['inventory.transfers.read'])
+  listTransferPlaces(@CurrentUser() user: User) {
+    return this.transfersService.listTransferPlaces(user.companyId);
+  }
+
   @Get('transfers/:transferId')
   @RequirePlanFeature('multiLocation')
   @SetMetadata('permissions', ['inventory.transfers.read'])

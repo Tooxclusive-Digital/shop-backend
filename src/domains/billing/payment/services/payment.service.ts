@@ -157,7 +157,7 @@ export class PaymentService {
       userId: string;
     },
   ) {
-    if (!p.customerId) return;
+    if (!p.customerId) return null;
     if (p.method === 'store_credit') {
       await this.storeCredit.spendInTx(tx, {
         companyId: p.companyId,
@@ -170,7 +170,7 @@ export class PaymentService {
       });
     }
     if (p.extraMinor > 0) {
-      await this.storeCredit.issueInTx(tx, {
+      const issued = await this.storeCredit.issueInTx(tx, {
         companyId: p.companyId,
         customerId: p.customerId,
         amountMinor: p.extraMinor,
@@ -181,7 +181,9 @@ export class PaymentService {
         note: 'Paid more than was owed',
         createdByUserId: p.userId,
       });
+      return issued.entry.id;
     }
+    return null;
   }
 
   /**
@@ -824,7 +826,7 @@ export class PaymentService {
         createdByUserId: userId,
       } as any);
 
-      await this.applyStoreCreditInTx(tx, {
+      const creditEntryId = await this.applyStoreCreditInTx(tx, {
         companyId,
         customerId: creditCustomerId,
         method: dto.method,
@@ -909,11 +911,15 @@ export class PaymentService {
         receiptId: receipt.id,
         appliedMinor,
         creditedMinor: extraMinor,
+        creditEntryId,
         evidence: evidenceRow,
       };
     });
 
     afterCommit();
+    if (result.creditEntryId) {
+      void this.storeCredit.notifyIssued(companyId, result.creditEntryId);
+    }
 
     this.events.emit('payment.succeeded', {
       companyId,
@@ -2739,7 +2745,7 @@ export class PaymentService {
         createdByUserId: userId,
       });
 
-      await this.applyStoreCreditInTx(tx, {
+      const creditEntryId = await this.applyStoreCreditInTx(tx, {
         companyId,
         customerId: creditCustomerId,
         method: dto.method,
@@ -2822,6 +2828,7 @@ export class PaymentService {
         receipt,
         amountMinor: requestedMinor,
         creditedMinor: extraMinor,
+        creditEntryId,
         fullyPaid,
         remainingMinor: Math.max(orderTotalMinor - newPaidMinor, 0),
       };
@@ -2839,6 +2846,9 @@ export class PaymentService {
       orderId: dto.orderId,
       invoiceId: null,
     });
+    if (result.creditEntryId) {
+      void this.storeCredit.notifyIssued(companyId, result.creditEntryId);
+    }
     return result;
   }
 }

@@ -101,6 +101,8 @@ export function buildPosDaySummary(
   return { from: from.toISOString(), to: to.toISOString(), methods, totals };
 }
 
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
 @Injectable()
 export class POSService {
   constructor(
@@ -414,10 +416,11 @@ export class POSService {
     // Requires an invoice: payment_first is Enterprise-only, and Enterprise
     // always has invoicing, so without one the order is stock_first.
     if (dto.fulfillmentModel === 'payment_first' && invoiceId) {
+      const creditMajor = this.storeCreditToUse(dto, totalMajor);
       const amountPaid = Math.round(Number(dto.amountPaid ?? 0) * 100) / 100;
-      if (amountPaid > totalMajor) {
+      if (round2(creditMajor + amountPaid) > totalMajor) {
         throw new BadRequestException(
-          `Amount paid (${amountPaid.toLocaleString()}) is more than the order total (${totalMajor.toLocaleString()}).`,
+          `Amount paid (${round2(creditMajor + amountPaid).toLocaleString()}) is more than the order total (${totalMajor.toLocaleString()}).`,
         );
       }
 
@@ -426,28 +429,31 @@ export class POSService {
         receiptId: string | null;
         receiptNumber: string | null;
       } | null = null;
-      if (amountPaid > 0) {
-        const recorded = await this.paymentService.recordInvoicePayment(
-          {
-            invoiceId,
-            amount: amountPaid,
-            currency,
-            method:
-              dto.paymentMethod === 'pos_machine' ? 'pos' : dto.paymentMethod,
-            reference: null,
-            meta: {
-              channel: 'pos',
-              paymentMethod: dto.paymentMethod,
-            },
-          },
+      // Store credit first: if the balance falls short, nothing is paid.
+      if (creditMajor > 0) {
+        deposit = await this.recordTillPayment(
           companyId,
-          actor.id,
+          actor,
+          invoiceId,
+          orderId,
+          creditMajor,
+          'store_credit',
+          currency,
+          dto,
         );
-        deposit = {
-          paymentId: recorded.paymentId,
-          receiptId: recorded.receiptId ?? null,
-          receiptNumber: recorded.receipt?.receiptNumber ?? null,
-        };
+        onPaymentRecorded();
+      }
+      if (amountPaid > 0) {
+        deposit = await this.recordTillPayment(
+          companyId,
+          actor,
+          invoiceId,
+          orderId,
+          amountPaid,
+          dto.paymentMethod === 'pos_machine' ? 'pos' : dto.paymentMethod,
+          currency,
+          dto,
+        );
       }
 
       onPaymentRecorded();
@@ -488,22 +494,23 @@ export class POSService {
         ).catch(console.error);
       }
 
-      const balanceMajor = Math.round((totalMajor - amountPaid) * 100) / 100;
+      const takenMajor = round2(creditMajor + amountPaid);
+      const balanceMajor = round2(totalMajor - takenMajor);
       this.notifications
         .create({
           companyId,
           storeId: dto.storeId,
           type: 'payment_received',
           title:
-            amountPaid <= 0
+            takenMajor <= 0
               ? 'POS order sent to invoice'
               : balanceMajor > 0
                 ? 'POS deposit taken'
                 : 'POS order paid',
           body:
-            amountPaid <= 0
+            takenMajor <= 0
               ? `${currency} ${totalMajor.toLocaleString()} invoiced — Order #${order.orderNumber}`
-              : `${currency} ${amountPaid.toLocaleString()} paid of ${totalMajor.toLocaleString()} — Order #${order.orderNumber}`,
+              : `${currency} ${takenMajor.toLocaleString()} paid of ${totalMajor.toLocaleString()}${creditMajor > 0 ? ` (${creditMajor.toLocaleString()} from store credit)` : ''} — Order #${order.orderNumber}`,
           data: {
             orderId,
             orderNumber: order.orderNumber,
@@ -525,7 +532,8 @@ export class POSService {
         receiptNumber: deposit?.receiptNumber ?? null,
         totalMinor,
         totalMajor,
-        amountPaidMajor: amountPaid,
+        amountPaidMajor: takenMajor,
+        storeCreditMajor: creditMajor,
         balanceMajor,
         stockHeld,
         holdShortfalls,
@@ -543,7 +551,46 @@ export class POSService {
     let receiptId: string | null;
     let receiptNumber: string | null;
 
-    if (invoiceId) {
+    // Part (or all) from the customer's store credit, recorded first: if
+    // the balance falls short, the sale stops before any money is taken.
+    const creditMajor = this.storeCreditToUse(dto, totalMajor);
+    const restMajor = round2(totalMajor - creditMajor);
+    let creditPayment: Awaited<
+      ReturnType<POSService['recordTillPayment']>
+    > | null = null;
+    if (creditMajor > 0) {
+      creditPayment = await this.recordTillPayment(
+        companyId,
+        actor,
+        invoiceId,
+        orderId,
+        creditMajor,
+        'store_credit',
+        currency,
+        dto,
+      );
+      onPaymentRecorded();
+    }
+
+    if (creditPayment && restMajor <= 0) {
+      paymentId = creditPayment.paymentId;
+      receiptId = creditPayment.receiptId;
+      receiptNumber = creditPayment.receiptNumber;
+    } else if (creditPayment) {
+      const rest = await this.recordTillPayment(
+        companyId,
+        actor,
+        invoiceId,
+        orderId,
+        restMajor,
+        method,
+        currency,
+        dto,
+      );
+      paymentId = rest.paymentId;
+      receiptId = rest.receiptId;
+      receiptNumber = rest.receiptNumber;
+    } else if (invoiceId) {
       const recorded = await this.paymentService.recordInvoicePayment(
         {
           invoiceId,
@@ -684,7 +731,13 @@ export class POSService {
         storeId: dto.storeId,
         type: 'payment_received',
         title: 'POS Sale complete',
-        body: `${currency} ${totalMajor.toLocaleString()} via ${paymentMethodInSentence(method)} — Order #${order.orderNumber}`,
+        body: `${currency} ${totalMajor.toLocaleString()} via ${
+          creditMajor <= 0
+            ? paymentMethodInSentence(method)
+            : restMajor <= 0
+              ? 'store credit'
+              : `${paymentMethodInSentence(method)} and ${currency} ${creditMajor.toLocaleString()} store credit`
+        } — Order #${order.orderNumber}`,
         data: {
           orderId,
           orderNumber: order.orderNumber,
@@ -707,8 +760,71 @@ export class POSService {
       receiptNumber,
       totalMinor,
       totalMajor,
+      storeCreditMajor: creditMajor,
       currency,
       fulfillmentModel: 'stock_first' as const,
+    };
+  }
+
+  /**
+   * How much of a till sale the customer's store credit pays: what was
+   * asked, never more than is owed. Needs a customer on the sale; their
+   * balance itself is checked when the credit is spent.
+   */
+  private storeCreditToUse(dto: POSCheckoutInput, owedMajor: number) {
+    const asked = round2(Number(dto.storeCreditAmount ?? 0));
+    if (!(asked > 0)) return 0;
+    if (!dto.customerId) {
+      throw new BadRequestException(
+        'Pick the customer to pay with their store credit.',
+      );
+    }
+    return Math.min(asked, round2(owedMajor));
+  }
+
+  /** One payment at the till, against the invoice or, with none, the
+   * order. */
+  private async recordTillPayment(
+    companyId: string,
+    actor: User,
+    invoiceId: string | null,
+    orderId: string,
+    amountMajor: number,
+    method: 'cash' | 'pos' | 'bank_transfer' | 'store_credit',
+    currency: string,
+    dto: POSCheckoutInput,
+  ) {
+    if (invoiceId) {
+      const recorded = await this.paymentService.recordInvoicePayment(
+        {
+          invoiceId,
+          amount: amountMajor,
+          currency,
+          method,
+          reference: null,
+          meta: { channel: 'pos', paymentMethod: dto.paymentMethod },
+        },
+        companyId,
+        actor.id,
+      );
+      return {
+        paymentId: recorded.paymentId,
+        receiptId: recorded.receiptId ?? null,
+        receiptNumber: recorded.receipt?.receiptNumber ?? null,
+      };
+    }
+    // The POS notification is the richer one, so the generic "Order fully
+    // paid" one is skipped rather than sent twice.
+    const recorded = await this.paymentService.recordOrderPayment(
+      { orderId, amount: amountMajor, currency, method, reference: null },
+      companyId,
+      actor.id,
+      { skipNotification: true },
+    );
+    return {
+      paymentId: recorded.paymentId,
+      receiptId: recorded.receipt?.id ?? null,
+      receiptNumber: recorded.receipt?.receiptNumber ?? null,
     };
   }
 

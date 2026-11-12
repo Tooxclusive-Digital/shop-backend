@@ -49,6 +49,13 @@ export function paymentReceiptThermalTemplate() {
       <div class="value">{{payment.methodLabel}}</div>
     </div>
 
+    {{#if payment.storeCredit}}
+      <div class="row">
+        <div class="label">Paid with store credit</div>
+        <div class="value">{{payment.storeCredit}}</div>
+      </div>
+    {{/if}}
+
     {{#if payment.reference}}
       <div class="row">
         <div class="label">Reference</div>

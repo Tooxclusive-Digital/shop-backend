@@ -939,6 +939,94 @@ describe('POSService', () => {
 
   // ── Payment method mapping ────────────────────────────────────────────────────
 
+  describe('checkout — store credit', () => {
+    it('pays part from store credit first, then the rest by the chosen method', async () => {
+      // Total is ₦5,000 (mockIssuedInvoice).
+      const result: any = await service.checkout(
+        COMPANY,
+        {
+          ...baseDto,
+          customerId: 'customer-1',
+          storeCreditAmount: 1500,
+          paymentMethod: 'cash',
+        },
+        actor,
+      );
+
+      const calls = mockPaymentService.recordInvoicePayment.mock.calls;
+      expect(calls).toHaveLength(2);
+      expect(calls[0][0]).toEqual(
+        expect.objectContaining({ method: 'store_credit', amount: 1500 }),
+      );
+      expect(calls[1][0]).toEqual(
+        expect.objectContaining({ method: 'cash', amount: 3500 }),
+      );
+      expect(result.storeCreditMajor).toBe(1500);
+      expect(mockStock.fulfillOrderReservationsInTx).toHaveBeenCalled();
+    });
+
+    it('pays it all from store credit when the credit covers it, capped at the total', async () => {
+      const result: any = await service.checkout(
+        COMPANY,
+        { ...baseDto, customerId: 'customer-1', storeCreditAmount: 9000 },
+        actor,
+      );
+
+      const calls = mockPaymentService.recordInvoicePayment.mock.calls;
+      expect(calls).toHaveLength(1);
+      expect(calls[0][0]).toEqual(
+        expect.objectContaining({ method: 'store_credit', amount: 5000 }),
+      );
+      expect(result.storeCreditMajor).toBe(5000);
+    });
+
+    it('needs a customer, and takes nothing without one', async () => {
+      await expect(
+        service.checkout(
+          COMPANY,
+          { ...baseDto, storeCreditAmount: 1000 },
+          actor,
+        ),
+      ).rejects.toThrow(/Pick the customer/);
+      expect(mockPaymentService.recordInvoicePayment).not.toHaveBeenCalled();
+    });
+
+    it('payment_first: store credit and a deposit together, never more than the total', async () => {
+      const result: any = await service.checkout(
+        COMPANY,
+        {
+          ...baseDto,
+          customerId: 'customer-1',
+          fulfillmentModel: 'payment_first',
+          storeCreditAmount: 1000,
+          amountPaid: 2000,
+        },
+        actor,
+      );
+      const calls = mockPaymentService.recordInvoicePayment.mock.calls;
+      expect(calls.map((c) => [c[0].method, c[0].amount])).toEqual([
+        ['store_credit', 1000],
+        ['cash', 2000],
+      ]);
+      expect(result.amountPaidMajor).toBe(3000);
+      expect(result.balanceMajor).toBe(2000);
+
+      await expect(
+        service.checkout(
+          COMPANY,
+          {
+            ...baseDto,
+            customerId: 'customer-1',
+            fulfillmentModel: 'payment_first',
+            storeCreditAmount: 3000,
+            amountPaid: 3000,
+          },
+          actor,
+        ),
+      ).rejects.toThrow(/more than the order total/);
+    });
+  });
+
   describe('checkout — payment method', () => {
     it('maps pos_machine to "pos" when recording payment', async () => {
       await service.checkout(

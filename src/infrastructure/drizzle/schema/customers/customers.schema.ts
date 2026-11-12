@@ -7,6 +7,7 @@ import {
   index,
   uniqueIndex,
   text,
+  bigint,
 } from 'drizzle-orm/pg-core';
 import { companies } from '../companies/companies.schema';
 import { defaultId } from 'src/infrastructure/drizzle/id';
@@ -67,6 +68,15 @@ export const customers = pgTable(
     }),
 
     notes: text('notes'),
+
+    /**
+     * Store credit the customer holds, cached from store_credit_entries
+     * (the sum of their rows) and updated in the same transaction as each
+     * entry. In the store's default currency.
+     */
+    storeCreditMinor: bigint('store_credit_minor', { mode: 'number' })
+      .notNull()
+      .default(0),
 
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()

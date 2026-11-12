@@ -44,6 +44,9 @@ type CreateRefundInput = {
   /** Set when called from ReturnsService.processReturn — see
    * createRefundInTx's comment on what this changes. */
   returnId?: string;
+  /** 'store_credit': the value goes on the customer's store credit and no
+   * money leaves the store. The caller issues the credit. */
+  destination?: 'original' | 'store_credit';
 };
 
 /**
@@ -262,6 +265,7 @@ export class RefundsService {
         reason: input.reason,
         note: input.note ?? null,
         amountMinor,
+        destination: input.destination ?? 'original',
         restockLocationId:
           restockByVariant.size > 0 ? (input.restockLocationId ?? null) : null,
       })
@@ -314,14 +318,17 @@ export class RefundsService {
       toStatus: newStatus,
       actorUserId: user?.id ?? null,
       ipAddress: ip ?? null,
-      message: `Refund of ₦${(amountMinor / 100).toLocaleString('en-NG')} recorded${
-        input.note ? `: ${input.note}` : ''
-      } — reason: ${input.reason}${
+      message: `${
+        input.destination === 'store_credit'
+          ? `₦${(amountMinor / 100).toLocaleString('en-NG')} kept as store credit`
+          : `Refund of ₦${(amountMinor / 100).toLocaleString('en-NG')} recorded`
+      }${input.note ? `: ${input.note}` : ''} — reason: ${input.reason}${
         input.returnId ? ` (return ${input.returnId})` : ''
       }`,
       meta: {
         refundId: refund.id,
         amountMinor,
+        destination: input.destination ?? 'original',
         items: refundItemRows,
         returnId: input.returnId ?? null,
       },
@@ -416,13 +423,14 @@ export class RefundsService {
   ) {
     await this.cache.bumpCompanyVersion(result.order.companyId);
 
+    const toCredit = result.refund.destination === 'store_credit';
     this.notifications
       .create({
         companyId: result.order.companyId,
         storeId: result.order.storeId,
         type: 'order_cancelled',
-        title: 'Refund recorded',
-        body: `Order #${(result.order as any).orderNumber ?? orderId} — ₦${(result.refund.amountMinor / 100).toLocaleString('en-NG')} refunded`,
+        title: toCredit ? 'Store credit issued' : 'Refund recorded',
+        body: `Order #${(result.order as any).orderNumber ?? orderId} — ₦${(result.refund.amountMinor / 100).toLocaleString('en-NG')} ${toCredit ? 'kept as store credit' : 'refunded'}`,
         data: {
           orderId,
           orderNumber: (result.order as any).orderNumber ?? null,

@@ -91,6 +91,7 @@ export const ManagerPermissions = [
   'customers.create',
   'customers.update',
   'customers.delete',
+  'customers.credit.adjust',
 
   // Discounts / Promotions
   'discounts.read',

@@ -1143,6 +1143,8 @@ export class POSService {
           AND o.channel = 'pos'
           AND r.created_at >= ${from.toISOString()}::timestamptz
           AND r.created_at < ${to.toISOString()}::timestamptz
+          -- Kept as store credit: no money left the till.
+          AND r.destination <> 'store_credit'
         UNION ALL
         SELECT e.order_id,
                (SELECT COALESCE(SUM(p.amount_minor), 0)

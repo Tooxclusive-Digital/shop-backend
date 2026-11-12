@@ -1,4 +1,5 @@
 /// <reference types="jest" />
+import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AssistantToolsService } from 'src/domains/assistant/services/assistant-tools.service';
 import { DashboardCommerceAnalyticsService } from 'src/domains/analytics/services/dashboard-commerce-analytics.service';
@@ -76,6 +77,7 @@ const mockProducts = {
 const mockDiscountCodes = { list: jest.fn() };
 const mockShippingOptions = { list: jest.fn() };
 const mockTax = { list: jest.fn() };
+const mockStoreCredit = { lookup: jest.fn() };
 
 const mockProductContent = { generate: jest.fn() };
 const mockSeoGeneration = { generate: jest.fn() };
@@ -121,6 +123,7 @@ describe('AssistantToolsService', () => {
         { provide: DiscountCodesService, useValue: mockDiscountCodes },
         { provide: ShippingOptionsService, useValue: mockShippingOptions },
         { provide: TaxService, useValue: mockTax },
+        { provide: StoreCreditService, useValue: mockStoreCredit },
       ],
     }).compile();
 
@@ -767,10 +770,10 @@ describe('AssistantToolsService', () => {
         'Read and reply to contact form submissions',
       ],
       ['onboarding', 'Finish store setup (onboarding checklist)'],
-      // Not admin features at all — POS is a separate app and customer store
-      // credit does not exist here, so not-found is the correct answer.
+      // Not an admin feature: POS is a separate app, so not-found is the
+      // correct answer. (Store credit is, since docs/store-credit/plan.md.)
       ['pos', null],
-      ['customer store credit', null],
+      ['customer store credit', 'Give a customer store credit'],
       [
         'cancel subscription',
         'Change, upgrade or cancel your subscription plan',
@@ -797,6 +800,7 @@ describe('AssistantToolsService', () => {
       ['get_discount_codes', () => mockDiscountCodes.list],
       ['get_shipping_options', () => mockShippingOptions.list],
       ['get_tax_rates', () => mockTax.list],
+      ['get_customer_store_credit', () => mockStoreCredit.lookup],
     ])(
       '%s ignores model-supplied companyId/storeId and uses the authenticated scope',
       async (tool, getMock) => {

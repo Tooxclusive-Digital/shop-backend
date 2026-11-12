@@ -27,6 +27,7 @@ describe('store credit', () => {
   let credit: StoreCreditService;
   let paymentsService: PaymentService;
   let t: TwoTenants;
+  const emailSend = jest.fn().mockResolvedValue(undefined);
 
   const storeId = randomUUID();
   const rasak = randomUUID();
@@ -92,7 +93,14 @@ describe('store credit', () => {
     const db = drizzle(pool, { schema });
     const cache = { bumpCompanyVersion: async () => undefined };
     const audit = { logAction: async () => undefined };
-    credit = new StoreCreditService(db as any, audit as any, cache as any);
+    credit = new StoreCreditService(
+      db as any,
+      audit as any,
+      cache as any,
+      {
+        send: emailSend,
+      } as any,
+    );
 
     const quiet = { create: async () => undefined };
     paymentsService = Reflect.construct(PaymentService, [
@@ -128,8 +136,14 @@ describe('store credit', () => {
       [walkIn, 'Walk-in'],
     ]) {
       await pool.query(
-        `INSERT INTO customers (id, company_id, store_id, display_name) VALUES ($1, $2, $3, $4)`,
-        [id, t.a.companyId, storeId, name],
+        `INSERT INTO customers (id, company_id, store_id, display_name, billing_email) VALUES ($1, $2, $3, $4, $5)`,
+        [
+          id,
+          t.a.companyId,
+          storeId,
+          name,
+          `${name.replace(/\W/g, '').toLowerCase()}@example.test`,
+        ],
       );
     }
   });
@@ -153,6 +167,16 @@ describe('store credit', () => {
     );
 
     expect(res.entry.kind).toBe('money_received');
+    // The customer hears about it; the typed reason stays internal.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(emailSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toEmail: 'mrrasak@example.test',
+        amountMinor: 20_000_000,
+        balanceMinor: 20_000_000,
+        reason: 'Added by Ivory Lane',
+      }),
+    );
     expect(res.currency).toBe('NGN');
     expect(await balance(rasak)).toBe(20_000_000);
 
@@ -244,6 +268,13 @@ describe('store credit', () => {
     expect(res.fullyPaid).toBe(true);
     expect(res.creditedMinor).toBe(20_000_000);
     expect(await balance(rasak)).toBe(20_000_000);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(emailSend).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        reason: expect.stringMatching(/^Paid more than was owed on order SC-/),
+        amountMinor: 20_000_000,
+      }),
+    );
 
     // The payment is the money that came in, all of it.
     const { rows } = await pool.query(

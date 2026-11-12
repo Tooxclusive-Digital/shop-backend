@@ -242,6 +242,8 @@ export class ReturnsService {
       );
     }
 
+    // Emailed to the customer once the return is saved.
+    const creditEntryIds: string[] = [];
     const refundResult = await this.db.transaction(async (tx) => {
       const [ret] = await tx
         .select()
@@ -418,7 +420,7 @@ export class ReturnsService {
           destination === 'store_credit' &&
           refundRun.refund.amountMinor > 0
         ) {
-          await this.storeCredit.issueInTx(tx, {
+          const issued = await this.storeCredit.issueInTx(tx, {
             companyId,
             customerId: creditCustomerId!,
             amountMinor: refundRun.refund.amountMinor,
@@ -429,6 +431,7 @@ export class ReturnsService {
             note: ret.reason ?? 'Return',
             createdByUserId: user?.id ?? null,
           });
+          creditEntryIds.push(issued.entry.id);
         }
 
         // Record this line's share of the refund back on return_items,
@@ -614,6 +617,10 @@ export class ReturnsService {
     // order) already happened regardless; this only gates the refund-
     // specific notification.
     const actualRefundMinor = refundResult.refund?.refund.amountMinor ?? 0;
+
+    for (const id of creditEntryIds) {
+      void this.storeCredit.notifyIssued(companyId, id);
+    }
 
     if (actualRefundMinor > 0) {
       await this.refundsService.afterRefund(

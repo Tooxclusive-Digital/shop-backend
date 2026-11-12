@@ -39,6 +39,7 @@ const TOOL_PERMISSIONS: Record<string, string | null> = {
   get_discount_codes: 'discounts.read',
   get_shipping_options: 'shipping.zones.read',
   get_tax_rates: 'billing.taxes.read',
+  get_customer_store_credit: 'customers.read',
 };
 
 export function canUseTool(name: string, permissions: string[]) {

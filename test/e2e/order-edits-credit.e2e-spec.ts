@@ -205,6 +205,7 @@ describe('order edits held to what was paid', () => {
       db as any,
       audit as any,
       cache as any,
+      { send: async () => undefined } as any,
     );
     edits = new OrderEditsService(
       db as any,

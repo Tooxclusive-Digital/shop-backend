@@ -951,11 +951,20 @@ export class POSService {
 
   /**
    * Removes an order that failed mid-checkout before any payment existed.
-   * Nothing external has happened at that point (no stock movement, no
-   * payment, no points burned), so a hard delete is safe.
+   * No payment has been taken and no points burned, so a hard delete is
+   * safe, once the stock is given back: step 2's addItem reserves each
+   * line it adds on a Stock First order, so a sale that fails after one
+   * line went in (the next is out of stock, the invoice fails...) holds
+   * that stock. Deleting the order without releasing it left the stock
+   * held by an order nobody could find.
    */
   private async deleteAbortedOrder(companyId: string, orderId: string) {
     await this.db.transaction(async (tx) => {
+      await this.stock.releaseOrderReservationsInTx(tx, companyId, orderId);
+      await tx.execute(sql`
+        DELETE FROM inventory_reservations
+        WHERE company_id = ${companyId} AND order_id = ${orderId}
+      `);
       await tx.execute(sql`
         DELETE FROM invoice_lines
         WHERE invoice_id IN (

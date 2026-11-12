@@ -87,6 +87,7 @@ const mockNotifications = {
 const mockStock = {
   reserveForOrderInTx: jest.fn().mockResolvedValue(undefined),
   fulfillOrderReservationsInTx: jest.fn().mockResolvedValue(undefined),
+  releaseOrderReservationsInTx: jest.fn().mockResolvedValue(undefined),
 };
 
 const mockLedger = {
@@ -207,6 +208,7 @@ function resetMocks() {
 
   mockStock.reserveForOrderInTx.mockResolvedValue(undefined);
   mockStock.fulfillOrderReservationsInTx.mockResolvedValue(undefined);
+  mockStock.releaseOrderReservationsInTx.mockResolvedValue(undefined);
 
   mockLedger.logInTx.mockResolvedValue(undefined);
 
@@ -252,6 +254,39 @@ describe('POSService', () => {
       // deleteAbortedOrder runs its own transaction with raw DELETE statements
       expect(mockDb.transaction).toHaveBeenCalled();
       expect(mockTx.execute).toHaveBeenCalled();
+    });
+
+    it('gives back the stock the lines already added were holding', async () => {
+      // Two lines: the first went in (and reserved its stock), the
+      // second is out of stock.
+      mockManualOrders.addItem
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('Insufficient sellable stock'));
+
+      await expect(
+        service.checkout(
+          COMPANY,
+          {
+            ...baseDto,
+            items: [
+              { variantId: 'variant-1', quantity: 2, unitPrice: 2500 },
+              { variantId: 'variant-2', quantity: 1, unitPrice: 1000 },
+            ],
+          },
+          actor,
+        ),
+      ).rejects.toThrow('Insufficient sellable stock');
+
+      expect(mockStock.releaseOrderReservationsInTx).toHaveBeenCalledWith(
+        mockTx,
+        COMPANY,
+        ORDER_ID,
+      );
+      // Released before the order itself is deleted.
+      const releasedAt =
+        mockStock.releaseOrderReservationsInTx.mock.invocationCallOrder[0];
+      const firstDelete = mockTx.execute.mock.invocationCallOrder[0];
+      expect(releasedAt).toBeLessThan(firstDelete);
     });
 
     it('does not delete the order when failure happens after payment was recorded', async () => {

@@ -18,6 +18,7 @@ import { bookingTransferDueHtml } from '../templates/booking-transfer-due.html';
 import { confirmDispatchHtml } from '../templates/confirm-dispatch.html';
 import { contactNotificationHtml } from '../templates/contact-notification.html';
 import { depositReceivedHtml } from '../templates/deposit-received.html';
+import { storeCreditIssuedHtml } from '../templates/store-credit-issued.html';
 import { emailVerificationHtml } from '../templates/email-verification.html';
 import { feedbackHtml } from '../templates/feedback.html';
 import { followUpsDigestHtml } from '../templates/follow-ups-digest.html';
@@ -297,6 +298,18 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       depositPercent: 30,
       depositMinor: 600000,
       totalMinor: 2000000,
+    }),
+
+  storeCreditIssued: () =>
+    storeCreditIssuedHtml({
+      customerName: 'Tolu Bankole',
+      storeName: 'Ivory Lane',
+      currency: 'NGN',
+      amountMinor: 20000000,
+      balanceMinor: 21500000,
+      reason: 'Item removed from order SO-1042',
+      contactEmail: 'hello@ivorylane.test',
+      contactPhone: '+234 803 000 0000',
     }),
 
   emailVerification: () =>

@@ -170,7 +170,13 @@ export class OrderEditsService {
       const totalMinor = Number(after?.totalMinor ?? 0);
       const extraMinor = paidBefore - totalMinor;
 
-      if (extraMinor <= 0) return { result, creditedMinor: 0 };
+      if (extraMinor <= 0) {
+        return {
+          result,
+          creditedMinor: 0,
+          creditEntryId: null as string | null,
+        };
+      }
 
       if (!keep) {
         throw new BadRequestException({
@@ -188,7 +194,7 @@ export class OrderEditsService {
         );
       }
 
-      await this.storeCredit.issueInTx(tx, {
+      const issued = await this.storeCredit.issueInTx(tx, {
         companyId,
         customerId: before.customerId,
         amountMinor: extraMinor,
@@ -253,10 +259,17 @@ export class OrderEditsService {
         meta: { paidMinor: paidBefore, totalMinor, extraMinor },
       } as any);
 
-      return { result, creditedMinor: extraMinor };
+      return {
+        result,
+        creditedMinor: extraMinor,
+        creditEntryId: issued.entry.id as string | null,
+      };
     });
 
     await this.cache.bumpCompanyVersion(companyId);
-    return out;
+    if (out.creditEntryId) {
+      void this.storeCredit.notifyIssued(companyId, out.creditEntryId);
+    }
+    return { result: out.result, creditedMinor: out.creditedMinor };
   }
 }

@@ -1128,4 +1128,72 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
         'The app edits content and section arrangement \u2014 adding new section types is web-only.',
     },
   },
+  {
+    id: 'store_credit_add',
+    title: 'Give a customer store credit',
+    keywords: [
+      'store credit',
+      'add credit',
+      'customer credit',
+      'credit balance',
+      'overpaid',
+      'paid too much',
+      'keep as credit',
+      'adjust credit',
+    ],
+    route: '/customers',
+    steps: [
+      'Go to Customers (/customers) and open the customer.',
+      'In the summary card at the top, click the amount beside "Store credit". The Store credit window shows their balance and every change behind it.',
+      'Click "Adjust credit". Under "Change" choose "Add credit" (or "Take away credit"), enter the amount and a reason.',
+      'If the customer actually paid this money and it was never recorded (for example they overpaid before store credit existed), tick "The customer paid this money" and fill in "Paid by", "Received on" and, if you have one, a reference.',
+      'Click "Add credit".',
+    ],
+    gotchas:
+      'Only owners and managers see "Adjust credit". Ticking "The customer paid this money" also records the payment, so it shows in your cash reports; leave it unticked for goodwill or a correction. The customer gets an email saying how much was added and their new balance; the reason you type stays internal. Store credit belongs to one store: a customer of another store has their own balance.',
+    mobile: { available: false },
+  },
+  {
+    id: 'store_credit_keep_difference',
+    title: 'Keep money as store credit when an item is dropped or returned',
+    keywords: [
+      'store credit',
+      'dropped item',
+      'remove item paid order',
+      'customer changed mind',
+      'no refund',
+      'return as credit',
+      'keep difference',
+      'credit instead of refund',
+    ],
+    route: '/sales/orders',
+    steps: [
+      'Paid order, item not yet delivered: open the order (/sales/orders), and in Items press the bin (or the minus) on the item. Confirm "Keep as store credit": the item comes off, the order total drops and the difference goes on the customer\'s store credit.',
+      'Part-paid (lay-buy) order: if removing an item, lowering a quantity or adding a discount would take the order below what has been paid, you are asked whether to keep the difference as store credit. Choose "Keep as store credit" to go ahead; the order is then paid in full.',
+      'Already delivered: start a return from the order, then on Process return set the item\'s resolution to "Store credit" instead of "Refund".',
+      'Customer paid more than was owed: on "Record Payment", type the full amount received, then tick "Keep ₦X as the customer\'s store credit".',
+    ],
+    gotchas:
+      'The order needs a customer: credit is kept for them. No money is paid back in any of these; the order\'s Payments card shows what was "Kept as store credit". The customer gets an email with the amount and their balance.',
+    mobile: { available: false },
+  },
+  {
+    id: 'store_credit_spend',
+    title: 'Let a customer pay with their store credit',
+    keywords: [
+      'pay with store credit',
+      'use store credit',
+      'spend credit',
+      'redeem credit',
+      'store credit payment',
+    ],
+    route: '/sales/transaction',
+    steps: [
+      'At the till (Point of Sale, /sales/transaction): pick the customer for the sale, press pay, and in the payment window tick "Use store credit". The credit pays what it can and the rest is taken by Cash, Card or Transfer.',
+      'On an order or invoice: click "Record Payment" and choose "Store credit (₦X available)" as the method. The amount fills in with what the credit can pay; record the rest with another method.',
+    ],
+    gotchas:
+      'Store credit only shows when the sale or order has a customer who holds some. It can never pay more than is owed. The receipt for the rest of the payment shows the part "Paid with store credit".',
+    mobile: { available: false },
+  },
 ];

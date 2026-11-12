@@ -5,7 +5,7 @@ import {
   Inject,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, isNull, or, desc } from 'drizzle-orm';
+import { and, eq, isNull, or, desc, sql } from 'drizzle-orm';
 import { chromium } from 'playwright-chromium';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
@@ -289,6 +289,28 @@ export class PaymentReceiptService {
       ord = row ?? null;
     }
 
+    // A sale paid partly with store credit: the other payment's receipt
+    // says so, so the customer sees the whole of what they paid.
+    let storeCreditMinor = 0;
+    const paidOrderId = (p as any).orderId ?? (r as any).orderId ?? null;
+    if (paidOrderId && String((p as any).method) !== 'store_credit') {
+      const [row] = await this.db
+        .select({
+          sum: sql<string>`coalesce(sum(${payments.amountMinor}), 0)::text`,
+        })
+        .from(payments)
+        .where(
+          and(
+            eq(payments.companyId, companyId),
+            eq(payments.orderId, paidOrderId),
+            eq(payments.status, 'succeeded'),
+            sql`${payments.method}::text = 'store_credit'`,
+          ),
+        )
+        .execute();
+      storeCreditMinor = Number(row?.sum ?? 0);
+    }
+
     // company existence check (kept)
     const [co] = await this.db
       .select({ id: companies.id })
@@ -325,6 +347,10 @@ export class PaymentReceiptService {
         method: (p as any).method,
         methodLabel: customerPaymentMethodLabel(String((p as any).method)),
         reference: (p as any).reference ?? null,
+        storeCredit:
+          storeCreditMinor > 0
+            ? this.formatMinor(storeCreditMinor, currency)
+            : null,
       },
       invoice: inv
         ? {

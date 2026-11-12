@@ -13,16 +13,17 @@ import { ChatTurn } from '../input/chat-turn.type';
 import { PageContext } from '../input/page-context.type';
 
 const ADMIN_PAGE_REFERENCE = `Admin dashboard page reference (use these when a merchant asks "where can I find X" or "where do I go to do Y" — answer with the page name and path directly, don't call a tool for this):
-- Overview (home dashboard): /dashboard
+- Home (dashboard): /dashboard — Point of sale (the till): /sales/transaction
 - Products: /products — Collections: /collections — Bundles: /products/bundles — Reviews: /reviews — Barcodes: /barcodes
 - Orders: /sales/orders — Abandoned Carts: /sales/abandoned-carts — Payment Links: /sales/payment-links
-- Quotes: /sales/rfqs — Invoices: /sales/invoices — Payments Received: /sales/payments-received
+- Quotes: /sales/rfqs — Invoices: /sales/invoices
+- Finance — Payments (what customers paid; formerly Payments Received): /sales/payments-received — Payout: /wallet — Expenses: /sales/expenses
 - Customers: /customers
-- Inventory Overview: /inventory — Stock Movements: /inventory/movements — Transfers: /inventory/transfers — Dispatches: /inventory/dispatches
+- Inventory: /inventory — Stock Movements: /inventory/movements — Transfers: /inventory/transfers — Dispatches: /inventory/dispatches
 - Analytics: /analytics — Page analytics: /analytics/pages — Reports: /reports
 - Bookings — Services (with Categories, Add-ons and Staff as tabs): /bookings/services — Schedule (working hours, closures, appointments): /bookings/schedule — Booking location: /bookings/location
 - Campaigns: /marketing/campaigns — Credits (balance & top-ups): /marketing/credits — Loyalty: /loyalty
-- Files: /content/files — Blog posts: /content/blog
+- Files: /content/files — Blog: /content/blog
 - Shipping: /shipping — Locations: /settings/inventory/locations — Payment Methods: /settings/payment-methods — Tax Settings: /settings/tax-settings — Invoice Template: /settings/invoice-template — Integrations: /settings/integrations — API & Webhooks: /settings/developers
 - Online Store: /online-store
 - Billing/subscription plan (NOT credits — see Credits above): /billing

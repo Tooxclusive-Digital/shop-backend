@@ -1,3 +1,4 @@
+import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
 import { Injectable } from '@nestjs/common';
 import type OpenAI from 'openai';
 import { resolvePreset, Preset } from 'src/infrastructure/utils/resolve-preset';
@@ -466,6 +467,24 @@ export const ASSISTANT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[
     {
       type: 'function',
       function: {
+        name: 'get_customer_store_credit',
+        description:
+          "Look up customers' store credit: money the store holds for a customer to spend on their next purchase (from returns, items dropped from paid orders, overpayments, or added by hand). Give a name, email or phone to see that customer's balance and latest changes; omit it to list who holds credit and the total the store owes in credit.",
+        parameters: {
+          type: 'object',
+          properties: {
+            customer: {
+              type: 'string',
+              description:
+                'Customer name, email or phone to search for. Omit to list everyone holding credit.',
+            },
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
         name: 'get_discount_codes',
         description:
           'List the discount and coupon codes for this store, including whether each is active. Use for questions about current discounts, promo codes or coupons.',
@@ -532,6 +551,7 @@ export class AssistantToolsService {
     private readonly discountCodes: DiscountCodesService,
     private readonly shippingOptions: ShippingOptionsService,
     private readonly tax: TaxService,
+    private readonly storeCredit: StoreCreditService,
   ) {}
 
   private toRange(range?: string) {
@@ -956,6 +976,15 @@ export class AssistantToolsService {
           search: args.search ? String(args.search) : undefined,
           limit,
         });
+      }
+
+      case 'get_customer_store_credit': {
+        return this.storeCredit.lookup(
+          scope.companyId,
+          scope.storeId,
+          args.customer ? String(args.customer) : null,
+          args.customer ? 5 : 10,
+        );
       }
 
       case 'get_discount_codes': {

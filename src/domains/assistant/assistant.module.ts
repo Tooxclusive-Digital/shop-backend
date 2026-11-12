@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { StoreCreditModule } from 'src/domains/customers/store-credit/store-credit.module';
 import { AnalyticsModule } from 'src/domains/analytics/analytics.module';
 import { InventoryModule } from 'src/domains/commerce/inventory/inventory.module';
 import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
@@ -30,6 +31,7 @@ import { CategoryContentGenerationService } from './services/category-content-ge
     LoyaltyModule,
     CampaignsModule,
     CustomersModule,
+    StoreCreditModule,
     CatalogModule,
     DiscountsModule,
     ShippingModule,

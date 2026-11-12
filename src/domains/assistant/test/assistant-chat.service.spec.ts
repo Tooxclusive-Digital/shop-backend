@@ -27,6 +27,7 @@ const EVERY_PERMISSION = [
   'discounts.read',
   'shipping.zones.read',
   'billing.taxes.read',
+  'customers.read',
 ];
 
 const mockCreate = jest.fn();

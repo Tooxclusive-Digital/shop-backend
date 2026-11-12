@@ -60,6 +60,10 @@ export type POSCheckoutInput = {
    * (InventoryStockService.holdOrderStockInTx). */
   holdStock?: boolean;
 
+  /** Paid from the customer's store credit (major units), before the rest
+   * by paymentMethod. Needs customerId. */
+  storeCreditAmount?: number;
+
   /** Client-generated UUID, set only by the mobile till's offline queue
    * (generated the moment the cashier taps "Complete sale", before the
    * request is even attempted). A retried sync for the same queued sale

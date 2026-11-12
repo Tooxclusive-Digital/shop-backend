@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, ilike, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -19,6 +19,7 @@ import type { StoreCreditKind } from 'src/infrastructure/drizzle/schema/customer
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { User } from 'src/domains/iam/types/user.type';
+import { StoreCreditIssuedNotificationService } from 'src/domains/notification/email/services/store-credit-issued.service';
 
 type Tx = db;
 
@@ -84,7 +85,69 @@ export class StoreCreditService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly audit: AuditLogService,
     private readonly cache: CacheService,
+    private readonly issuedEmail: StoreCreditIssuedNotificationService,
   ) {}
+
+  /**
+   * Emails the customer that credit was added (call once the entry is
+   * committed). Never throws: a failed email mustn't undo the credit.
+   * Credit added by hand says only who added it, since the reason typed
+   * may be an internal note.
+   */
+  async notifyIssued(companyId: string, entryId: string) {
+    try {
+      const [row] = await this.db
+        .select({
+          entry: storeCreditEntries,
+          name: customers.displayName,
+          email: customers.billingEmail,
+          bounced: customers.emailBounced,
+          balanceMinor: customers.storeCreditMinor,
+          storeName: stores.name,
+          orderNumber: orders.orderNumber,
+        })
+        .from(storeCreditEntries)
+        .innerJoin(customers, eq(customers.id, storeCreditEntries.customerId))
+        .leftJoin(stores, eq(stores.id, storeCreditEntries.storeId))
+        .leftJoin(orders, eq(orders.id, storeCreditEntries.orderId))
+        .where(
+          and(
+            eq(storeCreditEntries.companyId, companyId),
+            eq(storeCreditEntries.id, entryId),
+          ),
+        )
+        .execute();
+      if (!row?.email || row.bounced) return;
+      const e = row.entry;
+      if (Number(e.amountMinor) <= 0) return;
+
+      const order = row.orderNumber ? `order ${row.orderNumber}` : 'your order';
+      const reason =
+        e.kind === 'return'
+          ? `Return on ${order}`
+          : e.kind === 'dropped_item'
+            ? `Item removed from ${order}`
+            : e.kind === 'order_reduced'
+              ? `${order.charAt(0).toUpperCase()}${order.slice(1)} reduced below what you paid`
+              : e.kind === 'overpaid'
+                ? `Paid more than was owed on ${order}`
+                : `Added by ${row.storeName ?? 'the store'}`;
+
+      await this.issuedEmail.send({
+        companyId,
+        storeId: e.storeId,
+        storeName: row.storeName ?? undefined,
+        toEmail: row.email,
+        customerName: row.name,
+        currency: e.currency,
+        amountMinor: Number(e.amountMinor),
+        balanceMinor: Number(row.balanceMinor ?? 0),
+        reason,
+      });
+    } catch (err) {
+      console.error('Store credit email failed:', err);
+    }
+  }
 
   /** The customer, locked for the rest of the transaction, with the
    * currency their credit is held in. */
@@ -285,6 +348,91 @@ export class StoreCreditService {
   }
 
   /**
+   * For Zuri: customers' store credit by name, email or phone, each with
+   * their latest changes. With no search, who holds credit (largest
+   * first) and the total the store owes in credit. Major units.
+   */
+  async lookup(
+    companyId: string,
+    storeId: string | null | undefined,
+    search?: string | null,
+    limit = 5,
+  ) {
+    const term = search?.trim();
+    const where = and(
+      eq(customers.companyId, companyId),
+      storeId ? eq(customers.storeId, storeId) : undefined,
+      term
+        ? or(
+            ilike(customers.displayName, `%${term}%`),
+            ilike(customers.billingEmail, `%${term}%`),
+            ilike(customers.phone, `%${term}%`),
+          )
+        : gt(customers.storeCreditMinor, 0),
+    );
+
+    const rows = await this.db
+      .select({
+        id: customers.id,
+        name: customers.displayName,
+        storeId: customers.storeId,
+        balanceMinor: customers.storeCreditMinor,
+      })
+      .from(customers)
+      .where(where)
+      .orderBy(desc(customers.storeCreditMinor))
+      .limit(Math.min(Math.max(limit, 1), 20))
+      .execute();
+
+    const out: Array<{
+      customer: string;
+      balance: number;
+      currency: string;
+      recent: Array<{
+        date: Date;
+        kind: string;
+        amount: number;
+        orderNumber: string | null;
+        by: string | null;
+      }>;
+    }> = [];
+    for (const r of rows) {
+      const h = await this.history(companyId, r.id, 5);
+      out.push({
+        customer: r.name,
+        balance: Number(r.balanceMinor ?? 0) / 100,
+        currency: h.currency,
+        recent: h.entries.map((e) => ({
+          date: e.createdAt,
+          kind: e.kind,
+          amount: Number(e.amountMinor) / 100,
+          orderNumber: e.orderNumber,
+          by: e.createdByName,
+        })),
+      });
+    }
+
+    if (term) return { customers: out };
+
+    const [{ total }] = await this.db
+      .select({
+        total: sql<string>`coalesce(sum(${customers.storeCreditMinor}), 0)::text`,
+      })
+      .from(customers)
+      .where(
+        and(
+          eq(customers.companyId, companyId),
+          storeId ? eq(customers.storeId, storeId) : undefined,
+        ),
+      )
+      .execute();
+    return {
+      totalOutstanding: Number(total ?? 0) / 100,
+      customersWithCredit: out,
+    };
+  }
+
+  /**
    * Adds or takes away credit by hand, with a reason. Adding "money
    * received" also records the payment the customer made, so the money
    * shows in cash and bank reports, not only on their balance.
@@ -357,6 +505,9 @@ export class StoreCreditService {
     });
 
     await this.cache.bumpCompanyVersion(companyId);
+    if (input.direction === 'add') {
+      void this.notifyIssued(companyId, result.entry.id);
+    }
     await this.audit.logAction({
       action: 'update',
       entity: 'customer',

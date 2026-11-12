@@ -170,6 +170,16 @@ export class POSCheckoutDto {
   holdStock?: boolean;
 
   /**
+   * Paid from the customer's store credit (major units), before the rest
+   * by paymentMethod. Needs customerId; capped at what's owed, and the
+   * balance is checked when it's spent (docs/store-credit/plan.md).
+   */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  storeCreditAmount?: number;
+
+  /**
    * Set only by the mobile till's offline queue — see
    * POSCheckoutInput.idempotencyKey for the full explanation. A live
    * (online) checkout omits this entirely.

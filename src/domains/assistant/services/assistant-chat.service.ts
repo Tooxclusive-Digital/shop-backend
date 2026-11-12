@@ -17,7 +17,7 @@ const ADMIN_PAGE_REFERENCE = `Admin dashboard page reference (use these when a m
 - Products: /products — Collections: /collections — Bundles: /products/bundles — Reviews: /reviews — Barcodes: /barcodes
 - Orders: /sales/orders — Abandoned Carts: /sales/abandoned-carts — Payment Links: /sales/payment-links
 - Quotes: /sales/rfqs — Invoices: /sales/invoices
-- Finance — Transactions (payments customers made; formerly Payments Received): /sales/payments-received — Payout: /wallet — Expenses: /sales/expenses
+- Finance — Payments (what customers paid; formerly Payments Received): /sales/payments-received — Payout: /wallet — Expenses: /sales/expenses
 - Customers: /customers
 - Inventory: /inventory — Stock Movements: /inventory/movements — Transfers: /inventory/transfers — Dispatches: /inventory/dispatches
 - Analytics: /analytics — Page analytics: /analytics/pages — Reports: /reports

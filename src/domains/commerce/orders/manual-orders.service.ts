@@ -403,8 +403,9 @@ export class ManualOrdersService {
     discount: { type: 'flat' | 'percent'; value: number },
     actor?: User,
     ip?: string,
+    ctx?: { tx?: TxOrDb },
   ) {
-    const result = await this.db.transaction(async (tx) => {
+    const run = async (tx: TxOrDb) => {
       const [ord] = await tx
         .select()
         .from(orders)
@@ -462,8 +463,9 @@ export class ManualOrdersService {
         .execute();
 
       return updated;
-    });
+    };
 
+    const result = ctx?.tx ? await run(ctx.tx) : await this.db.transaction(run);
     await this.cache.bumpCompanyVersion(companyId);
     return result;
   }
@@ -1224,7 +1226,7 @@ export class ManualOrdersService {
     input: UpdateManualOrderItemInput,
     actor?: User,
     ip?: string,
-    ctx?: { tx?: TxOrDb },
+    ctx?: { tx?: TxOrDb; allowPaid?: boolean },
   ) {
     const outerTx = ctx?.tx;
 
@@ -1243,7 +1245,11 @@ export class ManualOrdersService {
           `Cannot modify items on a ${ord.status} order`,
         );
       }
-      assertOrderTotalsEditable(ord.status);
+      // A paid order changes only through the store-credit flow
+      // (OrderEditsService), which keeps what was paid.
+      if (!(ctx?.allowPaid && ord.status === 'paid')) {
+        assertOrderTotalsEditable(ord.status);
+      }
       if (!ord) throw new NotFoundException('Order not found');
       if (!this.isEditableStatus(ord.status)) {
         throw new BadRequestException('Order is not editable');
@@ -1427,7 +1433,7 @@ export class ManualOrdersService {
     itemId: string,
     actor?: User,
     ip?: string,
-    ctx?: { tx?: TxOrDb },
+    ctx?: { tx?: TxOrDb; allowPaid?: boolean },
   ) {
     const outerTx = ctx?.tx;
 
@@ -1444,7 +1450,11 @@ export class ManualOrdersService {
           `Cannot modify items on a ${ord.status} order`,
         );
       }
-      assertOrderTotalsEditable(ord.status);
+      // A paid order changes only through the store-credit flow
+      // (OrderEditsService), which keeps what was paid.
+      if (!(ctx?.allowPaid && ord.status === 'paid')) {
+        assertOrderTotalsEditable(ord.status);
+      }
       if (!ord) throw new NotFoundException('Order not found');
       if (!this.isEditableStatus(ord.status)) {
         throw new BadRequestException('Order is not editable');
@@ -1670,7 +1680,7 @@ export class ManualOrdersService {
     },
     actor?: User,
     ip?: string,
-    ctx?: { tx?: TxOrDb },
+    ctx?: { tx?: TxOrDb; allowPaid?: boolean },
   ) {
     const outerTx = ctx?.tx;
 
@@ -1690,7 +1700,11 @@ export class ManualOrdersService {
           `Cannot modify items on a ${ord.status} order`,
         );
       }
-      assertOrderTotalsEditable(ord.status);
+      // A paid order changes only through the store-credit flow
+      // (OrderEditsService), which keeps what was paid.
+      if (!(ctx?.allowPaid && ord.status === 'paid')) {
+        assertOrderTotalsEditable(ord.status);
+      }
       if (!this.isEditableStatus(ord.status)) {
         throw new BadRequestException('Order is not editable');
       }
@@ -1800,7 +1814,7 @@ export class ManualOrdersService {
     itemId: string,
     actor?: User,
     ip?: string,
-    ctx?: { tx?: TxOrDb },
+    ctx?: { tx?: TxOrDb; allowPaid?: boolean },
   ) {
     const outerTx = ctx?.tx;
 
@@ -1818,7 +1832,11 @@ export class ManualOrdersService {
           `Cannot modify items on a ${ord.status} order`,
         );
       }
-      assertOrderTotalsEditable(ord.status);
+      // A paid order changes only through the store-credit flow
+      // (OrderEditsService), which keeps what was paid.
+      if (!(ctx?.allowPaid && ord.status === 'paid')) {
+        assertOrderTotalsEditable(ord.status);
+      }
       if (!this.isEditableStatus(ord.status)) {
         throw new BadRequestException('Order is not editable');
       }

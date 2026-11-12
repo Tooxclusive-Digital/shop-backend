@@ -99,6 +99,8 @@ export const PermissionKeys = [
   'customers.create',
   'customers.update',
   'customers.delete',
+  // Add or take away store credit by hand (docs/store-credit/plan.md).
+  'customers.credit.adjust',
 
   // Discounts / Promotions
   'discounts.read', // read discount data (e.g. applying a code at checkout) — not the discounts management page

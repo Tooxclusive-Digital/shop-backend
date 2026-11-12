@@ -274,9 +274,17 @@ export class OrdersController extends BaseController {
     @Body()
     dto: {
       amount: number;
-      method: 'bank_transfer' | 'cash' | 'card_manual' | 'other' | 'gateway';
+      method:
+        | 'bank_transfer'
+        | 'cash'
+        | 'card_manual'
+        | 'other'
+        | 'gateway'
+        | 'store_credit';
       reference?: string;
       note?: string;
+      /** Keep anything paid beyond the balance as store credit. */
+      creditExtra?: boolean;
     },
   ) {
     return this.orders.recordPayment(user.companyId, id, dto, user.id);

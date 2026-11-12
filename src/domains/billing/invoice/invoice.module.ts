@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { StoreCreditModule } from 'src/domains/customers/store-credit/store-credit.module';
 import { InvoiceService } from './invoice.service';
 import { InvoiceReportService } from 'src/domains/reports/services/invoice-report.service';
 import { InvoiceTemplatesModule } from './invoice-templates/invoice-templates.module';
@@ -29,7 +30,7 @@ import { InventoryLedgerService } from 'src/domains/commerce/inventory/services/
     ZohoService,
     ZohoCommonHelper,
   ],
-  imports: [InvoiceTemplatesModule],
+  imports: [InvoiceTemplatesModule, StoreCreditModule],
   exports: [
     InvoiceService,
     InvoiceReportService,

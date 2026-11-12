@@ -23,6 +23,7 @@ import { RefundsService } from './refunds.service';
 import { ManualOrdersService } from './manual-orders.service';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
+import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
 
 // Local convention, matching manual-orders.service.ts and
 // refunds.service.ts — Drizzle's transaction callback type isn't
@@ -40,7 +41,9 @@ type ProcessReturnLine = {
   disposition: 'restocked' | 'missing' | 'discarded' | 'other';
   /** Required when disposition = 'restocked'. */
   restockLocationId?: string;
-  resolution: 'refund' | 'exchange' | 'none';
+  /** 'store_credit' settles the line like a refund, but its value goes on
+   * the customer's store credit instead of back to them. */
+  resolution: 'refund' | 'exchange' | 'store_credit' | 'none';
   /** Required when resolution = 'exchange' — what the customer gets
    * instead. */
   exchange?: { variantId: string; quantity: number };
@@ -70,6 +73,7 @@ export class ReturnsService {
     private readonly manualOrdersService: ManualOrdersService,
     private readonly stock: InventoryStockService,
     private readonly ledger: InventoryLedgerService,
+    private readonly storeCredit: StoreCreditService,
   ) {}
 
   // ─────────────────────────────────────────────
@@ -293,9 +297,27 @@ export class ReturnsService {
       // different lines on the same return can restock to different
       // locations.
       const refundGroups = new Map<
-        string, // restockLocationId, or "" for "no restock"
+        string, // "<destination>|<restockLocationId or empty for no restock>"
         { orderItemId: string; quantity: number; restock: boolean }[]
       >();
+
+      // Store credit goes to the order's customer, so there must be one.
+      let creditCustomerId: string | null = null;
+      if (input.items.some((i) => i.resolution === 'store_credit')) {
+        const [ord] = await tx
+          .select({ customerId: orders.customerId })
+          .from(orders)
+          .where(
+            and(eq(orders.companyId, companyId), eq(orders.id, ret.orderId)),
+          )
+          .execute();
+        creditCustomerId = ord?.customerId ?? null;
+        if (!creditCustomerId) {
+          throw new BadRequestException(
+            'Add a customer to this order before keeping a return as store credit.',
+          );
+        }
+      }
 
       // Exchange-resolution lines — restocking the returned item is
       // independent of resolution (disposition alone decides it), but
@@ -326,8 +348,13 @@ export class ReturnsService {
         // still needs to go back on the shelf.
         const restock = item.disposition === 'restocked';
 
-        if (item.resolution === 'refund') {
-          const key = restock ? item.restockLocationId! : '';
+        if (
+          item.resolution === 'refund' ||
+          item.resolution === 'store_credit'
+        ) {
+          const destination =
+            item.resolution === 'store_credit' ? 'store_credit' : 'original';
+          const key = `${destination}|${restock ? item.restockLocationId! : ''}`;
           const group = refundGroups.get(key) ?? [];
           group.push({
             orderItemId: line.orderItemId,
@@ -359,8 +386,12 @@ export class ReturnsService {
       } | null = null;
       let totalRefundedMinor = 0;
 
-      for (const [restockLocationId, items] of refundGroups) {
+      for (const [groupKey, items] of refundGroups) {
         if (items.length === 0) continue; // defensive — every group here holds only refund-resolution lines
+        const [destination, restockLocationId] = groupKey.split('|') as [
+          'original' | 'store_credit',
+          string,
+        ];
         const refundRun = await this.refundsService.createRefundInTx(
           tx,
           companyId,
@@ -375,12 +406,30 @@ export class ReturnsService {
             note: ret.note ?? undefined,
             restockLocationId: restockLocationId || undefined,
             returnId: ret.id,
+            destination,
           },
           user,
           ip,
         );
         combinedRefund = refundRun;
         totalRefundedMinor += refundRun.refund.amountMinor;
+
+        if (
+          destination === 'store_credit' &&
+          refundRun.refund.amountMinor > 0
+        ) {
+          await this.storeCredit.issueInTx(tx, {
+            companyId,
+            customerId: creditCustomerId!,
+            amountMinor: refundRun.refund.amountMinor,
+            kind: 'return',
+            currency: refundRun.order.currency,
+            orderId: ret.orderId,
+            returnId: ret.id,
+            note: ret.reason ?? 'Return',
+            createdByUserId: user?.id ?? null,
+          });
+        }
 
         // Record this line's share of the refund back on return_items,
         // matching the plan's refundAmountMinor column — best-effort

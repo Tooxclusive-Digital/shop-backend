@@ -30,6 +30,7 @@ export * from './schema/enum.schema';
 export * from './schema/customers/customers.schema';
 export * from './schema/customers/customer-addresses.schema';
 export * from './schema/customers/customer-credentials.schema';
+export * from './schema/customers/store-credit-entries.schema';
 
 // ---------------------------------------------------------
 //  STORES (multi-storefront support)

@@ -46,10 +46,13 @@ export const returnItems = pgTable(
       () => inventoryLocations.id,
       { onDelete: 'set null' },
     ),
-    // 'exchange' is reserved for Phase 3 (exchange_items) — this phase
-    // only ever writes 'refund' or 'none'.
-    resolution: text('resolution').$type<'refund' | 'exchange' | 'none'>(),
-    // This line's share of the refund, only set when resolution = 'refund'.
+    // 'store_credit': the line's value went on the customer's store
+    // credit instead of back to them (docs/store-credit/plan.md).
+    resolution: text('resolution').$type<
+      'refund' | 'exchange' | 'store_credit' | 'none'
+    >(),
+    // This line's share of the refund, set when resolution is 'refund' or
+    // 'store_credit'.
     refundAmountMinor: bigint('refund_amount_minor', { mode: 'number' }),
 
     createdAt: timestamp('created_at', { withTimezone: true })

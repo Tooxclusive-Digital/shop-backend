@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { StoreCreditModule } from 'src/domains/customers/store-credit/store-credit.module';
 import { OrdersService } from './orders.service';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { InventoryLocationsService } from '../inventory/services/inventory-locations.service';
@@ -23,7 +24,12 @@ import { PaymentModule } from 'src/domains/billing/payment/payment.module';
 import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
 
 @Module({
-  imports: [NotificationModule, PaymentModule, LoyaltyModule],
+  imports: [
+    NotificationModule,
+    PaymentModule,
+    LoyaltyModule,
+    StoreCreditModule,
+  ],
   providers: [
     OrdersService,
     POSService,

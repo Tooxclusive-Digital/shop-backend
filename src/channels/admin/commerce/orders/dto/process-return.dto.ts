@@ -31,8 +31,10 @@ export class ProcessReturnLineItemDto {
   @IsUUID()
   restockLocationId?: string;
 
-  @IsEnum(['refund', 'exchange', 'none'])
-  resolution!: 'refund' | 'exchange' | 'none';
+  /** 'store_credit' keeps the line's value as the customer's store
+   * credit instead of giving the money back. */
+  @IsEnum(['refund', 'exchange', 'store_credit', 'none'])
+  resolution!: 'refund' | 'exchange' | 'store_credit' | 'none';
 
   /** Required when resolution is "exchange" — what the customer gets
    * instead of the returned item. */

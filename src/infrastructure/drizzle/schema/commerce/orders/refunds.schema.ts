@@ -56,6 +56,14 @@ export const refunds = pgTable(
 
     amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
 
+    // Where the money went: back to the customer ('original', the
+    // merchant paid it out themselves) or onto their store credit
+    // ('store_credit'), in which case no money left the store.
+    destination: text('destination')
+      .$type<'original' | 'store_credit'>()
+      .notNull()
+      .default('original'),
+
     // Where the returned stock went back to. Nullable — a refund can be
     // issued with nothing physically returned (e.g. a price adjustment,
     // or goods too damaged to restock), in which case no inventory

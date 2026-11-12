@@ -1,5 +1,6 @@
 // src/modules/billing/invoice/dto/record-invoice-payment.dto.ts
 import {
+  IsBoolean,
   IsIn,
   IsNumber,
   IsOptional,
@@ -25,8 +26,14 @@ export class RecordInvoicePaymentDto {
   @Length(3, 8)
   currency!: string;
 
-  @IsIn(['bank_transfer', 'cash', 'card_manual', 'other'])
-  method!: 'bank_transfer' | 'cash' | 'card_manual' | 'other';
+  @IsIn(['bank_transfer', 'cash', 'card_manual', 'other', 'store_credit'])
+  method!: 'bank_transfer' | 'cash' | 'card_manual' | 'other' | 'store_credit';
+
+  /** Keep anything paid beyond the balance as the customer's store credit
+   * instead of refusing it. */
+  @IsOptional()
+  @IsBoolean()
+  creditExtra?: boolean;
 
   @IsOptional()
   @IsString()

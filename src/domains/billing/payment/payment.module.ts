@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { StoreCreditModule } from 'src/domains/customers/store-credit/store-credit.module';
 import { PaymentService } from './services/payment.service';
 import { InvoiceService } from '../invoice/invoice.service';
 import { InvoiceTotalsService } from '../invoice/invoice-totals.service';
@@ -22,7 +23,7 @@ import { InventoryLocationsService } from 'src/domains/commerce/inventory/servic
 import { InventoryLedgerService } from 'src/domains/commerce/inventory/services/inventory-ledger.service';
 
 @Module({
-  imports: [HttpModule, LoyaltyModule],
+  imports: [HttpModule, LoyaltyModule, StoreCreditModule],
   providers: [
     PaymentService,
     InvoiceService,

@@ -9,6 +9,7 @@ import {
   SetMetadata,
   Post,
   UseInterceptors,
+  Ip,
 } from '@nestjs/common';
 import { User } from 'src/domains/iam/types/user.type';
 import {
@@ -25,11 +26,16 @@ import { AdminCustomersService } from 'src/domains/customers/admin-customers.ser
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { Audit } from '../audit/audit.decorator';
+import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
+import { AdjustStoreCreditDto } from './dto/adjust-store-credit.dto';
 
 @Controller('admin/customers')
 @UseGuards(JwtAuthGuard)
 export class AdminCustomersController extends BaseController {
-  constructor(private readonly adminCustomers: AdminCustomersService) {
+  constructor(
+    private readonly adminCustomers: AdminCustomersService,
+    private readonly storeCredit: StoreCreditService,
+  ) {
     super();
   }
 
@@ -124,6 +130,28 @@ export class AdminCustomersController extends BaseController {
   @SetMetadata('permissions', ['customers.read'])
   get(@CurrentUser() user: User, @Param('customerId') customerId: string) {
     return this.adminCustomers.getCustomer(user.companyId, customerId);
+  }
+
+  /** The customer's store credit balance and every change behind it. */
+  @Get(':customerId/store-credit')
+  @SetMetadata('permissions', ['customers.read'])
+  storeCreditHistory(
+    @CurrentUser() user: User,
+    @Param('customerId') customerId: string,
+  ) {
+    return this.storeCredit.history(user.companyId, customerId);
+  }
+
+  /** Adds or takes away store credit by hand (owners and managers). */
+  @Post(':customerId/store-credit/adjust')
+  @SetMetadata('permissions', ['customers.credit.adjust'])
+  adjustStoreCredit(
+    @CurrentUser() user: User,
+    @Param('customerId') customerId: string,
+    @Body() dto: AdjustStoreCreditDto,
+    @Ip() ip: string,
+  ) {
+    return this.storeCredit.adjust(user.companyId, customerId, dto, user, ip);
   }
 
   @Patch(':customerId')

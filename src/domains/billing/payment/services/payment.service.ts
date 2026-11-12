@@ -56,6 +56,7 @@ import {
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
+import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
 import { DomainEvents } from 'src/infrastructure/events/domain-events';
 
 function sanitizeFileName(name: string) {
@@ -98,7 +99,90 @@ export class PaymentService {
     private readonly stock: InventoryStockService,
     private readonly notificationPrefs: NotificationPreferencesService,
     private readonly events: DomainEvents,
+    private readonly storeCredit: StoreCreditService,
   ) {}
+
+  /**
+   * How a payment meets store credit (docs/store-credit/plan.md), checked
+   * before anything is written:
+   * - paid with store credit: needs a customer, and can't be more than is
+   *   owed (their balance is checked when it's spent);
+   * - more than is owed: refused, unless the person chose to keep the
+   *   extra as the customer's store credit (creditExtra).
+   * Returns the part that settles what's owed and the part kept as credit.
+   */
+  private planStoreCredit(p: {
+    method: string;
+    requestedMinor: number;
+    remainingMinor: number;
+    customerId: string | null;
+    creditExtra?: boolean;
+    exceedsMessage: string;
+  }) {
+    if (p.method === 'store_credit' && !p.customerId) {
+      throw new BadRequestException(
+        'Add a customer to this order to pay with their store credit.',
+      );
+    }
+    if (p.requestedMinor <= p.remainingMinor) {
+      return { appliedMinor: p.requestedMinor, extraMinor: 0 };
+    }
+    if (!p.creditExtra || p.method === 'store_credit') {
+      throw new BadRequestException(p.exceedsMessage);
+    }
+    if (!p.customerId) {
+      throw new BadRequestException(
+        'Add a customer to this order to keep the extra as their store credit.',
+      );
+    }
+    return {
+      appliedMinor: p.remainingMinor,
+      extraMinor: p.requestedMinor - p.remainingMinor,
+    };
+  }
+
+  /** After the payment row exists: spends the credit it was paid with, or
+   * keeps what was paid beyond the balance as credit. */
+  private async applyStoreCreditInTx(
+    tx: any,
+    p: {
+      companyId: string;
+      customerId: string | null;
+      method: string;
+      paymentId: string;
+      orderId: string | null;
+      currency: string;
+      appliedMinor: number;
+      extraMinor: number;
+      userId: string;
+    },
+  ) {
+    if (!p.customerId) return;
+    if (p.method === 'store_credit') {
+      await this.storeCredit.spendInTx(tx, {
+        companyId: p.companyId,
+        customerId: p.customerId,
+        amountMinor: p.appliedMinor,
+        currency: p.currency,
+        orderId: p.orderId,
+        paymentId: p.paymentId,
+        createdByUserId: p.userId,
+      });
+    }
+    if (p.extraMinor > 0) {
+      await this.storeCredit.issueInTx(tx, {
+        companyId: p.companyId,
+        customerId: p.customerId,
+        amountMinor: p.extraMinor,
+        kind: 'overpaid',
+        currency: p.currency,
+        orderId: p.orderId,
+        paymentId: p.paymentId,
+        note: 'Paid more than was owed',
+        createdByUserId: p.userId,
+      });
+    }
+  }
 
   /**
    * Run inside every path that records money against an order, before the
@@ -264,7 +348,13 @@ export class PaymentService {
       storeId?: string | null;
       amountMinor: number;
       currency: string;
-      method: 'bank_transfer' | 'gateway' | 'cash' | 'card_manual' | 'other';
+      method:
+        | 'bank_transfer'
+        | 'gateway'
+        | 'cash'
+        | 'card_manual'
+        | 'other'
+        | 'store_credit';
       paidAt: string | null;
       /** Fallback recipient — e.g. Paystack's own verified customer email
        * — used only when checkouts.email/customers.billingEmail don't
@@ -634,11 +724,26 @@ export class PaymentService {
       if (invoiceRemaining <= 0)
         throw new BadRequestException('Invoice already fully paid');
 
-      if (requestedMinor > invoiceRemaining) {
-        throw new BadRequestException(
-          `Amount exceeds invoice balance (${invoiceRemaining}).`,
-        );
+      // The customer whose store credit pays, or holds what's paid extra.
+      let creditCustomerId: string | null = (inv as any).customerId ?? null;
+      if (!creditCustomerId && inv.orderId) {
+        const [ord] = await tx
+          .select({ customerId: orders.customerId })
+          .from(orders)
+          .where(
+            and(eq(orders.companyId, companyId), eq(orders.id, inv.orderId)),
+          )
+          .execute();
+        creditCustomerId = ord?.customerId ?? null;
       }
+      const { appliedMinor, extraMinor } = this.planStoreCredit({
+        method: dto.method,
+        requestedMinor,
+        remainingMinor: invoiceRemaining,
+        customerId: creditCustomerId,
+        creditExtra: dto.creditExtra,
+        exceedsMessage: `Amount exceeds invoice balance (${invoiceRemaining}).`,
+      });
 
       // 3) Create payment
       const [p] = await tx
@@ -708,18 +813,31 @@ export class PaymentService {
         });
       }
 
-      // 5) Allocation
+      // 5) Allocation: what settles the invoice. Anything paid beyond it
+      // is the customer's store credit, written below.
       await tx.insert(paymentAllocations).values({
         companyId,
         paymentId: p.id,
         invoiceId: dto.invoiceId,
         status: 'applied',
-        amountMinor: requestedMinor,
+        amountMinor: appliedMinor,
         createdByUserId: userId,
       } as any);
 
+      await this.applyStoreCreditInTx(tx, {
+        companyId,
+        customerId: creditCustomerId,
+        method: dto.method,
+        paymentId: p.id,
+        orderId: inv.orderId ?? null,
+        currency,
+        appliedMinor,
+        extraMinor,
+        userId,
+      });
+
       // 6) Update invoice totals/status
-      const newPaid = alreadyPaid + requestedMinor;
+      const newPaid = alreadyPaid + appliedMinor;
       const newBalance = Math.max(totalMinor - newPaid, 0);
       const newStatus = newBalance === 0 ? 'paid' : 'partially_paid';
 
@@ -753,7 +871,7 @@ export class PaymentService {
           fromStatus: null,
           toStatus: orderStatusAfter,
           actorUserId: userId,
-          message: `Recorded ${paymentMethodInSentence(dto.method)} payment of ${(requestedMinor / 100).toFixed(2)} ${currency} against invoice${newBalance === 0 ? ' — invoice fully paid' : ''}`,
+          message: `Recorded ${paymentMethodInSentence(dto.method)} payment of ${(requestedMinor / 100).toFixed(2)} ${currency} against invoice${newBalance === 0 ? ' — invoice fully paid' : ''}${extraMinor > 0 ? ` — ${(extraMinor / 100).toFixed(2)} ${currency} kept as store credit` : ''}`,
         });
       }
 
@@ -789,7 +907,8 @@ export class PaymentService {
         paymentId: p.id,
         receipt,
         receiptId: receipt.id,
-        appliedMinor: requestedMinor,
+        appliedMinor,
+        creditedMinor: extraMinor,
         evidence: evidenceRow,
       };
     });
@@ -2577,11 +2696,15 @@ export class PaymentService {
       if (remainingMinor <= 0) {
         throw new BadRequestException('Order is already fully paid');
       }
-      if (requestedMinor > remainingMinor) {
-        throw new BadRequestException(
-          `Amount exceeds remaining balance of ${(remainingMinor / 100).toFixed(2)} ${currency}`,
-        );
-      }
+      const creditCustomerId: string | null = (order as any).customerId ?? null;
+      const { appliedMinor, extraMinor } = this.planStoreCredit({
+        method: dto.method,
+        requestedMinor,
+        remainingMinor,
+        customerId: creditCustomerId,
+        creditExtra: dto.creditExtra,
+        exceedsMessage: `Amount exceeds remaining balance of ${(remainingMinor / 100).toFixed(2)} ${currency}`,
+      });
 
       const [p] = await tx
         .insert(payments)
@@ -2616,7 +2739,19 @@ export class PaymentService {
         createdByUserId: userId,
       });
 
-      const newPaidMinor = alreadyPaidMinor + requestedMinor;
+      await this.applyStoreCreditInTx(tx, {
+        companyId,
+        customerId: creditCustomerId,
+        method: dto.method,
+        paymentId: p.id,
+        orderId: dto.orderId,
+        currency,
+        appliedMinor,
+        extraMinor,
+        userId,
+      });
+
+      const newPaidMinor = alreadyPaidMinor + appliedMinor;
       const fullyPaid = newPaidMinor >= orderTotalMinor;
 
       if (fullyPaid) {
@@ -2646,7 +2781,7 @@ export class PaymentService {
         fromStatus: (order as any).status ?? null,
         toStatus: fullyPaid ? 'paid' : ((order as any).status ?? null),
         actorUserId: userId,
-        message: `Recorded ${paymentMethodInSentence(dto.method)} payment of ${(requestedMinor / 100).toFixed(2)} ${currency}${fullyPaid ? ' — order fully paid' : ''}`,
+        message: `Recorded ${paymentMethodInSentence(dto.method)} payment of ${(requestedMinor / 100).toFixed(2)} ${currency}${fullyPaid ? ' — order fully paid' : ''}${extraMinor > 0 ? ` — ${(extraMinor / 100).toFixed(2)} ${currency} kept as store credit` : ''}`,
       });
 
       await this.auditService.logAction({
@@ -2686,6 +2821,7 @@ export class PaymentService {
         paymentId: p.id,
         receipt,
         amountMinor: requestedMinor,
+        creditedMinor: extraMinor,
         fullyPaid,
         remainingMinor: Math.max(orderTotalMinor - newPaidMinor, 0),
       };

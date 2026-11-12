@@ -6,7 +6,13 @@ export interface OrderPaymentConfirmedTemplateData {
   orderNumber: string;
   amount: number;
   currency: string;
-  method: 'bank_transfer' | 'gateway' | 'cash' | 'card_manual' | 'other';
+  method:
+    | 'bank_transfer'
+    | 'gateway'
+    | 'cash'
+    | 'card_manual'
+    | 'other'
+    | 'store_credit';
   paidAt: string | null;
   storeName?: string;
   /** The customer's first name, for the greeting; none without it. */

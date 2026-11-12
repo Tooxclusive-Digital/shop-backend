@@ -7,6 +7,7 @@ import { InventoryLedgerService } from '../inventory/services/inventory-ledger.s
 import { ManualOrdersService } from './manual-orders.service';
 import { AppointmentOrdersService } from './appointment-orders.service';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
+import { OrderEditsService } from './order-edits.service';
 import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
 import { ApiKeysService } from 'src/domains/iam/api-keys/api-keys.service';
 import { StoresService } from '../stores/stores.service';
@@ -42,6 +43,7 @@ import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
     ManualOrdersService,
     AppointmentOrdersService,
     InvoiceService,
+    OrderEditsService,
     InvoiceTotalsService,
     ApiKeysService,
     StoresService,
@@ -59,6 +61,7 @@ import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
     POSService,
     RefundsService,
     ReturnsService,
+    OrderEditsService,
   ],
 })
 export class OrdersModule {}

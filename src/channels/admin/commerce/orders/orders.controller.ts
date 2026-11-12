@@ -32,6 +32,7 @@ import {
   type OrderLocationScope,
 } from 'src/domains/commerce/orders/orders.service';
 import { ALL_LOCATIONS_PERMISSION } from 'src/domains/auth/services/user-locations.service';
+import { OrderEditsService } from 'src/domains/commerce/orders/order-edits.service';
 import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
 import { ManualOrdersService } from 'src/domains/commerce/orders/manual-orders.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
@@ -70,6 +71,7 @@ export class OrdersController extends BaseController {
     private readonly refunds: RefundsService,
     private readonly returnsService: ReturnsService,
     private readonly locationAccess: LocationAccessService,
+    private readonly orderEdits: OrderEditsService,
   ) {
     super();
   }
@@ -640,16 +642,28 @@ export class OrdersController extends BaseController {
     @Param('id') id: string,
     @Body() body: { type: 'flat' | 'percent'; value: number },
     @Ip() ip: string,
+    @Query('keepExtraAsCredit') keepExtraAsCredit?: string,
   ) {
-    const result = await this.manualOrdersService.applyDiscount(
+    // Held to what's been paid: a discount can't take a part-paid order
+    // below it unless the difference is kept as store credit.
+    const { result, creditedMinor } = await this.orderEdits.editWithinPaid(
       user.companyId,
       id,
-      body,
       user,
-      ip,
+      (tx) =>
+        this.manualOrdersService.applyDiscount(
+          user.companyId,
+          id,
+          body,
+          user,
+          ip,
+          {
+            tx,
+          },
+        ),
+      { keepExtraAsCredit: keepExtraAsCredit === 'true' },
     );
-    await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
-    return result;
+    return { ...result, creditedMinor };
   }
 
   @Delete(':id/discount')
@@ -677,17 +691,23 @@ export class OrdersController extends BaseController {
     @Param('itemId') itemId: string,
     @Body() body: { quantity?: number; unitPrice?: number; name?: string },
     @Ip() ip: string,
+    @Query('keepExtraAsCredit') keepExtraAsCredit?: string,
   ) {
-    await this.manualOrdersService.updateItem(
+    const { creditedMinor } = await this.orderEdits.editWithinPaid(
       user.companyId,
-      { orderId: id, itemId, ...body } as any,
+      id,
       user,
-      ip,
+      (tx, ctx) =>
+        this.manualOrdersService.updateItem(
+          user.companyId,
+          { orderId: id, itemId, ...body } as any,
+          user,
+          ip,
+          { tx, ...ctx },
+        ),
+      { keepExtraAsCredit: keepExtraAsCredit === 'true' },
     );
-
-    await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
-
-    return { ok: true };
+    return { ok: true, creditedMinor };
   }
 
   @Delete(':id/items/:itemId')
@@ -697,18 +717,29 @@ export class OrdersController extends BaseController {
     @Param('id') id: string,
     @Param('itemId') itemId: string,
     @Ip() ip: string,
+    @Query('keepExtraAsCredit') keepExtraAsCredit?: string,
   ) {
-    await this.manualOrdersService.removeItem(
+    // On a paid order, only with keepExtraAsCredit: the item comes off and
+    // its value goes on the customer's store credit.
+    const { creditedMinor } = await this.orderEdits.editWithinPaid(
       user.companyId,
       id,
-      itemId,
       user,
-      ip,
+      (tx, ctx) =>
+        this.manualOrdersService.removeItem(
+          user.companyId,
+          id,
+          itemId,
+          user,
+          ip,
+          {
+            tx,
+            ...ctx,
+          },
+        ),
+      { keepExtraAsCredit: keepExtraAsCredit === 'true' },
     );
-
-    await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
-
-    return { ok: true };
+    return { ok: true, creditedMinor };
   }
 
   @Post(':id/custom-items')
@@ -739,17 +770,23 @@ export class OrdersController extends BaseController {
     @Param('itemId') itemId: string,
     @Body() dto: UpdateManualOrderCustomItemDto,
     @Ip() ip: string,
+    @Query('keepExtraAsCredit') keepExtraAsCredit?: string,
   ) {
-    await this.manualOrdersService.updateCustomItem(
+    const { creditedMinor } = await this.orderEdits.editWithinPaid(
       user.companyId,
-      { orderId: id, itemId, ...dto },
+      id,
       user,
-      ip,
+      (tx, ctx) =>
+        this.manualOrdersService.updateCustomItem(
+          user.companyId,
+          { orderId: id, itemId, ...dto },
+          user,
+          ip,
+          { tx, ...ctx },
+        ),
+      { keepExtraAsCredit: keepExtraAsCredit === 'true' },
     );
-
-    await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
-
-    return { ok: true };
+    return { ok: true, creditedMinor };
   }
 
   @Delete(':id/custom-items/:itemId')
@@ -759,18 +796,24 @@ export class OrdersController extends BaseController {
     @Param('id') id: string,
     @Param('itemId') itemId: string,
     @Ip() ip: string,
+    @Query('keepExtraAsCredit') keepExtraAsCredit?: string,
   ) {
-    await this.manualOrdersService.removeCustomItem(
+    const { creditedMinor } = await this.orderEdits.editWithinPaid(
       user.companyId,
       id,
-      itemId,
       user,
-      ip,
+      (tx, ctx) =>
+        this.manualOrdersService.removeCustomItem(
+          user.companyId,
+          id,
+          itemId,
+          user,
+          ip,
+          { tx, ...ctx },
+        ),
+      { keepExtraAsCredit: keepExtraAsCredit === 'true' },
     );
-
-    await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
-
-    return { ok: true };
+    return { ok: true, creditedMinor };
   }
 
   @Patch('manual/items/:itemId')

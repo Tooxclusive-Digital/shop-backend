@@ -618,21 +618,22 @@ export class OrdersController extends BaseController {
     @CurrentUser() user: User,
     @Body() dto: AddManualOrderItemDto,
     @Ip() ip: string,
+    @Query('acceptOwing') acceptOwing?: string,
   ) {
-    const item = await this.manualOrdersService.addItem(
-      user.companyId,
-      dto,
-      false,
-      user,
-      ip,
-    );
-
-    await this.manualOrdersService.syncInvoiceAfterItems(
+    // On a paid order, only with acceptOwing: it goes back to awaiting
+    // payment for what the new item adds.
+    const { result } = await this.orderEdits.editWithinPaid(
       user.companyId,
       dto.orderId,
+      user,
+      (tx, ctx) =>
+        this.manualOrdersService.addItem(user.companyId, dto, false, user, ip, {
+          tx,
+          ...ctx,
+        }),
+      { acceptOwing: acceptOwing === 'true' },
     );
-
-    return item;
+    return result;
   }
 
   @Post(':id/discount')
@@ -692,6 +693,7 @@ export class OrdersController extends BaseController {
     @Body() body: { quantity?: number; unitPrice?: number; name?: string },
     @Ip() ip: string,
     @Query('keepExtraAsCredit') keepExtraAsCredit?: string,
+    @Query('acceptOwing') acceptOwing?: string,
   ) {
     const { creditedMinor } = await this.orderEdits.editWithinPaid(
       user.companyId,
@@ -705,7 +707,10 @@ export class OrdersController extends BaseController {
           ip,
           { tx, ...ctx },
         ),
-      { keepExtraAsCredit: keepExtraAsCredit === 'true' },
+      {
+        keepExtraAsCredit: keepExtraAsCredit === 'true',
+        acceptOwing: acceptOwing === 'true',
+      },
     );
     return { ok: true, creditedMinor };
   }
@@ -749,17 +754,23 @@ export class OrdersController extends BaseController {
     @Param('id') id: string,
     @Body() dto: AddManualOrderCustomItemDto,
     @Ip() ip: string,
+    @Query('acceptOwing') acceptOwing?: string,
   ) {
-    const item = await this.manualOrdersService.addCustomItem(
+    const { result } = await this.orderEdits.editWithinPaid(
       user.companyId,
-      { orderId: id, ...dto },
+      id,
       user,
-      ip,
+      (tx, ctx) =>
+        this.manualOrdersService.addCustomItem(
+          user.companyId,
+          { orderId: id, ...dto },
+          user,
+          ip,
+          { tx, ...ctx },
+        ),
+      { acceptOwing: acceptOwing === 'true' },
     );
-
-    await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
-
-    return item;
+    return result;
   }
 
   @Patch(':id/custom-items/:itemId')
@@ -771,6 +782,7 @@ export class OrdersController extends BaseController {
     @Body() dto: UpdateManualOrderCustomItemDto,
     @Ip() ip: string,
     @Query('keepExtraAsCredit') keepExtraAsCredit?: string,
+    @Query('acceptOwing') acceptOwing?: string,
   ) {
     const { creditedMinor } = await this.orderEdits.editWithinPaid(
       user.companyId,
@@ -784,7 +796,10 @@ export class OrdersController extends BaseController {
           ip,
           { tx, ...ctx },
         ),
-      { keepExtraAsCredit: keepExtraAsCredit === 'true' },
+      {
+        keepExtraAsCredit: keepExtraAsCredit === 'true',
+        acceptOwing: acceptOwing === 'true',
+      },
     );
     return { ok: true, creditedMinor };
   }

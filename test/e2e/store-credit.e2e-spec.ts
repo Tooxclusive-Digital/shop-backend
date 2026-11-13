@@ -306,4 +306,34 @@ describe('store credit', () => {
       /^SC-/,
     );
   });
+
+  it('counts only what is still paid toward an order once some moved to credit', async () => {
+    // Paid ₦100,000 in full, then a ₦30,000 item dropped as credit, then
+    // the order grew by ₦20,000: it owes ₦20,000, not nothing.
+    const order = await newOrder(10_000_000, walkIn);
+    await pay(order, 100_000, 'cash');
+    const db = drizzle(pool, { schema });
+    await db.transaction((tx) =>
+      credit.issueInTx(tx as any, {
+        companyId: t.a.companyId,
+        customerId: walkIn,
+        amountMinor: 3_000_000,
+        kind: 'dropped_item',
+        currency: 'NGN',
+        orderId: order,
+        createdByUserId: t.a.userId,
+      }),
+    );
+    await pool.query(
+      `UPDATE orders SET status = 'pending_payment', total = 90000, total_minor = 9000000 WHERE id = $1`,
+      [order],
+    );
+
+    await expect(pay(order, 30_000, 'store_credit')).rejects.toThrow(
+      /exceeds remaining balance of 20000\.00/,
+    );
+    const res = await pay(order, 20_000, 'store_credit');
+    expect(res.fullyPaid).toBe(true);
+    expect(await balance(walkIn)).toBe(1_000_000);
+  });
 });

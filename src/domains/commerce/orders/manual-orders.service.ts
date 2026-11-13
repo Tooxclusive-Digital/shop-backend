@@ -767,7 +767,7 @@ export class ManualOrdersService {
     isQuoteDerived?: boolean,
     actor?: User,
     ip?: string,
-    ctx?: { tx?: TxOrDb },
+    ctx?: { tx?: TxOrDb; allowPaid?: boolean },
   ) {
     const outerTx = ctx?.tx;
 
@@ -788,7 +788,11 @@ export class ManualOrdersService {
           `Cannot modify items on a ${ord.status} order`,
         );
       }
-      assertOrderTotalsEditable(ord.status);
+      // A paid order grows only through OrderEditsService, which puts it
+      // back to awaiting payment for the difference.
+      if (!(ctx?.allowPaid && ord.status === 'paid')) {
+        assertOrderTotalsEditable(ord.status);
+      }
 
       const origin = (ord as any).originInventoryLocationId;
       if (!origin) {
@@ -1567,7 +1571,7 @@ export class ManualOrdersService {
     },
     actor?: User,
     ip?: string,
-    ctx?: { tx?: TxOrDb },
+    ctx?: { tx?: TxOrDb; allowPaid?: boolean },
   ) {
     const outerTx = ctx?.tx;
 
@@ -1587,7 +1591,11 @@ export class ManualOrdersService {
           `Cannot modify items on a ${ord.status} order`,
         );
       }
-      assertOrderTotalsEditable(ord.status);
+      // A paid order grows only through OrderEditsService, which puts it
+      // back to awaiting payment for the difference.
+      if (!(ctx?.allowPaid && ord.status === 'paid')) {
+        assertOrderTotalsEditable(ord.status);
+      }
       if (!this.isEditableStatus(ord.status)) {
         throw new BadRequestException('Order is not editable');
       }

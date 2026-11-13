@@ -124,4 +124,22 @@ export class DashboardAnalyticsController extends BaseController {
       to: new Date(to),
     });
   }
+
+  // Visits that clicked through to the store's WhatsApp.
+  @Get('whatsapp')
+  async whatsapp(
+    @CurrentUser() user: User,
+    @Query('from') from: string,
+    @Query('to') to: string,
+    @Query('storeId') storeId?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.dash.whatsappClicks({
+      companyId: user.companyId,
+      storeId: storeId ?? null,
+      from: new Date(from),
+      to: new Date(to),
+      limit: Math.min(Math.max(Number(limit ?? 5) || 5, 1), 20),
+    });
+  }
 }

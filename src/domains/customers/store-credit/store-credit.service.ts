@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, gt, ilike, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, ilike, inArray, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -32,6 +32,14 @@ export const MONEY_RECEIVED_METHODS = [
   'other',
 ] as const;
 export type MoneyReceivedMethod = (typeof MONEY_RECEIVED_METHODS)[number];
+
+/** Credit kinds that move money paid on an order onto the customer's
+ * balance, so it no longer counts toward the order. */
+export const MOVED_OFF_ORDER = [
+  'overpaid',
+  'dropped_item',
+  'order_reduced',
+] as const satisfies readonly StoreCreditKind[];
 
 export type WriteEntryInput = {
   companyId: string;
@@ -279,6 +287,29 @@ export class StoreCreditService {
       amountMinor: -input.amountMinor,
       kind: 'spent',
     });
+  }
+
+  /**
+   * What's been paid on an order but moved to the customer's store credit
+   * since (an item dropped, the order cut below what was paid, a payment
+   * for too much). Those payments still exist, so anything summing an
+   * order's payments takes this off to know what still counts toward it.
+   */
+  async movedOffOrderInTx(tx: Tx, companyId: string, orderId: string) {
+    const [{ moved }] = await tx
+      .select({
+        moved: sql<string>`coalesce(sum(${storeCreditEntries.amountMinor}), 0)::text`,
+      })
+      .from(storeCreditEntries)
+      .where(
+        and(
+          eq(storeCreditEntries.companyId, companyId),
+          eq(storeCreditEntries.orderId, orderId),
+          inArray(storeCreditEntries.kind, [...MOVED_OFF_ORDER]),
+        ),
+      )
+      .execute();
+    return Number(moved ?? 0);
   }
 
   async balance(companyId: string, customerId: string) {

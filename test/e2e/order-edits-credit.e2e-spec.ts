@@ -6,7 +6,10 @@
  *   credit; the invoice keeps its number and stays paid at the new total;
  * - a part-paid order can't be cut below what's been paid, unless the
  *   difference is kept as credit; then it's paid in full;
- * - cutting it to no less than what's been paid needs nothing.
+ * - cutting it to no less than what's been paid needs nothing;
+ * - a paid order grows only once the person accepts it will owe the
+ *   difference: then it's back to pending payment, and its invoice keeps
+ *   its number and what was paid.
  */
 import { randomUUID } from 'crypto';
 import { Pool } from 'pg';
@@ -149,6 +152,27 @@ describe('order edits held to what was paid', () => {
       { keepExtraAsCredit: keep },
     );
 
+  const setLineQty = (
+    orderId: string,
+    lineId: string,
+    quantity: number,
+    opts: { keepExtraAsCredit?: boolean; acceptOwing?: boolean } = {},
+  ) =>
+    edits.editWithinPaid(
+      company,
+      orderId,
+      actor(),
+      (tx, ctx) =>
+        manual.updateCustomItem(
+          company,
+          { orderId, itemId: lineId, quantity },
+          actor(),
+          undefined,
+          { tx, ...ctx },
+        ),
+      opts,
+    );
+
   const cleanup = async () => {
     const companies = `(SELECT id FROM companies WHERE name LIKE $1)`;
     for (const table of [
@@ -253,9 +277,9 @@ describe('order edits held to what was paid', () => {
     });
     const before = await invoiceOf(id);
 
-    await expect(removeLine(id, lineIds[1])).rejects.toThrow(
-      /This order is paid/,
-    );
+    await expect(removeLine(id, lineIds[1])).rejects.toMatchObject({
+      response: { code: 'ORDER_BELOW_PAID', extraMinor: 20_000_000 },
+    });
     expect(await invoiceOf(id)).toEqual(before);
     expect(await creditOf(customer)).toBe(0);
   });
@@ -353,5 +377,126 @@ describe('order edits held to what was paid', () => {
     await expect(removeLine(id, lineIds[1], true)).rejects.toThrow(
       /Add a customer/,
     );
+  });
+
+  it('refuses to grow a paid order until it is accepted that it will owe', async () => {
+    const { id, lineIds } = await makeOrder({
+      status: 'paid',
+      linesMinor: [3_500_000],
+      paidMinor: 3_500_000,
+    });
+    const before = await invoiceOf(id);
+
+    await expect(setLineQty(id, lineIds[0], 3)).rejects.toMatchObject({
+      response: {
+        code: 'ORDER_WILL_OWE',
+        paidMinor: 3_500_000,
+        totalMinor: 10_500_000,
+        owedMinor: 7_000_000,
+      },
+    });
+    // Keeping credit isn't the same as accepting it will owe.
+    await expect(
+      setLineQty(id, lineIds[0], 3, { keepExtraAsCredit: true }),
+    ).rejects.toMatchObject({ response: { code: 'ORDER_WILL_OWE' } });
+
+    // Rolled back: nothing changed.
+    expect(await invoiceOf(id)).toEqual(before);
+    expect((await orderOf(id)).status).toBe('paid');
+  });
+
+  it('grows a paid order: back to pending payment, invoice part-paid under its number', async () => {
+    const { id, lineIds } = await makeOrder({
+      status: 'paid',
+      linesMinor: [3_500_000],
+      paidMinor: 3_500_000,
+    });
+    const before = await invoiceOf(id);
+    const paidAt = new Date('2026-11-01T10:00:00Z');
+    await pool.query(`UPDATE orders SET paid_at = $2 WHERE id = $1`, [
+      id,
+      paidAt,
+    ]);
+
+    const res = await setLineQty(id, lineIds[0], 3, { acceptOwing: true });
+
+    expect(res.creditedMinor).toBe(0);
+    const ord = await orderOf(id);
+    expect(ord.status).toBe('pending_payment');
+    expect(Number(ord.total_minor)).toBe(10_500_000);
+    expect(new Date(ord.paid_at).toISOString()).toBe(paidAt.toISOString());
+    const inv = await invoiceOf(id);
+    expect(inv.number).toBe(before.number);
+    expect(inv.status).toBe('partially_paid');
+    expect(Number(inv.paid_minor)).toBe(3_500_000);
+    expect(Number(inv.balance_minor)).toBe(7_000_000);
+
+    const { rows } = await pool.query(
+      `SELECT type, from_status, to_status FROM order_events
+        WHERE order_id = $1 AND type = 'reopened_for_payment'`,
+      [id],
+    );
+    expect(rows).toEqual([
+      {
+        type: 'reopened_for_payment',
+        from_status: 'paid',
+        to_status: 'pending_payment',
+      },
+    ]);
+  });
+
+  it('adds a new line to a paid order the same way', async () => {
+    const { id } = await makeOrder({
+      status: 'paid',
+      linesMinor: [3_500_000],
+      paidMinor: 3_500_000,
+    });
+    const add = (acceptOwing: boolean) =>
+      edits.editWithinPaid(
+        company,
+        id,
+        actor(),
+        (tx, ctx) =>
+          manual.addCustomItem(
+            company,
+            { orderId: id, name: 'Gift wrap', unitPrice: 5_000, quantity: 1 },
+            actor(),
+            undefined,
+            { tx, ...ctx },
+          ),
+        { acceptOwing },
+      );
+
+    await expect(add(false)).rejects.toMatchObject({
+      response: { code: 'ORDER_WILL_OWE', owedMinor: 500_000 },
+    });
+    await add(true);
+
+    expect((await orderOf(id)).status).toBe('pending_payment');
+    expect(Number((await invoiceOf(id)).balance_minor)).toBe(500_000);
+  });
+
+  it('swaps an item: dropped as credit, then more of another owes only its price', async () => {
+    // The towels case: a ₦80,000 item dropped as credit, then 2 more
+    // ₦35,000 towels added to the 3 already paid for.
+    const { id, lineIds } = await makeOrder({
+      status: 'paid',
+      linesMinor: [10_500_000, 8_000_000],
+      paidMinor: 18_500_000,
+    });
+    await pool.query(
+      `UPDATE order_custom_items SET quantity = 3, unit_price = 35000, unit_price_minor = 3500000
+        WHERE id = $1`,
+      [lineIds[0]],
+    );
+    await removeLine(id, lineIds[1], true);
+
+    await setLineQty(id, lineIds[0], 5, { acceptOwing: true });
+
+    const inv = await invoiceOf(id);
+    expect(Number(inv.total_minor)).toBe(17_500_000);
+    expect(Number(inv.paid_minor)).toBe(10_500_000);
+    expect(Number(inv.balance_minor)).toBe(7_000_000);
+    expect((await orderOf(id)).status).toBe('pending_payment');
   });
 });

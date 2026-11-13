@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -12,7 +12,6 @@ import {
   orderEvents,
   orders,
   payments,
-  storeCreditEntries,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { User } from 'src/domains/iam/types/user.type';
@@ -23,10 +22,6 @@ import { STATUSES_KEPT_ON_FULL_PAYMENT } from './order-status-rules';
 
 type Tx = db;
 
-/** Credit kinds that move money paid on an order onto the customer's
- * balance, so it no longer counts toward the order. */
-const MOVED_TO_CREDIT = ['overpaid', 'dropped_item', 'order_reduced'];
-
 const naira = (minor: number) =>
   `₦${(minor / 100).toLocaleString('en-NG', { maximumFractionDigits: 2 })}`;
 
@@ -34,6 +29,9 @@ export type EditWithinPaidOptions = {
   /** Keep whatever has been paid beyond the new total as the customer's
    * store credit, instead of refusing the edit. */
   keepExtraAsCredit?: boolean;
+  /** A paid order may grow: it goes back to awaiting payment for the
+   * difference, instead of the edit being refused. */
+  acceptOwing?: boolean;
 };
 
 /**
@@ -51,6 +49,13 @@ export type EditWithinPaidOptions = {
  *
  * This is also how an item comes off a paid order: removing it there is
  * only allowed with keepExtraAsCredit.
+ *
+ * A paid order can also grow (more of an item, or a new one), as long as
+ * it hasn't been sent for dispatch. That's refused (ORDER_WILL_OWE) unless
+ * the person accepted that it will owe the difference. Then the order goes
+ * back to pending payment, and its invoice is issued again keeping what
+ * was paid, so the rest is taken with Record Payment as usual (store
+ * credit included). Shopify's order editing works the same way.
  */
 @Injectable()
 export class OrderEditsService {
@@ -96,20 +101,12 @@ export class OrderEditsService {
         ),
       )
       .execute();
-    const [{ moved }] = await tx
-      .select({
-        moved: sql<string>`coalesce(sum(${storeCreditEntries.amountMinor}), 0)::text`,
-      })
-      .from(storeCreditEntries)
-      .where(
-        and(
-          eq(storeCreditEntries.companyId, companyId),
-          eq(storeCreditEntries.orderId, orderId),
-          inArray(storeCreditEntries.kind, MOVED_TO_CREDIT as any),
-        ),
-      )
-      .execute();
-    return Math.max(Number(paid ?? 0) - Number(moved ?? 0), 0);
+    const moved = await this.storeCredit.movedOffOrderInTx(
+      tx,
+      companyId,
+      orderId,
+    );
+    return Math.max(Number(paid ?? 0) - moved, 0);
   }
 
   /**
@@ -125,6 +122,7 @@ export class OrderEditsService {
     opts: EditWithinPaidOptions = {},
   ): Promise<{ result: T; creditedMinor: number }> {
     const keep = !!opts.keepExtraAsCredit;
+    const owe = !!opts.acceptOwing;
 
     const out = await this.db.transaction(async (tx) => {
       const [before] = await tx
@@ -156,8 +154,11 @@ export class OrderEditsService {
         .execute();
       const invoiceWasOut = !!invBefore && invBefore.status !== 'draft';
 
-      // A paid order changes only when the difference is kept as credit.
-      const result = await edit(tx, { allowPaid: keep });
+      // A paid order may change here, because what follows holds it to
+      // what's been paid once the new total is known: lower needs the
+      // difference kept as credit, higher needs it accepted that it'll owe.
+      // Either refusal rolls the edit back.
+      const result = await edit(tx, { allowPaid: true });
       await this.manualOrders.syncInvoiceAfterItems(companyId, orderId, {
         tx,
       });
@@ -169,6 +170,28 @@ export class OrderEditsService {
         .execute();
       const totalMinor = Number(after?.totalMinor ?? 0);
       const extraMinor = paidBefore - totalMinor;
+
+      if (extraMinor < 0 && before.status === 'paid') {
+        const owedMinor = -extraMinor;
+        if (!owe) {
+          throw new BadRequestException({
+            statusCode: 400,
+            code: 'ORDER_WILL_OWE',
+            message: `That takes the order to ${naira(totalMinor)}, above the ${naira(paidBefore)} already paid. It will go back to awaiting payment for the ${naira(owedMinor)} difference.`,
+            paidMinor: paidBefore,
+            totalMinor,
+            owedMinor,
+          });
+        }
+        await this.reopenForPaymentInTx(tx, {
+          companyId,
+          orderId,
+          actor,
+          invoiceId: invoiceWasOut ? invBefore.id : null,
+          paidMinor: paidBefore,
+          totalMinor,
+        });
+      }
 
       if (extraMinor <= 0) {
         return {
@@ -271,5 +294,53 @@ export class OrderEditsService {
       void this.storeCredit.notifyIssued(companyId, out.creditEntryId);
     }
     return { result: out.result, creditedMinor: out.creditedMinor };
+  }
+
+  /**
+   * A paid order that grew: back to awaiting payment for the difference.
+   * Its invoice, reset to a draft by the edit, is issued again with what
+   * was paid kept on it, so it reads part-paid. When it was first paid
+   * (paidAt) stays as it was.
+   */
+  private async reopenForPaymentInTx(
+    tx: Tx,
+    p: {
+      companyId: string;
+      orderId: string;
+      actor: User;
+      invoiceId: string | null;
+      paidMinor: number;
+      totalMinor: number;
+    },
+  ) {
+    if (p.invoiceId) {
+      await this.invoiceService.issueInvoice(
+        p.invoiceId,
+        {},
+        p.companyId,
+        p.actor.id,
+        { tx },
+        { autoSyncZoho: false },
+      );
+    }
+    await tx
+      .update(orders)
+      .set({ status: 'pending_payment' as any, updatedAt: new Date() })
+      .where(and(eq(orders.companyId, p.companyId), eq(orders.id, p.orderId)))
+      .execute();
+    await tx.insert(orderEvents).values({
+      companyId: p.companyId,
+      orderId: p.orderId,
+      type: 'reopened_for_payment',
+      fromStatus: 'paid',
+      toStatus: 'pending_payment',
+      actorUserId: p.actor.id,
+      message: `Order grew after it was paid: now ${naira(p.totalMinor)}, ${naira(p.paidMinor)} paid, ${naira(p.totalMinor - p.paidMinor)} to pay`,
+      meta: {
+        paidMinor: p.paidMinor,
+        totalMinor: p.totalMinor,
+        owedMinor: p.totalMinor - p.paidMinor,
+      },
+    } as any);
   }
 }

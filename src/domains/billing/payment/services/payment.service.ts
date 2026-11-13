@@ -2687,7 +2687,11 @@ export class PaymentService {
         )
         .execute();
 
-      const alreadyPaidMinor = Number(alreadyPaid ?? 0);
+      // Money since moved to the customer's store credit (an item dropped,
+      // a payment for too much) no longer counts toward the order.
+      const alreadyPaidMinor =
+        Number(alreadyPaid ?? 0) -
+        (await this.storeCredit.movedOffOrderInTx(tx, companyId, dto.orderId));
       // Fall back to total * 100 for orders where totalMinor was never populated
       const orderTotalMinor =
         Number((order as any).totalMinor) ||

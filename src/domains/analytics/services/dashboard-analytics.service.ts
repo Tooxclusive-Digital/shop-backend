@@ -531,4 +531,83 @@ export class DashboardAnalyticsService {
       },
     );
   }
+
+  /**
+   * Visits that went on to WhatsApp: a click on a link to the store's
+   * WhatsApp number, or its chat button (whatsapp_click, sent by the
+   * storefront). A click opens WhatsApp; it doesn't prove a message was
+   * sent. Each visit counts once however many times it clicked, and the
+   * pages show where those clicks happened.
+   */
+  async whatsappClicks(args: DashboardRangeArgs & { limit?: number }) {
+    const limit = args.limit ?? 5;
+    return this.cache.getOrSetVersioned(
+      args.companyId,
+      [
+        'analytics',
+        'dashboard',
+        'whatsapp',
+        `limit:${limit}`,
+        this.keySuffix(args),
+      ],
+      async () => {
+        const clauses = [
+          eq(storefrontEvents.companyId, args.companyId),
+          eq(storefrontEvents.event, 'whatsapp_click'),
+          gte(storefrontEvents.ts, args.from),
+          lt(storefrontEvents.ts, args.to),
+        ];
+        if (args.storeId)
+          clauses.push(eq(storefrontEvents.storeId, args.storeId));
+        const where = and(...clauses);
+
+        const [[totals], [visitsRow], pages] = await Promise.all([
+          this.db
+            .select({
+              clicks: sql<number>`count(*)`,
+              sessions: sql<number>`count(distinct ${storefrontEvents.sessionId})`,
+            })
+            .from(storefrontEvents)
+            .where(where)
+            .execute(),
+          this.db
+            .select({ n: sql<number>`count(*)` })
+            .from(storefrontSessions)
+            .where(this.sessionWhere(args))
+            .execute(),
+          this.db
+            .select({
+              path: storefrontEvents.path,
+              title: sql<string | null>`max(${storefrontEvents.title})`,
+              clicks: sql<number>`count(*)`,
+              sessions: sql<number>`count(distinct ${storefrontEvents.sessionId})`,
+            })
+            .from(storefrontEvents)
+            .where(where)
+            .groupBy(storefrontEvents.path)
+            .orderBy(
+              desc(sql`count(distinct ${storefrontEvents.sessionId})`),
+              desc(sql`count(*)`),
+            )
+            .limit(limit)
+            .execute(),
+        ]);
+
+        const sessions = Number(totals?.sessions ?? 0);
+        const visits = Number(visitsRow?.n ?? 0);
+        return {
+          sessions,
+          clicks: Number(totals?.clicks ?? 0),
+          visits,
+          rate: visits > 0 ? sessions / visits : 0,
+          pages: pages.map((r) => ({
+            path: r.path ?? '',
+            title: r.title ?? '',
+            clicks: Number(r.clicks ?? 0),
+            sessions: Number(r.sessions ?? 0),
+          })),
+        };
+      },
+    );
+  }
 }

@@ -709,19 +709,29 @@ export class POSService {
         .catch(console.error);
     }
 
-    // ── 11. Link customer ──────────────────────────────────────────────────────
+    // ── 11. Link customer, and their loyalty points ───────────────────────────
     // A picked customer was linked at order creation; fall back to
-    // find-or-create from the free-text fields (non-blocking).
-    if (
-      !dto.customerId &&
-      (dto.customer?.name || dto.customer?.phone || dto.customer?.email)
+    // find-or-create from the free-text fields (non-blocking). The sale is
+    // paid in full, so the customer earns points now: till payments are
+    // recorded inside this sale's transaction and don't announce
+    // payment.succeeded, so LoyaltyEarnListener never sees them. Before,
+    // only a till sale with no invoice earned anything.
+    const earnPoints = (customerId: string | null | undefined) =>
+      customerId
+        ? this.loyalty
+            .creditForOrder(companyId, customerId, orderId, totalMajor)
+            .catch(console.error)
+        : undefined;
+    if (dto.customerId) {
+      void earnPoints(dto.customerId);
+    } else if (
+      dto.customer?.name ||
+      dto.customer?.phone ||
+      dto.customer?.email
     ) {
-      this.findOrCreateCustomer(
-        companyId,
-        dto.storeId,
-        orderId,
-        dto.customer,
-      ).catch(console.error);
+      this.findOrCreateCustomer(companyId, dto.storeId, orderId, dto.customer)
+        .then((customer) => earnPoints((customer as { id?: string })?.id))
+        .catch(console.error);
     }
 
     // ── 12. Notification (non-blocking) ───────────────────────────────────────

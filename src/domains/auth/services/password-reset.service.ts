@@ -3,10 +3,11 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { Inject } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import * as bcrypt from 'bcryptjs';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { inviteClaimsFrom } from '../strategies/invite-token';
 import { PasswordResetEmailService } from 'src/domains/notification/email/services/password-reset.service';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import {
@@ -148,21 +149,34 @@ export class PasswordResetService {
     };
   }
 
+  /**
+   * The invitee chooses their password. Only an invitation token is
+   * accepted (invite-token.ts): this used to take any token signed with
+   * JWT_SECRET that had an email, so a storefront shopper token made with a
+   * merchant's email could set that merchant's password. And only the
+   * invited person's account in the inviting company changes.
+   */
   async invitationPasswordReset(token: string, password: string) {
-    const decoded = await this.jwtService.verify(token);
-    const { email } = decoded;
-
-    if (!email) {
-      throw new BadRequestException('User does not exist.');
+    let decoded: unknown;
+    try {
+      decoded = await this.jwtService.verifyAsync(token);
+    } catch {
+      throw new BadRequestException('Invalid or expired invitation.');
     }
+    const { email, companyId } = inviteClaimsFrom(decoded);
 
-    await this.db
+    const updated = await this.db
       .update(users)
       .set({
         password: await bcrypt.hash(password, 10),
       })
-      .where(eq(users.email, email))
+      .where(and(eq(users.email, email), eq(users.companyId, companyId)))
+      .returning({ id: users.id })
       .execute();
+
+    if (!updated.length) {
+      throw new BadRequestException('Invalid or expired invitation.');
+    }
 
     return {
       message: 'Password reset successful',

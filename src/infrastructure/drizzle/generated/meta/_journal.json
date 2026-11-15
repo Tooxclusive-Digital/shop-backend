@@ -1233,6 +1233,13 @@
       "when": 1794753412187,
       "tag": "0175_company_public_demo",
       "breakpoints": true
+    },
+    {
+      "idx": 176,
+      "version": "7",
+      "when": 1794762047652,
+      "tag": "0176_blog_slug_per_store",
+      "breakpoints": true
     }
   ]
 }

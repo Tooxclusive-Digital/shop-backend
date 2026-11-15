@@ -35,6 +35,21 @@ import {
 } from 'src/domains/companies/wipe/company-wipe';
 import { JwtType, User } from 'src/domains/iam/types/user.type';
 import { LoginInput } from '../inputs';
+import { AppleAuthService } from './apple-auth.service';
+import { UserIdentitiesService } from './user-identities.service';
+
+/** What an Apple signup ticket carries (see loginWithApple). */
+export type AppleSignupProfile = {
+  sub: string;
+  email: string;
+  isPrivateEmail: boolean;
+  firstName?: string;
+  lastName?: string;
+};
+
+/** The refresh token from an Apple sign-in that hasn't got a user yet. */
+const appleSignupTokenKey = (sub: string) => `apple-signup-token:${sub}`;
+const SIGNUP_TICKET_SECONDS = 15 * 60;
 
 @Injectable()
 export class AuthService {
@@ -53,6 +68,8 @@ export class AuthService {
     private readonly aws: AwsService,
     private readonly cache: CacheService,
     private readonly autoRenew: PaystackAutoRenewService,
+    private readonly apple: AppleAuthService,
+    private readonly identities: UserIdentitiesService,
   ) {}
 
   // -----------------------------
@@ -297,6 +314,7 @@ export class AuthService {
    * app's own OAuth flow, but we never trust it without checking Google.
    */
   private async verifyGoogleIdToken(idToken: string): Promise<{
+    sub?: string;
     email: string;
     firstName?: string;
     lastName?: string;
@@ -313,6 +331,7 @@ export class AuthService {
 
     const info = (await res.json()) as {
       aud?: string;
+      sub?: string;
       email?: string;
       email_verified?: string | boolean;
       given_name?: string;
@@ -326,10 +345,37 @@ export class AuthService {
     }
 
     return {
+      sub: info.sub,
       email: info.email.trim().toLowerCase(),
       firstName: info.given_name,
       lastName: info.family_name,
     };
+  }
+
+  /**
+   * Records which Google account a user signs in with. Email stays how
+   * Google sign-in finds people for now; this builds up the stable link
+   * so it can take over later. Never blocks the login.
+   */
+  async recordGoogleIdentity(
+    userId: string,
+    sub: string | undefined,
+    email: string,
+  ) {
+    if (!sub) return;
+    try {
+      await this.identities.link({
+        userId,
+        provider: 'google',
+        subject: sub,
+        email,
+      });
+    } catch (err) {
+      this.logger.warn(
+        { err, userId },
+        'Google sign-in: could not record the Google account',
+      );
+    }
   }
 
   /**
@@ -345,20 +391,183 @@ export class AuthService {
       if (!user.isActive) {
         throw new BadRequestException('This account has been removed');
       }
+      await this.recordGoogleIdentity(user.id, profile.sub, profile.email);
       return this.completeLogin(user, ip);
     }
 
     const jwtSecret = this.configService.get<string>('JWT_SECRET');
     const ticket = this.jwtService.sign(
       { ...profile, purpose: 'google-signup' },
-      { secret: jwtSecret, expiresIn: 15 * 60 },
+      { secret: jwtSecret, expiresIn: SIGNUP_TICKET_SECONDS },
     );
 
     return {
       status: 'needs_registration' as const,
       ticket,
-      profile,
+      profile: {
+        email: profile.email,
+        firstName: profile.firstName,
+        lastName: profile.lastName,
+      },
     };
+  }
+
+  // -----------------------------
+  // Apple sign-in
+  // -----------------------------
+
+  /**
+   * Apple entry point. Apple's user ID (`sub`) is the key, not the email,
+   * because of Hide My Email. In order:
+   *
+   * 1. An account already linked to this Apple ID is logged in.
+   * 2. A real (not hidden) email that belongs to a user links the Apple
+   *    ID to them and logs in: Apple has verified the email, the same
+   *    trust Google sign-in gets.
+   * 3. Anyone else gets a signup ticket, as with Google. The admin offers
+   *    to create a company with it, or to connect it to an existing login
+   *    (linkApple), which is how someone who hides their email reaches
+   *    the account they already have.
+   *
+   * Like Google: no password step and no 2FA code.
+   */
+  async loginWithApple(
+    input: {
+      idToken: string;
+      code?: string;
+      firstName?: string;
+      lastName?: string;
+    },
+    ip: string,
+  ) {
+    const profile = await this.apple.verifyIdToken(input.idToken);
+    const refreshToken = input.code
+      ? await this.apple.exchangeCode(input.code)
+      : null;
+
+    const linked = await this.identities.find('apple', profile.sub);
+    let user = linked
+      ? await this.userService.findUserById(linked.userId)
+      : undefined;
+
+    if (!user && !profile.isPrivateEmail) {
+      user = await this.userService.findUserByEmail(profile.email);
+    }
+
+    if (user) {
+      if (!user.isActive) {
+        throw new BadRequestException('This account has been removed');
+      }
+      await this.identities.link({
+        userId: user.id,
+        provider: 'apple',
+        subject: profile.sub,
+        email: profile.email,
+        isPrivateEmail: profile.isPrivateEmail,
+        refreshToken,
+      });
+      return this.completeLogin(user, ip);
+    }
+
+    // No user yet: hold the refresh token until they sign up or connect
+    // an existing login. Not in the ticket, which travels in a URL.
+    if (refreshToken) {
+      await this.cache.set(appleSignupTokenKey(profile.sub), refreshToken, {
+        ttlSeconds: SIGNUP_TICKET_SECONDS,
+      });
+    }
+
+    const signup: AppleSignupProfile = {
+      ...profile,
+      firstName: input.firstName?.trim() || undefined,
+      lastName: input.lastName?.trim() || undefined,
+    };
+    const ticket = this.jwtService.sign(
+      { ...signup, purpose: 'apple-signup' },
+      {
+        secret: this.configService.get<string>('JWT_SECRET'),
+        expiresIn: SIGNUP_TICKET_SECONDS,
+      },
+    );
+
+    return {
+      status: 'needs_registration' as const,
+      ticket,
+      profile: {
+        email: signup.email,
+        isPrivateEmail: signup.isPrivateEmail,
+        firstName: signup.firstName,
+        lastName: signup.lastName,
+      },
+    };
+  }
+
+  /** Redeemed by Apple signup and by linkApple. */
+  verifyAppleSignupTicket(ticket: string): AppleSignupProfile {
+    try {
+      const payload = this.jwtService.verify(ticket, {
+        secret: this.configService.get<string>('JWT_SECRET'),
+      });
+      if (
+        payload?.purpose !== 'apple-signup' ||
+        !payload?.sub ||
+        !payload?.email
+      ) {
+        throw new Error('bad ticket');
+      }
+      return {
+        sub: payload.sub,
+        email: payload.email,
+        isPrivateEmail: !!payload.isPrivateEmail,
+        firstName: payload.firstName,
+        lastName: payload.lastName,
+      };
+    } catch {
+      throw new UnauthorizedException(
+        'Apple sign-in session expired — please try again',
+      );
+    }
+  }
+
+  /**
+   * Links the Apple ID in a signup ticket to a user: the signed-in user
+   * connecting Apple, or the owner a ticket just created a company for.
+   */
+  async linkAppleFromTicket(userId: string, profile: AppleSignupProfile) {
+    const key = appleSignupTokenKey(profile.sub);
+    const refreshToken = (await this.cache.get<string>(key)) ?? null;
+
+    await this.identities.link({
+      userId,
+      provider: 'apple',
+      subject: profile.sub,
+      email: profile.email,
+      isPrivateEmail: profile.isPrivateEmail,
+      refreshToken,
+    });
+    await this.cache.del(key);
+
+    await this.auditService.logAction({
+      action: 'ConnectApple',
+      entity: 'Authentication',
+      userId,
+      details: profile.isPrivateEmail
+        ? 'Apple sign-in connected (hidden email)'
+        : 'Apple sign-in connected',
+    });
+  }
+
+  /** "Already use SalesCenta?": the signed-in user connects their Apple ID. */
+  async linkApple(user: User, ticket: string) {
+    const profile = this.verifyAppleSignupTicket(ticket);
+    await this.linkAppleFromTicket(user.id, profile);
+    return { connected: true };
+  }
+
+  /** Revokes a user's Apple tokens, as Apple expects on account deletion. */
+  private async revokeAppleTokens(userId: string) {
+    const tokens = await this.identities.appleRefreshTokens(userId);
+    for (const token of tokens) await this.apple.revoke(token);
   }
 
   // -----------------------------
@@ -436,6 +645,9 @@ export class AuthService {
         details: `Account deleted (role: ${user.role})`,
       });
 
+      // Before the rows holding the tokens go with the company.
+      await this.revokeAppleTokens(user.id);
+
       // Sole remaining user: deletes the company, this user row, sessions,
       // everything else scoped to companyId, and the uploaded files.
       await wipeCompany(
@@ -450,6 +662,7 @@ export class AuthService {
         details: `Account deleted (role: ${user.role})`,
       });
 
+      await this.revokeAppleTokens(user.id);
       await this.session.revokeAllForUser(user.id);
       await this.db.delete(users).where(eq(users.id, user.id)).execute();
     }
@@ -457,6 +670,7 @@ export class AuthService {
 
   /** Redeemed by company registration to skip the password step. */
   verifyGoogleSignupTicket(ticket: string): {
+    sub?: string;
     email: string;
     firstName?: string;
     lastName?: string;
@@ -468,6 +682,7 @@ export class AuthService {
         throw new Error('bad ticket');
       }
       return {
+        sub: payload.sub,
         email: payload.email,
         firstName: payload.firstName,
         lastName: payload.lastName,

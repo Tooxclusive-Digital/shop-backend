@@ -16,6 +16,8 @@ import { InvitationsService } from './services/invitations.service';
 import { SessionsService } from './services/sessions.service';
 import { UserStoreAccessService } from './services/user-store-access.service';
 import { UserLocationsService } from './services/user-locations.service';
+import { AppleAuthService } from './services/apple-auth.service';
+import { UserIdentitiesService } from './services/user-identities.service';
 import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
 
 @Module({
@@ -47,6 +49,8 @@ import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.mod
     SessionsService,
     UserStoreAccessService,
     UserLocationsService,
+    AppleAuthService,
+    UserIdentitiesService,
   ],
   exports: [
     UserService,

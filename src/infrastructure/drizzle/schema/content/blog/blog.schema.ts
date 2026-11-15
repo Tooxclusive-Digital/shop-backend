@@ -51,7 +51,9 @@ export const blogPosts = pgTable(
       .defaultNow(),
   },
   (t) => [
-    uniqueIndex('blog_posts_slug_uq').on(t.slug),
+    // A post's address is per store (each store has its own domain), so
+    // two stores can both have /blog/summer-sale.
+    uniqueIndex('blog_posts_store_slug_uq').on(t.storeId, t.slug),
     index('blog_posts_status_published_idx').on(t.status, t.publishedAt),
     index('blog_posts_featured_idx').on(t.isFeatured, t.publishedAt),
   ],

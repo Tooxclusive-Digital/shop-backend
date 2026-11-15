@@ -157,6 +157,22 @@ export async function wipeCompanyRows(
 ): Promise<{ tables: number; rows: number }> {
   const order = await readWipePlan(tx);
   let rows = 0;
+
+  // Tables keyed only by store, found through the company's stores before
+  // those go. Most also cascade from stores, but blog_posts has neither a
+  // company_id nor a foreign key, so without this a deleted company's
+  // posts (and their slugs, unique across every store) stayed behind.
+  const companyTables = new Set(order);
+  const storeOnly = (await tablesWithColumn(tx, 'store_id'))
+    .filter((t) => !companyTables.has(t) && t !== 'stores')
+    .sort();
+  for (const table of storeOnly) {
+    const res = await tx.execute(
+      sql`DELETE FROM ${sql.identifier(table)} WHERE store_id IN (SELECT id FROM stores WHERE company_id = ${companyId})`,
+    );
+    rows += res.rowCount ?? 0;
+  }
+
   for (const table of order) {
     const res = await tx.execute(
       sql`DELETE FROM ${sql.identifier(table)} WHERE company_id = ${companyId}`,
@@ -167,7 +183,7 @@ export async function wipeCompanyRows(
     sql`DELETE FROM companies WHERE id = ${companyId}`,
   );
   rows += res.rowCount ?? 0;
-  return { tables: order.length + 1, rows };
+  return { tables: storeOnly.length + order.length + 1, rows };
 }
 
 /**

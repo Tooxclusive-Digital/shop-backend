@@ -51,6 +51,12 @@ export const companies = pgTable(
     // support app; a real merchant's never.
     isDemo: boolean('is_demo').notNull().default(false),
 
+    // The public demo anyone can try at demo.salescenta.com (docs/demo):
+    // one shared made-up store, rebuilt every night, from which nothing
+    // real is sent. Not the same as isDemo above (the sales team's
+    // per-prospect stores).
+    publicDemo: boolean('public_demo').notNull().default(false),
+
     // Meta
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
 

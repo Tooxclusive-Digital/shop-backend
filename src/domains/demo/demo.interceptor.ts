@@ -26,6 +26,20 @@ import { DEMO_ZURI_PER_HOUR, demoLockFor } from './demo-rules';
  *
  * Every other company passes straight through.
  */
+/**
+ * A demo refusal in both shapes the admin reads errors from: the message
+ * at the top level (getApiErrorMessage) and under `error`
+ * (extractErrorMessage), so every screen shows it rather than a generic
+ * "unexpected server error".
+ */
+function demoError(
+  code: string,
+  message: string,
+  extra: Record<string, unknown> = {},
+) {
+  return { code, message, ...extra, error: { code, message } };
+}
+
 /** "Adding stores" → "adding stores", leaving "API keys" alone. */
 function lowerFirst(text: string): string {
   return /^[A-Z][a-z]/.test(text)
@@ -59,11 +73,13 @@ export class DemoInterceptor implements NestInterceptor {
     if (req.user) {
       const locked = demoLockFor(method, path, req.body);
       if (locked) {
-        throw new ForbiddenException({
-          code: 'DEMO_LOCKED',
-          what: locked.what,
-          message: `Locked in the demo: ${lowerFirst(locked.what)}. Start your own free store to try it.`,
-        });
+        throw new ForbiddenException(
+          demoError(
+            'DEMO_LOCKED',
+            `Locked in the demo: ${lowerFirst(locked.what)}. Start your own free store to try it.`,
+            { what: locked.what },
+          ),
+        );
       }
     }
 
@@ -76,11 +92,10 @@ export class DemoInterceptor implements NestInterceptor {
       const used = Number((await this.cache.get<number>(key)) ?? 0);
       if (used >= DEMO_ZURI_PER_HOUR) {
         throw new HttpException(
-          {
-            code: 'DEMO_ZURI_LIMIT',
-            message:
-              "That's all the Zuri questions for the demo this hour. Start your own free store for unlimited questions.",
-          },
+          demoError(
+            'DEMO_ZURI_LIMIT',
+            "That's all the Zuri questions for the demo this hour. Start your own free store for unlimited questions.",
+          ),
           HttpStatus.TOO_MANY_REQUESTS,
         );
       }

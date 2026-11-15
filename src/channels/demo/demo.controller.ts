@@ -9,6 +9,8 @@ import {
 } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { AuthService } from 'src/domains/auth/services';
+import { DemoResetService } from 'src/domains/demo/seed/demo-reset.service';
+import { PlatformAdminGuard } from '../platform/platform-admin.guard';
 
 /**
  * The public demo's way in (docs/demo/plan.md). demo.salescenta.com calls
@@ -18,7 +20,10 @@ import { AuthService } from 'src/domains/auth/services';
  */
 @Controller('demo')
 export class DemoController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly demoReset: DemoResetService,
+  ) {}
 
   @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: 20, ttl: 600_000 } })
@@ -39,5 +44,17 @@ export class DemoController {
       permissions,
       onboardingCompleted,
     };
+  }
+
+  /**
+   * Rebuilds Ìtura now instead of waiting for the night (support app, or
+   * the first build after deploying). Platform-only, behind the internal
+   * key. Takes a minute or so.
+   */
+  @UseGuards(PlatformAdminGuard)
+  @Post('reset')
+  @HttpCode(HttpStatus.OK)
+  reset() {
+    return this.demoReset.reset();
   }
 }

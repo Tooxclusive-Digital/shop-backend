@@ -33,6 +33,7 @@ import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { runInDemo } from '../demo-context';
 import { DEMO_OWNER_EMAIL } from '../demo-rules';
 import {
+  DEMO_BUNDLE_PHOTOS,
   DEMO_CATEGORIES,
   DEMO_PRODUCTS,
   DemoProduct,
@@ -797,6 +798,17 @@ export class DemoSeedService {
           ['Patterned Cushion Cover', 2],
         ],
       },
+      {
+        name: 'Shea & Soap Gift Box',
+        description:
+          'The raw shea butter and the black soap, tied up in a kraft box for gifting. 10% less than buying them apart.',
+        category: 'Beauty',
+        discountPercent: 10,
+        components: [
+          ['Raw Shea Butter, 250 g', 1],
+          ['African Black Soap, 200 g', 1],
+        ],
+      },
     ];
 
     for (const b of bundles) {
@@ -822,6 +834,29 @@ export class DemoSeedService {
         items,
         b.discountPercent,
       );
+
+      // A photo of its own where there is one (the gift box), added as
+      // the products' photos are.
+      const photo = DEMO_BUNDLE_PHOTOS[b.name];
+      if (photo) {
+        const [img] = await this.db
+          .insert(productImages)
+          .values({
+            companyId,
+            productId: bundle.id,
+            url: photoUrl(photo),
+            altText: b.name,
+            mimeType: 'image/jpeg',
+            position: 1,
+          })
+          .returning({ id: productImages.id })
+          .execute();
+        await this.db
+          .update(products)
+          .set({ defaultImageId: img.id, updatedAt: new Date() })
+          .where(eq(products.id, bundle.id))
+          .execute();
+      }
     }
   }
 

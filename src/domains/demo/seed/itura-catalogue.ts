@@ -1,8 +1,11 @@
 /**
  * Ìtura's catalogue for the public demo (docs/demo/catalogue.md), with
  * photos from Unsplash, hotlinked as the Unsplash API asks (credited on
- * the store's Photo credits page). Generated from the photo shortlist;
- * the 18 products still without photos join after photo round 2.
+ * the store's Photo credits page). Generated from the photo shortlists:
+ * 42 products in round 1, the other 17 and the gift box in round 2
+ * (backend/scratch/demo-photos). Where no photo matched the catalogue,
+ * the product follows its photo: #43 is the Iroko Lounge Chair, and the
+ * colours are the photos' colours.
  *
  * Prices are naira. A product with more than one photo colour gets a
  * Colour option; with sizes, a Size option.
@@ -48,9 +51,42 @@ export const DEMO_CATEGORIES = [
   'Accessories',
   'Home',
   'Furniture',
+  'Fragrance',
+  'Beauty',
 ] as const;
 
 export const DEMO_PRODUCTS: DemoProduct[] = [
+  {
+    ref: 1,
+    name: 'Adire Wrap Dress',
+    category: 'Women',
+    description:
+      'A wrap dress in hand-dyed adire, tied at the waist and cut to flatter every size. Dyed in Abeokuta, made in Lagos.',
+    price: 68000,
+    sizes: ['XS', 'S', 'M', 'L', 'XL'],
+    sizePrices: null,
+    where: 'both',
+    photos: [
+      {
+        colour: 'Rust',
+        url: 'https://images.unsplash.com/photo-1681545290284-679e6291c440?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8MXx8YWZyaWNhbiUyMHdvbWFuJTIwaW5kaWdvJTIwZHJlc3N8ZW58MXx8fHwxNzk0NzcxMjkyfDA&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/a-woman-in-a-colorful-dress-holding-a-plate-Eg4uOBhEAgo',
+        photographer: 'Graca Assane',
+        photographerUrl: 'https://unsplash.com/@gracamateusassane',
+        downloadLocation:
+          'https://api.unsplash.com/photos/Eg4uOBhEAgo/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8MXx8YWZyaWNhbiUyMHdvbWFuJTIwaW5kaWdvJTIwZHJlc3N8ZW58MXx8fHwxNzk0NzcxMjkyfDA',
+      },
+      {
+        colour: 'Indigo',
+        url: 'https://images.unsplash.com/photo-1773991188331-5a62224146f6?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8N3x8YWZyaWNhbiUyMHdvbWFuJTIwaW5kaWdvJTIwZHJlc3N8ZW58MXx8fHwxNzk0NzcxMjkyfDA&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/woman-in-orange-hijab-and-blue-dress-leans-on-wall-NxwkdFjivlI',
+        photographer: 'Amari Shutters',
+        photographerUrl: 'https://unsplash.com/@asnanya',
+        downloadLocation:
+          'https://api.unsplash.com/photos/NxwkdFjivlI/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8N3x8YWZyaWNhbiUyMHdvbWFuJTIwaW5kaWdvJTIwZHJlc3N8ZW58MXx8fHwxNzk0NzcxMjkyfDA',
+      },
+    ],
+  },
   {
     ref: 2,
     name: 'Ankara Puff-Sleeve Midi Dress',
@@ -737,6 +773,28 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
     ],
   },
   {
+    ref: 27,
+    name: 'Silk Bonnet',
+    category: 'Loungewear',
+    description:
+      'A double-layer silk bonnet with a soft band: braids, curls and silk presses stay smooth overnight.',
+    price: 8500,
+    sizes: ['One size'],
+    sizePrices: null,
+    where: 'both',
+    photos: [
+      {
+        colour: 'Fuchsia',
+        url: 'https://images.unsplash.com/photo-1706120475559-119ef9294109?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8MXx8c2F0aW4lMjBoYWlyJTIwYm9ubmV0fGVufDF8fHx8MTc5NDc3MTI5M3ww&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/a-woman-with-a-pink-hat-on-her-head-X_ltpYHMnUU',
+        photographer: 'Bryan Jesus De Los Santos Breton',
+        photographerUrl: 'https://unsplash.com/@santosbreton90',
+        downloadLocation:
+          'https://api.unsplash.com/photos/X_ltpYHMnUU/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8MXx8c2F0aW4lMjBoYWlyJTIwYm9ubmV0fGVufDF8fHx8MTc5NDc3MTI5M3ww',
+      },
+    ],
+  },
+  {
     ref: 28,
     name: 'Woven Market Basket',
     category: 'Accessories',
@@ -1147,6 +1205,28 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
     ],
   },
   {
+    ref: 43,
+    name: 'Iroko Lounge Chair',
+    category: 'Furniture',
+    description:
+      'A low lounge chair in solid iroko with a woven seat. Made to order in our Lagos workshop, ready in about three weeks.',
+    price: 290000,
+    sizes: null,
+    sizePrices: null,
+    where: 'ikeja',
+    photos: [
+      {
+        colour: 'Natural',
+        url: 'https://images.unsplash.com/photo-1712926382189-dacbc6b89a01?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8M3x8bG91bmdlJTIwY2hhaXIlMjBsaXZpbmclMjByb29tfGVufDF8fHx8MTc5NDc3MTI5M3ww&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/a-chair-and-a-small-table-in-a-room-Y9iAaT2my2I',
+        photographer: 'Clay Banks',
+        photographerUrl: 'https://unsplash.com/@claybanks',
+        downloadLocation:
+          'https://api.unsplash.com/photos/Y9iAaT2my2I/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8M3x8bG91bmdlJTIwY2hhaXIlMjBsaXZpbmclMjByb29tfGVufDF8fHx8MTc5NDc3MTI5M3ww',
+      },
+    ],
+  },
+  {
     ref: 44,
     name: 'Wooden Coffee Table',
     category: 'Furniture',
@@ -1189,4 +1269,351 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
       },
     ],
   },
+  {
+    ref: 46,
+    name: 'Upholstered Ottoman',
+    category: 'Furniture',
+    description:
+      'A round ottoman in soft leather: a footrest, an extra seat, or a coffee table with a tray on top. Made to order in Lagos.',
+    price: 75000,
+    sizes: null,
+    sizePrices: null,
+    where: 'ikeja',
+    photos: [
+      {
+        colour: 'Terracotta',
+        url: 'https://images.unsplash.com/photo-1764349109513-437ffb751893?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8NXx8b3R0b21hbiUyMHBvdWZ8ZW58MXx8fHwxNzk0NzcxMjk0fDA&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/brown-ottoman-and-small-side-table-against-orange-wall-Wh9YEd_gq38',
+        photographer: 'Jason Leung',
+        photographerUrl: 'https://unsplash.com/@ninjason',
+        downloadLocation:
+          'https://api.unsplash.com/photos/Wh9YEd_gq38/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8NXx8b3R0b21hbiUyMHBvdWZ8ZW58MXx8fHwxNzk0NzcxMjk0fDA',
+      },
+    ],
+  },
+  {
+    ref: 47,
+    name: 'Dining Chair, set of 2',
+    category: 'Furniture',
+    description:
+      'Spindle-back dining chairs in solid hardwood, sold in pairs. Made to order in Lagos.',
+    price: 240000,
+    sizes: null,
+    sizePrices: null,
+    where: 'ikeja',
+    photos: [
+      {
+        colour: 'Natural',
+        url: 'https://images.unsplash.com/photo-1650476524564-f94dc9669067?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8Mnx8d29vZGVuJTIwZGluaW5nJTIwY2hhaXJ8ZW58MXx8fHwxNzk0NzcxMjk0fDA&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/a-wooden-chair-sitting-on-top-of-a-wooden-floor-RCWIK0fsETc',
+        photographer: 'insung yoon',
+        photographerUrl: 'https://unsplash.com/@insungpandora',
+        downloadLocation:
+          'https://api.unsplash.com/photos/RCWIK0fsETc/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8Mnx8d29vZGVuJTIwZGluaW5nJTIwY2hhaXJ8ZW58MXx8fHwxNzk0NzcxMjk0fDA',
+      },
+      {
+        colour: 'Dark Walnut',
+        url: 'https://images.unsplash.com/photo-1730373451883-45a448eb9bfc?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8NHx8d29vZGVuJTIwZGluaW5nJTIwY2hhaXJ8ZW58MXx8fHwxNzk0NzcxMjk0fDA&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/a-wooden-chair-sitting-on-top-of-a-hard-wood-floor-u2WU83PH6S4',
+        photographer: 'Benoit Roy',
+        photographerUrl: 'https://unsplash.com/@beroy',
+        downloadLocation:
+          'https://api.unsplash.com/photos/u2WU83PH6S4/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8NHx8d29vZGVuJTIwZGluaW5nJTIwY2hhaXJ8ZW58MXx8fHwxNzk0NzcxMjk0fDA',
+      },
+    ],
+  },
+  {
+    ref: 48,
+    name: 'Iroko Sideboard',
+    category: 'Furniture',
+    description:
+      'A long, low sideboard in solid iroko with fluted doors. Made to order in Lagos, ready in about three weeks.',
+    price: 650000,
+    sizes: null,
+    sizePrices: null,
+    where: 'ikeja',
+    photos: [
+      {
+        colour: 'Natural',
+        url: 'https://images.unsplash.com/photo-1767963758785-b9def36c13e3?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8NXx8d29vZGVuJTIwc2lkZWJvYXJkfGVufDF8fHx8MTc5NDc3MTI5NHww&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/modern-wooden-sideboard-with-decorative-items-and-lamp-UrQeWGobTnI',
+        photographer: 'Imani Bahati',
+        photographerUrl: 'https://unsplash.com/@imani_bht',
+        downloadLocation:
+          'https://api.unsplash.com/photos/UrQeWGobTnI/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8NXx8d29vZGVuJTIwc2lkZWJvYXJkfGVufDF8fHx8MTc5NDc3MTI5NHww',
+      },
+      {
+        colour: 'Dark Walnut',
+        url: 'https://images.unsplash.com/photo-1713810958247-01dbd76b4a61?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8M3x8d29vZGVuJTIwc2lkZWJvYXJkfGVufDF8fHx8MTc5NDc3MTI5NHww&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/a-wooden-cabinet-sitting-in-a-room-next-to-a-window-R2t6RHjCYFM',
+        photographer: 'Jason Leung',
+        photographerUrl: 'https://unsplash.com/@ninjason',
+        downloadLocation:
+          'https://api.unsplash.com/photos/R2t6RHjCYFM/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8M3x8d29vZGVuJTIwc2lkZWJvYXJkfGVufDF8fHx8MTc5NDc3MTI5NHww',
+      },
+    ],
+  },
+  {
+    ref: 49,
+    name: 'Woven Bench',
+    category: 'Furniture',
+    description:
+      'A hardwood bench with a hand-woven cane seat and a loose cushion, for the hallway or the foot of the bed.',
+    price: 140000,
+    sizes: null,
+    sizePrices: null,
+    where: 'ikeja',
+    photos: [
+      {
+        colour: 'Natural',
+        url: 'https://images.unsplash.com/photo-1655149555319-54dcacd6fc52?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8Nnx8cmF0dGFuJTIwYmVuY2h8ZW58MXx8fHwxNzk0NzcxNDgwfDA&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/a-bed-and-chair-in-a-room-yBKOTddy-5M',
+        photographer: 'Rosemary Media',
+        photographerUrl: 'https://unsplash.com/@rosemarymedia',
+        downloadLocation:
+          'https://api.unsplash.com/photos/yBKOTddy-5M/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8Nnx8cmF0dGFuJTIwYmVuY2h8ZW58MXx8fHwxNzk0NzcxNDgwfDA',
+      },
+    ],
+  },
+  {
+    ref: 50,
+    name: 'Eau de Parfum No. 1, Lagos Rain',
+    category: 'Fragrance',
+    description:
+      'Petrichor, green mango and vetiver: the first storm after a hot Lagos afternoon. Our first scent.',
+    price: 55000,
+    sizes: ['30 ml', '50 ml', '100 ml'],
+    sizePrices: {
+      '30 ml': 38000,
+      '50 ml': 55000,
+      '100 ml': 85000,
+    },
+    where: 'both',
+    photos: [
+      {
+        colour: 'Clear',
+        url: 'https://images.unsplash.com/photo-1594125311687-3b1b3eafa9f4?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8M3x8cGVyZnVtZSUyMG9pbCUyMGJvdHRsZXxlbnwxfHx8fDE3OTQ3NzEyOTZ8MA&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/clear-glass-bottle-on-white-table-iDDGJt3veps',
+        photographer: 'Fulvio Ciccolo',
+        photographerUrl: 'https://unsplash.com/@scentspiracy',
+        downloadLocation:
+          'https://api.unsplash.com/photos/iDDGJt3veps/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8M3x8cGVyZnVtZSUyMG9pbCUyMGJvdHRsZXxlbnwxfHx8fDE3OTQ3NzEyOTZ8MA',
+      },
+    ],
+  },
+  {
+    ref: 51,
+    name: 'Eau de Parfum No. 2, Oud & Amber',
+    category: 'Fragrance',
+    description:
+      'Oud, amber and a little smoke, warm and slow to fade. For evenings and owambe nights.',
+    price: 60000,
+    sizes: ['30 ml', '50 ml', '100 ml'],
+    sizePrices: {
+      '30 ml': 42000,
+      '50 ml': 60000,
+      '100 ml': 95000,
+    },
+    where: 'both',
+    photos: [
+      {
+        colour: 'Amber',
+        url: 'https://images.unsplash.com/photo-1638295916768-459f6cf440bc?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8MXx8YW1iZXIlMjBwZXJmdW1lJTIwYm90dGxlfGVufDF8fHx8MTc5NDc3MTI5Nnww&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/a-bottle-of-perfume-sitting-on-top-of-a-table-vf6DtLlwjTk',
+        photographer: 'Akhilesh Sharma',
+        photographerUrl: 'https://unsplash.com/@fotonium',
+        downloadLocation:
+          'https://api.unsplash.com/photos/vf6DtLlwjTk/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8MXx8YW1iZXIlMjBwZXJmdW1lJTIwYm90dGxlfGVufDF8fHx8MTc5NDc3MTI5Nnww',
+      },
+    ],
+  },
+  {
+    ref: 52,
+    name: 'Oud Attar Oil, 12 ml',
+    category: 'Fragrance',
+    description:
+      'Pure oud attar in a cut-glass bottle. No alcohol: a drop on the wrist lasts all day.',
+    price: 28000,
+    sizes: null,
+    sizePrices: null,
+    where: 'both',
+    photos: [
+      {
+        colour: 'Gold',
+        url: 'https://images.unsplash.com/photo-1654524438549-10892fe4aec4?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8MXx8cGVyZnVtZSUyMHNhbXBsZSUyMHZpYWxzfGVufDF8fHx8MTc5NDc3MTI5N3ww&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/two-bottles-of-perfume-sitting-on-top-of-a-white-box-V5JWHHJ5d-I',
+        photographer: 'Marek Mucha',
+        photographerUrl: 'https://unsplash.com/@marcc',
+        downloadLocation:
+          'https://api.unsplash.com/photos/V5JWHHJ5d-I/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8MXx8cGVyZnVtZSUyMHNhbXBsZSUyMHZpYWxzfGVufDF8fHx8MTc5NDc3MTI5N3ww',
+      },
+    ],
+  },
+  {
+    ref: 53,
+    name: 'Body Mist',
+    category: 'Fragrance',
+    description:
+      'A light lemongrass and citrus mist for skin and hair. Spray, cool down, go again.',
+    price: 14000,
+    sizes: null,
+    sizePrices: null,
+    where: 'both',
+    photos: [
+      {
+        colour: 'Citrus',
+        url: 'https://images.unsplash.com/photo-1663271450249-8af0b26e5348?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8NHx8bWlzdCUyMHNwcmF5JTIwYm90dGxlfGVufDF8fHx8MTc5NDc3MTQ4MXww&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/a-bottle-of-water-and-lemons-NXC5BSNFugQ',
+        photographer: 'Sarah Rose Duke',
+        photographerUrl: 'https://unsplash.com/@sarahdukee',
+        downloadLocation:
+          'https://api.unsplash.com/photos/NXC5BSNFugQ/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8NHx8bWlzdCUyMHNwcmF5JTIwYm90dGxlfGVufDF8fHx8MTc5NDc3MTQ4MXww',
+      },
+    ],
+  },
+  {
+    ref: 54,
+    name: 'Discovery Set',
+    category: 'Fragrance',
+    description:
+      '2 ml each of No. 1, No. 2 and the oud attar, to find yours before the full bottle.',
+    price: 18000,
+    sizes: null,
+    sizePrices: null,
+    where: 'both',
+    photos: [
+      {
+        colour: 'Mixed',
+        url: 'https://images.unsplash.com/photo-1622952826417-6212791163ab?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8N3x8cGVyZnVtZSUyMHNhbXBsZSUyMHZpYWxzfGVufDF8fHx8MTc5NDc3MTI5N3ww&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/three-glass-bottles-on-white-table-XAlAxdYh7Wg',
+        photographer: 'Kier in Sight Archives',
+        photographerUrl: 'https://unsplash.com/@kierinsightarchives',
+        downloadLocation:
+          'https://api.unsplash.com/photos/XAlAxdYh7Wg/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8N3x8cGVyZnVtZSUyMHNhbXBsZSUyMHZpYWxzfGVufDF8fHx8MTc5NDc3MTI5N3ww',
+      },
+    ],
+  },
+  {
+    ref: 55,
+    name: 'Scented Candle',
+    category: 'Fragrance',
+    description:
+      'Oud & Amber in an amber glass jar, hand-poured in Lagos. About 45 hours of slow, even burn.',
+    price: 15000,
+    sizes: null,
+    sizePrices: null,
+    where: 'both',
+    photos: [
+      {
+        colour: 'Amber',
+        url: 'https://images.unsplash.com/photo-1714228499605-367154d9bdb2?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8NXx8c2NlbnRlZCUyMGNhbmRsZSUyMGphcnxlbnwxfHx8fDE3OTQ3NzEyOTd8MA&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/a-lit-candle-sitting-on-top-of-a-table-CUoyo6Pz0pU',
+        photographer: 'Natali Martynova',
+        photographerUrl: 'https://unsplash.com/@natamarty',
+        downloadLocation:
+          'https://api.unsplash.com/photos/CUoyo6Pz0pU/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8NXx8c2NlbnRlZCUyMGNhbmRsZSUyMGphcnxlbnwxfHx8fDE3OTQ3NzEyOTd8MA',
+      },
+    ],
+  },
+  {
+    ref: 56,
+    name: 'Reed Diffuser',
+    category: 'Fragrance',
+    description:
+      'Oud & Amber for the room, on natural reeds. Turn them once a week; it lasts about three months.',
+    price: 18000,
+    sizes: null,
+    sizePrices: null,
+    where: 'both',
+    photos: [
+      {
+        colour: 'Amber',
+        url: 'https://images.unsplash.com/photo-1750433101188-8284e112d250?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8Mnx8cmVlZCUyMGRpZmZ1c2VyfGVufDF8fHx8MTc5NDc3MTI5N3ww&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/a-reed-diffuser-sits-on-a-wooden-plate-8bZN2Rd0uME',
+        photographer: 'Chamfjord.',
+        photographerUrl: 'https://unsplash.com/@chamfjord',
+        downloadLocation:
+          'https://api.unsplash.com/photos/8bZN2Rd0uME/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8Mnx8cmVlZCUyMGRpZmZ1c2VyfGVufDF8fHx8MTc5NDc3MTI5N3ww',
+      },
+    ],
+  },
+  {
+    ref: 57,
+    name: 'Raw Shea Butter, 250 g',
+    category: 'Beauty',
+    description:
+      "Unrefined shea butter from women's cooperatives in the north, for skin, hair and everything in between.",
+    price: 6500,
+    sizes: null,
+    sizePrices: null,
+    where: 'both',
+    photos: [
+      {
+        colour: 'Natural',
+        url: 'https://images.unsplash.com/photo-1702650730093-43cfa3237228?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8M3x8c2hlYSUyMGJ1dHRlcnxlbnwxfHx8fDE3OTQ3NzEyOTh8MA&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/a-bowl-of-food-that-is-on-a-table-dmusxNBR2hk',
+        photographer: 'Alex Bayev',
+        photographerUrl: 'https://unsplash.com/@alexbayev',
+        downloadLocation:
+          'https://api.unsplash.com/photos/dmusxNBR2hk/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8M3x8c2hlYSUyMGJ1dHRlcnxlbnwxfHx8fDE3OTQ3NzEyOTh8MA',
+      },
+    ],
+  },
+  {
+    ref: 58,
+    name: 'African Black Soap, 200 g',
+    category: 'Beauty',
+    description:
+      'Ọṣẹ dúdú made the old way, with plantain-skin ash, palm kernel oil and shea. Gentle enough for the face.',
+    price: 4500,
+    sizes: null,
+    sizePrices: null,
+    where: 'both',
+    photos: [
+      {
+        colour: 'Black',
+        url: 'https://images.unsplash.com/photo-1612800083994-d568da6256ba?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8Mnx8Y2hhcmNvYWwlMjBzb2FwJTIwYmFyfGVufDF8fHx8MTc5NDc3MTUyN3ww&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/white-and-black-chocolate-bar-7oJwvrTnNYo',
+        photographer: 'Sincerely Media',
+        photographerUrl: 'https://unsplash.com/@sincerelymedia',
+        downloadLocation:
+          'https://api.unsplash.com/photos/7oJwvrTnNYo/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8Mnx8Y2hhcmNvYWwlMjBzb2FwJTIwYmFyfGVufDF8fHx8MTc5NDc3MTUyN3ww',
+      },
+    ],
+  },
+  {
+    ref: 59,
+    name: 'Baobab Body Oil, 100 ml',
+    category: 'Beauty',
+    description:
+      'Cold-pressed baobab oil that sinks in fast and leaves skin soft, not shiny.',
+    price: 9000,
+    sizes: null,
+    sizePrices: null,
+    where: 'both',
+    photos: [
+      {
+        colour: 'Gold',
+        url: 'https://images.unsplash.com/photo-1722933375700-e297a7996265?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8MXx8Ym9keSUyMG9pbCUyMGJvdHRsZXxlbnwxfHx8fDE3OTQ3NzEyOTh8MA&ixlib=rb-4.1.0',
+        page: 'https://unsplash.com/photos/a-bottle-of-oil-sitting-on-top-of-a-table-S90LSxOB1HA',
+        photographer: 'Naas Nahas (DStudio)',
+        photographerUrl: 'https://unsplash.com/@naasnahas',
+        downloadLocation:
+          'https://api.unsplash.com/photos/S90LSxOB1HA/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8MXx8Ym9keSUyMG9pbCUyMGJvdHRsZXxlbnwxfHx8fDE3OTQ3NzEyOTh8MA',
+      },
+    ],
+  },
 ];
+
+/** Photos for bundles, which the seed makes in addBundles. */
+export const DEMO_BUNDLE_PHOTOS: Record<string, DemoPhoto> = {
+  'Shea & Soap Gift Box': {
+    colour: 'Natural',
+    url: 'https://images.unsplash.com/photo-1764764138818-0b22ab4d4023?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8Mnx8a3JhZnQlMjBnaWZ0JTIwYm94fGVufDF8fHx8MTc5NDc3MTU5Nnww&ixlib=rb-4.1.0',
+    page: 'https://unsplash.com/photos/gift-box-wrapped-with-twine-and-festive-greenery-l6A1CggyaS4',
+    photographer: 'Raymond Petrik',
+    photographerUrl: 'https://unsplash.com/@raymondpetrik',
+    downloadLocation:
+      'https://api.unsplash.com/photos/l6A1CggyaS4/download?ixid=M3wxMTM0NzAzfDB8MXxzZWFyY2h8Mnx8a3JhZnQlMjBnaWZ0JTIwYm94fGVufDF8fHx8MTc5NDc3MTU5Nnww',
+  },
+};

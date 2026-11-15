@@ -33,7 +33,7 @@ import { AdminCustomersService } from 'src/domains/customers/admin-customers.ser
 import { PipelineService } from 'src/domains/pipeline/pipeline.service';
 import { PermissionsService } from 'src/domains/iam/permissions/permissions.service';
 import { DiscountCodesService } from 'src/domains/commerce/discounts/services/discount-codes.service';
-import { ITURA_LOGO_PNG } from './itura-logo';
+import { ITURA_LOGO_PNG, ITURA_MARK_PNG } from './itura-logo';
 import {
   DEMO_CUSTOMERS,
   DEMO_TEAM,
@@ -95,7 +95,12 @@ export class DemoSetupService {
     private readonly discounts: DiscountCodesService,
   ) {}
 
-  /** Store email and logo. The logo's URL, or null if the upload failed. */
+  /**
+   * Store email and logos. The wordmark goes up first, for the invoices and
+   * the website (the URL returned); the store's own logo is then the square
+   * mark, as the app and the dashboard show it small and square. Replacing
+   * a store logo leaves the old file in place, so the wordmark's URL holds.
+   */
   async storeDetails(ctx: DemoCtx): Promise<string | null> {
     try {
       const store = (await this.stores.updateStore(ctx.companyId, ctx.storeId, {
@@ -103,6 +108,10 @@ export class DemoSetupService {
         base64Image: ITURA_LOGO_PNG,
         imageAltText: 'Ìtura',
       })) as { imageUrl?: string | null } | undefined;
+      await this.stores.updateStore(ctx.companyId, ctx.storeId, {
+        base64Image: ITURA_MARK_PNG,
+        imageAltText: 'Ìtura',
+      });
       return store?.imageUrl ?? null;
     } catch (err) {
       // Without storage (a local run, or S3 down at 3am) the logo goes in
@@ -115,7 +124,7 @@ export class DemoSetupService {
       });
       await this.db
         .update(stores)
-        .set({ imageUrl: ITURA_LOGO_PNG, imageAltText: 'Ìtura' })
+        .set({ imageUrl: ITURA_MARK_PNG, imageAltText: 'Ìtura' })
         .where(eq(stores.id, ctx.storeId))
         .execute();
       return ITURA_LOGO_PNG;

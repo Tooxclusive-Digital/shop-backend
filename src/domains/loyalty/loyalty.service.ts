@@ -181,6 +181,14 @@ export class LoyaltyService {
 
     try {
       await this.db.transaction(async (tx) => {
+        // One credit per order at a time: the payment paths and the
+        // payment.succeeded listener (LoyaltyEarnListener) can both get here
+        // for the same order, and the check below alone lets two at once
+        // both see "not credited yet".
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtext(${`loyalty-earn:${orderId}`}))`,
+        );
+
         // Idempotency: skip if we already credited this order
         const [existing] = await tx
           .select({ id: loyaltyLedger.id })

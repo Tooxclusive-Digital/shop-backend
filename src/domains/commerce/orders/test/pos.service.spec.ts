@@ -97,6 +97,7 @@ const mockLedger = {
 const mockLoyalty = {
   quoteRedemption: jest.fn(),
   burnPointsForOrder: jest.fn().mockResolvedValue(undefined),
+  creditForOrder: jest.fn().mockResolvedValue(undefined),
 };
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -702,6 +703,29 @@ describe('POSService', () => {
   });
 
   // ── Loyalty discount folding ──────────────────────────────────────────────────
+
+  describe('checkout — loyalty points earned', () => {
+    it("credits the picked customer's points for the sale", async () => {
+      const result = await service.checkout(
+        COMPANY,
+        { ...baseDto, customerId: 'customer-1' },
+        actor,
+      );
+
+      expect(mockLoyalty.creditForOrder).toHaveBeenCalledWith(
+        COMPANY,
+        'customer-1',
+        ORDER_ID,
+        result.totalMajor,
+      );
+    });
+
+    it('credits nobody for a walk-in sale with no customer', async () => {
+      await service.checkout(COMPANY, { ...baseDto, customerId: null }, actor);
+
+      expect(mockLoyalty.creditForOrder).not.toHaveBeenCalled();
+    });
+  });
 
   describe('checkout — loyalty redemption', () => {
     it('does not quote redemption when customerId is absent, even with loyaltyPoints set', async () => {

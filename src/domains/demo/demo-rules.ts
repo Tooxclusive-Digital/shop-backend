@@ -13,7 +13,11 @@ const WRITE = ['POST', 'PUT', 'PATCH', 'DELETE'];
 export const DEMO_LOCKED: LockedRule[] = [
   // Money and the plan
   { methods: WRITE, path: /^\/subscriptions(\/|$)/, what: 'Plans and billing' },
-  { methods: WRITE, path: /^\/billing\/bank-accounts(\/|$)/, what: 'Bank accounts' },
+  {
+    methods: WRITE,
+    path: /^\/billing\/bank-accounts(\/|$)/,
+    what: 'Bank accounts',
+  },
   { methods: WRITE, path: /^\/payouts(\/|$)/, what: 'Payouts' },
   { methods: WRITE, path: /^\/wallet(\/|$)/, what: 'The wallet' },
   {
@@ -29,18 +33,39 @@ export const DEMO_LOCKED: LockedRule[] = [
     what: 'The team and your login',
   },
   { methods: WRITE, path: /^\/api-keys(\/|$)/, what: 'API keys' },
-  { methods: WRITE, path: /^\/account\/support-access(\/|$)/, what: 'Support access' },
+  {
+    methods: WRITE,
+    path: /^\/account\/support-access(\/|$)/,
+    what: 'Support access',
+  },
 
   // Stores and addresses: a visitor mustn't claim a name on
   // *.salescenta.com (jumia.salescenta.com), or delete the demo store.
   { methods: ['POST'], path: /^\/stores\/?$/, what: 'Adding stores' },
-  { methods: ['DELETE'], path: /^\/stores\/[^/]+$/, what: 'Deleting the store' },
-  { methods: WRITE, path: /^\/stores\/[^/]+\/domains$/, what: 'Store addresses' },
+  {
+    methods: ['DELETE'],
+    path: /^\/stores\/[^/]+$/,
+    what: 'Deleting the store',
+  },
+  {
+    methods: WRITE,
+    path: /^\/stores\/[^/]+\/domains$/,
+    what: 'Store addresses',
+  },
 
   // Connections to other services, and sending as your own domain
   { methods: WRITE, path: /^\/integrations\//, what: 'Integrations' },
   { methods: WRITE, path: /^\/quotes\/[^/]+\/send-to-zoho$/, what: 'Zoho' },
-  { methods: WRITE, path: /^\/campaigns\/email-sender-config/, what: 'Email sending settings' },
+  {
+    methods: ['POST'],
+    path: /^\/campaigns\/[^/]+\/(send|test|schedule)$/,
+    what: 'Sending campaigns',
+  },
+  {
+    methods: WRITE,
+    path: /^\/campaigns\/email-sender-config/,
+    what: 'Email sending settings',
+  },
 ];
 
 /** The rule a request breaks, or null when the demo allows it. */
@@ -78,7 +103,9 @@ export function isDemoAddress(email: string): boolean {
   const e = email.trim().toLowerCase().replace(/^.*</, '').replace(/>.*$/, '');
   return (
     e === DEMO_OWNER_EMAIL ||
-    /@([a-z0-9-]+\.)*(example\.(com|org|net)|[a-z0-9-]+\.(test|example|invalid))$/.test(e)
+    /@([a-z0-9-]+\.)*(example\.(com|org|net)|[a-z0-9-]+\.(test|example|invalid))$/.test(
+      e,
+    )
   );
 }
 

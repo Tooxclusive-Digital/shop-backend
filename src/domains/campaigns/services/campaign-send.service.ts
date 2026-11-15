@@ -1,4 +1,5 @@
 // src/domains/campaigns/services/campaign-send.service.ts
+import { DemoPolicyService } from 'src/domains/demo/demo-policy.service';
 import {
   BadRequestException,
   Inject,
@@ -29,6 +30,7 @@ export class CampaignSendService {
     private readonly emailConfig: EmailSenderConfigService,
     private readonly credits: CreditService,
     private readonly unsubscribe: CampaignUnsubscribeService,
+    private readonly demo: DemoPolicyService,
   ) {}
 
   // -----------------------
@@ -111,6 +113,9 @@ export class CampaignSendService {
   // SEND NOW
   // -----------------------
   async sendNow(companyId: string, campaignId: string) {
+    // The public demo never sends campaigns (docs/demo/plan.md); a
+    // scheduled one would otherwise go out from the background job.
+    if (await this.demo.isPublicDemo(companyId)) return;
     const campaign = await this.campaignService.getById(companyId, campaignId);
 
     // ── Guards ──────────────────────────────────────────────

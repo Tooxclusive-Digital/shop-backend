@@ -1,6 +1,9 @@
 /// <reference types="jest" />
 import { PushSenderService } from '../push-sender.service';
 
+// Not the public demo: these tests are about real merchants.
+const notDemo = { isPublicDemo: async () => false } as any;
+
 const VALID = 'ExponentPushToken[aaaaaaaaaaaaaaaaaaaaaa]';
 const VALID_2 = 'ExponentPushToken[bbbbbbbbbbbbbbbbbbbbbb]';
 
@@ -25,7 +28,7 @@ const logger = { warn: jest.fn(), info: jest.fn() } as never;
 
 describe('PushSenderService.broadcastAll', () => {
   it('returns 0 and sends nothing when no devices are registered', async () => {
-    const svc = new PushSenderService(makeDb([]), logger);
+    const svc = new PushSenderService(makeDb([]), logger, notDemo);
     const sendSpy = jest.spyOn(
       (svc as never as { expo: { sendPushNotificationsAsync: jest.Mock } })
         .expo,
@@ -42,6 +45,7 @@ describe('PushSenderService.broadcastAll', () => {
     const svc = new PushSenderService(
       makeDb([VALID, 'not-a-token', VALID_2, '']),
       logger,
+      notDemo,
     );
     jest
       .spyOn(
@@ -59,7 +63,7 @@ describe('PushSenderService.broadcastAll', () => {
   // A broadcast is one explicit human action, so a total Expo outage must not
   // be swallowed the way send()'s best-effort path does.
   it('surfaces a delivery failure rather than reporting a silent success', async () => {
-    const svc = new PushSenderService(makeDb([VALID]), logger);
+    const svc = new PushSenderService(makeDb([VALID]), logger, notDemo);
     jest
       .spyOn(
         (svc as never as { expo: { sendPushNotificationsAsync: jest.Mock } })

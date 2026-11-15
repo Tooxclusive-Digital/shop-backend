@@ -1212,6 +1212,13 @@
       "when": 1794484344331,
       "tag": "0172_store_credit",
       "breakpoints": true
+    },
+    {
+      "idx": 173,
+      "version": "7",
+      "when": 1794734703566,
+      "tag": "0173_user_identities",
+      "breakpoints": true
     }
   ]
 }

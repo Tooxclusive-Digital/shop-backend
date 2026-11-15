@@ -13,6 +13,7 @@ import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { FastifyReply } from 'fastify';
 import { LoginDto } from '../dto/login.dto';
 import { GoogleLoginDto } from '../dto/google-login.dto';
+import { AppleLinkDto, AppleLoginDto } from '../dto/apple-login.dto';
 import { VerifyLoginDto } from '../dto/token.dto';
 import { DeleteAccountDto } from '../dto/delete-account.dto';
 import { JwtType, User } from 'src/domains/iam/types/user.type';
@@ -74,6 +75,38 @@ export class AuthLoginController {
       permissions,
       onboardingCompleted,
     };
+  }
+
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
+  @Post('apple')
+  @HttpCode(HttpStatus.OK)
+  async appleLogin(@Body() dto: AppleLoginDto, @Ip() ip: string) {
+    const result = await this.auth.loginWithApple(dto, ip);
+
+    // no linked or matching account: the UI offers signup, or connecting
+    // an existing login, with the ticket
+    if ('status' in result) return result;
+
+    const { user, backendTokens, permissions, onboardingCompleted } = result;
+
+    return {
+      success: true,
+      message: 'Login successful',
+      user,
+      backendTokens,
+      permissions,
+      onboardingCompleted,
+    };
+  }
+
+  /** Connects an Apple ID (from an Apple signup ticket) to the signed-in user. */
+  @UseGuards(JwtAuthGuard, ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Post('apple/link')
+  @HttpCode(HttpStatus.OK)
+  async appleLink(@CurrentUser() user: User, @Body() dto: AppleLinkDto) {
+    return this.auth.linkApple(user, dto.ticket);
   }
 
   // 2FA

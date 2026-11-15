@@ -21,6 +21,7 @@ import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { User } from 'src/domains/iam/types/user.type';
 import { UpdateCompanyDto } from './dto/update-company.dto';
 import { CreateCompanyGoogleDto } from './dto/create-company-google.dto';
+import { CreateCompanyAppleDto } from './dto/create-company-apple.dto';
 import { AuthService } from 'src/domains/auth/services';
 import { randomBytes } from 'crypto';
 
@@ -51,7 +52,7 @@ export class CompaniesController {
     // password later requires a reset
     const password = randomBytes(24).toString('base64url');
 
-    return this.companyService.register(
+    const result = await this.companyService.register(
       {
         companyName: dto.companyName,
         slug: dto.slug,
@@ -70,6 +71,46 @@ export class CompaniesController {
       } as any,
       { emailPreVerified: true },
     );
+
+    await this.authService.recordGoogleIdentity(
+      result.user.id,
+      profile.sub,
+      profile.email,
+    );
+    return result;
+  }
+
+  @HttpCode(HttpStatus.CREATED)
+  @UseInterceptors(ResponseInterceptor)
+  @Audit({ action: 'Register', entity: 'Authentication' })
+  @Post('register/apple')
+  async registerWithApple(@Body() dto: CreateCompanyAppleDto) {
+    const profile = this.authService.verifyAppleSignupTicket(dto.ticket);
+
+    // As with Google: Apple is the credential, and a password login later
+    // needs a reset first.
+    const password = randomBytes(24).toString('base64url');
+
+    const result = await this.companyService.register(
+      {
+        companyName: dto.companyName,
+        slug: dto.slug,
+        country: dto.country,
+        useCase: dto.useCase,
+        firstName: dto.firstName ?? profile.firstName ?? 'Owner',
+        lastName: dto.lastName ?? profile.lastName ?? '',
+        // A Hide My Email relay address stays the login email: it's the
+        // address Apple forwards to, and the Apple ID is what signs in.
+        email: profile.email,
+        password,
+        passwordConfirmation: password,
+        allowMarketingEmails: dto.allowMarketingEmails,
+      } as any,
+      { emailPreVerified: true },
+    );
+
+    await this.authService.linkAppleFromTicket(result.user.id, profile);
+    return result;
   }
 
   @Get()

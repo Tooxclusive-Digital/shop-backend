@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { DemoModule } from './domains/demo/demo.module';
+import { DemoInterceptor } from './domains/demo/demo.interceptor';
 import { HealthController } from './channels/health/health.controller';
 import { LoggerModule } from './infrastructure/logger';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -24,6 +26,7 @@ import { CorsModule } from './infrastructure/cors/cors.module';
   imports: [
     ChannelsModule,
     DomainsModule,
+    DemoModule,
     // Without the scheduler, every @Cron stays inert: crons run in production only.
     ...(scheduledJobsEnabled() ? [ScheduleModule.forRoot()] : []),
     DrizzleModule,
@@ -101,6 +104,12 @@ import { CorsModule } from './infrastructure/cors/cors.module';
     {
       provide: APP_INTERCEPTOR,
       useClass: AuditInterceptor,
+    },
+    // The public demo's rules (docs/demo/plan.md): locked actions, Zuri's
+    // limit, and the demo context the outbound senders check.
+    {
+      provide: APP_INTERCEPTOR,
+      useExisting: DemoInterceptor,
     },
   ],
 })

@@ -80,8 +80,8 @@ class DryRunRollback extends Error {}
 /**
  * Whose orders a request may see (docs/location-access/plan.md): with a
  * userId, only orders going out from one of that person's locations, plus
- * orders with no location yet. Null: no limit (locations.all, or the Expo
- * app until its next release).
+ * orders with no location yet. Null: no limit (locations.all, or an app
+ * that doesn't send its version, see isLegacyApp).
  */
 export type OrderLocationScope = { userId: string } | null;
 

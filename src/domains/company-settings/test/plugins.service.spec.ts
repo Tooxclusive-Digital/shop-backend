@@ -5,6 +5,7 @@ import {
   PLUGIN_KEYS,
   pluginsForClient,
 } from '../plugins.registry';
+import { runWithAppVersion } from 'src/infrastructure/app-version/app-version';
 
 /**
  * The disable guard is the only thing standing between a merchant and
@@ -361,7 +362,7 @@ describe('pluginsForClient', () => {
     ).toEqual(PLUGIN_KEYS);
   });
 
-  it('gives the mobile app only the plugins it can show', () => {
+  it('gives an app that sends no version (1.1.1) only the plugins it can show', () => {
     for (const ua of [
       'okhttp/4.12.0',
       'SalesCenta/12 CFNetwork/1568.200.51 Darwin/24.1.0',
@@ -372,11 +373,21 @@ describe('pluginsForClient', () => {
     }
   });
 
-  // A new plugin reaches the app only by being added to the app's list:
-  // an app already in the stores crashes on a key it doesn't know.
-  it('keeps every plugin but follow_ups for the app, until a release adds more', () => {
+  // 1.1.1's Plugins screen crashes on a key it doesn't know, so a new
+  // plugin never reaches it.
+  it('keeps every plugin but follow_ups for 1.1.1', () => {
     expect(keys('okhttp/4.12.0')).toEqual(
       PLUGIN_KEYS.filter((k) => k !== 'follow_ups'),
     );
+  });
+
+  // From 2.0.0 the app skips keys it doesn't know and sends X-App-Version.
+  it('gives the app every plugin once it sends its version', () => {
+    for (const ua of [
+      'okhttp/4.12.0',
+      'SalesCenta/14 CFNetwork/3826.600.41 Darwin/25.0.0',
+    ]) {
+      expect(runWithAppVersion('2.0.0', () => keys(ua))).toEqual(PLUGIN_KEYS);
+    }
   });
 });

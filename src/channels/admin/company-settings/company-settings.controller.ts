@@ -111,8 +111,8 @@ export class CompanySettingsController extends BaseController {
     @CurrentUser() user: User,
     @Headers('user-agent') userAgent?: string,
   ) {
-    // The mobile app only gets the plugins it can show (see
-    // pluginsForClient); the admin gets them all.
+    // The app's 1.1.1 only gets the plugins it can show (see
+    // pluginsForClient); the admin and newer apps get them all.
     return pluginsForClient(
       await this.companySettingsService.getPluginsWithUsage(user.companyId),
       userAgent,

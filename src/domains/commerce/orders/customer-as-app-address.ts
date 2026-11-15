@@ -23,11 +23,12 @@ type OrderCustomerLike = {
 };
 
 /**
- * For the Expo admin app only, until a release reads the order's
- * `customer`. The shipped app shows just the order's own address (name,
- * address1, "city, state", country) and hides the section when there is
- * none, so in-store and till sales showed nobody. When the order has no
- * address but has a customer, their details go into `shippingAddress`:
+ * For the Expo admin app 1.1.1 only (no X-App-Version, see isLegacyApp);
+ * 2.0.0 reads the order's `customer`. 1.1.1 shows just the order's own
+ * address (name, address1, "city, state", country) and hides the section
+ * when there is none, so in-store and till sales showed nobody. When the
+ * order has no address but has a customer, their details go into
+ * `shippingAddress`:
  *
  * - their default address, if they have one saved;
  * - otherwise their name, with phone and email on the lines below

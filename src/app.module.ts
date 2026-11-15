@@ -20,6 +20,7 @@ import { AuditInterceptor } from './channels/admin/audit/audit.interceptor';
 import { scheduledJobsEnabled } from './infrastructure/schedule/scheduled-jobs';
 import { DomainEventsModule } from './infrastructure/events/domain-events.module';
 import { CorsModule } from './infrastructure/cors/cors.module';
+import { AppVersionInterceptor } from './infrastructure/app-version/app-version.interceptor';
 
 @Module({
   controllers: [HealthController],
@@ -110,6 +111,12 @@ import { CorsModule } from './infrastructure/cors/cors.module';
     {
       provide: APP_INTERCEPTOR,
       useExisting: DemoInterceptor,
+    },
+    // The Expo app's X-App-Version, which tells 2.0.0 and later from 1.1.1
+    // for the stand-ins kept for 1.1.1 (src/infrastructure/app-version).
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: AppVersionInterceptor,
     },
   ],
 })

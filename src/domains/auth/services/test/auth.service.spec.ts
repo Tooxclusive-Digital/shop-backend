@@ -3,7 +3,7 @@ jest.mock('bcryptjs', () => ({ compare: jest.fn() }));
 import * as bcrypt from 'bcryptjs';
 
 import { Test, TestingModule } from '@nestjs/testing';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { PinoLogger } from 'nestjs-pino';
@@ -234,19 +234,61 @@ describe('AuthService', () => {
     });
 
     it('still refreshes a normal token', async () => {
+      mockDb.execute.mockResolvedValueOnce([
+        {
+          id: '01a13c20-1d3a-74a5-925e-4931d2fe700a',
+          email: 'owner@acme.test',
+          isActive: true,
+        },
+      ]);
       tokenGeneratorService.generateToken.mockResolvedValue({
         accessToken: 'new-access-token',
         refreshToken: 'new-refresh-token',
       });
 
       const result = await service.refreshToken({
-        sub: 'user-1',
+        sub: '01a13c20-1d3a-74a5-925e-4931d2fe700a',
         email: 'owner@acme.test',
         iat: 0,
         exp: 0,
       } as any);
 
       expect(result.accessToken).toBe('new-access-token');
+      expect(tokenGeneratorService.generateToken).toHaveBeenCalledWith({
+        sub: '01a13c20-1d3a-74a5-925e-4931d2fe700a',
+        email: 'owner@acme.test',
+      });
+    });
+
+    // JWT_REFRESH_SECRET also signs storefront shoppers' refresh tokens;
+    // one carrying a staff email used to mint a staff login.
+    it("refuses a storefront shopper's refresh token", async () => {
+      await expect(
+        service.refreshToken({
+          sub: '01a1de8d-834a-789c-ad02-379164de3165',
+          email: 'owner@acme.test',
+          companyId: 'company-a',
+          type: 'customer',
+        } as any),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(tokenGeneratorService.generateToken).not.toHaveBeenCalled();
+    });
+
+    it('refuses a removed user', async () => {
+      mockDb.execute.mockResolvedValueOnce([
+        {
+          id: '01a13c20-1d3a-74a5-925e-4931d2fe700a',
+          email: 'owner@acme.test',
+          isActive: false,
+        },
+      ]);
+      await expect(
+        service.refreshToken({
+          sub: '01a13c20-1d3a-74a5-925e-4931d2fe700a',
+          email: 'owner@acme.test',
+        } as any),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(tokenGeneratorService.generateToken).not.toHaveBeenCalled();
     });
   });
 
@@ -322,8 +364,19 @@ describe('AuthService', () => {
   });
 
   describe('verifyCode', () => {
-    it('throws BadRequestException for invalid code', async () => {
+    it("refuses any token but the 2FA step's own", async () => {
       jwtService.verifyAsync.mockResolvedValue({ sub: 'user-1' });
+      await expect(
+        service.verifyCode('login-token', '123456', '127.0.0.1'),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(mockDb.select).not.toHaveBeenCalled();
+    });
+
+    it('throws BadRequestException for invalid code', async () => {
+      jwtService.verifyAsync.mockResolvedValue({
+        sub: 'user-1',
+        purpose: '2fa',
+      });
       const userWithCode = {
         ...mockUser,
         verificationCode: '111111',
@@ -337,7 +390,10 @@ describe('AuthService', () => {
     });
 
     it('throws BadRequestException for expired code', async () => {
-      jwtService.verifyAsync.mockResolvedValue({ sub: 'user-1' });
+      jwtService.verifyAsync.mockResolvedValue({
+        sub: 'user-1',
+        purpose: '2fa',
+      });
       const userWithExpiredCode = {
         ...mockUser,
         verificationCode: '123456',
@@ -351,7 +407,10 @@ describe('AuthService', () => {
     });
 
     it('clears verification fields and calls completeLogin on success', async () => {
-      jwtService.verifyAsync.mockResolvedValue({ sub: 'user-1' });
+      jwtService.verifyAsync.mockResolvedValue({
+        sub: 'user-1',
+        purpose: '2fa',
+      });
       const userWithCode = {
         ...mockUser,
         verificationCode: '123456',
@@ -396,8 +455,15 @@ describe('AuthService', () => {
         refreshToken: 'new-refresh-token',
       });
 
+      mockDb.execute.mockResolvedValueOnce([
+        {
+          id: '01a13c20-1d3a-74a5-925e-4931d2fe700a',
+          email: 'user@example.com',
+          isActive: true,
+        },
+      ]);
       const result = await service.refreshToken({
-        sub: 'user-1',
+        sub: '01a13c20-1d3a-74a5-925e-4931d2fe700a',
         email: 'user@example.com',
         iat: 0,
         exp: 9999999999,

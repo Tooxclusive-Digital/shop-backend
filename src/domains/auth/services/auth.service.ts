@@ -35,6 +35,7 @@ import {
 } from 'src/domains/companies/wipe/company-wipe';
 import { JwtType, User } from 'src/domains/iam/types/user.type';
 import { LoginInput } from '../inputs';
+import { staffUserIdFrom } from '../strategies/staff-token';
 import { AppleAuthService } from './apple-auth.service';
 import { UserIdentitiesService } from './user-identities.service';
 
@@ -212,6 +213,9 @@ export class AuthService {
     const payload = await this.jwtService.verifyAsync(tempToken, {
       secret: this.configService.get<string>('JWT_SECRET'),
     });
+    if (payload?.purpose !== '2fa') {
+      throw new UnauthorizedException('Invalid verification session');
+    }
 
     const [user] = await this.db
       .select()
@@ -260,9 +264,23 @@ export class AuthService {
       );
     }
 
+    // JWT_REFRESH_SECRET also signs storefront shoppers' refresh tokens.
+    // Only a staff refresh token (sub = a user ID, no type) mints a staff
+    // login, and only for a user who still exists and isn't removed.
+    const userId = staffUserIdFrom(user);
+    const [staff] = await this.db
+      .select({ id: users.id, email: users.email, isActive: users.isActive })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1)
+      .execute();
+    if (!staff || !staff.isActive) {
+      throw new UnauthorizedException('Invalid token');
+    }
+
     const payload = {
-      email: user.email,
-      sub: user.sub,
+      email: staff.email,
+      sub: staff.id,
     };
 
     const { accessToken } =

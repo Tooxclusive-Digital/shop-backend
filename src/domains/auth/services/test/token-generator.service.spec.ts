@@ -121,6 +121,21 @@ describe('TokenGeneratorService', () => {
       expect(result).toBe('temp-token-value');
     });
 
+    // Marked, so it can't pass as a login and skip the emailed code.
+    it("marks the token as the 2FA step's", async () => {
+      configService.get.mockImplementation((key: string) =>
+        key === 'JWT_SECRET' ? 'test-secret' : undefined,
+      );
+      jwtService.sign.mockReturnValue('temp-token-value');
+
+      await service.generateTempToken({ id: 'user-1', email: 'a@b.c' });
+
+      expect(jwtService.sign).toHaveBeenCalledWith(
+        { sub: 'user-1', email: 'a@b.c', purpose: '2fa' },
+        expect.anything(),
+      );
+    });
+
     it('throws BadRequestException when JWT_SECRET is missing', async () => {
       configService.get.mockReturnValue(undefined);
 

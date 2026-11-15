@@ -4,8 +4,22 @@ import { and, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { carts } from 'src/infrastructure/drizzle/schema';
-import { createHash } from 'node:crypto';
-import { TokenGeneratorService } from 'src/domains/auth/services';
+import { createHash, randomBytes } from 'node:crypto';
+
+/**
+ * A cart's access token: random, and only ever compared with the copy on
+ * the cart row (CartTokenGuard), never decoded.
+ *
+ * It used to be the staff 2FA token (generateTempToken) built from
+ * `{ email: 'guest' }`: nothing random in it, so two carts started in the
+ * same second got the same token and the second failed on
+ * carts_guest_token_uniq (a 500 on "Add to cart" when two shoppers arrive
+ * together). And it was a `purpose: '2fa'` login-step token signed with
+ * the staff secret, which a cart has no business holding.
+ */
+export function newCartToken(): string {
+  return randomBytes(32).toString('base64url');
+}
 
 /** How long a cart lasts after the shopper's last visit. */
 export const CART_LIFETIME_DAYS = 30;
@@ -21,10 +35,7 @@ export const isResumableCartStatus = (status: string | null | undefined) =>
 
 @Injectable()
 export class CartTokenService {
-  constructor(
-    @Inject(DRIZZLE) private readonly db: db,
-    private readonly tokenGenerator: TokenGeneratorService,
-  ) {}
+  constructor(@Inject(DRIZZLE) private readonly db: db) {}
 
   // ---- MOVED HELPERS (unchanged) ----
   private hashToken(token: string) {
@@ -73,9 +84,7 @@ export class CartTokenService {
         throw new ForbiddenException('Invalid refresh token');
       }
 
-      const payload = { sub: cart.customerId ?? cart.id, email: 'guest' };
-      const newAccessToken =
-        await this.tokenGenerator.generateTempToken(payload);
+      const newAccessToken = newCartToken();
 
       const now = new Date();
       const newAccessExpiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
@@ -162,12 +171,7 @@ export class CartTokenService {
       const now = new Date();
       const newExpiresAt = this.computeCartExpiryFromNow(extendHours);
 
-      const payload = {
-        sub: cart.customerId ?? cart.id,
-        email: 'guest',
-      };
-
-      const newToken = await this.tokenGenerator.generateTempToken(payload);
+      const newToken = newCartToken();
 
       const [updated] = await tx
         .update(carts)

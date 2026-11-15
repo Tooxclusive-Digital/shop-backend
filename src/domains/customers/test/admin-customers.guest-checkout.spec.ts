@@ -46,7 +46,6 @@ describe('AdminCustomersService.findOrCreateForGuestCheckout', () => {
       { bumpCompanyVersion: jest.fn() } as any,
       {} as any,
       {} as any,
-      {} as any,
     );
   });
 

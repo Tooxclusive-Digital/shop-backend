@@ -185,29 +185,32 @@ export class DashboardExtendedAnalyticsService {
     const [[salesResult], [refundResult]] = await Promise.all([
       this.db
         .select({
-          // subtotal/total are already minor-unit-scaled on this schema
-          // (see dashboard-commerce-analytics.service.ts's
-          // computeGrossSalesCards for the same fix) — no ×100 needed when
-          // falling back from subtotalMinor/totalMinor.
+          // Kobo, converted per row as the Home cards do
+          // (dashboard-commerce-analytics computeGrossSalesCards): the
+          // *_minor columns are kobo, the plain ones naira, and website
+          // orders from before their *_minor columns were filled in have
+          // 0 there. Summing the *_minor columns and falling back to the
+          // naira sum only when the whole range was 0 dropped those orders
+          // from gross sales; and discounts were the naira sum, so the page
+          // (which divides by 100) showed "Discounts given" 100x too small
+          // and net sales too high.
           grossSalesMinor: sql<number>`
-          coalesce(
-            nullif(sum(${orders.subtotalMinor}), 0),
-            sum(cast(${orders.subtotal} as numeric))
-          )
+          coalesce(sum(coalesce(
+            nullif(${orders.subtotalMinor}, 0),
+            cast(${orders.subtotal} as numeric) * 100
+          )), 0)
         `,
-          // Same as subtotal/total above — discountTotal doesn't need a
-          // ×100 conversion; verified against real order data (2026-08-10):
-          // sum(discountTotal) as-is matched the expected fraction of
-          // sum(subtotal), while ×100 inflated it 100x. discountTotalMinor
-          // isn't used here at all — treated as unreliable.
           discountTotalMinor: sql<number>`
-          coalesce(sum(cast(${orders.discountTotal} as numeric)), 0)
+          coalesce(sum(coalesce(
+            nullif(${orders.discountTotalMinor}, 0),
+            cast(${orders.discountTotal} as numeric) * 100
+          )), 0)
         `,
           totalMinor: sql<number>`
-          coalesce(
-            nullif(sum(${orders.totalMinor}), 0),
-            sum(cast(${orders.total} as numeric))
-          )
+          coalesce(sum(coalesce(
+            nullif(${orders.totalMinor}, 0),
+            cast(${orders.total} as numeric) * 100
+          )), 0)
         `,
           orderCount: sql<number>`count(*)`,
         })

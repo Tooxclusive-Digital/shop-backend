@@ -20,6 +20,8 @@ import { CompanySettingsService } from 'src/domains/company-settings/company-set
 import { SessionsService } from 'src/domains/auth/services/sessions.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { AppleAuthService } from 'src/domains/auth/services/apple-auth.service';
+import { UserIdentitiesService } from 'src/domains/auth/services/user-identities.service';
 
 const mockDb = {
   select: jest.fn().mockReturnThis(),
@@ -34,6 +36,7 @@ const mockDb = {
   update: jest.fn().mockReturnThis(),
   set: jest.fn().mockReturnThis(),
   onConflictDoNothing: jest.fn().mockReturnThis(),
+  delete: jest.fn().mockReturnThis(),
 };
 
 const mockUser = {
@@ -77,6 +80,9 @@ describe('AuthService', () => {
   let companySettingsService: jest.Mocked<CompanySettingsService>;
   let permissionsService: jest.Mocked<PermissionsService>;
   let sessionService: jest.Mocked<SessionsService>;
+  let apple: jest.Mocked<AppleAuthService>;
+  let identities: jest.Mocked<UserIdentitiesService>;
+  let cache: jest.Mocked<CacheService>;
 
   beforeEach(async () => {
     Object.values(mockDb).forEach((fn) => {
@@ -98,6 +104,7 @@ describe('AuthService', () => {
           provide: UserService,
           useValue: {
             findUserByEmail: jest.fn(),
+            findUserById: jest.fn(),
           },
         },
         {
@@ -129,6 +136,8 @@ describe('AuthService', () => {
           provide: JwtService,
           useValue: {
             verifyAsync: jest.fn(),
+            sign: jest.fn().mockReturnValue('signup-ticket'),
+            verify: jest.fn(),
           },
         },
         {
@@ -168,11 +177,32 @@ describe('AuthService', () => {
         },
         {
           provide: CacheService,
-          useValue: { bumpCompanyVersion: jest.fn().mockResolvedValue(1) },
+          useValue: {
+            bumpCompanyVersion: jest.fn().mockResolvedValue(1),
+            get: jest.fn().mockResolvedValue(undefined),
+            set: jest.fn().mockResolvedValue(undefined),
+            del: jest.fn().mockResolvedValue(undefined),
+          },
         },
         {
           provide: PaystackAutoRenewService,
           useValue: { disableForCompany: jest.fn().mockResolvedValue(true) },
+        },
+        {
+          provide: AppleAuthService,
+          useValue: {
+            verifyIdToken: jest.fn(),
+            exchangeCode: jest.fn().mockResolvedValue(null),
+            revoke: jest.fn().mockResolvedValue(true),
+          },
+        },
+        {
+          provide: UserIdentitiesService,
+          useValue: {
+            find: jest.fn().mockResolvedValue(null),
+            link: jest.fn().mockResolvedValue(undefined),
+            appleRefreshTokens: jest.fn().mockResolvedValue([]),
+          },
         },
       ],
     }).compile();
@@ -185,6 +215,9 @@ describe('AuthService', () => {
     companySettingsService = module.get(CompanySettingsService);
     permissionsService = module.get(PermissionsService);
     sessionService = module.get(SessionsService);
+    apple = module.get(AppleAuthService);
+    identities = module.get(UserIdentitiesService);
+    cache = module.get(CacheService);
   });
 
   afterEach(() => {
@@ -493,6 +526,171 @@ describe('AuthService', () => {
       await service.logout(user);
 
       expect(sessionService.revokeSession).toHaveBeenCalledWith(user.id);
+    });
+  });
+
+  describe('Apple sign-in', () => {
+    const realEmail = {
+      sub: 'apple-sub-1',
+      email: 'user@example.com',
+      isPrivateEmail: false,
+    };
+    const hiddenEmail = {
+      sub: 'apple-sub-2',
+      email: 'abc123@privaterelay.appleid.com',
+      isPrivateEmail: true,
+    };
+
+    function expectLoginCompletes() {
+      // completeLogin: the lastLogin update, then the full user lookup.
+      mockDb.execute
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([mockUpdatedUser]);
+      tokenGeneratorService.generateToken.mockResolvedValue({
+        accessToken: 'access-token',
+        refreshToken: 'refresh-token',
+      });
+    }
+
+    it('logs in the user an Apple ID is already linked to, whatever its email', async () => {
+      apple.verifyIdToken.mockResolvedValue(hiddenEmail);
+      apple.exchangeCode.mockResolvedValue('apple-refresh');
+      identities.find.mockResolvedValue({ userId: 'user-1' } as any);
+      userService.findUserById.mockResolvedValue(mockUser as any);
+      expectLoginCompletes();
+
+      const result = await service.loginWithApple(
+        { idToken: 'id-token', code: 'code' },
+        '1.1.1.1',
+      );
+
+      expect(result).toMatchObject({ user: mockUpdatedUser });
+      expect(userService.findUserByEmail).not.toHaveBeenCalled();
+      expect(identities.link).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'user-1',
+          provider: 'apple',
+          subject: 'apple-sub-2',
+          refreshToken: 'apple-refresh',
+        }),
+      );
+    });
+
+    it('links a real email to the existing account and logs in', async () => {
+      apple.verifyIdToken.mockResolvedValue(realEmail);
+      userService.findUserByEmail.mockResolvedValue(mockUser as any);
+      expectLoginCompletes();
+
+      const result = await service.loginWithApple(
+        { idToken: 'id-token' },
+        '1.1.1.1',
+      );
+
+      expect(result).toMatchObject({ user: mockUpdatedUser });
+      expect(apple.exchangeCode).not.toHaveBeenCalled();
+      expect(identities.link).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'user-1', subject: 'apple-sub-1' }),
+      );
+    });
+
+    it('never matches a hidden email by address: offers signup, holding the refresh token', async () => {
+      apple.verifyIdToken.mockResolvedValue(hiddenEmail);
+      apple.exchangeCode.mockResolvedValue('apple-refresh');
+
+      const result = await service.loginWithApple(
+        { idToken: 'id-token', code: 'code', firstName: ' Ada ' },
+        '1.1.1.1',
+      );
+
+      expect(userService.findUserByEmail).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        status: 'needs_registration',
+        ticket: 'signup-ticket',
+        profile: {
+          email: hiddenEmail.email,
+          isPrivateEmail: true,
+          firstName: 'Ada',
+          lastName: undefined,
+        },
+      });
+      expect(jwtService.sign).toHaveBeenCalledWith(
+        expect.objectContaining({
+          purpose: 'apple-signup',
+          sub: 'apple-sub-2',
+        }),
+        expect.anything(),
+      );
+      // The refresh token stays server side, not in the ticket.
+      expect(
+        (jwtService.sign as jest.Mock).mock.calls[0][0],
+      ).not.toHaveProperty('refreshToken');
+      expect(cache.set).toHaveBeenCalledWith(
+        'apple-signup-token:apple-sub-2',
+        'apple-refresh',
+        expect.anything(),
+      );
+      expect(identities.link).not.toHaveBeenCalled();
+    });
+
+    it('refuses a removed account', async () => {
+      apple.verifyIdToken.mockResolvedValue(realEmail);
+      userService.findUserByEmail.mockResolvedValue({
+        ...mockUser,
+        isActive: false,
+      } as any);
+
+      await expect(
+        service.loginWithApple({ idToken: 'id-token' }, '1.1.1.1'),
+      ).rejects.toThrow('This account has been removed');
+      expect(identities.link).not.toHaveBeenCalled();
+    });
+
+    it('connects the Apple ID in a ticket to the signed-in user, with the held token', async () => {
+      (jwtService.verify as jest.Mock).mockReturnValue({
+        purpose: 'apple-signup',
+        ...hiddenEmail,
+      });
+      cache.get.mockResolvedValue('apple-refresh');
+
+      await expect(
+        service.linkApple({ id: 'user-1' } as any, 'ticket'),
+      ).resolves.toEqual({ connected: true });
+
+      expect(identities.link).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'user-1',
+          subject: 'apple-sub-2',
+          isPrivateEmail: true,
+          refreshToken: 'apple-refresh',
+        }),
+      );
+      expect(cache.del).toHaveBeenCalledWith('apple-signup-token:apple-sub-2');
+    });
+
+    it('refuses a Google ticket as an Apple one', async () => {
+      (jwtService.verify as jest.Mock).mockReturnValue({
+        purpose: 'google-signup',
+        sub: 'x',
+        email: 'a@b.c',
+      });
+
+      await expect(
+        service.linkApple({ id: 'user-1' } as any, 'ticket'),
+      ).rejects.toThrow('Apple sign-in session expired');
+      expect(identities.link).not.toHaveBeenCalled();
+    });
+
+    it("revokes a deleted teammate's Apple tokens", async () => {
+      mockDb.execute.mockResolvedValueOnce([{ id: 'user-2', password: 'h' }]);
+      (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+      identities.appleRefreshTokens.mockResolvedValue(['t1']);
+
+      await service.deleteAccount(
+        { id: 'user-2', role: 'staff', companyId: 'company-1' } as any,
+        'pw',
+      );
+
+      expect(apple.revoke).toHaveBeenCalledWith('t1');
     });
   });
 });

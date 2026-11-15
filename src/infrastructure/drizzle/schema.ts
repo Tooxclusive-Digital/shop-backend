@@ -7,6 +7,7 @@ export * from './schema/auth/password-reset-token.schema';
 export * from './schema/auth/verification-token.schema';
 export * from './schema/auth/sessions.schema';
 export * from './schema/auth/support-access-grant.schema';
+export * from './schema/auth/user-identities.schema';
 
 // --- IAM / roles & permissions ---
 export * from './schema/iam/users.schema';

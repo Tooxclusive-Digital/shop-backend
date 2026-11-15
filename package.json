@@ -84,6 +84,7 @@
     "jsonwebtoken": "^9.0.2",
     "keyv": "^5.5.0",
     "libphonenumber-js": "^1.13.8",
+    "maxmind": "^5.1.0",
     "nanoid": "^5.1.11",
     "nestjs-pino": "^4.2.0",
     "openai": "^4.86.2",

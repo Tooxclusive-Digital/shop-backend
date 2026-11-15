@@ -7,6 +7,8 @@ import {
   index,
   uniqueIndex,
   jsonb,
+  varchar,
+  doublePrecision,
 } from 'drizzle-orm/pg-core';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { companies } from '../companies/companies.schema';
@@ -43,6 +45,16 @@ export const storefrontSessions = pgTable(
 
     ipHash: text('ip_hash'),
     uaHash: text('ua_hash'),
+
+    // Approximate location, looked up from the visitor's connection when
+    // the session is first seen (GeoIpService, DB-IP City Lite). City
+    // level only: the address itself is never stored. Mobile networks in
+    // Nigeria often route through Lagos, so treat it as a rough guide.
+    country: varchar('country', { length: 2 }),
+    region: text('region'),
+    city: text('city'),
+    latitude: doublePrecision('latitude'),
+    longitude: doublePrecision('longitude'),
 
     meta: jsonb('meta'),
   },

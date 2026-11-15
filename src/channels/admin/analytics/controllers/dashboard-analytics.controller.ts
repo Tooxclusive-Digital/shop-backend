@@ -36,6 +36,15 @@ export class DashboardAnalyticsController extends BaseController {
     return data;
   }
 
+  /** Live view: visitors on the website right now (polled by the admin). */
+  @Get('live')
+  async live(@CurrentUser() user: User, @Query('storeId') storeId?: string) {
+    return this.dash.live({
+      companyId: user.companyId,
+      storeId: storeId || null,
+    });
+  }
+
   @Get('top-pages')
   async topPages(
     @CurrentUser() user: User,

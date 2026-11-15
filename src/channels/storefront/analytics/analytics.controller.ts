@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { TrackEventDto } from './dto/track-event.dto';
+import { GeoIpService } from 'src/infrastructure/geoip/geoip.service';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { StorefrontAnalyticsService } from 'src/domains/analytics/services/storefront-analytics.service';
 
@@ -17,6 +18,7 @@ export class AnalyticsController {
   constructor(
     private readonly sf: StorefrontAnalyticsService,
     private readonly domain: StoresService,
+    private readonly geo: GeoIpService,
   ) {}
 
   @Get('tag.js')
@@ -209,6 +211,9 @@ export class AnalyticsController {
     const stored = await this.sf.trackEvent({
       companyId: mapping.companyId,
       storeId: mapping.storeId ?? null,
+      // The shopper's own connection: tag.js posts straight from their
+      // browser, and Fastify's trustProxy reads Railway's forwarded IP.
+      location: this.geo.lookup(req.ip),
       inputs: {
         sessionId: dto.sessionId,
         event: dto.event,

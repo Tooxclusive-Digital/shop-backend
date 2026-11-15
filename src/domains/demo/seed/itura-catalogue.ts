@@ -30,6 +30,17 @@ export type DemoProduct = {
   photos: DemoPhoto[];
 };
 
+/** Unsplash serves any size from the raw URL; a sensible one for a shop. */
+export function photoUrl(p: DemoPhoto): string {
+  return `${p.url}&w=1600&q=80&fm=jpg&fit=max`;
+}
+
+/** A product's first photo, by name, or null. */
+export function photoOf(name: string): string | null {
+  const photo = DEMO_PRODUCTS.find((p) => p.name === name)?.photos[0];
+  return photo ? photoUrl(photo) : null;
+}
+
 export const DEMO_CATEGORIES = [
   'Women',
   'Men',

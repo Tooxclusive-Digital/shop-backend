@@ -159,7 +159,11 @@ export class DemoSeedService {
         useCase: 'retail',
         firstName: 'Kemi',
         lastName: 'Adeyemi',
-        email: DEMO_OWNER_EMAIL,
+        // A stand-in address while it's built: the demo's sign-in looks the
+        // owner up by DEMO_OWNER_EMAIL, so nobody gets into a half-built
+        // store (they see "being refreshed" instead). The real address is
+        // switched on as the very last step, below.
+        email: `building-${Date.now()}@demo.salescenta.invalid`,
         password: randomBytes(24).toString('base64url'),
       },
       { emailPreVerified: true },
@@ -340,6 +344,13 @@ export class DemoSeedService {
       websiteOrders,
     }).build();
     await this.cache.bumpCompanyVersion(companyId).catch(() => undefined);
+
+    // 9) Open the doors: visitors can sign in from here on.
+    await this.db
+      .update(users)
+      .set({ email: DEMO_OWNER_EMAIL })
+      .where(eq(users.id, ownerId))
+      .execute();
 
     this.logger.log(
       `Demo seed: built Ìtura (${companyId}): ${DEMO_PRODUCTS.length} products, ${customers.length} customers, ${events} history events (${failed} failed), ${websiteOrders.length} website orders, ${traffic.sessions} visits`,

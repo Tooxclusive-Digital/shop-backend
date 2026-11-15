@@ -10,6 +10,8 @@ import {
   products,
   productVariants,
   notifications,
+  media,
+  categories as categoriesTable,
   deals,
   pipelineStages,
   users,
@@ -25,14 +27,16 @@ import { OptionsService } from 'src/domains/catalog/services/options.service';
 import { VariantsService } from 'src/domains/catalog/services/variants.service';
 import { InventoryLocationsService } from 'src/domains/commerce/inventory/services/inventory-locations.service';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
+import { ProductColorsService } from 'src/domains/catalog/services/product-colors.service';
+import { BundleComponentsService } from 'src/domains/catalog/services/bundle-components.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { runInDemo } from '../demo-context';
 import { DEMO_OWNER_EMAIL } from '../demo-rules';
 import {
   DEMO_CATEGORIES,
   DEMO_PRODUCTS,
-  DemoPhoto,
   DemoProduct,
+  photoUrl,
 } from './itura-catalogue';
 import { DEMO_STORE_DOMAIN } from './demo-store-domain';
 import { DemoTimeline } from './demo-timeline';
@@ -44,6 +48,7 @@ import {
 import { DemoHistoryService, HISTORY_DAYS } from './demo-history.service';
 import { DemoTraffic } from './demo-traffic';
 import { DEMO_CUSTOMERS, DEMO_TEAM } from './itura-people';
+import { ITURA_COLLECTION_COPY, ITURA_COLOURS } from './itura-colours';
 
 /**
  * Staged stock (docs/demo/catalogue.md, "Stock moments"), so low stock and
@@ -95,11 +100,6 @@ function stockFor(seed: string, min: number, max: number): number {
   return min + ((h >>> 0) % (max - min + 1));
 }
 
-/** Unsplash serves any size from the raw URL; a sensible one for a shop. */
-function photoUrl(p: DemoPhoto): string {
-  return `${p.url}&w=1600&q=80&fm=jpg&fit=max`;
-}
-
 function code(text: string, len: number): string {
   return (
     text
@@ -137,7 +137,12 @@ export class DemoSeedService {
     private readonly cache: CacheService,
     private readonly demoSetup: DemoSetupService,
     private readonly history: DemoHistoryService,
+    private readonly productColors: ProductColorsService,
+    private readonly bundles: BundleComponentsService,
   ) {}
+
+  /** Palette colours by name, made on first use. */
+  private readonly colourIds = new Map<string, string>();
 
   async build(): Promise<DemoBuildResult> {
     return runInDemo('seed', () => this.buildInDemo());
@@ -211,6 +216,7 @@ export class DemoSeedService {
         const options = await this.demoSetup.shippingOptions(ctx);
         await this.demoSetup.branding(ctx, url);
         await this.demoSetup.loyaltyProgramme(ctx);
+        await this.demoSetup.discountCodes(ctx);
         return { logoUrl: url, shippingOptions: options };
       },
     );
@@ -257,6 +263,7 @@ export class DemoSeedService {
         cashier: member('sales'),
         manager: member('manager'),
         accountant: member('accountant'),
+        stock: member('inventory_manager'),
       },
       customers,
       expenseCategories,
@@ -426,15 +433,44 @@ export class DemoSeedService {
       { id: string; slug: string; photo: string | null }
     >();
     for (const name of DEMO_CATEGORIES) {
+      // Its featured image: the first photo of its first product, added
+      // to the media library and picked from there, as in the admin.
+      const photo = DEMO_PRODUCTS.find((p) => p.category === name)?.photos[0];
+      let imageMediaId: string | undefined;
+      if (photo) {
+        const [row] = await this.db
+          .insert(media)
+          .values({
+            companyId,
+            storeId: store.id,
+            fileName: `${name.toLowerCase()}.jpg`,
+            mimeType: 'image/jpeg',
+            url: photoUrl(photo),
+            altText: name,
+            folder: 'collections',
+          })
+          .returning({ id: media.id })
+          .execute();
+        imageMediaId = row.id;
+      }
       const c = (await this.categories.createCategory(companyId, {
         storeId: store.id,
         name,
+        description: ITURA_COLLECTION_COPY[name],
+        ...(imageMediaId
+          ? { imageMediaId, imageAltText: `${name} at Ìtura` }
+          : {}),
       })) as { id: string; slug: string };
-      categories.set(name, { id: c.id, slug: c.slug, photo: null });
+      categories.set(name, {
+        id: c.id,
+        slug: c.slug,
+        photo: photo ? photoUrl(photo) : null,
+      });
     }
 
     const staged = new Set<string>();
     const categoryOf = new Map<string, string>();
+    const productIds = new Map<string, string>();
     let heroPhoto: string | null = null;
     for (const p of DEMO_PRODUCTS) {
       const added = await this.addProduct(companyId, store.id, p, categories, {
@@ -443,10 +479,12 @@ export class DemoSeedService {
       });
       added.staged.forEach((id) => staged.add(id));
       categoryOf.set(added.productId, added.category);
-      const cat = categories.get(p.category);
-      if (cat && !cat.photo) cat.photo = added.firstPhoto;
+      productIds.set(p.name, added.productId);
       heroPhoto ??= added.firstPhoto;
     }
+
+    await this.addBundles(companyId, store.id, productIds, categories);
+    await this.dressSaleCollection(companyId, store.id);
 
     return {
       storeId: store.id,
@@ -537,6 +575,7 @@ export class DemoSeedService {
         await this.options.createOptionValue(companyId, opt.id, {
           value,
           position: i + 1,
+          productColorId: await this.colourId(companyId, value),
         });
       }
     }
@@ -635,6 +674,144 @@ export class DemoSeedService {
       firstPhoto: p.photos[0] ? photoUrl(p.photos[0]) : null,
       staged,
     };
+  }
+
+  /**
+   * The Sale collection appears by itself once something is on sale; give
+   * it a photo and a line like the others.
+   */
+  private async dressSaleCollection(companyId: string, storeId: string) {
+    const [sale] = await this.db
+      .select({ id: categoriesTable.id })
+      .from(categoriesTable)
+      .where(
+        and(
+          eq(categoriesTable.companyId, companyId),
+          eq(categoriesTable.storeId, storeId),
+          eq(categoriesTable.slug, 'sale'),
+        ),
+      )
+      .limit(1)
+      .execute();
+    const photo = DEMO_PRODUCTS.find((p) => p.ref === 23)?.photos[0];
+    if (!sale || !photo) return;
+    const [row] = await this.db
+      .insert(media)
+      .values({
+        companyId,
+        storeId,
+        fileName: 'sale.jpg',
+        mimeType: 'image/jpeg',
+        url: photoUrl(photo),
+        altText: 'Sale',
+        folder: 'collections',
+      })
+      .returning({ id: media.id })
+      .execute();
+    await this.categories.updateCategory(companyId, sale.id, {
+      description: 'Last pieces and seasonal favourites, while stock lasts.',
+      imageMediaId: row.id,
+      imageAltText: 'Sale at Ìtura',
+    });
+  }
+
+  /** The palette colour for a colourway, made the first time it's used. */
+  private async colourId(
+    companyId: string,
+    name: string,
+  ): Promise<string | null> {
+    const hex = ITURA_COLOURS[name];
+    if (!hex) return null;
+    const known = this.colourIds.get(`${companyId}:${name}`);
+    if (known) return known;
+    const { color } = await this.productColors.createColor(companyId, {
+      name,
+      hex,
+      position: this.colourIds.size + 1,
+    });
+    this.colourIds.set(`${companyId}:${name}`, color.id);
+    return color.id;
+  }
+
+  /**
+   * Bundles, made as on the Bundles page: a bundle product, then its
+   * components and the discount for buying them together.
+   */
+  private async addBundles(
+    companyId: string,
+    storeId: string,
+    productIds: Map<string, string>,
+    categories: Map<string, { id: string }>,
+  ) {
+    const bundles: {
+      name: string;
+      description: string;
+      category: string;
+      discountPercent: number;
+      components: [string, number][];
+    }[] = [
+      {
+        name: 'The Lounge Set',
+        description:
+          'Satin pyjamas, a waffle robe and leather slides: the slow Sunday, sorted. 10% less than buying them apart.',
+        category: 'Loungewear',
+        discountPercent: 10,
+        components: [
+          ['Satin Pyjama Set', 1],
+          ['Waffle Robe', 1],
+          ['Leather Slides', 1],
+        ],
+      },
+      {
+        name: 'The Wedding Guest Edit',
+        description:
+          'Gele, clutch and beads chosen to go together, for the owambe season. 12% less than buying them apart.',
+        category: 'Accessories',
+        discountPercent: 12,
+        components: [
+          ['Aso-Oke Gele', 1],
+          ['Ankara Clutch', 1],
+          ['Beaded Necklace', 1],
+        ],
+      },
+      {
+        name: 'The Hosting Table',
+        description:
+          'Dinner plates, a table runner and cushion covers for the next time everyone comes round. 10% less than buying them apart.',
+        category: 'Home',
+        discountPercent: 10,
+        components: [
+          ['Ceramic Dinner Plates, set of 4', 1],
+          ['Striped Table Runner', 1],
+          ['Patterned Cushion Cover', 2],
+        ],
+      },
+    ];
+
+    for (const b of bundles) {
+      const items = b.components
+        .map(([name, quantity]) => ({
+          componentProductId: productIds.get(name) ?? '',
+          quantity,
+        }))
+        .filter((i) => i.componentProductId);
+      if (items.length < 2) continue;
+      const categoryId = categories.get(b.category)?.id;
+      const bundle = (await this.productsService.createProduct(companyId, {
+        storeId,
+        name: b.name,
+        description: b.description,
+        status: 'active',
+        productType: 'bundle',
+        categoryIds: categoryId ? [categoryId] : [],
+      })) as { id: string };
+      await this.bundles.setBundleComponents(
+        companyId,
+        bundle.id,
+        items,
+        b.discountPercent,
+      );
+    }
   }
 
   /** What Ìtura paid: about half the price for clothes, more for furniture. */

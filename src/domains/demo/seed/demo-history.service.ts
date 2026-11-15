@@ -22,6 +22,13 @@ import { CheckoutService } from 'src/domains/commerce/checkout/checkout.service'
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { DealsService } from 'src/domains/pipeline/deals.service';
 import { DealSource } from 'src/infrastructure/drizzle/schema/enum.schema';
+import { InventoryTransfersService } from 'src/domains/commerce/inventory/services/inventory-transfers.service';
+import { CampaignService } from 'src/domains/campaigns/services/campaigns.service';
+import { BlogService } from 'src/domains/blog/blog.service';
+import { BlogPostStatus } from 'src/domains/blog/input/create-blog-post.type';
+import { DiscountCodesService } from 'src/domains/commerce/discounts/services/discount-codes.service';
+import { photoOf } from './itura-catalogue';
+import { DEMO_STORE_DOMAIN } from './demo-store-domain';
 import { DemoTimeline } from './demo-timeline';
 import { DemoCtx, DemoCustomerRef } from './demo-setup.service';
 
@@ -61,7 +68,7 @@ type HistoryEvent = { at: Date; run: () => Promise<void> };
 export type DemoHistoryInput = {
   ctx: DemoCtx;
   timeline: DemoTimeline;
-  team: { cashier: User; manager: User; accountant: User };
+  team: { cashier: User; manager: User; accountant: User; stock: User };
   customers: DemoCustomerRef[];
   expenseCategories: Map<string, string>;
   /** Variants whose stock is staged (low or sold out): never sold here. */
@@ -176,6 +183,10 @@ export class DemoHistoryService {
     private readonly checkouts: CheckoutService,
     private readonly payments: PaymentService,
     private readonly deals: DealsService,
+    private readonly transfers: InventoryTransfersService,
+    private readonly campaigns: CampaignService,
+    private readonly blog: BlogService,
+    private readonly discountCodes: DiscountCodesService,
   ) {}
 
   private readonly websiteOrders: DemoWebsiteOrder[] = [];
@@ -299,6 +310,8 @@ export class DemoHistoryService {
     this.expenseStories(add, input);
     this.websiteStories(add, input, variants, people, rng);
     this.dealStories(add, input, variants, people);
+    this.transferStories(add, input, variants, rng);
+    this.marketingStories(add, input, variants);
     return events;
   }
 
@@ -768,6 +781,15 @@ export class DemoHistoryService {
         const placed = at(d, rng.int(9, 22), rng.int(0, 59));
         const known = rng.chance(0.6);
         const customer = known ? rng.pick(people) : guest(++guests, rng);
+        // New shoppers often use the welcome code; regulars used the
+        // owambe-season code while it ran (ITURA15, days 20 to 7).
+        const code = !known
+          ? rng.chance(0.4)
+            ? 'WELCOME10'
+            : null
+          : d <= 20 && d >= 7 && rng.chance(0.35)
+            ? 'ITURA15'
+            : null;
         const choices = Array.from({ length: rng.int(1, 3) }, () =>
           rng.pick(pool),
         );
@@ -779,6 +801,7 @@ export class DemoHistoryService {
             known,
             choices,
             placed,
+            code,
           );
           if (placedOrder) Object.assign(state, placedOrder);
         });
@@ -865,6 +888,381 @@ export class DemoHistoryService {
             .filter((p) => p.variant)
             .map((p) => ({ variantId: p.variant!.id, quantity: p.quantity })),
         });
+      });
+    }
+  }
+
+  /**
+   * Stock moving between the two locations: a weekly restock of the shop
+   * from the warehouse (made and sent by Ifeoma, received by Ada), one on
+   * the road since yesterday, and a request from the shop.
+   */
+  private transferStories(
+    add: (at: Date, run: () => Promise<void>) => void,
+    input: DemoHistoryInput,
+    variants: Variant[],
+    rng: ReturnType<typeof seeded>,
+  ) {
+    const at = DemoTimeline.lagos;
+    const { companyId, ikejaId, lekkiId } = input.ctx;
+    const stock = { user: input.team.stock };
+    const shop = { user: input.team.cashier };
+    const shelf = variants.filter(
+      (v) => !['Furniture', 'Home'].includes(v.category),
+    );
+
+    for (const d of [56, 49, 42, 35, 28, 21, 14, 7]) {
+      const picks = Array.from({ length: 8 }, () => rng.pick(shelf));
+      const state: { id?: string; items?: Line[] } = {};
+      add(at(d, 9, 15), async () => {
+        const lines = await this.available(input, picks, ikejaId, 6);
+        if (lines.length < 3) return;
+        const items = lines.map((l) => ({
+          productVariantId: l.variantId,
+          quantity: 2 + (l.variantId.charCodeAt(0) % 2),
+        }));
+        const transfer = (await this.transfers.createTransfer(
+          companyId,
+          {
+            fromLocationId: ikejaId,
+            toLocationId: lekkiId,
+            notes: 'Weekly restock for the Lekki shop',
+            items,
+          },
+          input.team.stock,
+        )) as { id: string };
+        state.id = transfer.id;
+        state.items = items.map((i) => ({
+          variantId: i.productVariantId,
+          quantity: i.quantity,
+        }));
+      });
+      add(at(d, 11, 30), async () => {
+        if (!state.id) return;
+        await this.transfers.dispatchTransfer(companyId, state.id, {}, stock);
+      });
+      add(at(d, 16, 10), async () => {
+        if (!state.id || !state.items) return;
+        await this.transfers.receiveTransfer(
+          companyId,
+          state.id,
+          {
+            items: state.items.map((i) => ({
+              productVariantId: i.variantId,
+              received: i.quantity,
+            })),
+          },
+          shop,
+        );
+      });
+    }
+
+    // On the road: ten Ankara puff-sleeve dresses, sent yesterday.
+    const dresses = variants.filter(
+      (v) => v.product === 'Ankara Puff-Sleeve Midi Dress',
+    );
+    const onTheRoad: { id?: string } = {};
+    add(at(1, 13, 0), async () => {
+      const lines = await this.available(input, dresses, ikejaId, 4);
+      if (!lines.length) return;
+      const transfer = (await this.transfers.createTransfer(
+        companyId,
+        {
+          fromLocationId: ikejaId,
+          toLocationId: lekkiId,
+          notes: 'Puff-sleeve midis for the weekend window display',
+          items: lines.map((l) => ({
+            productVariantId: l.variantId,
+            quantity: 2,
+          })),
+        },
+        input.team.stock,
+      )) as { id: string };
+      onTheRoad.id = transfer.id;
+    });
+    add(at(1, 15, 20), async () => {
+      if (!onTheRoad.id) return;
+      await this.transfers.dispatchTransfer(companyId, onTheRoad.id, {}, stock);
+    });
+
+    // The shop asks for kaftans; the warehouse has said yes.
+    const kaftans = variants.filter(
+      (v) => v.product === 'Senator Kaftan' && /Charcoal/.test(v.title ?? ''),
+    );
+    const request: { id?: string } = {};
+    add(at(2, 17, 45), async () => {
+      const lines = await this.available(input, kaftans, ikejaId, 3);
+      if (!lines.length) return;
+      const transfer = (await this.transfers.requestTransfer(
+        companyId,
+        {
+          fromLocationId: ikejaId,
+          toLocationId: lekkiId,
+          notes: 'Customers asking for charcoal kaftans for weddings',
+          items: lines.map((l) => ({
+            productVariantId: l.variantId,
+            quantity: 2,
+          })),
+        },
+        shop,
+      )) as { id: string };
+      request.id = transfer.id;
+    });
+    add(at(1, 9, 40), async () => {
+      if (!request.id) return;
+      await this.transfers.acceptRequest(companyId, request.id, {}, stock);
+    });
+  }
+
+  /**
+   * Marketing: the owambe-season code, two campaigns that went out (the
+   * demo never sends email, so their results are recorded as they came
+   * back), one scheduled, one being written; and the blog.
+   */
+  private marketingStories(
+    add: (at: Date, run: () => Promise<void>) => void,
+    input: DemoHistoryInput,
+    variants: Variant[],
+  ) {
+    const at = DemoTimeline.lagos;
+    const { companyId, storeId } = input.ctx;
+    const site = `https://${DEMO_STORE_DOMAIN}`;
+    const slugOf = (name: string) =>
+      variants.find((v) => v.product === name)?.slug ?? '';
+    const priceOf = (name: string) => {
+      const v = variants.find((x) => x.product === name);
+      return v ? `₦${v.price.toLocaleString('en-NG')}` : '';
+    };
+    const card = (name: string) => ({
+      name,
+      imageUrl: photoOf(name),
+      price: priceOf(name),
+    });
+    // Customers who said yes to marketing (as set up in demo-setup).
+    const audience = input.customers.filter((_, i) => (i + 1) % 3 !== 0).length;
+
+    // The owambe-season code.
+    add(at(21, 9, 0), async () => {
+      await this.discountCodes.create(
+        companyId,
+        storeId,
+        {
+          code: 'ITURA15',
+          description: 'Owambe season: 15% off',
+          type: 'percentage',
+          value: 15,
+          usageLimitPerCustomer: 1,
+          // Built now and moved back with this story (demo-timeline.ts):
+          // live from day 21 until day 7.
+          startsAt: new Date().toISOString(),
+          endsAt: new Date(Date.now() + 14 * 86_400_000).toISOString(),
+          isActive: true,
+        },
+        { id: input.owner.id },
+      );
+    });
+
+    type Sent = { opens: number; clicks: number; unsubscribes: number };
+    const campaign = (
+      when: Date,
+      dto: {
+        templateType: 'new_arrival' | 'promotion' | 'newsletter';
+        subject: string;
+        previewText: string;
+        content: Record<string, unknown>;
+      },
+      outcome: { sent?: Sent; scheduleInDays?: number },
+    ) =>
+      add(when, async () => {
+        const created = (await this.campaigns.create(companyId, {
+          storeId,
+          templateType: dto.templateType,
+          audienceType: 'all',
+          subject: dto.subject,
+          previewText: dto.previewText,
+          contentJson: JSON.stringify(dto.content),
+          channel: 'email',
+        })) as { id: string };
+        if (outcome.sent) {
+          await this.campaigns.markSending(companyId, created.id);
+          await this.campaigns.markSent(companyId, created.id, audience);
+          const stats: [
+            keyof Sent,
+            'openCount' | 'clickCount' | 'unsubscribeCount',
+          ][] = [
+            ['opens', 'openCount'],
+            ['clicks', 'clickCount'],
+            ['unsubscribes', 'unsubscribeCount'],
+          ];
+          for (const [key, field] of stats) {
+            for (let i = 0; i < outcome.sent[key]; i++) {
+              await this.campaigns.incrementStat(created.id, field);
+            }
+          }
+        } else if (outcome.scheduleInDays) {
+          await this.campaigns.schedule(
+            companyId,
+            created.id,
+            new Date(Date.now() + outcome.scheduleInDays * 86_400_000),
+          );
+        }
+      });
+
+    campaign(
+      at(41, 18, 0),
+      {
+        templateType: 'new_arrival',
+        subject: 'New in: the Ankara puff-sleeve midi',
+        previewText: 'Bold fuchsia Ankara, cut in Lagos. Five sizes.',
+        content: {
+          heroImageUrl: photoOf('Ankara Puff-Sleeve Midi Dress'),
+          productName: 'Ankara Puff-Sleeve Midi Dress',
+          price: priceOf('Ankara Puff-Sleeve Midi Dress'),
+          buttonText: 'Shop the dress',
+          buttonUrl: `${site}/products/${slugOf('Ankara Puff-Sleeve Midi Dress')}`,
+        },
+      },
+      { sent: { opens: 12, clicks: 5, unsubscribes: 1 } },
+    );
+    campaign(
+      at(20, 10, 0),
+      {
+        templateType: 'promotion',
+        subject: 'Owambe season: 15% off gele, clutches and beads',
+        previewText: 'Use ITURA15 at checkout. Two weeks only.',
+        content: {
+          bannerText: '15% off for owambe season',
+          saleDetails:
+            'Use code ITURA15 on the website or show this email in the Lekki shop. One use per customer.',
+          products: [
+            card('Aso-Oke Gele'),
+            card('Ankara Clutch'),
+            card('Beaded Necklace'),
+          ],
+          expiryDate: at(7, 23, 59).toLocaleDateString('en-GB', {
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric',
+          }),
+          buttonUrl: `${site}/collections/accessories`,
+        },
+      },
+      { sent: { opens: 14, clicks: 7, unsubscribes: 0 } },
+    );
+    campaign(
+      at(3, 16, 30),
+      {
+        templateType: 'newsletter',
+        subject: 'The linen edit: dressing for Lagos heat',
+        previewText: 'Breathable linen for him and her, and how to wear it.',
+        content: {
+          body: '<p>December in Lagos is hot, busy and full of parties. Our linen pieces are cut loose, washed soft and made to keep you cool from the office to the evening.</p><p>This week: the band-collar shirt in three new colours, and the shirt dress that goes everywhere.</p>',
+          featuredProductName: 'Linen Band-Collar Shirt',
+          featuredProductImageUrl: photoOf('Linen Band-Collar Shirt'),
+          ctaText: 'Shop linen',
+          ctaUrl: `${site}/products/${slugOf('Linen Band-Collar Shirt')}`,
+        },
+      },
+      { scheduleInDays: 5 },
+    );
+    campaign(
+      at(1, 11, 15),
+      {
+        templateType: 'newsletter',
+        subject: 'The Ìtura Christmas gift guide',
+        previewText: 'Gifts for everyone on your list, wrapped in Lekki.',
+        content: {
+          body: '<p>Draft: gift ideas under ₦25,000, under ₦75,000, and the big ones.</p>',
+          featuredProductName: 'The Wedding Guest Edit',
+          featuredProductImageUrl: photoOf('Aso-Oke Gele'),
+          ctaText: 'See the guide',
+          ctaUrl: `${site}/blog`,
+        },
+      },
+      {},
+    );
+
+    // The blog.
+    const posts: {
+      when: Date;
+      title: string;
+      slug: string;
+      excerpt: string;
+      cover: string;
+      products: string[];
+      featured?: boolean;
+      html: string;
+    }[] = [
+      {
+        when: at(50, 8, 30),
+        title: 'How to tie a gele, the Ìtura way',
+        slug: 'how-to-tie-a-gele-the-itura-way',
+        excerpt:
+          'Three styles, from a simple fan to a full owambe crown, and the aso-oke that holds its shape.',
+        cover: 'Aso-Oke Gele',
+        products: ['Aso-Oke Gele', 'Beaded Necklace'],
+        html: '<p>A good gele starts with the right fabric. Aso-oke is stiff enough to hold a shape all evening, which is why our gele are woven in Iseyin and finished in Lagos.</p><h2>The simple fan</h2><p>Fold the gele in half lengthways, wrap it from the nape of the neck, cross at the front and tuck the ends. Open the pleats at the top into a fan.</p><h2>The side sweep</h2><p>Start off-centre, wrap twice and pull the top layer to one side. It suits a long earring and a bold lip.</p><h2>The owambe crown</h2><p>Pleat the full length before you start, wrap high and build the pleats upward. Pin underneath, never through.</p><p>Visit the Lekki shop and we will tie your first one with you.</p>',
+      },
+      {
+        when: at(33, 9, 0),
+        title: 'Caring for hand-dyed adire',
+        slug: 'caring-for-hand-dyed-adire-itura',
+        excerpt:
+          'Indigo that lasts: how to wash, dry and store adire so the colour stays deep.',
+        cover: 'Hand-Dyed Adire Fabric (per yard)',
+        products: ['Hand-Dyed Adire Fabric (per yard)', 'Ankara Wrap Skirt'],
+        html: '<p>Our adire is dyed by hand in Abeokuta with natural indigo. A little colour in the first washes is normal and a sign of real dye.</p><h2>Washing</h2><p>Wash cold, inside out, with a mild soap. Add a spoon of salt to the first wash to help set the colour.</p><h2>Drying</h2><p>Dry in the shade. The Lagos sun fades indigo faster than any washing machine.</p><h2>Storing</h2><p>Fold with tissue between layers and keep away from damp. Cedar blocks keep it fresh.</p>',
+      },
+      {
+        when: at(9, 7, 45),
+        title: 'Dressing for Lagos heat: a linen guide',
+        slug: 'dressing-for-lagos-heat-itura-linen-guide',
+        excerpt:
+          'Why linen works in thirty-degree heat, and four ways to wear it from the office to the evening.',
+        cover: 'Linen Trousers',
+        products: [
+          'Linen Trousers',
+          'Linen Band-Collar Shirt',
+          'Linen Shirt Dress',
+        ],
+        featured: true,
+        html: '<p>Linen lets air through and dries fast, which is why it has been worn in hot places for thousands of years. It also creases, and that is part of its charm.</p><h2>For the office</h2><p>A band-collar shirt with tailored linen trousers in the same tone looks sharp without a jacket.</p><h2>For the weekend</h2><p>The shirt dress, sleeves rolled, with leather slides.</p><h2>For the evening</h2><p>Darker colours, a beaded necklace and a clutch. Linen goes further than you think.</p>',
+      },
+    ];
+    for (const post of posts) {
+      add(post.when, async () => {
+        const cover = photoOf(post.cover);
+        const productIds = [
+          ...new Set(
+            post.products
+              .map(
+                (name) => variants.find((v) => v.product === name)?.productId,
+              )
+              .filter((id): id is string => !!id),
+          ),
+        ];
+        await this.blog.create(
+          input.owner,
+          {
+            storeId,
+            title: post.title,
+            slug: post.slug,
+            excerpt: post.excerpt,
+            content: post.html,
+            status: BlogPostStatus.PUBLISHED,
+            isFeatured: !!post.featured,
+            seoTitle: `${post.title} | Ìtura`,
+            seoDescription: post.excerpt,
+            ...(cover
+              ? { coverImageUrl: cover, coverImageAltText: post.title }
+              : {}),
+            products: productIds.map((productId, i) => ({
+              productId,
+              sortOrder: i,
+            })),
+          },
+          '',
+        );
       });
     }
   }
@@ -1044,13 +1442,13 @@ export class DemoHistoryService {
   private async createCart(
     input: DemoHistoryInput,
     customerId: string | null,
-  ): Promise<{ id: string }> {
+  ): Promise<{ id: string; guestToken?: string | null }> {
     const make = () =>
       this.carts.createCart(input.ctx.companyId, input.ctx.storeId, {
         currency: 'NGN',
         channel: 'online',
         ...(customerId ? { customerId } : {}),
-      }) as Promise<{ id: string }>;
+      }) as Promise<{ id: string; guestToken?: string | null }>;
     try {
       return await make();
     } catch (err) {
@@ -1069,6 +1467,7 @@ export class DemoHistoryService {
     known: boolean,
     choices: Variant[],
     at: Date,
+    code: string | null = null,
   ): Promise<{ orderId: string; paymentId?: string } | null> {
     const lines = await this.available(input, choices, input.ctx.ikejaId);
     if (!lines.length) return null;
@@ -1083,6 +1482,16 @@ export class DemoHistoryService {
         quantity: line.quantity,
         slug: v.slug,
       });
+    }
+    if (code) {
+      try {
+        await this.carts.applyDiscountCode(companyId, storeId, cart.id, code, {
+          customerId: known ? customer.id : null,
+          guestToken: cart.guestToken ?? null,
+        });
+      } catch {
+        // Not eligible (a minimum not met, already used): they pay in full.
+      }
     }
     const checkout = (await this.checkouts.createFromCart(
       companyId,

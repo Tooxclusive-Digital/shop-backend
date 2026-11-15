@@ -11,6 +11,8 @@ type Window = { startMs: number; targetMs: number };
 
 type DatedTable = {
   name: string;
+  /** Keyed by company_id, or only by store_id (blog_posts). */
+  scope: 'company' | 'store';
   hasCreatedAt: boolean;
   stamps: string[];
   dates: string[];
@@ -129,13 +131,25 @@ export class DemoTimeline {
       t.stamps.map((col) => sql`${x(col)} >= ${firstStart}`),
       sql` OR `,
     );
-    return sql`UPDATE ${sql.identifier(t.name)} AS x SET ${sql.join(sets, sql`, `)} WHERE x.company_id = ${companyId} AND (${touched})`;
+    const owned =
+      t.scope === 'company'
+        ? sql`x.company_id = ${companyId}`
+        : sql`x.store_id IN (SELECT id FROM stores WHERE company_id = ${companyId})`;
+    return sql`UPDATE ${sql.identifier(t.name)} AS x SET ${sql.join(sets, sql`, `)} WHERE ${owned} AND (${touched})`;
   }
 
-  /** Tables with a company_id and at least one date or time column. */
+  /**
+   * Tables with at least one date or time column that belong to a company:
+   * by company_id, or (blog_posts) only by store_id.
+   */
   private async datedTables(): Promise<DatedTable[]> {
     const res = await this.db.execute(sql`
       SELECT c.table_name AS name,
+        bool_or(EXISTS (
+          SELECT 1 FROM information_schema.columns k
+          WHERE k.table_schema = 'public' AND k.table_name = c.table_name
+            AND k.column_name = 'company_id'
+        )) AS by_company,
         coalesce(array_agg(c.column_name::text) FILTER (WHERE c.data_type LIKE 'timestamp%'), '{}') AS stamps,
         coalesce(array_agg(c.column_name::text) FILTER (WHERE c.data_type = 'date'), '{}') AS dates
       FROM information_schema.columns c
@@ -144,7 +158,7 @@ export class DemoTimeline {
         AND EXISTS (
           SELECT 1 FROM information_schema.columns k
           WHERE k.table_schema = 'public' AND k.table_name = c.table_name
-            AND k.column_name = 'company_id'
+            AND k.column_name IN ('company_id', 'store_id')
         )
         AND c.table_name IN (
           SELECT table_name FROM information_schema.tables
@@ -153,9 +167,15 @@ export class DemoTimeline {
       GROUP BY c.table_name
       ORDER BY c.table_name`);
     return (
-      res.rows as { name: string; stamps: string[]; dates: string[] }[]
+      res.rows as {
+        name: string;
+        by_company: boolean;
+        stamps: string[];
+        dates: string[];
+      }[]
     ).map((r) => ({
       name: r.name,
+      scope: r.by_company ? 'company' : 'store',
       stamps: r.stamps,
       dates: r.dates,
       hasCreatedAt: r.stamps.includes('created_at'),

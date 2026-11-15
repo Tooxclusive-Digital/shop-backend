@@ -23,6 +23,10 @@ import { ExpensesModule } from 'src/domains/expenses/expenses.module';
 import { CartModule } from 'src/domains/commerce/cart/cart.module';
 import { CheckoutModule } from 'src/domains/commerce/checkout/checkout.module';
 import { PipelineModule } from 'src/domains/pipeline/pipeline.module';
+import { PermissionsModule } from 'src/domains/iam/permissions/permissions.module';
+import { DiscountsModule } from 'src/domains/commerce/discounts/discounts.module';
+import { CampaignsModule } from 'src/domains/campaigns/campaigns.module';
+import { BlogModule } from 'src/domains/blog/blog.module';
 import { DemoSeedService } from './demo-seed.service';
 import { DemoSetupService } from './demo-setup.service';
 import { DemoHistoryService } from './demo-history.service';
@@ -57,6 +61,10 @@ import { DemoResetService } from './demo-reset.service';
     CartModule,
     CheckoutModule,
     PipelineModule,
+    PermissionsModule,
+    DiscountsModule,
+    CampaignsModule,
+    BlogModule,
   ],
   providers: [
     DemoSeedService,

@@ -6,6 +6,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   companyRoles,
+  stores,
   storefrontThemes,
   subscriptionAddons,
   users,
@@ -30,6 +31,8 @@ import { StorefrontOverrideService } from 'src/domains/storefront-config/service
 import { ExpenseLookupsService } from 'src/domains/expenses/expense-lookups.service';
 import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
 import { PipelineService } from 'src/domains/pipeline/pipeline.service';
+import { PermissionsService } from 'src/domains/iam/permissions/permissions.service';
+import { DiscountCodesService } from 'src/domains/commerce/discounts/services/discount-codes.service';
 import { ITURA_LOGO_PNG } from './itura-logo';
 import {
   DEMO_CUSTOMERS,
@@ -88,6 +91,8 @@ export class DemoSetupService {
     private readonly expenseLookups: ExpenseLookupsService,
     private readonly customers: AdminCustomersService,
     private readonly pipelines: PipelineService,
+    private readonly permissions: PermissionsService,
+    private readonly discounts: DiscountCodesService,
   ) {}
 
   /** Store email and logo. The logo's URL, or null if the upload failed. */
@@ -100,14 +105,20 @@ export class DemoSetupService {
       })) as { imageUrl?: string | null } | undefined;
       return store?.imageUrl ?? null;
     } catch (err) {
-      // A missing logo shouldn't stop the demo being built.
+      // Without storage (a local run, or S3 down at 3am) the logo goes in
+      // as an inline image instead, so Ìtura is never without one.
       this.logger.warn(
-        `Demo setup: logo upload failed, carrying on without it: ${(err as Error).message}`,
+        `Demo setup: logo upload failed, using it inline: ${(err as Error).message}`,
       );
       await this.stores.updateStore(ctx.companyId, ctx.storeId, {
         storeEmail: STORE_EMAIL,
       });
-      return null;
+      await this.db
+        .update(stores)
+        .set({ imageUrl: ITURA_LOGO_PNG, imageAltText: 'Ìtura' })
+        .where(eq(stores.id, ctx.storeId))
+        .execute();
+      return ITURA_LOGO_PNG;
     }
   }
 
@@ -335,6 +346,9 @@ export class DemoSetupService {
         role: m.role,
         firstName: row.firstName ?? '',
         lastName: row.lastName ?? '',
+        // Their own role's permissions, as their login would have.
+        permissions:
+          await this.permissions.getEffectivePermissionsForCurrentUser(row.id),
       };
     }
     await this.settings.markOnboardingStep(
@@ -361,10 +375,15 @@ export class DemoSetupService {
       .limit(1)
       .execute();
 
+    // The website only takes a hosted logo, not the inline fallback.
+    const webLogo = logoUrl && /^https?:\/\//.test(logoUrl) ? logoUrl : null;
+
     await this.overrides.upsertOverride(ctx.companyId, ctx.storeId, {
       status: 'draft',
       ...(venam ? { themeId: venam.id } : {}),
-      ...(logoUrl ? { theme: { assets: { logoUrl } } } : {}),
+      ...(webLogo ? { theme: { assets: { logoUrl: webLogo } } } : {}),
+      // Blog in the menu: Ìtura writes one.
+      ui: { headerMenu: { blog: true, about: true, contact: true } },
       seo: {
         title: 'Ìtura | Clothing and home, made in Lagos',
         siteName: 'Ìtura',
@@ -377,7 +396,7 @@ export class DemoSetupService {
         brand: {
           blurb:
             'Clothing and home pieces, made in Lagos and made to be lived in. Visit the Lekki shop or order online.',
-          ...(logoUrl ? { logoUrl } : {}),
+          ...(webLogo ? { logoUrl: webLogo } : {}),
         },
         contacts: {
           title: 'Contact',
@@ -460,6 +479,53 @@ export class DemoSetupService {
     await this.settings.markOnboardingStep(
       ctx.companyId,
       'checkout_review_complete',
+    );
+  }
+
+  /** Codes the shop keeps running; seasonal ones come with the history. */
+  async discountCodes(ctx: DemoCtx) {
+    const actor = { id: ctx.owner.id };
+    await this.discounts.create(
+      ctx.companyId,
+      ctx.storeId,
+      {
+        code: 'WELCOME10',
+        description: '10% off a first order on the website',
+        type: 'percentage',
+        value: 10,
+        eligibility: 'first_time_customer',
+        usageLimitPerCustomer: 1,
+        isActive: true,
+      },
+      actor,
+    );
+    await this.discounts.create(
+      ctx.companyId,
+      ctx.storeId,
+      {
+        code: 'FREESHIPNG',
+        description:
+          'Free delivery anywhere in Nigeria on orders over ₦120,000',
+        type: 'free_shipping',
+        minimumPurchaseAmount: 120000,
+        isActive: true,
+      },
+      actor,
+    );
+    await this.discounts.create(
+      ctx.companyId,
+      ctx.storeId,
+      {
+        code: 'LEKKI5K',
+        description: '₦5,000 off ₦50,000 or more, for Lekki shop regulars',
+        type: 'fixed',
+        value: 5000,
+        currency: 'NGN',
+        minimumPurchaseAmount: 50000,
+        usageLimitTotal: 200,
+        isActive: true,
+      },
+      actor,
     );
   }
 

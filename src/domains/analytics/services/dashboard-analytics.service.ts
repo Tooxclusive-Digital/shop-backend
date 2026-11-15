@@ -610,4 +610,150 @@ export class DashboardAnalyticsService {
       },
     );
   }
+
+  /**
+   * Live view: who is on the website right now.
+   *
+   * "Right now" is a session seen in the last LIVE_WINDOW_MINUTES. A
+   * session's lastSeenAt moves on every tracked event (each page view), so
+   * someone reading one page for longer than the window drops off: the
+   * same rule Shopify's Live View uses.
+   *
+   * Each live visitor is at one stage, from their own recent events:
+   * - purchased: bought in the last 30 minutes;
+   * - checkingOut: started checkout in the last 30 minutes, and hasn't
+   *   bought since;
+   * - cart: added to cart today (24h) and hasn't bought since;
+   * - browsing: everyone else.
+   *
+   * Not cached: it's polled every few seconds and must move.
+   */
+  async live(args: { companyId: string; storeId?: string | null }) {
+    const now = new Date();
+    const since = new Date(now.getTime() - LIVE_WINDOW_MINUTES * 60_000);
+    const storeSessions = args.storeId
+      ? sql`and s.store_id = ${args.storeId}`
+      : sql``;
+    const storeEvents = args.storeId
+      ? sql`and e.store_id = ${args.storeId}`
+      : sql``;
+
+    const thirtyMinAgo = new Date(now.getTime() - 30 * 60_000);
+    const dayAgo = new Date(now.getTime() - 24 * 3600_000);
+
+    // One stage per live visitor, from their furthest step that still
+    // stands (a purchase ends the cart and checkout before it).
+    const stagesQuery = sql`
+      with live as (
+        select s.session_id
+        from storefront_sessions s
+        where s.company_id = ${args.companyId}
+          and s.last_seen_at >= ${since}
+          ${storeSessions}
+      ),
+      marks as (
+        select l.session_id,
+          max(e.ts) filter (where e.event = 'purchase') as bought_at,
+          max(e.ts) filter (where e.event = 'begin_checkout') as checkout_at,
+          max(e.ts) filter (where e.event = 'add_to_cart') as cart_at
+        from live l
+        left join storefront_events e
+          on e.company_id = ${args.companyId}
+         and e.session_id = l.session_id
+         and e.ts >= ${dayAgo}
+         and e.event in ('purchase', 'begin_checkout', 'add_to_cart')
+        group by l.session_id
+      )
+      select
+        case
+          when bought_at >= ${thirtyMinAgo} then 'purchased'
+          when checkout_at >= ${thirtyMinAgo}
+            and (bought_at is null or bought_at < checkout_at) then 'checkingOut'
+          when cart_at is not null
+            and (bought_at is null or bought_at < cart_at) then 'cart'
+          else 'browsing'
+        end as stage,
+        count(*)::int as n
+      from marks
+      group by 1
+    `;
+
+    // Where live visitors are, with each page's latest title.
+    const pagesQuery = sql`
+      with top as (
+        select s.last_path as path, count(*)::int as visitors
+        from storefront_sessions s
+        where s.company_id = ${args.companyId}
+          and s.last_seen_at >= ${since}
+          and s.last_path is not null
+          ${storeSessions}
+        group by s.last_path
+        order by visitors desc, s.last_path
+        limit 5
+      )
+      select t.path, t.visitors,
+        (select e.title from storefront_events e
+          where e.company_id = ${args.companyId}
+            and e.path = t.path
+            and e.ts >= ${dayAgo}
+            and e.title is not null
+          order by e.ts desc
+          limit 1) as title
+      from top t
+      order by t.visitors desc, t.path
+    `;
+
+    const activityQuery = sql`
+      select e.event, e.path, e.title, e.ts, e.meta
+      from storefront_events e
+      where e.company_id = ${args.companyId}
+        and e.ts >= ${thirtyMinAgo}
+        and e.event in ('add_to_cart', 'begin_checkout', 'purchase')
+        ${storeEvents}
+      order by e.ts desc
+      limit 8
+    `;
+
+    const [stagesRes, pagesRes, activityRes] = await Promise.all([
+      this.db.execute(stagesQuery),
+      this.db.execute(pagesQuery),
+      this.db.execute(activityQuery),
+    ]);
+
+    const rows = (r: unknown): any[] =>
+      Array.isArray((r as any)?.rows) ? (r as any).rows : ((r as any) ?? []);
+
+    const stages = { browsing: 0, cart: 0, checkingOut: 0, purchased: 0 };
+    for (const row of rows(stagesRes)) {
+      const key = String(row.stage) as keyof typeof stages;
+      if (key in stages) stages[key] = Number(row.n ?? 0);
+    }
+    const visitors =
+      stages.browsing + stages.cart + stages.checkingOut + stages.purchased;
+
+    return {
+      asOf: now.toISOString(),
+      windowMinutes: LIVE_WINDOW_MINUTES,
+      visitors,
+      stages,
+      pages: rows(pagesRes).map((r: any) => ({
+        path: String(r.path ?? ''),
+        title: r.title ? String(r.title) : '',
+        visitors: Number(r.visitors ?? 0),
+      })),
+      activity: rows(activityRes).map((r: any) => ({
+        event: String(r.event) as 'add_to_cart' | 'begin_checkout' | 'purchase',
+        path: r.path ? String(r.path) : '',
+        title: r.title ? String(r.title) : '',
+        at: new Date(r.ts).toISOString(),
+        product:
+          r.meta && typeof r.meta === 'object' && 'slug' in r.meta
+            ? String((r.meta as { slug: unknown }).slug)
+            : null,
+      })),
+    };
+  }
 }
+
+/** A visitor counts as "on the website right now" for this long. */
+const LIVE_WINDOW_MINUTES = 5;

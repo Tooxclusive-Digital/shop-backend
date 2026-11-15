@@ -1,3 +1,4 @@
+import { GeoIpService } from 'src/infrastructure/geoip/geoip.service';
 import { Module } from '@nestjs/common';
 import { StorefrontAnalyticsService } from './services/storefront-analytics.service';
 import { DashboardAnalyticsService } from './services/dashboard-analytics.service';
@@ -12,6 +13,7 @@ import { InvoiceModule } from '../billing/invoice/invoice.module';
   imports: [InvoiceModule],
   providers: [
     StorefrontAnalyticsService,
+    GeoIpService,
     DashboardAnalyticsService,
     DashboardCommerceAnalyticsService,
     DashboardExtendedAnalyticsService,
@@ -21,6 +23,7 @@ import { InvoiceModule } from '../billing/invoice/invoice.module';
   ],
   exports: [
     StorefrontAnalyticsService,
+    GeoIpService,
     DashboardAnalyticsService,
     DashboardCommerceAnalyticsService,
     DashboardExtendedAnalyticsService,

@@ -10,6 +10,7 @@ export const ITURA_COLOURS: Record<string, string> = {
   Brown: '#6F4E37',
   Charcoal: '#36454F',
   Cream: '#F3E9D2',
+  'Dark Walnut': '#4A3426',
   'Denim Blue': '#3B5B8C',
   Forest: '#2E5E3A',
   Fuchsia: '#C2185B',
@@ -38,6 +39,7 @@ export const ITURA_COLOURS: Record<string, string> = {
   'Purple Print': '#6A3D8F',
   Red: '#B3261E',
   Ruby: '#9B111E',
+  Rust: '#A4442B',
   Sky: '#8EC5E6',
   'Sky Blue': '#87BDE8',
   Stone: '#B8AFA2',
@@ -60,4 +62,7 @@ export const ITURA_COLLECTION_COPY: Record<string, string> = {
   Home: 'Bedding, towels and table linen that make a home feel like yours.',
   Furniture:
     'Pieces made to order in Lagos workshops. Ready in about three weeks.',
+  Fragrance:
+    'Eau de parfum, attar and scent for the home, blended for Lagos heat.',
+  Beauty: 'Raw shea, black soap and baobab oil, straight from the source.',
 };

@@ -54,8 +54,8 @@ export type PlatformMetricsOverview = {
 
 const TZ = 'Africa/Lagos';
 
-// Real merchants: not demo stores, not deleted.
-const INCLUDED = sql`(select id from companies where not is_demo and deleted_at is null)`;
+// Real merchants: not demo stores, not the public demo (Ìtura's made-up sales), not deleted.
+const INCLUDED = sql`(select id from companies where not is_demo and not public_demo and deleted_at is null)`;
 
 // History a merchant brought from another platform (LSA home's Shopify
 // orders and their payments, imported by SQL on 3 Nov 2026) is theirs to

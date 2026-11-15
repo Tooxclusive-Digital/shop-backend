@@ -71,7 +71,7 @@ describe('orderForWipe', () => {
 });
 
 describe('wipeCompanyRows', () => {
-  it("deletes each table's rows in order, then the company, and counts them", async () => {
+  it("deletes store-only rows, each table's rows in order, then the company, and counts them", async () => {
     const dialect = new PgDialect();
     const sent: { sql: string; params: unknown[] }[] = [];
     const replies = [
@@ -84,6 +84,14 @@ describe('wipeCompanyRows', () => {
         ],
       },
       { rows: [{ child: 'invoice_lines', parent: 'invoices', rule: 'r' }] },
+      // The tables with a store_id: one keyed only by store.
+      {
+        rows: [
+          { name: 'blog_posts' },
+          { name: 'invoices' },
+          { name: 'stores' },
+        ],
+      },
     ];
     const tx: any = {
       execute: jest.fn(async (query: SQL) => {
@@ -94,14 +102,15 @@ describe('wipeCompanyRows', () => {
 
     const result = await wipeCompanyRows(tx, 'c1');
 
-    const deletes = sent.slice(2);
+    const deletes = sent.slice(3);
     expect(deletes.map((q) => q.sql)).toEqual([
+      'DELETE FROM "blog_posts" WHERE store_id IN (SELECT id FROM stores WHERE company_id = $1)',
       'DELETE FROM "invoice_lines" WHERE company_id = $1',
       'DELETE FROM "invoices" WHERE company_id = $1',
       'DELETE FROM companies WHERE id = $1',
     ]);
     expect(deletes.every((q) => q.params[0] === 'c1')).toBe(true);
-    expect(result).toEqual({ tables: 3, rows: 9 });
+    expect(result).toEqual({ tables: 4, rows: 12 });
   });
 });
 

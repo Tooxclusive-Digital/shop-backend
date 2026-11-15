@@ -1,4 +1,5 @@
 // auth.service.ts
+import { DEMO_OWNER_EMAIL } from 'src/domains/demo/demo-rules';
 import {
   Injectable,
   Inject,
@@ -7,7 +8,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { PinoLogger } from 'nestjs-pino';
@@ -321,6 +322,36 @@ export class AuthService {
   async logout(user: User) {
     await this.session.revokeSession(user.id);
     return { message: 'Logged out successfully' };
+  }
+
+  // -----------------------------
+  // Public demo (docs/demo/plan.md)
+  // -----------------------------
+
+  /**
+   * Signs a visitor in as the public demo's owner, with no password: the
+   * demo is open to anyone by design, and DemoInterceptor locks what they
+   * mustn't change. Null before the demo has been built.
+   *
+   * Only the owner of the company flagged public_demo, found by the demo
+   * login's email: no other account can be reached this way.
+   */
+  async signInPublicDemo(ip: string) {
+    const [owner] = await this.db
+      .select({ user: users })
+      .from(users)
+      .innerJoin(companies, eq(companies.id, users.companyId))
+      .where(
+        and(
+          eq(companies.publicDemo, true),
+          eq(users.email, DEMO_OWNER_EMAIL),
+          eq(users.isActive, true),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!owner) return null;
+    return this.completeLogin(owner.user, ip);
   }
 
   // -----------------------------

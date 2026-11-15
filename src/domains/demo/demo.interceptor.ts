@@ -59,7 +59,10 @@ export class DemoInterceptor implements NestInterceptor {
       }
     }
 
-    if (method === 'POST' && /^\/api\/admin\/assistant\//.test(path.split('?')[0])) {
+    if (
+      method === 'POST' &&
+      /^\/api\/admin\/assistant\//.test(path.split('?')[0])
+    ) {
       const hour = new Date().toISOString().slice(0, 13);
       const key = `demo:zuri:${req.ip}:${hour}`;
       const used = Number((await this.cache.get<number>(key)) ?? 0);

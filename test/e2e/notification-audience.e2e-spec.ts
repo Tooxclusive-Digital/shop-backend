@@ -140,7 +140,9 @@ describe('who a company-wide notification reaches', () => {
     );
 
     const logger = { warn: jest.fn(), info: jest.fn() } as any;
-    push = new PushSenderService(db, logger);
+    push = new PushSenderService(db, logger, {
+      isPublicDemo: async () => false,
+    } as any);
     jest
       .spyOn((push as any).expo, 'sendPushNotificationsAsync')
       .mockImplementation(async (chunk: any) => {

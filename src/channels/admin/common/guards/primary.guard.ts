@@ -17,6 +17,7 @@ import {
   users,
 } from 'src/infrastructure/drizzle/schema';
 import { PermissionsService } from 'src/domains/iam/permissions/permissions.service';
+import { staffUserIdFrom } from 'src/domains/auth/strategies/staff-token';
 
 @Injectable()
 export class PrimaryGuard implements CanActivate {
@@ -118,7 +119,10 @@ export class PrimaryGuard implements CanActivate {
     return type === 'Bearer' ? token : undefined;
   }
 
-  private async validate(payload: { sub: number; email: string }) {
+  private async validate(payload: unknown) {
+    // Staff tokens only, found by user ID: see staff-token.ts.
+    const userId = staffUserIdFrom(payload);
+
     const usersArray = await this.db
       .select({
         email: users.email,
@@ -129,10 +133,11 @@ export class PrimaryGuard implements CanActivate {
         lastName: users.lastName,
         companyId: users.companyId,
         roleId: companyRoles.id,
+        isActive: users.isActive,
       })
       .from(users)
       .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
-      .where(eq(users.email, payload.email)); // Filtering by email as provided in payload
+      .where(eq(users.id, userId));
 
     const user = usersArray[0];
 
@@ -144,11 +149,17 @@ export class PrimaryGuard implements CanActivate {
       throw new UnauthorizedException('Invalid token or user does not exist');
     }
 
+    // A removed teammate's tokens stop working at once, not at expiry.
+    if (!user.isActive) {
+      throw new UnauthorizedException('This account has been removed');
+    }
+
     const permissionKeys =
       await this.permissionsService.getPermissionKeysForUser(user.roleId);
 
+    const { isActive: _isActive, ...rest } = user;
     return {
-      ...user,
+      ...rest,
       permissions: permissionKeys,
     };
   }

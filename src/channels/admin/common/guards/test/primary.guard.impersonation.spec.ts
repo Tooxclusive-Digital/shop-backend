@@ -10,13 +10,14 @@ import { PrimaryGuard } from '../primary.guard';
 
 const USER_ROW = {
   email: 'owner@acme.test',
-  id: 'user-1',
+  id: '01a13c20-1d3a-74a5-925e-4931d2fe700a',
   role: 'owner',
   last_login: null,
   firstName: 'Ada',
   lastName: 'Lovelace',
   companyId: 'company-a',
   roleId: 'role-1',
+  isActive: true,
 };
 
 const liveGrant = (over: Record<string, unknown> = {}) => ({
@@ -76,7 +77,7 @@ describe('PrimaryGuard — impersonation', () => {
   };
 
   const impersonationPayload = {
-    sub: 'user-1',
+    sub: '01a13c20-1d3a-74a5-925e-4931d2fe700a',
     email: 'owner@acme.test',
     act: 'admin-1',
     gid: 'grant-1',
@@ -90,7 +91,7 @@ describe('PrimaryGuard — impersonation', () => {
     expect(req.user.impersonatedBy).toBe('admin-1');
     // The tenant boundary still sees the merchant, not the operator.
     expect(req.user.companyId).toBe('company-a');
-    expect(req.user.id).toBe('user-1');
+    expect(req.user.id).toBe('01a13c20-1d3a-74a5-925e-4931d2fe700a');
   });
 
   it('rejects once the merchant has revoked, even with a valid token', async () => {
@@ -142,7 +143,7 @@ describe('PrimaryGuard — impersonation', () => {
 
   it('rejects an act claim with no grant id', async () => {
     const guard = build([liveGrant()], {
-      sub: 'user-1',
+      sub: '01a13c20-1d3a-74a5-925e-4931d2fe700a',
       email: 'owner@acme.test',
       act: 'admin-1',
     });
@@ -152,7 +153,10 @@ describe('PrimaryGuard — impersonation', () => {
   });
 
   it('leaves a normal token untouched — no grant lookup, no impersonatedBy', async () => {
-    const guard = build([], { sub: 'user-1', email: 'owner@acme.test' });
+    const guard = build([], {
+      sub: '01a13c20-1d3a-74a5-925e-4931d2fe700a',
+      email: 'owner@acme.test',
+    });
     const req: any = { headers: { authorization: 'Bearer tok' } };
 
     await expect(guard.canActivate(makeCtx(req))).resolves.toBe(true);

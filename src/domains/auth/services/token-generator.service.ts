@@ -80,8 +80,13 @@ export class TokenGeneratorService {
     });
   }
 
+  /**
+   * The 2FA step's token: proves the password was right, and nothing more.
+   * `purpose` keeps it from passing as a login (staff-token.ts); only
+   * verifyCode accepts it.
+   */
   async generateTempToken(user: any) {
-    const payload = { sub: user.id, email: user.email };
+    const payload = { sub: user.id, email: user.email, purpose: '2fa' };
     const secret = this.mustGetString('JWT_SECRET');
 
     return this.jwtService.sign(payload, {

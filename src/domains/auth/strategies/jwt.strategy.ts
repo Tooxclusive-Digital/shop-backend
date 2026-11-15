@@ -6,6 +6,7 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { companyRoles, users } from 'src/infrastructure/drizzle/schema';
+import { staffUserIdFrom } from './staff-token';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
@@ -24,7 +25,10 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     });
   }
 
-  async validate(payload: { sub: number; email: string }) {
+  async validate(payload: unknown) {
+    // Staff tokens only, found by user ID: see staff-token.ts.
+    const userId = staffUserIdFrom(payload);
+
     const usersArray = await this.db
       .select({
         email: users.email,
@@ -38,12 +42,12 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       })
       .from(users)
       .innerJoin(companyRoles, eq(users.companyRoleId, companyRoles.id))
-      .where(eq(users.email, payload.email)); // Filtering by email as provided in payload
+      .where(eq(users.id, userId));
 
     const user = usersArray[0];
 
     if (!user) {
-      return new UnauthorizedException('Invalid token or user does not exist');
+      throw new UnauthorizedException('Invalid token or user does not exist');
     }
 
     if (!user.isActive) {

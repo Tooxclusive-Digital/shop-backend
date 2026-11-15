@@ -15,7 +15,7 @@ import { carts } from 'src/infrastructure/drizzle/schema';
 
 import { createHash, randomBytes } from 'node:crypto';
 import { CartQueryService } from './cart-query.service';
-import { TokenGeneratorService } from 'src/domains/auth/services';
+import { newCartToken } from './cart-token.service';
 import { CreateCartInput } from '../input/create-cart.type';
 
 @Injectable()
@@ -24,7 +24,6 @@ export class CartLifecycleService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
     private readonly auditService: AuditLogService,
-    private readonly tokenGenerator: TokenGeneratorService,
     private readonly cartQuery: CartQueryService,
   ) {}
 
@@ -64,12 +63,7 @@ export class CartLifecycleService {
       );
     }
 
-    const payload = {
-      email: dto.customerId || 'guest',
-      sub: dto.customerId,
-    };
-
-    const token = await this.tokenGenerator.generateTempToken(payload);
+    const token = newCartToken();
 
     const refreshToken = this.generateRefreshToken();
     const refreshTokenHash = this.hashToken(refreshToken);

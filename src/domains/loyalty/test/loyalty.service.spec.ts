@@ -232,6 +232,18 @@ describe('LoyaltyService', () => {
       expect(mockDb.transaction).not.toHaveBeenCalled();
     });
 
+    it('locks the order before checking whether it was already credited', async () => {
+      await service.creditForOrder(COMPANY, CUSTOMER, ORDER, 5000);
+
+      // Two payments at once must not both see "not credited yet".
+      const lockCall = mockTx.execute.mock.invocationCallOrder[0];
+      const checkCall = mockTx.select.mock.invocationCallOrder[0];
+      expect(lockCall).toBeLessThan(checkCall);
+      const lockSql = JSON.stringify(mockTx.execute.mock.calls[0][0]);
+      expect(lockSql).toContain('pg_advisory_xact_lock');
+      expect(lockSql).toContain(`loyalty-earn:${ORDER}`);
+    });
+
     it('skips insert when earn ledger entry already exists (idempotency)', async () => {
       mockTx.limit.mockResolvedValueOnce([{ id: 'existing-ledger' }]);
 

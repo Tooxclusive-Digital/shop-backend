@@ -9,13 +9,13 @@ import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { wipeCompany } from 'src/domains/companies/wipe/company-wipe';
 import { DemoPolicyService } from '../demo-policy.service';
 import { DEMO_OWNER_EMAIL } from '../demo-rules';
-import { DemoSeedService } from './demo-seed.service';
+import { DemoBuildResult, DemoSeedService } from './demo-seed.service';
 
 /** pg advisory lock key: one rebuild at a time, across every instance. */
 const RESET_LOCK = 717_001;
 
 export type DemoResetResult =
-  | { status: 'rebuilt'; companyId: string; products: number; ms: number }
+  | ({ status: 'rebuilt'; ms: number } & DemoBuildResult)
   | { status: 'busy' };
 
 /**

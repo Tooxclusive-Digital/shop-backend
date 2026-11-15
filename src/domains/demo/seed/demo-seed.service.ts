@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, isNull, lt, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -9,6 +9,10 @@ import {
   productImages,
   products,
   productVariants,
+  notifications,
+  deals,
+  pipelineStages,
+  users,
 } from 'src/infrastructure/drizzle/schema';
 import { CompaniesService } from 'src/domains/companies/companies.service';
 import { SetupService } from 'src/domains/setup/setup.service';
@@ -21,6 +25,7 @@ import { OptionsService } from 'src/domains/catalog/services/options.service';
 import { VariantsService } from 'src/domains/catalog/services/variants.service';
 import { InventoryLocationsService } from 'src/domains/commerce/inventory/services/inventory-locations.service';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
+import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { runInDemo } from '../demo-context';
 import { DEMO_OWNER_EMAIL } from '../demo-rules';
 import {
@@ -29,10 +34,16 @@ import {
   DemoPhoto,
   DemoProduct,
 } from './itura-catalogue';
-
-/** Where the demo store's website lives (docs/demo/plan.md). */
-export const DEMO_STORE_DOMAIN =
-  process.env.DEMO_STORE_DOMAIN ?? 'itura.salescenta.com';
+import { DEMO_STORE_DOMAIN } from './demo-store-domain';
+import { DemoTimeline } from './demo-timeline';
+import {
+  DemoCtx,
+  DemoCustomerRef,
+  DemoSetupService,
+} from './demo-setup.service';
+import { DemoHistoryService, HISTORY_DAYS } from './demo-history.service';
+import { DemoTraffic } from './demo-traffic';
+import { DEMO_CUSTOMERS, DEMO_TEAM } from './itura-people';
 
 /**
  * Staged stock (docs/demo/catalogue.md, "Stock moments"), so low stock and
@@ -49,6 +60,32 @@ const STAGED: Record<
   4: { 'Teal/L/XL': { ikeja: 0, lekki: 2 } },
   // Sold out everywhere.
   13: { 'Plum/XXL': { ikeja: 0, lekki: 0 } },
+};
+
+/** On sale, by catalogue ref: the website's "On sale" row and the till. */
+const ON_SALE: Record<number, number> = {
+  20: 0.8, // Knit Polo
+  23: 0.8, // Striped Pyjama Set
+  26: 0.85, // Leather Slides
+  28: 0.8, // Woven Market Basket
+  30: 0.8, // Ankara Clutch
+  31: 0.8, // Beaded Necklace
+};
+
+export type DemoBuildResult = {
+  companyId: string;
+  products: number;
+  events: number;
+  failed: number;
+  websiteOrders: number;
+  visits: number;
+};
+
+type AddedProduct = {
+  productId: string;
+  category: string;
+  firstPhoto: string | null;
+  staged: string[];
 };
 
 /** Same numbers every night, so the demo looks the same each morning. */
@@ -97,9 +134,12 @@ export class DemoSeedService {
     private readonly variants: VariantsService,
     private readonly locations: InventoryLocationsService,
     private readonly stock: InventoryStockService,
+    private readonly cache: CacheService,
+    private readonly demoSetup: DemoSetupService,
+    private readonly history: DemoHistoryService,
   ) {}
 
-  async build(): Promise<{ companyId: string; products: number }> {
+  async build(): Promise<DemoBuildResult> {
     return runInDemo('seed', () => this.buildInDemo());
   }
 
@@ -141,7 +181,203 @@ export class DemoSeedService {
       this.logger.warn('Demo seed: no Pro plan found; Ìtura stays on trial');
     }
 
-    // 3) The store and its website address.
+    const owner = {
+      ...(await this.ownerUser(ownerId)),
+      permissions: registered.permissions ?? [],
+    };
+    const timeline = new DemoTimeline(this.db);
+    const at = DemoTimeline.lagos;
+
+    // 3) Two and a half months ago: the store, its two locations and the catalogue.
+    const shop = await timeline.at(at(75, 9, 0), () =>
+      this.buildShop(companyId, owner),
+    );
+    const ctx: DemoCtx = {
+      companyId,
+      storeId: shop.storeId,
+      owner,
+      ikejaId: shop.ikejaId,
+      lekkiId: shop.lekkiId,
+    };
+
+    // 4) The setup checklist and settings, over the next few days.
+    const { logoUrl, shippingOptions } = await timeline.at(
+      at(74, 10, 0),
+      async () => {
+        const url = await this.demoSetup.storeDetails(ctx);
+        await this.demoSetup.plugins(ctx);
+        await this.demoSetup.payments(ctx);
+        await this.demoSetup.tax(ctx);
+        const options = await this.demoSetup.shippingOptions(ctx);
+        await this.demoSetup.branding(ctx, url);
+        await this.demoSetup.loyaltyProgramme(ctx);
+        return { logoUrl: url, shippingOptions: options };
+      },
+    );
+    const expenseCategories = await timeline.at(at(74, 15, 0), () =>
+      this.demoSetup.expenseCategories(ctx),
+    );
+    const team = await timeline.at(at(73, 11, 0), () =>
+      this.demoSetup.team(ctx),
+    );
+    const pipeline = await timeline.at(at(73, 15, 30), () =>
+      this.demoSetup.pipeline(ctx),
+    );
+    await timeline.at(at(72, 16, 0), () =>
+      this.demoSetup.website(
+        ctx,
+        logoUrl,
+        shop.heroPhoto,
+        DEMO_CATEGORIES.map((name) => ({
+          name,
+          slug: shop.categories.get(name)?.slug ?? '',
+          photo: shop.categories.get(name)?.photo ?? null,
+        })).filter((c) => c.slug),
+      ),
+    );
+
+    // 5) Customers, met over the following weeks.
+    const customers: DemoCustomerRef[] = [];
+    for (const [i, person] of DEMO_CUSTOMERS.entries()) {
+      const [added] = await timeline.at(at(70 - i, 12, 0), () =>
+        this.demoSetup.addCustomers(ctx, [person]),
+      );
+      customers.push(added);
+    }
+
+    // 6) Two months of trading.
+    const member = (role: string) => {
+      const m = DEMO_TEAM.find((t) => t.role === role);
+      return (m && team[m.email]) ?? owner;
+    };
+    const { events, failed, websiteOrders } = await this.history.build({
+      ctx,
+      timeline,
+      team: {
+        cashier: member('sales'),
+        manager: member('manager'),
+        accountant: member('accountant'),
+      },
+      customers,
+      expenseCategories,
+      staged: shop.staged,
+      categoryOf: shop.categoryOf,
+      owner,
+      pipeline,
+      shippingOptions,
+    });
+
+    // 7) Move it all back to when it happened. The sign-up ran before the
+    //    timeline started, so the company and its owner are dated here.
+    await timeline.apply(companyId);
+    const signedUp = at(76, 9, 0);
+    await this.db
+      .update(companies)
+      .set({ createdAt: signedUp })
+      .where(eq(companies.id, companyId))
+      .execute();
+    await this.db
+      .update(users)
+      .set({ createdAt: signedUp })
+      .where(eq(users.id, ownerId))
+      .execute();
+
+    // A shop owner has read last week's notifications.
+    await this.db
+      .update(notifications)
+      .set({ readAt: sql`${notifications.createdAt} + interval '2 hours'` })
+      .where(
+        and(
+          eq(notifications.companyId, companyId),
+          isNull(notifications.readAt),
+          lt(notifications.createdAt, at(2, 0, 0)),
+        ),
+      )
+      .execute();
+
+    // The team keeps its follow-ups current: the oldest open deals are a
+    // day or two late, the rest due today or over the coming days.
+    const open = await this.db
+      .select({ id: deals.id })
+      .from(deals)
+      .innerJoin(pipelineStages, eq(pipelineStages.id, deals.stageId))
+      .where(
+        and(eq(deals.companyId, companyId), eq(pipelineStages.type, 'open')),
+      )
+      .orderBy(asc(deals.createdAt))
+      .execute();
+    const offsets = [2, 1, 0, 0, -1, -2, -3, -4, -5, -6];
+    for (const [i, deal] of open.entries()) {
+      await this.db
+        .update(deals)
+        .set({ nextFollowUpAt: at(offsets[i] ?? -7, 10, 0) })
+        .where(eq(deals.id, deal.id))
+        .execute();
+    }
+
+    // 8) Website visits, including the ones behind the website orders.
+    const catalogue = await this.db
+      .select({ slug: products.slug, name: products.name })
+      .from(products)
+      .where(eq(products.companyId, companyId))
+      .execute();
+    const traffic = await new DemoTraffic(this.db, {
+      companyId,
+      storeId: shop.storeId,
+      days: HISTORY_DAYS,
+      products: catalogue,
+      categories: DEMO_CATEGORIES.map((name) => ({
+        name,
+        slug: shop.categories.get(name)?.slug ?? '',
+      })).filter((c) => c.slug),
+      websiteOrders,
+    }).build();
+    await this.cache.bumpCompanyVersion(companyId).catch(() => undefined);
+
+    this.logger.log(
+      `Demo seed: built Ìtura (${companyId}): ${DEMO_PRODUCTS.length} products, ${customers.length} customers, ${events} history events (${failed} failed), ${websiteOrders.length} website orders, ${traffic.sessions} visits`,
+    );
+    return {
+      companyId,
+      products: DEMO_PRODUCTS.length,
+      events,
+      failed,
+      websiteOrders: websiteOrders.length,
+      visits: traffic.sessions,
+    };
+  }
+
+  /** The signed-up owner, as the services expect an acting user. */
+  private async ownerUser(ownerId: string): Promise<User> {
+    const [row] = await this.db
+      .select({
+        id: users.id,
+        email: users.email,
+        companyId: users.companyId,
+        firstName: users.firstName,
+        lastName: users.lastName,
+      })
+      .from(users)
+      .where(eq(users.id, ownerId))
+      .limit(1)
+      .execute();
+    return {
+      id: row.id,
+      email: row.email,
+      companyId: row.companyId,
+      firstName: row.firstName ?? 'Kemi',
+      lastName: row.lastName ?? 'Adeyemi',
+      role: 'owner',
+      username: row.email,
+      password: '',
+      permissions: [],
+    };
+  }
+
+  /** The store, its locations, categories and products. */
+  private async buildShop(companyId: string, owner: User) {
+    // The store and its website address. Passing the owner gives them
+    // access to the store, as the setup page does.
     const { store, warehouse } = await this.setup.createStoreWithDomains(
       companyId,
       {
@@ -150,13 +386,11 @@ export class DemoSeedService {
         defaultCurrency: 'NGN',
         domains: [{ domain: DEMO_STORE_DOMAIN, isPrimary: true }],
       },
-      // Passing the owner gives them access to the store, as the setup
-      // page does.
-      { id: ownerId, companyId, email: DEMO_OWNER_EMAIL } as User,
+      owner,
     );
-    await this.setup.markSetupCompleted(ownerId);
+    await this.setup.markSetupCompleted(owner.id);
 
-    // 4) Two places stock lives: the warehouse (online orders) and the shop.
+    // Two places stock lives: the warehouse (online orders) and the shop.
     const ikejaId = (warehouse as { id: string }).id;
     await this.db
       .update(inventoryLocations)
@@ -187,37 +421,51 @@ export class DemoSeedService {
     });
     const lekkiId = (lekki as { id: string }).id;
 
-    // 5) Categories.
-    const categoryIds = new Map<string, string>();
+    const categories = new Map<
+      string,
+      { id: string; slug: string; photo: string | null }
+    >();
     for (const name of DEMO_CATEGORIES) {
-      const c = await this.categories.createCategory(companyId, {
+      const c = (await this.categories.createCategory(companyId, {
         storeId: store.id,
         name,
-      });
-      categoryIds.set(name, (c as { id: string }).id);
+      })) as { id: string; slug: string };
+      categories.set(name, { id: c.id, slug: c.slug, photo: null });
     }
 
-    // 6) Products.
+    const staged = new Set<string>();
+    const categoryOf = new Map<string, string>();
+    let heroPhoto: string | null = null;
     for (const p of DEMO_PRODUCTS) {
-      await this.addProduct(companyId, store.id, p, categoryIds, {
+      const added = await this.addProduct(companyId, store.id, p, categories, {
         ikejaId,
         lekkiId,
       });
+      added.staged.forEach((id) => staged.add(id));
+      categoryOf.set(added.productId, added.category);
+      const cat = categories.get(p.category);
+      if (cat && !cat.photo) cat.photo = added.firstPhoto;
+      heroPhoto ??= added.firstPhoto;
     }
 
-    this.logger.log(
-      `Demo seed: built Ìtura (${companyId}) with ${DEMO_PRODUCTS.length} products`,
-    );
-    return { companyId, products: DEMO_PRODUCTS.length };
+    return {
+      storeId: store.id,
+      ikejaId,
+      lekkiId,
+      categories,
+      staged,
+      categoryOf,
+      heroPhoto,
+    };
   }
 
   private async addProduct(
     companyId: string,
     storeId: string,
     p: DemoProduct,
-    categoryIds: Map<string, string>,
+    categories: Map<string, { id: string }>,
     where: { ikejaId: string; lekkiId: string },
-  ) {
+  ): Promise<AddedProduct> {
     const colours = [...new Set(p.photos.map((ph) => ph.colour))];
     const sizes =
       p.sizes && !(p.sizes.length === 1 && p.sizes[0] === 'One size')
@@ -225,7 +473,11 @@ export class DemoSeedService {
         : [];
     const hasColour = colours.length > 1;
     const variable = hasColour || sizes.length > 0;
-    const categoryId = categoryIds.get(p.category);
+    const categoryId = categories.get(p.category)?.id;
+    const sale = ON_SALE[p.ref];
+    const salePriceOf = (price: number) =>
+      sale ? String(Math.round((price * sale) / 500) * 500) : undefined;
+    const staged: string[] = [];
     const ref = String(p.ref).padStart(3, '0');
 
     const product = (await this.productsService.createProduct(companyId, {
@@ -241,6 +493,7 @@ export class DemoSeedService {
             sku: `ITU-${ref}`,
             regularPrice: String(p.price),
             costPrice: String(this.costOf(p, p.price)),
+            ...(sale ? { salePrice: salePriceOf(p.price) } : {}),
           }),
     })) as { id: string };
 
@@ -336,21 +589,23 @@ export class DemoSeedService {
               ].join('-'),
               regularPrice: String(price),
               costPrice: String(this.costOf(p, price)),
+              ...(sale ? { salePrice: salePriceOf(price) } : {}),
             }
           : {}),
         ...(imageId ? { existingImageId: imageId } : {}),
       });
 
       const key = `${p.ref}/${colour}/${size}`;
-      const staged =
+      const staged_ =
         STAGED[p.ref]?.[`${colour}/${size}`] ??
         STAGED[p.ref]?.[`*/${size}`] ??
         STAGED[p.ref]?.[`${colour}/*`];
+      if (staged_) staged.push(v.id);
       const [lo, hi] = p.category === 'Furniture' ? [2, 5] : [6, 24];
-      const ikeja = staged?.ikeja ?? stockFor(`${key}/ikeja`, lo, hi);
+      const ikeja = staged_?.ikeja ?? stockFor(`${key}/ikeja`, lo, hi);
       const lekki =
         p.where === 'both'
-          ? (staged?.lekki ?? stockFor(`${key}/lekki`, 2, 9))
+          ? (staged_?.lekki ?? stockFor(`${key}/lekki`, 2, 9))
           : 0;
 
       await this.stock.setInventoryLevel(
@@ -374,6 +629,12 @@ export class DemoSeedService {
         );
       }
     }
+    return {
+      productId: product.id,
+      category: p.category,
+      firstPhoto: p.photos[0] ? photoUrl(p.photos[0]) : null,
+      staged,
+    };
   }
 
   /** What Ìtura paid: about half the price for clothes, more for furniture. */

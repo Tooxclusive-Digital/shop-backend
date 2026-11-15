@@ -26,6 +26,13 @@ import { DEMO_ZURI_PER_HOUR, demoLockFor } from './demo-rules';
  *
  * Every other company passes straight through.
  */
+/** "Adding stores" → "adding stores", leaving "API keys" alone. */
+function lowerFirst(text: string): string {
+  return /^[A-Z][a-z]/.test(text)
+    ? text[0].toLowerCase() + text.slice(1)
+    : text;
+}
+
 @Injectable()
 export class DemoInterceptor implements NestInterceptor {
   constructor(
@@ -54,7 +61,8 @@ export class DemoInterceptor implements NestInterceptor {
       if (locked) {
         throw new ForbiddenException({
           code: 'DEMO_LOCKED',
-          message: `${locked.what} can't be changed in the demo. Start your own free store to try it.`,
+          what: locked.what,
+          message: `Locked in the demo: ${lowerFirst(locked.what)}. Start your own free store to try it.`,
         });
       }
     }

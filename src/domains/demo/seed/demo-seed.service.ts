@@ -328,7 +328,7 @@ export class DemoSeedService {
               sku: [
                 `ITU-${ref}`,
                 ...(hasColour ? [code(colour, 3)] : []),
-                ...(size ? [code(size, 4)] : []),
+                ...(size ? [code(size, 8)] : []),
               ].join('-'),
               regularPrice: String(price),
               costPrice: String(this.costOf(p, price)),

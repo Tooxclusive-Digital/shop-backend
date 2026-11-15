@@ -12,6 +12,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { CompaniesService } from 'src/domains/companies/companies.service';
 import { SetupService } from 'src/domains/setup/setup.service';
+import { User } from 'src/domains/iam/types/user.type';
 import { SubscriptionPlansService } from 'src/domains/subscriptions/services/subscription-plans.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { CategoriesService } from 'src/domains/catalog/services/categories.service';
@@ -149,6 +150,9 @@ export class DemoSeedService {
         defaultCurrency: 'NGN',
         domains: [{ domain: DEMO_STORE_DOMAIN, isPrimary: true }],
       },
+      // Passing the owner gives them access to the store, as the setup
+      // page does.
+      { id: ownerId, companyId, email: DEMO_OWNER_EMAIL } as User,
     );
     await this.setup.markSetupCompleted(ownerId);
 

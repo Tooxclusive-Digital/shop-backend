@@ -1,3 +1,5 @@
+import { DemoPolicyService } from 'src/domains/demo/demo-policy.service';
+import { isDemoRequest } from 'src/domains/demo/demo-context';
 import {
   BadRequestException,
   Inject,
@@ -106,6 +108,7 @@ export class PaystackService {
     @Inject(DRIZZLE) private readonly db: DbType,
     private readonly http: HttpService,
     private readonly subaccounts: PaystackSubaccountsService,
+    private readonly demo: DemoPolicyService,
   ) {}
 
   private async getStorePaystackMethod(
@@ -153,6 +156,12 @@ export class PaystackService {
    *   since it would displace their existing integration.
    */
   private async getSecretKey(companyId: string, storeId: string) {
+    // The public demo never reaches Paystack (docs/demo/plan.md).
+    if (isDemoRequest() || (await this.demo.isPublicDemo(companyId))) {
+      throw new BadRequestException(
+        'Card payments are switched off in the demo store. Choose bank transfer to see an order come through.',
+      );
+    }
     const method = await this.getStorePaystackMethod(companyId, storeId);
     const config = (method.config ?? {}) as PaystackConfig &
       PaystackSubaccountConfig;

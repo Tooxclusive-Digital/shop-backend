@@ -37,11 +37,13 @@ export class BlogService {
   // Create
   // -----------------------------
   async create(user: User, dto: CreateBlogPostInput, ip: string) {
-    // slug uniqueness
+    // Slugs are unique per store: each store's blog has its own address.
     const existing = await this.db
       .select({ id: blogPosts.id })
       .from(blogPosts)
-      .where(eq(blogPosts.slug, dto.slug))
+      .where(
+        and(eq(blogPosts.storeId, dto.storeId), eq(blogPosts.slug, dto.slug)),
+      )
       .execute();
 
     if (existing.length > 0) {
@@ -303,12 +305,19 @@ export class BlogService {
     if (existing.length === 0)
       throw new NotFoundException('Blog post not found');
 
-    // slug uniqueness if changed
+    // slug uniqueness if changed, within the post's store
     if (dto.slug) {
+      const storeId = dto.storeId ?? existing[0].storeId;
       const slugTaken = await this.db
         .select({ id: blogPosts.id })
         .from(blogPosts)
-        .where(and(eq(blogPosts.slug, dto.slug), sql`${blogPosts.id} <> ${id}`))
+        .where(
+          and(
+            eq(blogPosts.storeId, storeId),
+            eq(blogPosts.slug, dto.slug),
+            sql`${blogPosts.id} <> ${id}`,
+          ),
+        )
         .execute();
 
       if (slugTaken.length)

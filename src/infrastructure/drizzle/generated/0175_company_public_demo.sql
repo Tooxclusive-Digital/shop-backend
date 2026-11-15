@@ -1,0 +1,1 @@
+ALTER TABLE "companies" ADD COLUMN "public_demo" boolean DEFAULT false NOT NULL;

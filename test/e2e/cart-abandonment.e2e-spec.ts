@@ -105,9 +105,7 @@ describe('cart abandonment', () => {
         {} as any,
       ),
     );
-    tokens = new CartTokenService(db, {
-      generateTempToken: jest.fn(async () => `fresh-${randomUUID()}`),
-    } as any);
+    tokens = new CartTokenService(db);
 
     await pool.query(
       `INSERT INTO stores (id, company_id, name, slug, default_currency)

@@ -6,6 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
+import { randomBytes } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
@@ -26,6 +27,7 @@ import { UserLocationsService } from './user-locations.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { assertWithinQuota } from 'src/domains/subscriptions/quota-limit';
 import { isDemoCompany } from 'src/domains/companies/utils/demo-company';
+import { INVITE_PURPOSE, inviteClaimsFrom } from '../strategies/invite-token';
 
 @Injectable()
 export class InvitationsService {
@@ -134,6 +136,8 @@ export class InvitationsService {
     // Create invite token (includes name)
     // -----------------------------
     const token = this.jwtService.sign({
+      // Only an invitation is accepted by the invite steps (invite-token.ts).
+      purpose: INVITE_PURPOSE,
       email: dto.email.toLowerCase(),
       name: dto.name,
       companyId,
@@ -195,22 +199,22 @@ export class InvitationsService {
       throw new UnauthorizedException('Invalid or expired invite token');
     }
 
-    const email = String(decoded?.email ?? '').toLowerCase();
-    const companyId = String(decoded?.companyId ?? '');
-    const companyRoleId = String(decoded?.companyRoleId ?? '');
-    const storeIds: string[] = decoded?.storeIds ?? [];
-    const locationIds: string[] = decoded?.locationIds ?? [];
-    const homeLocationId: string | null = decoded?.homeLocationId ?? null;
-    const invitedBy: string | null = decoded?.invitedBy ?? null;
-
-    if (!email || !companyId || !companyRoleId) {
-      throw new BadRequestException('Invalid invite token payload.');
-    }
+    // An invitation, not any other token that carries an email.
+    const {
+      email,
+      name,
+      companyId,
+      companyRoleId,
+      storeIds,
+      locationIds,
+      homeLocationId,
+      invitedBy,
+    } = inviteClaimsFrom(decoded);
 
     // -----------------------------
     // Split name into firstName / lastName
     // -----------------------------
-    const nameParts = String(decoded?.name ?? '')
+    const nameParts = String(name ?? '')
       .trim()
       .split(/\s+/);
     const firstName = nameParts[0] ?? '';
@@ -235,7 +239,13 @@ export class InvitationsService {
     // -----------------------------
     // Create or update user
     // -----------------------------
-    const defaultPassword = await bcrypt.hash('ChangeMe123!', 10);
+    // Nobody knows this password: the invitee chooses theirs on the next
+    // step (invite-password-reset). It used to be a fixed 'ChangeMe123!',
+    // which signed in as anyone who opened an invite and stopped there.
+    const unguessablePassword = await bcrypt.hash(
+      randomBytes(32).toString('base64url'),
+      10,
+    );
 
     const [existingUser] = await this.db
       .select()
@@ -280,7 +290,7 @@ export class InvitationsService {
         .insert(users)
         .values({
           email,
-          password: defaultPassword,
+          password: unguessablePassword,
           companyRoleId,
           companyId,
           firstName,

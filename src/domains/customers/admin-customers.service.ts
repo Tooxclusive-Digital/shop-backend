@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   Inject,
@@ -25,7 +26,6 @@ import { UpdateCustomerAddressAdminInput } from './input/update-customer-address
 import { UpdateCustomerAdminInput } from './input/update-customer-admin.type';
 import { CreateWalkInCustomerInput } from './input/create-walkin-customer.type';
 import { CreateCustomerInput } from './input/register-customer.type';
-import { TokenGeneratorService } from '../auth/services';
 import { BulkCustomerRowDto } from './validators/bulk-customer-row.validator';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -54,7 +54,6 @@ export class AdminCustomersService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
-    private readonly tokenGeneratorService: TokenGeneratorService,
     private readonly marketingOptIn: MarketingOptInService,
     private readonly marketingOptInNotification: MarketingOptInNotificationService,
   ) {}
@@ -770,13 +769,9 @@ export class AdminCustomersService {
     }
 
     // 2) generate invite token, when there's an email to invite
-    const token = loginEmail
-      ? await this.tokenGeneratorService.generateTempToken({
-          sub: companyId,
-          email: loginEmail,
-          type: 'customer_invite',
-        })
-      : null;
+    // Random, and only its hash is kept. It used to be the staff 2FA token
+    // (generateTempToken), which dropped the `type` and expired in an hour.
+    const token = loginEmail ? randomBytes(32).toString('base64url') : null;
 
     // store only hash
     const inviteTokenHash = token ? await bcrypt.hash(token, 10) : null;

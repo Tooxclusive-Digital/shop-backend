@@ -9,6 +9,8 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from 'src/infrastructure/drizzle/schema';
 import { DashboardAnalyticsService } from 'src/domains/analytics/services/dashboard-analytics.service';
+import { StorefrontAnalyticsService } from 'src/domains/analytics/services/storefront-analytics.service';
+import type { GeoLocation } from 'src/infrastructure/geoip/geoip.service';
 import { closePool, getPool } from './harness';
 import {
   cleanupTenants,
@@ -192,5 +194,112 @@ describe('Live view', () => {
   it('covers every store when none is picked', async () => {
     const res = await dash.live({ companyId: t.a.companyId, storeId: null });
     expect(res.visitors).toBe(6);
+  });
+
+  it('groups live visitors by city for the map, leaving out unplaced ones and departed ones', async () => {
+    const place = (
+      sessionId: string,
+      [country, region, city, lat, lng]: [
+        string,
+        string,
+        string,
+        number,
+        number,
+      ],
+    ) =>
+      pool.query(
+        `UPDATE storefront_sessions
+            SET country = $3, region = $4, city = $5, latitude = $6, longitude = $7
+          WHERE company_id = $1 AND session_id = $2`,
+        [t.a.companyId, sessionId, country, region, city, lat, lng],
+      );
+    const lagos: [string, string, string, number, number] = [
+      'NG',
+      'Lagos',
+      'Lagos',
+      6.45,
+      3.4,
+    ];
+    await place('browser', lagos);
+    await place('carter', lagos);
+    await place('payer', ['GB', 'England', 'London', 51.51, -0.09]);
+    await place('gone', lagos); // left 10 minutes ago
+
+    const res = await dash.live({ companyId: t.a.companyId, storeId: store });
+
+    expect(res.locations).toEqual([
+      {
+        country: 'NG',
+        region: 'Lagos',
+        city: 'Lagos',
+        latitude: 6.45,
+        longitude: 3.4,
+        visitors: 2,
+      },
+      {
+        country: 'GB',
+        region: 'England',
+        city: 'London',
+        latitude: 51.51,
+        longitude: -0.09,
+        visitors: 1,
+      },
+    ]);
+    // buyer and returner have no location yet.
+    expect(res.visitors - 3).toBe(2);
+  });
+
+  describe('recording where a visit comes from', () => {
+    const track = (location: GeoLocation | null) =>
+      new StorefrontAnalyticsService(
+        drizzle(pool, { schema }) as any,
+      ).trackEvent({
+        companyId: t.a.companyId,
+        storeId: null,
+        inputs: { sessionId: 'traveller', event: 'page_view' } as any,
+        location,
+      });
+
+    const stored = async () =>
+      (
+        await pool.query(
+          `SELECT country, city, latitude FROM storefront_sessions
+          WHERE company_id = $1 AND session_id = 'traveller'`,
+          [t.a.companyId],
+        )
+      ).rows[0];
+
+    it('fills it in on a later page view, then keeps it', async () => {
+      // First page view: the location database wasn't loaded yet.
+      await track(null);
+      expect(await stored()).toEqual({
+        country: null,
+        city: null,
+        latitude: null,
+      });
+
+      await track({
+        country: 'NG',
+        region: 'Lagos',
+        city: 'Ikeja',
+        latitude: 6.6,
+        longitude: 3.35,
+      });
+      expect(await stored()).toEqual({
+        country: 'NG',
+        city: 'Ikeja',
+        latitude: 6.6,
+      });
+
+      // The phone switches networks mid-visit: the visit doesn't move.
+      await track({
+        country: 'NG',
+        region: 'FCT',
+        city: 'Abuja',
+        latitude: 9.07,
+        longitude: 7.4,
+      });
+      expect((await stored()).city).toBe('Ikeja');
+    });
   });
 });

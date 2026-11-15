@@ -1219,6 +1219,13 @@
       "when": 1794734703566,
       "tag": "0173_user_identities",
       "breakpoints": true
+    },
+    {
+      "idx": 174,
+      "version": "7",
+      "when": 1794742958620,
+      "tag": "0174_storefront_session_location",
+      "breakpoints": true
     }
   ]
 }

@@ -703,6 +703,22 @@ export class DashboardAnalyticsService {
       order by t.visitors desc, t.path
     `;
 
+    // Where live visitors are, one row per city (sessions keep the
+    // coordinates rounded to ~1 km, so a city's visitors share a point).
+    const locationsQuery = sql`
+      select s.country, max(s.region) as region, s.city,
+        avg(s.latitude) as latitude, avg(s.longitude) as longitude,
+        count(*)::int as visitors
+      from storefront_sessions s
+      where s.company_id = ${args.companyId}
+        and s.last_seen_at >= ${since}
+        and s.country is not null
+        ${storeSessions}
+      group by s.country, s.city
+      order by visitors desc, s.country, s.city
+      limit 100
+    `;
+
     const activityQuery = sql`
       select e.event, e.path, e.title, e.ts, e.meta
       from storefront_events e
@@ -714,9 +730,10 @@ export class DashboardAnalyticsService {
       limit 8
     `;
 
-    const [stagesRes, pagesRes, activityRes] = await Promise.all([
+    const [stagesRes, pagesRes, locationsRes, activityRes] = await Promise.all([
       this.db.execute(stagesQuery),
       this.db.execute(pagesQuery),
+      this.db.execute(locationsQuery),
       this.db.execute(activityQuery),
     ]);
 
@@ -739,6 +756,17 @@ export class DashboardAnalyticsService {
       pages: rows(pagesRes).map((r: any) => ({
         path: String(r.path ?? ''),
         title: r.title ? String(r.title) : '',
+        visitors: Number(r.visitors ?? 0),
+      })),
+      // Visitors whose connection couldn't be placed (or who arrived
+      // before locations were recorded) aren't on the map; the admin
+      // shows them as "location unknown" from visitors minus these.
+      locations: rows(locationsRes).map((r: any) => ({
+        country: String(r.country),
+        region: r.region ? String(r.region) : null,
+        city: r.city ? String(r.city) : null,
+        latitude: r.latitude == null ? null : Number(r.latitude),
+        longitude: r.longitude == null ? null : Number(r.longitude),
         visitors: Number(r.visitors ?? 0),
       })),
       activity: rows(activityRes).map((r: any) => ({

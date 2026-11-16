@@ -16,8 +16,20 @@ function makeService(
     plugins?: Record<string, boolean>;
     hasProducts?: boolean;
     hasMultipleLocations?: boolean;
+    hasPosSales?: boolean;
   } = {},
 ) {
+  // The till-sales check: select … from orders … limit 1.
+  const tillRows = over.hasPosSales ? [{ one: 1 }] : [];
+  const db = {
+    select: () => ({
+      from: () => ({
+        where: () => ({
+          limit: () => ({ execute: jest.fn().mockResolvedValue(tillRows) }),
+        }),
+      }),
+    }),
+  };
   const getPlugins = jest
     .fn()
     .mockResolvedValue(over.plugins ?? { barcodes: false });
@@ -39,6 +51,7 @@ function makeService(
         .fn()
         .mockResolvedValue(over.hasMultipleLocations ?? false),
     } as never,
+    db as never,
   );
 
   return { service, getPlugins };
@@ -87,6 +100,7 @@ describe('NavService', () => {
       subscription: { plan: { name: 'Growth' } },
       hasProducts: true,
       hasMultipleLocations: true,
+      hasPosSales: true,
     });
 
     const ctx = await service.getContext(COMPANY);
@@ -94,6 +108,7 @@ describe('NavService', () => {
     expect(ctx.capabilities).toEqual({
       hasProducts: true,
       hasMultipleLocations: true,
+      hasPosSales: true,
     });
   });
 
@@ -115,5 +130,18 @@ describe('NavService', () => {
 
     expect(ctx.plan.trialEndsAt).toBe('2026-01-31T00:00:00.000Z');
     expect(ctx.plan.currentPeriodEnd).toBe('2026-01-31T00:00:00.000Z');
+  });
+
+  it('says whether the company has sold at a till', async () => {
+    // A product's "Point of sale" switch only means something once the
+    // business uses a till; the app hides it until then.
+    expect(
+      (await makeService({ hasPosSales: true }).service.getContext(COMPANY))
+        .capabilities.hasPosSales,
+    ).toBe(true);
+    expect(
+      (await makeService().service.getContext(COMPANY)).capabilities
+        .hasPosSales,
+    ).toBe(false);
   });
 });

@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  carts,
   inventoryItems,
   invoices,
   orders,
@@ -506,6 +507,27 @@ export class DemoHistoryService {
         },
         created: at(3, 14, 25),
       },
+      // Accepted last week with half paid up front, the balance still due:
+      // what the "Win bigger orders" tour ends on (docs/demo/tours.md).
+      {
+        customer: designer,
+        channel: 'whatsapp',
+        items: [
+          ...v('Accent Armchair', 'Denim Blue', 2),
+          ...v('Woven Bench', undefined, 1),
+          ...v('Patterned Cushion Cover', undefined, 4),
+        ],
+        deal: {
+          title: 'Ìmọ́lẹ̀ Interiors: Lekki show flat',
+          source: 'returning',
+        },
+        created: at(10, 11, 30),
+        inProgress: at(9, 15, 0),
+        sent: at(9, 15, 20),
+        converted: at(6, 12, 10),
+        paid: at(6, 14, 40),
+        deposit: 0.5,
+      },
       {
         customer: people[12] ?? people[0],
         channel: 'instagram',
@@ -777,6 +799,73 @@ export class DemoHistoryService {
         choices,
         paid: at(1, hour + 1, 5),
         shipped: at(1, hour + 4, 30),
+      });
+    }
+
+    // Your own website: website orders paid by bank transfer, waiting for
+    // the merchant to confirm the money arrived. Zainab's from Abuja, and
+    // two more like it.
+    for (const [firstName, minutes] of [
+      ['Zainab', 50],
+      ['Amina', 65],
+      ['Ifeanyi', 80],
+    ] as const) {
+      const customer = person(firstName);
+      const choices = [
+        sized('Ankara Puff-Sleeve Midi Dress', 'M'),
+        variants.find((v) => v.product === 'Aso-Oke Gele'),
+      ].filter((v): v is Variant => !!v);
+      if (!customer || !choices.length) continue;
+      add(ago(minutes), async () => {
+        await this.websiteOrder(input, customer, true, choices, ago(minutes));
+      });
+    }
+
+    // ... and carts left at checkout today, which the abandoned-cart
+    // sweep would have marked an hour after their last change. Halima's,
+    // and Seun's as its spare. No reminder is sent: the demo sends no email.
+    for (const [firstName, minutes] of [
+      ['Halima', 140],
+      ['Seun', 260],
+    ] as const) {
+      const customer = person(firstName);
+      const choices = [
+        sized('Adire Wrap Dress', 'S'),
+        variants.find((v) => v.product === 'Ankara Clutch'),
+      ].filter((v): v is Variant => !!v);
+      if (!customer || !choices.length) continue;
+      const state: { cartId?: string } = {};
+      add(ago(minutes), async () => {
+        const lines = await this.available(input, choices, input.ctx.ikejaId);
+        if (!lines.length) return;
+        const cart = await this.createCart(input, customer.id);
+        for (const line of lines) {
+          const v = choices.find((c) => c.id === line.variantId)!;
+          await this.carts.addItem(
+            input.ctx.companyId,
+            input.ctx.storeId,
+            cart.id,
+            {
+              productId: v.productId,
+              variantId: v.id,
+              quantity: line.quantity,
+              slug: v.slug,
+            },
+          );
+        }
+        state.cartId = cart.id;
+      });
+      add(ago(minutes - 65), async () => {
+        if (!state.cartId) return;
+        await this.db
+          .update(carts)
+          .set({ status: 'abandoned', abandonedAt: new Date() })
+          .where(
+            and(
+              eq(carts.companyId, input.ctx.companyId),
+              eq(carts.id, state.cartId),
+            ),
+          );
       });
     }
   }

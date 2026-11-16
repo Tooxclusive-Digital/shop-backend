@@ -12,9 +12,8 @@ import { timingSafeEqual } from 'node:crypto';
  * above any single tenant (publishing platform posts, sending announcements
  * to every merchant).
  *
- * Deliberately not ApiKeyGuard: that resolves a key to a companyId and scopes
- * the request to one tenant, which is the opposite of what these endpoints
- * do. There is no tenant here to scope to.
+ * These endpoints act above any one tenant, so there is no company to scope
+ * the request to.
  *
  * The caller is a trusted first-party server (landing-app), never a browser,
  * so a shared secret is enough — but it MUST stay server-side there. Anything

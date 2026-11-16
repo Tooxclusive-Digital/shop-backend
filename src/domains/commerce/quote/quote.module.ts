@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { QuoteService } from './quote.service';
-import { ApiKeysService } from 'src/domains/iam/api-keys/api-keys.service';
 import { ManualOrdersService } from '../orders/manual-orders.service';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
@@ -21,7 +20,6 @@ import { QuoteSendService } from './quote-send.service';
     QuotePdfService,
     QuoteBrandingService,
     QuoteSendService,
-    ApiKeysService,
     ManualOrdersService,
     InventoryStockService,
     InvoiceService,

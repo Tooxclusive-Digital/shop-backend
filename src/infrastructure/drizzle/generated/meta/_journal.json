@@ -1240,6 +1240,13 @@
       "when": 1794762047652,
       "tag": "0176_blog_slug_per_store",
       "breakpoints": true
+    },
+    {
+      "idx": 177,
+      "version": "7",
+      "when": 1794861610352,
+      "tag": "0177_drop_api_keys",
+      "breakpoints": true
     }
   ]
 }

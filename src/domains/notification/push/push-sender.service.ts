@@ -1,6 +1,4 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { DemoPolicyService } from 'src/domains/demo/demo-policy.service';
-import { isDemoRequest } from 'src/domains/demo/demo-context';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import Expo, { ExpoPushMessage, ExpoPushTicket } from 'expo-server-sdk';
 import { PinoLogger } from 'nestjs-pino';
@@ -67,7 +65,6 @@ export class PushSenderService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly logger: PinoLogger,
-    private readonly demo: DemoPolicyService,
   ) {}
 
   /**
@@ -78,10 +75,6 @@ export class PushSenderService {
    * triggered it; the in-app notification row is the source of truth.
    */
   async send(params: SendParams): Promise<void> {
-    // The public demo sends no push notifications (docs/demo/plan.md).
-    if (isDemoRequest() || (await this.demo.isPublicDemo(params.companyId))) {
-      return;
-    }
     try {
       const rows = await this.db
         .select({ token: deviceTokens.token })

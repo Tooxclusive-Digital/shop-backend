@@ -53,6 +53,11 @@ import { AppVersionInterceptor } from './infrastructure/app-version/app-version.
         // SalesCenta as the seller). Optional so a deployment without it
         // still boots; the service throws a clear error at call time.
         STRIPE_PLATFORM_SECRET_KEY: Joi.string().optional(),
+        // shop-ai, the AI service, over Railway's private network
+        // (ai-service.client.ts). Optional so a deployment without it still
+        // boots; AI writing then answers 503 and refunds the credits.
+        AI_SERVICE_URL: Joi.string().uri().optional(),
+        AI_SERVICE_KEY: Joi.string().optional(),
         // Paystack subaccounts: our own integration's keys, used for every
         // merchant except Enterprise (who keep their own). Optional so a
         // deployment without them still boots.

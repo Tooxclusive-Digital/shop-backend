@@ -51,3 +51,31 @@ export function isLegacyApp(
 ): boolean {
   return !isBrowser(userAgent) && !appVersion;
 }
+
+/** "2.0.1" → [2, 0, 1]; anything that isn't numbers, null. */
+function versionParts(version: string): number[] | null {
+  const parts = version.split('-')[0].split('.').map(Number);
+  return parts.length && parts.every((n) => Number.isInteger(n) && n >= 0)
+    ? parts
+    : null;
+}
+
+/**
+ * Whether the app said it's at least this version, for a stand-in that
+ * only some versions with X-App-Version still need. No version, or one
+ * that can't be read, is false: those builds keep the stand-in.
+ */
+export function appVersionAtLeast(
+  min: string,
+  appVersion: string | undefined = requestAppVersion(),
+): boolean {
+  const have = appVersion ? versionParts(appVersion) : null;
+  const want = versionParts(min);
+  if (!have || !want) return false;
+  for (let i = 0; i < Math.max(have.length, want.length); i++) {
+    const a = have[i] ?? 0;
+    const b = want[i] ?? 0;
+    if (a !== b) return a > b;
+  }
+  return true;
+}

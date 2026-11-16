@@ -6,6 +6,7 @@ import {
 } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import {
+  appVersionAtLeast,
   isBrowser,
   isLegacyApp,
   requestAppVersion,
@@ -122,5 +123,31 @@ describe('AppVersionInterceptor', () => {
       { appVersion: null },
       { appVersion: '2.0.1' },
     ]);
+  });
+});
+
+describe('appVersionAtLeast', () => {
+  it('compares each number in turn', () => {
+    expect(appVersionAtLeast('2.0.1', '2.0.1')).toBe(true);
+    expect(appVersionAtLeast('2.0.1', '2.0.10')).toBe(true);
+    expect(appVersionAtLeast('2.0.1', '2.1')).toBe(true);
+    expect(appVersionAtLeast('2.0.1', '2.0.0')).toBe(false);
+    expect(appVersionAtLeast('2.0.1', '1.9.9')).toBe(false);
+  });
+
+  it("is false without a version, or with one it can't read", () => {
+    expect(appVersionAtLeast('2.0.1', undefined)).toBe(false);
+    expect(appVersionAtLeast('2.0.1', 'unknown')).toBe(false);
+  });
+
+  it('ignores a pre-release tag', () => {
+    expect(appVersionAtLeast('2.0.1', '2.0.1-beta.2')).toBe(true);
+  });
+
+  it("reads the request's own version by default", async () => {
+    expect(appVersionAtLeast('2.0.1')).toBe(false);
+    await runWithAppVersion('2.0.1', async () => {
+      expect(appVersionAtLeast('2.0.1')).toBe(true);
+    });
   });
 });

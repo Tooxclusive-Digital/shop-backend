@@ -1,4 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+import { and, eq, sql } from 'drizzle-orm';
+import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { db } from 'src/infrastructure/drizzle/types/drizzle';
+import { orders } from 'src/infrastructure/drizzle/schema';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { ProductsService } from 'src/domains/catalog/services/products.service';
@@ -25,6 +29,9 @@ export type NavContext = {
   capabilities: {
     hasProducts: boolean;
     hasMultipleLocations: boolean;
+    /** Has sold at a till (the web till or the POS app). Until then a
+     * product's "Point of sale" switch is for something it doesn't use. */
+    hasPosSales: boolean;
   };
 };
 
@@ -54,19 +61,31 @@ export class NavService {
     private readonly settings: CompanySettingsService,
     private readonly products: ProductsService,
     private readonly locations: InventoryLocationsService,
+    @Inject(DRIZZLE) private readonly db: db,
   ) {}
+
+  /** Any order sold at a till. Stops at the first row. */
+  private async hasPosSales(companyId: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ one: sql<number>`1` })
+      .from(orders)
+      .where(and(eq(orders.companyId, companyId), eq(orders.channel, 'pos')))
+      .limit(1)
+      .execute();
+    return !!row;
+  }
 
   async getContext(companyId: string): Promise<NavContext> {
     // Every one of these is individually cached and versioned by
     // company, so the fan-out costs little after the first call and the
     // existing bumpCompanyVersion invalidation keeps working untouched.
-    const [subscription, hasProducts, hasMultipleLocations] = await Promise.all(
-      [
+    const [subscription, hasProducts, hasMultipleLocations, hasPosSales] =
+      await Promise.all([
         this.subscriptions.getWithPlan(companyId),
         this.products.hasAnyProduct(companyId),
         this.locations.hasMultipleLocations(companyId),
-      ],
-    );
+        this.hasPosSales(companyId),
+      ]);
 
     // Sequenced after the subscription rather than alongside it: some
     // plugins are on outright for a plan regardless of their setting
@@ -89,7 +108,7 @@ export class NavService {
       },
       bookingsEnabled: subscription?.bookingsEnabled === true,
       plugins,
-      capabilities: { hasProducts, hasMultipleLocations },
+      capabilities: { hasProducts, hasMultipleLocations, hasPosSales },
     };
   }
 }

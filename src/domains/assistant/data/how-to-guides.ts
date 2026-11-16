@@ -1086,21 +1086,6 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     mobile: { available: false },
   },
   {
-    id: 'create_api_key',
-    title: 'Create an API key for developers/integrations',
-    keywords: ['api key', 'create api key', 'developer key', 'webhook key'],
-    route: '/settings/developers',
-    steps: [
-      'Go to API & Webhooks (/settings/developers) and click "Create key".',
-      'Enter a Name for the key.',
-      'Enter Allowed origins (comma-separated URLs) if you want to restrict which domains can use it.',
-      'Click "Create key" — the raw key is shown once with a "Copy" button; copy and store it immediately since it cannot be viewed again.',
-    ],
-    gotchas:
-      'There is no scope-selection step — every key gets the same fixed set of storefront-facing permissions (catalog, cart, checkout, orders, quotes, reviews, mail). The key is always scoped to whichever store is currently active; there is no store picker in the creation form.',
-    mobile: { available: false },
-  },
-  {
     id: 'customize_online_store',
     title: 'Customize the online storefront (theme, homepage, header, footer)',
     keywords: [

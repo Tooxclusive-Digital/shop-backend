@@ -66,7 +66,6 @@ export const FEATURE_MIN_PLAN: Record<PlanFeatureKey, PlanName> = {
   dispatch: ENTERPRISE_PLAN_NAME,
   staffActivityLogs: ENTERPRISE_PLAN_NAME,
   customDomain: ENTERPRISE_PLAN_NAME,
-  apiAccess: ENTERPRISE_PLAN_NAME,
   webhooks: ENTERPRISE_PLAN_NAME,
   zohoIntegration: ENTERPRISE_PLAN_NAME,
 };

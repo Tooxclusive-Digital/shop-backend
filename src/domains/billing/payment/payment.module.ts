@@ -5,7 +5,6 @@ import { InvoiceService } from '../invoice/invoice.service';
 import { InvoiceTotalsService } from '../invoice/invoice-totals.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { PaymentReceiptService } from './services/payment-receipt.service';
-import { ApiKeysService } from 'src/domains/iam/api-keys/api-keys.service';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { PaymentMethodsService } from './services/payment-methods.service';
 import { PaystackService } from './services/paystack.service';
@@ -30,7 +29,6 @@ import { InventoryLedgerService } from 'src/domains/commerce/inventory/services/
     InvoiceTotalsService,
     AwsService,
     PaymentReceiptService,
-    ApiKeysService,
     StoresService,
     PaymentMethodsService,
     PaystackService,

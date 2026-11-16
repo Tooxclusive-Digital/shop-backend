@@ -134,7 +134,7 @@ describe('planHasFeature', () => {
 
   it('reserves Enterprise-only features from self-serve tiers', () => {
     for (const plan of ['Free', 'Starter', 'Growth', 'Pro']) {
-      expect(planHasFeature(plan, 'apiAccess' as any)).toBe(false);
+      expect(planHasFeature(plan, 'customDomain' as any)).toBe(false);
       expect(planHasFeature(plan, 'webhooks' as any)).toBe(false);
     }
   });

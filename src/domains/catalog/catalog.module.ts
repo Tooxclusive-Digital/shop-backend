@@ -12,7 +12,6 @@ import { LinkedProductsService } from './services/linked-products.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { InventoryStockService } from '../commerce/inventory/services/inventory-stock.service';
 import { InventoryLocationsService } from '../commerce/inventory/services/inventory-locations.service';
-import { ApiKeysService } from '../iam/api-keys/api-keys.service';
 import { InventoryLedgerService } from '../commerce/inventory/services/inventory-ledger.service';
 import { StoresService } from '../commerce/stores/stores.service';
 import { ProductDiscoveryService } from './services/product-discovery.service';
@@ -40,7 +39,6 @@ import { InventoryAvailabilityService } from '../commerce/inventory/services/inv
     AwsService,
     InventoryStockService,
     InventoryLocationsService,
-    ApiKeysService,
     InventoryLedgerService,
     StoresService,
     ProductDiscoveryService,

@@ -27,7 +27,6 @@ export type PlatformUsage = {
     customers: number;
     subscribers: number;
     deals: number;
-    activeApiKeys: number;
   };
   countries: { country: string; merchants: number }[];
 };
@@ -107,8 +106,7 @@ export class PlatformUsageService {
           (SELECT count(*)::int FROM products p WHERE p.company_id IN ${INCLUDED} AND p.deleted_at IS NULL) AS products,
           (SELECT count(*)::int FROM customers cu WHERE cu.company_id IN ${INCLUDED}) AS customers,
           (SELECT count(*)::int FROM subscribers s WHERE s.company_id IN ${INCLUDED} AND s.status = 'subscribed') AS subscribers,
-          (SELECT count(*)::int FROM deals d WHERE d.company_id IN ${INCLUDED} AND d.archived_at IS NULL) AS deals,
-          (SELECT count(*)::int FROM api_keys k WHERE k.company_id IN ${INCLUDED} AND k.is_active) AS "activeApiKeys"
+          (SELECT count(*)::int FROM deals d WHERE d.company_id IN ${INCLUDED} AND d.archived_at IS NULL) AS deals
       `),
       this.rows<{ country: string; merchants: number }>(sql`
         SELECT coalesce(nullif(c.country, ''), 'Unknown') AS country, count(*)::int AS merchants
@@ -140,7 +138,6 @@ export class PlatformUsageService {
         customers: 0,
         subscribers: 0,
         deals: 0,
-        activeApiKeys: 0,
       },
       countries,
     };

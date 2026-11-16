@@ -13,27 +13,12 @@ import { goodsHandedOver } from '../services/order-payment-confirmed.service';
  * verified in our Resend account (Emilia's) sends as the store itself.
  */
 describe('EmailSenderService.resolveFrom', () => {
-  const withPrimaryDomain = (domain: string | null, publicDemo = false) =>
-    new EmailSenderService(
-      {
-        getStoreDomains: jest.fn(async () =>
-          domain ? [{ domain, isPrimary: true, deletedAt: null }] : [],
-        ),
-      } as any,
-      { isPublicDemo: jest.fn(async () => publicDemo) } as any,
-    );
-
-  it('gives the public demo store a .invalid From, which is never sent', async () => {
-    const r = await withPrimaryDomain('emiliaduncan.co.uk', true).resolveFrom(
-      'c1',
-      's1',
-      'orders',
-      'Ìtura',
-    );
-    expect(r.from).toBe('"Ìtura" <orders@demo.salescenta.invalid>');
-    expect(r.fallback).toBe(r.from);
-    expect(r.isCustomDomain).toBe(false);
-  });
+  const withPrimaryDomain = (domain: string | null) =>
+    new EmailSenderService({
+      getStoreDomains: jest.fn(async () =>
+        domain ? [{ domain, isPrimary: true, deletedAt: null }] : [],
+      ),
+    } as any);
 
   it("sends as Emilia's verified domain, with ours to retry on", async () => {
     const res = await withPrimaryDomain(

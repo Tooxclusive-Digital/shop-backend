@@ -1,6 +1,4 @@
 import { Module } from '@nestjs/common';
-import { DemoModule } from './domains/demo/demo.module';
-import { DemoInterceptor } from './domains/demo/demo.interceptor';
 import { HealthController } from './channels/health/health.controller';
 import { LoggerModule } from './infrastructure/logger';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -27,7 +25,6 @@ import { AppVersionInterceptor } from './infrastructure/app-version/app-version.
   imports: [
     ChannelsModule,
     DomainsModule,
-    DemoModule,
     // Without the scheduler, every @Cron stays inert: crons run in production only.
     ...(scheduledJobsEnabled() ? [ScheduleModule.forRoot()] : []),
     DrizzleModule,
@@ -105,12 +102,6 @@ import { AppVersionInterceptor } from './infrastructure/app-version/app-version.
     {
       provide: APP_INTERCEPTOR,
       useClass: AuditInterceptor,
-    },
-    // The public demo's rules (docs/demo/plan.md): locked actions, Zuri's
-    // limit, and the demo context the outbound senders check.
-    {
-      provide: APP_INTERCEPTOR,
-      useExisting: DemoInterceptor,
     },
     // The Expo app's X-App-Version, which tells 2.0.0 and later from 1.1.1
     // for the stand-ins kept for 1.1.1 (src/infrastructure/app-version).

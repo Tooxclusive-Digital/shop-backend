@@ -1,5 +1,4 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { isDemoRequest } from 'src/domains/demo/demo-context';
 import Stripe = require('stripe');
 import { getPlatformSecretKey } from './stripe-platform.config';
 
@@ -31,12 +30,6 @@ export type SalescentaSession = {
 @Injectable()
 export class StripeSalescentaService {
   private client() {
-    // The public demo never reaches Stripe (docs/demo/plan.md).
-    if (isDemoRequest()) {
-      throw new BadRequestException(
-        'Card payments are switched off in the demo store.',
-      );
-    }
     return new Stripe(getPlatformSecretKey());
   }
 

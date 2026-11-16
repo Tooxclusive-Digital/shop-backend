@@ -43,6 +43,10 @@ import {
   TransferReasonInput,
 } from '../input/transfer-steps.type';
 import { TransferStoreMatchingService } from './transfer-store-matching.service';
+import {
+  isBrowser,
+  isLegacyApp,
+} from 'src/infrastructure/app-version/app-version';
 
 export type TransferStatus =
   | 'requested'
@@ -62,8 +66,8 @@ const STATUS_LABEL: Record<string, string> = {
   cancelled: 'cancelled',
 };
 
-/** Who is doing a step, and from where (the Expo app is told apart by its
- *  User-Agent, as LocationAccessService does). */
+/** Who is doing a step, and from where (an app that doesn't send its
+ *  version is told apart by its User-Agent, see isLegacyApp). */
 export type TransferActor = { user: User; ip?: string; userAgent?: string };
 
 type InventoryTransferRow = typeof inventoryTransfers.$inferSelect;
@@ -464,14 +468,14 @@ export class InventoryTransfersService {
   /**
    * Store to store: the step's person must work in that store as well as
    * at the location (owners and managers pass the location check
-   * everywhere, not the store one). The Expo app is exempt, as with
-   * locations.
+   * everywhere, not the store one). An app that doesn't send its version
+   * is exempt, as with locations.
    */
   private async assertWorksInStore(
     actor: TransferActor,
     storeId: string | null,
   ) {
-    if (!storeId || !actor.userAgent?.includes('Mozilla/')) return;
+    if (!storeId || isLegacyApp(actor.userAgent)) return;
     const [row] = await this.db
       .select({ id: userStoreAccess.id })
       .from(userStoreAccess)
@@ -2153,8 +2157,10 @@ export class InventoryTransfersService {
    *  - cancelled: cancel a request or draft, or recall a transfer in
    *    transit that nothing of has been received;
    *  - pending: accept a request.
-   * In the admin (a browser) each needs that step's permission; the Expo
-   * app keeps the old permission alone until its next release.
+   * In the admin (a browser) each needs that step's permission. The apps,
+   * 2.0.0 included, keep the old permission alone: they don't know the
+   * step permissions, and the app's own steps come with its new transfer
+   * screens.
    */
   async updateTransferStatus(
     companyId: string,
@@ -2166,7 +2172,7 @@ export class InventoryTransfersService {
   ) {
     if (!user) throw new ForbiddenException();
     const actor: TransferActor = { user, ip, userAgent };
-    const inBrowser = !!userAgent?.includes('Mozilla/');
+    const inBrowser = isBrowser(userAgent);
     const need = (perm: string) => {
       if (inBrowser && !(user.permissions ?? []).includes(perm)) {
         throw new ForbiddenException(

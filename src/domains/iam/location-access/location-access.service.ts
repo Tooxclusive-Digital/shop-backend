@@ -5,6 +5,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { userLocations } from 'src/infrastructure/drizzle/schema';
 import { ALL_LOCATIONS_PERMISSION } from 'src/domains/auth/services/user-locations.service';
+import { isLegacyApp } from 'src/infrastructure/app-version/app-version';
 
 type Person = { id: string; permissions?: string[] };
 
@@ -19,16 +20,16 @@ export class LocationAccessService {
 
   /**
    * Refuses when any of the locations isn't one of the person's. Passes
-   * for locations.all, and for the Expo app (no "Mozilla/" in its
-   * User-Agent, as in backend #179) until its next release can show the
-   * refusal.
+   * for locations.all, and for an app that doesn't send its version
+   * (1.1.1 and the POS app, see isLegacyApp), which can't show the
+   * refusal. The Expo app from 2.0.0 is checked as the admin is.
    */
   async assertCanActAt(
     person: Person,
     userAgent: string | undefined,
     ...locationIds: (string | null | undefined)[]
   ) {
-    if (!userAgent?.includes('Mozilla/')) return;
+    if (isLegacyApp(userAgent)) return;
     if (person.permissions?.includes(ALL_LOCATIONS_PERMISSION)) return;
 
     const ids = [...new Set(locationIds.filter((id): id is string => !!id))];

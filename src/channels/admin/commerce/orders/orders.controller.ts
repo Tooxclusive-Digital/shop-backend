@@ -15,6 +15,10 @@ import {
 } from '@nestjs/common';
 import { customerAsAppAddress } from 'src/domains/commerce/orders/customer-as-app-address';
 import { actorInAppMessage } from 'src/domains/commerce/orders/actor-in-app-message';
+import {
+  isBrowser,
+  isLegacyApp,
+} from 'src/infrastructure/app-version/app-version';
 import { User } from 'src/domains/iam/types/user.type';
 import { ListOrdersDto } from './dto/list-orders.dto';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
@@ -50,12 +54,12 @@ import { ProcessReturnDto } from './dto/process-return.dto';
 
 /**
  * Which orders a request may see: people see their own locations' orders
- * (docs/location-access/plan.md). locations.all sees every one, and the
- * Expo app is left as it was until its next release (no "Mozilla/" in
- * its User-Agent, the same test as backend #179's plugin list).
+ * (docs/location-access/plan.md). locations.all sees every one, and so
+ * does an app that doesn't send its version (1.1.1 and the POS app, see
+ * isLegacyApp).
  */
 function orderScope(user: User, userAgent?: string): OrderLocationScope {
-  if (!userAgent?.includes('Mozilla/')) return null;
+  if (isLegacyApp(userAgent)) return null;
   if (user.permissions?.includes(ALL_LOCATIONS_PERMISSION)) return null;
   return { userId: user.id };
 }
@@ -222,13 +226,15 @@ export class OrdersController extends BaseController {
       id,
       orderScope(user, userAgent),
     );
-    // Browsers (the admin) send "Mozilla/" and read `customer` and each
-    // event's `actorName` directly. The Expo app reads neither yet, so it
-    // gets the customer in the order's address when the order has none,
-    // and who did each thing in the event's message.
-    return userAgent?.includes('Mozilla/')
-      ? order
-      : actorInAppMessage(customerAsAppAddress(order));
+    // Browsers (the admin) read `customer` and each event's `actorName`
+    // directly. The apps don't read `actorName`, so they get who did each
+    // thing in the event's message. Only 1.1.1 (no version sent) needs the
+    // customer put into the order's address: 2.0.0 shows `customer` in
+    // its own section and the saved address with a note of its own.
+    if (isBrowser(userAgent)) return order;
+    return actorInAppMessage(
+      isLegacyApp(userAgent) ? customerAsAppAddress(order) : order,
+    );
   }
 
   @Get(':id/dispatch')

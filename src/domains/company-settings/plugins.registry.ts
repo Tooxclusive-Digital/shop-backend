@@ -1,6 +1,7 @@
 import { and, eq, gt, inArray, isNotNull, or, sql, isNull } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from 'src/infrastructure/drizzle/schema';
+import { isLegacyApp } from 'src/infrastructure/app-version/app-version';
 
 /**
  * Features a merchant opts into, rather than ones we assume.
@@ -337,15 +338,15 @@ const MOBILE_APP_PLUGIN_KEYS: ReadonlySet<PluginKey> = new Set([
 ]);
 
 /**
- * The plugins to list for a request, by its User-Agent. Browsers (the
- * admin) always send one with "Mozilla/"; the app's requests come from
- * the phone's networking stack (okhttp, CFNetwork) and don't, so anything
- * else gets only what the app can show.
+ * The plugins to list for a request. The admin, and the Expo app from
+ * 2.0.0 (which skips keys it doesn't know), get every one. An app that
+ * doesn't send its version (1.1.1, see isLegacyApp) gets only what it can
+ * show.
  */
 export function pluginsForClient<T extends { key: PluginKey }>(
   rows: T[],
   userAgent: string | undefined,
 ): T[] {
-  if (userAgent?.includes('Mozilla/')) return rows;
+  if (!isLegacyApp(userAgent)) return rows;
   return rows.filter((row) => MOBILE_APP_PLUGIN_KEYS.has(row.key));
 }

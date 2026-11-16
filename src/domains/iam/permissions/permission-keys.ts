@@ -165,12 +165,6 @@ export const PermissionKeys = [
   'users.update_roles',
   'users.delete',
 
-  // API Keys
-  'apikeys.read',
-  'apikeys.create',
-  'apikeys.update',
-  'apikeys.delete',
-
   // Audit
   'audit.logs.read',
   'audit.auth.read',

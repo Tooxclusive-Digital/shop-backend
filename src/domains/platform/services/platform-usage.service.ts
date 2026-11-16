@@ -31,8 +31,8 @@ export type PlatformUsage = {
   countries: { country: string; merchants: number }[];
 };
 
-// Real merchants: not demo stores, not the public demo (Ìtura's made-up sales), not deleted. Same set as the metrics.
-const INCLUDED = sql`(select id from companies where not is_demo and not public_demo and deleted_at is null)`;
+// Real merchants: not demo stores, not deleted. Same set as the metrics.
+const INCLUDED = sql`(select id from companies where not is_demo and deleted_at is null)`;
 const TZ = 'Africa/Lagos';
 
 /**

@@ -1,6 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { DemoPolicyService } from 'src/domains/demo/demo-policy.service';
-import { DEMO_SENDER_DOMAIN } from '../resend.provider';
 import { Resend } from 'resend';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 
@@ -112,10 +110,7 @@ export async function sendAsStore(
  */
 @Injectable()
 export class EmailSenderService {
-  constructor(
-    private readonly stores: StoresService,
-    private readonly demo: DemoPolicyService,
-  ) {}
+  constructor(private readonly stores: StoresService) {}
 
   /**
    * @param localPart mailbox to send as, e.g. "booking" or "orders".
@@ -136,17 +131,6 @@ export class EmailSenderService {
 
     if (!companyId || !storeId) {
       return { from: fallback, isCustomDomain: false, fallback };
-    }
-
-    // The public demo's store sends nothing: a .invalid From, which
-    // ResendProvider drops (and Resend itself would refuse). Covers mail
-    // sent from background jobs, outside any demo request.
-    if (await this.demo.isPublicDemo(companyId)) {
-      const none = formatFrom(
-        displayName ?? null,
-        `${localPart}@${DEMO_SENDER_DOMAIN}`,
-      );
-      return { from: none, isCustomDomain: false, fallback: none };
     }
 
     const host = await this.resolvePrimaryHost(companyId, storeId);

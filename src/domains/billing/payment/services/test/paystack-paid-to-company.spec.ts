@@ -5,9 +5,6 @@ import {
   PaystackTransactionNotFoundException,
 } from '../paystack.service';
 
-// Not the public demo: these tests are about real merchants.
-const notDemo = { isPublicDemo: async () => false } as any;
-
 // Every split merchant charges on our one Paystack account, so verifying a
 // reference only proves it was paid, never that it was paid to this store.
 describe('PaystackService — a charge must be paid to the store it settles', () => {
@@ -50,7 +47,7 @@ describe('PaystackService — a charge must be paid to the store it settles', ()
     };
     http = { get: jest.fn() };
 
-    service = new PaystackService(db, http as any, subaccounts as any, notDemo);
+    service = new PaystackService(db, http as any, subaccounts as any);
   });
 
   describe('assertPaidToCompany', () => {

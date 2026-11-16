@@ -108,12 +108,15 @@ export class OrdersController extends BaseController {
     @Headers('user-agent') userAgent?: string,
     @Query('locationId', new ParseUUIDPipe({ optional: true }))
     locationId?: string,
+    @Query('customerId', new ParseUUIDPipe({ optional: true }))
+    customerId?: string,
   ) {
     return this.orders.getStatusCounts(
       user.companyId,
       storeId,
       orderScope(user, userAgent),
       locationId,
+      customerId,
     );
   }
 

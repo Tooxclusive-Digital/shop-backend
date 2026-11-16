@@ -6,7 +6,6 @@ import { ContentChannelModule } from './content/content.module';
 import { PlatformChannelModule } from './platform/platform-channel.module';
 import { POSChannelModule } from './pos/pos.module';
 import { WebhooksChannelModule } from './webhooks/webhooks.module';
-import { DemoChannelModule } from './demo/demo-channel.module';
 
 @Module({
   imports: [
@@ -16,7 +15,6 @@ import { DemoChannelModule } from './demo/demo-channel.module';
     PlatformChannelModule,
     POSChannelModule,
     WebhooksChannelModule,
-    DemoChannelModule,
   ],
 })
 export class ChannelsModule {}

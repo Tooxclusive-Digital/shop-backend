@@ -4,7 +4,6 @@ import { InventoryStockService } from '../inventory/services/inventory-stock.ser
 import { InventoryAvailabilityService } from '../inventory/services/inventory-availability.service';
 import { ShippingOptionsService } from '../../fulfillment/shipping/services/shipping-options.service';
 import { InventoryLocationsService } from '../inventory/services/inventory-locations.service';
-import { ApiKeysService } from '../../iam/api-keys/api-keys.service';
 import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
@@ -26,7 +25,6 @@ import { CustomersModule } from 'src/domains/customers/customers.module';
     InventoryAvailabilityService,
     ShippingOptionsService,
     InventoryLocationsService,
-    ApiKeysService,
     InventoryLedgerService,
     InvoiceService,
     InvoiceTotalsService,

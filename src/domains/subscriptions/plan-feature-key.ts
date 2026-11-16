@@ -9,7 +9,6 @@ export type PlanFeatureKey =
   | 'abandonedCarts'
   | 'analyticsBasic'
   | 'analyticsDeep'
-  | 'apiAccess'
   | 'bookings'
   | 'bulkActions'
   | 'barcodes'

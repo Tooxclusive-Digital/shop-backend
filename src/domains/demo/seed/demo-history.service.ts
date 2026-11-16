@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  carts,
   inventoryItems,
   invoices,
   orders,
@@ -21,6 +22,7 @@ import { CartService } from 'src/domains/commerce/cart/cart.service';
 import { CheckoutService } from 'src/domains/commerce/checkout/checkout.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { DealsService } from 'src/domains/pipeline/deals.service';
+import { DealActivitiesService } from 'src/domains/pipeline/deal-activities.service';
 import { DealSource } from 'src/infrastructure/drizzle/schema/enum.schema';
 import { InventoryTransfersService } from 'src/domains/commerce/inventory/services/inventory-transfers.service';
 import { CampaignService } from 'src/domains/campaigns/services/campaigns.service';
@@ -183,6 +185,7 @@ export class DemoHistoryService {
     private readonly checkouts: CheckoutService,
     private readonly payments: PaymentService,
     private readonly deals: DealsService,
+    private readonly dealActivities: DealActivitiesService,
     private readonly transfers: InventoryTransfersService,
     private readonly campaigns: CampaignService,
     private readonly blog: BlogService,
@@ -312,6 +315,7 @@ export class DemoHistoryService {
     this.dealStories(add, input, variants, people);
     this.transferStories(add, input, variants, rng);
     this.marketingStories(add, input, variants);
+    this.tourStories(add, input, variants, people);
     return events;
   }
 
@@ -394,6 +398,12 @@ export class DemoHistoryService {
       items: { variant: Variant; quantity: number }[];
       /** The deal it belongs to on the Follow-ups board, if any. */
       deal?: { title: string; source: DealSource };
+      /** Calls, visits and messages logged on that deal's timeline. */
+      activities?: {
+        at: Date;
+        type: 'call' | 'visit' | 'whatsapp' | 'note';
+        body: string;
+      }[];
       created: Date;
       inProgress?: Date;
       /** Emailed to the customer, which moves its deal to Quote sent. */
@@ -474,6 +484,29 @@ export class DemoHistoryService {
           title: 'Coral Lane Suites: duvets for the new wing',
           source: 'returning',
         },
+        // The "Win bigger orders" tour reads this timeline.
+        activities: [
+          {
+            at: at(12, 10, 20),
+            type: 'call',
+            body: 'Adaeze called: the new wing opens next month with 8 king rooms. Wants sateen to match the main building.',
+          },
+          {
+            at: at(11, 15, 30),
+            type: 'visit',
+            body: 'Took samples to the site. They chose the white sateen and asked for a price on all 8 rooms.',
+          },
+          {
+            at: at(11, 16, 50),
+            type: 'whatsapp',
+            body: 'Sent Adaeze the quote with 12% off for the 8 rooms.',
+          },
+          {
+            at: at(4, 11, 15),
+            type: 'call',
+            body: 'Waiting on the owner to sign off. Adaeze says by the end of the month.',
+          },
+        ],
         created: at(12, 10, 0),
         inProgress: at(11, 16, 20),
         discountPercent: 12,
@@ -505,6 +538,27 @@ export class DemoHistoryService {
         },
         created: at(3, 14, 25),
       },
+      // Accepted last week with half paid up front, the balance still due:
+      // what the "Win bigger orders" tour ends on (docs/demo/tours.md).
+      {
+        customer: designer,
+        channel: 'whatsapp',
+        items: [
+          ...v('Accent Armchair', 'Denim Blue', 2),
+          ...v('Woven Bench', undefined, 1),
+          ...v('Patterned Cushion Cover', undefined, 4),
+        ],
+        deal: {
+          title: 'Ìmọ́lẹ̀ Interiors: Lekki show flat',
+          source: 'returning',
+        },
+        created: at(10, 11, 30),
+        inProgress: at(9, 15, 0),
+        sent: at(9, 15, 20),
+        converted: at(6, 12, 10),
+        paid: at(6, 14, 40),
+        deposit: 0.5,
+      },
       {
         customer: people[12] ?? people[0],
         channel: 'instagram',
@@ -526,7 +580,12 @@ export class DemoHistoryService {
 
     for (const q of stories) {
       if (!q.items.length) continue;
-      const state: { quoteId?: string; orderId?: string; paid?: number } = {};
+      const state: {
+        quoteId?: string;
+        orderId?: string;
+        paid?: number;
+        dealId?: string;
+      } = {};
       add(q.created, async () => {
         const dealId = q.deal
           ? await this.openDeal(input, {
@@ -556,7 +615,17 @@ export class DemoHistoryService {
           input.team.manager,
         )) as { id: string };
         state.quoteId = created.id;
+        state.dealId = dealId ?? undefined;
       });
+      for (const a of q.activities ?? []) {
+        add(a.at, async () => {
+          if (!state.dealId) return;
+          await this.dealActivities.create(input.team.manager, state.dealId, {
+            type: a.type,
+            body: a.body,
+          });
+        });
+      }
       if (q.inProgress) {
         add(q.inProgress, async () => {
           if (!state.quoteId) return;
@@ -701,6 +770,148 @@ export class DemoHistoryService {
           lines,
         );
         await this.issueInvoiceFor(input, orderId);
+      });
+    }
+  }
+
+  /**
+   * What the demo tours walk through (docs/demo/tours.md). A tour saves
+   * nothing: it shows each step on a record already in that state, found
+   * by the customer's name. Visitors can still move a record on by hand
+   * before the night's rebuild, so each named one has spares in the same
+   * state for the tour to fall back on.
+   */
+  private tourStories(
+    add: (at: Date, run: () => Promise<void>) => void,
+    input: DemoHistoryInput,
+    variants: Variant[],
+    people: DemoCustomerRef[],
+  ) {
+    const at = DemoTimeline.lagos;
+    const person = (firstName: string) =>
+      people.find((c) => c.firstName === firstName);
+    const sized = (product: string, size: string) =>
+      variants.find(
+        (v) =>
+          v.product === product &&
+          (v.title ?? '').split(/\s*\/\s*/).includes(size),
+      );
+    // Minutes before this build, so "today" is today whenever it runs.
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+
+    // From WhatsApp to paid: Chiamaka's order waiting for payment, its
+    // invoice issued, and three more like it.
+    for (const [firstName, minutes] of [
+      ['Chiamaka', 40],
+      ['Folake', 55],
+      ['Tolu', 70],
+      ['Ngozi', 85],
+    ] as const) {
+      const customer = person(firstName);
+      const choices = [
+        sized('Adire Wrap Dress', 'M'),
+        sized('Satin Pyjama Set', 'M'),
+      ].filter((v): v is Variant => !!v);
+      if (!customer || !choices.length) continue;
+      add(ago(minutes), async () => {
+        const lines = await this.available(input, choices, input.ctx.ikejaId);
+        if (!lines.length) return;
+        const orderId = await this.createOrder(
+          input,
+          customer,
+          'whatsapp',
+          lines,
+        );
+        await this.issueInvoiceFor(input, orderId);
+      });
+    }
+
+    // ... and Emeka's from yesterday, paid by transfer and sent from
+    // Ikeja, with Kunle's as its spare.
+    for (const [firstName, hour] of [
+      ['Emeka', 10],
+      ['Kunle', 12],
+    ] as const) {
+      const customer = person(firstName);
+      const choices = [
+        sized('Adire Wrap Dress', 'L'),
+        sized('Satin Pyjama Set', 'S'),
+      ].filter((v): v is Variant => !!v);
+      if (!customer || !choices.length) continue;
+      this.onlineOrder(add, input, {
+        placed: at(1, hour, 20),
+        customer,
+        channel: 'whatsapp',
+        choices,
+        paid: at(1, hour + 1, 5),
+        shipped: at(1, hour + 4, 30),
+      });
+    }
+
+    // Your own website: website orders paid by bank transfer, waiting for
+    // the merchant to confirm the money arrived. Zainab's from Abuja, and
+    // two more like it.
+    for (const [firstName, minutes] of [
+      ['Zainab', 50],
+      ['Amina', 65],
+      ['Ifeanyi', 80],
+    ] as const) {
+      const customer = person(firstName);
+      const choices = [
+        sized('Ankara Puff-Sleeve Midi Dress', 'M'),
+        variants.find((v) => v.product === 'Aso-Oke Gele'),
+      ].filter((v): v is Variant => !!v);
+      if (!customer || !choices.length) continue;
+      add(ago(minutes), async () => {
+        await this.websiteOrder(input, customer, true, choices, ago(minutes));
+      });
+    }
+
+    // ... and carts left at checkout today, which the abandoned-cart
+    // sweep would have marked an hour after their last change. Halima's,
+    // and Seun's as its spare. No reminder is sent: the demo sends no email.
+    for (const [firstName, minutes] of [
+      ['Halima', 140],
+      ['Seun', 260],
+    ] as const) {
+      const customer = person(firstName);
+      const choices = [
+        sized('Adire Wrap Dress', 'S'),
+        variants.find((v) => v.product === 'Ankara Clutch'),
+      ].filter((v): v is Variant => !!v);
+      if (!customer || !choices.length) continue;
+      const state: { cartId?: string } = {};
+      add(ago(minutes), async () => {
+        const lines = await this.available(input, choices, input.ctx.ikejaId);
+        if (!lines.length) return;
+        const cart = await this.createCart(input, customer.id);
+        for (const line of lines) {
+          const v = choices.find((c) => c.id === line.variantId)!;
+          await this.carts.addItem(
+            input.ctx.companyId,
+            input.ctx.storeId,
+            cart.id,
+            {
+              productId: v.productId,
+              variantId: v.id,
+              quantity: line.quantity,
+              slug: v.slug,
+            },
+          );
+        }
+        state.cartId = cart.id;
+      });
+      add(ago(minutes - 65), async () => {
+        if (!state.cartId) return;
+        await this.db
+          .update(carts)
+          .set({ status: 'abandoned', abandonedAt: new Date() })
+          .where(
+            and(
+              eq(carts.companyId, input.ctx.companyId),
+              eq(carts.id, state.cartId),
+            ),
+          );
       });
     }
   }

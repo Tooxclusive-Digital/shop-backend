@@ -279,13 +279,13 @@ export class AuthService {
       throw new UnauthorizedException('Invalid token');
     }
 
-    const payload = {
+    // generateToken takes the user and signs { sub: id, email }. Given
+    // { sub, email } it signed a token with no sub, which staffUserIdFrom
+    // refuses, so every session died at its first refresh.
+    const { accessToken } = await this.tokenGeneratorService.generateToken({
+      id: staff.id,
       email: staff.email,
-      sub: staff.id,
-    };
-
-    const { accessToken } =
-      await this.tokenGeneratorService.generateToken(payload);
+    });
 
     return {
       accessToken,

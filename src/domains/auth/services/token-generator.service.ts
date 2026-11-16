@@ -20,7 +20,15 @@ export class TokenGeneratorService {
     return Number.isFinite(v as number) ? Number(v) : def;
   }
 
-  async generateToken(user: any) {
+  /**
+   * A staff login: an access and a refresh token for the user, signed as
+   * { sub: user ID, email }. Takes the user (or anything with its id), not
+   * claims: a token without a sub is refused everywhere (staffUserIdFrom).
+   */
+  async generateToken(user: { id: string; email: string }) {
+    if (!user?.id) {
+      throw new Error('generateToken needs the user, with its id');
+    }
     const payload = { sub: user.id, email: user.email };
 
     const accessSecret = this.mustGetString('JWT_SECRET');

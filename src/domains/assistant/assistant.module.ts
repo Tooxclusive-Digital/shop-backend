@@ -13,6 +13,7 @@ import { DiscountsModule } from 'src/domains/commerce/discounts/discounts.module
 import { ShippingModule } from 'src/domains/fulfillment/shipping/shipping.module';
 import { TaxModule } from 'src/domains/billing/tax/tax.module';
 import { CacheModule } from 'src/infrastructure/cache/cache.module';
+import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module';
 import { AssistantToolsService } from './services/assistant-tools.service';
 import { AssistantChatService } from './services/assistant-chat.service';
 import { AssistantHistoryService } from './services/assistant-history.service';
@@ -37,6 +38,7 @@ import { CategoryContentGenerationService } from './services/category-content-ge
     ShippingModule,
     TaxModule,
     CacheModule,
+    AiServiceModule,
   ],
   providers: [
     AssistantToolsService,

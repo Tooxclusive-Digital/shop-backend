@@ -7,6 +7,8 @@ export type ListOrdersInput = {
   fromDate?: string;
   /** Only records from this location; none means every location. */
   locationId?: string;
+  /** Only this customer's orders. */
+  customerId?: string;
   limit?: number;
   offset?: number;
 };

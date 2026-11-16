@@ -627,6 +627,7 @@ export class OrdersService {
     storeId: string,
     scope?: OrderLocationScope,
     locationId?: string,
+    customerId?: string,
   ) {
     const rows = await this.db
       .select({
@@ -640,6 +641,7 @@ export class OrdersService {
           eq(orders.storeId, storeId),
           visibleTo(scope),
           atLocation(locationId),
+          customerId ? eq(orders.customerId, customerId) : undefined,
         ),
       )
       .groupBy(orders.status)
@@ -670,6 +672,7 @@ export class OrdersService {
       eq(orders.storeId, q.storeId),
       visibleTo(scope),
       atLocation(q.locationId),
+      q.customerId ? eq(orders.customerId, q.customerId) : undefined,
       q.status ? eq(orders.status, q.status as any) : undefined,
       q.channel ? eq(orders.channel, q.channel as any) : undefined,
       q.fromDate ? gte(orders.createdAt, new Date(q.fromDate)) : undefined,

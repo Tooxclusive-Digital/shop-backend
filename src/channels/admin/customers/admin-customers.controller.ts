@@ -28,6 +28,7 @@ import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { Audit } from '../audit/audit.decorator';
 import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
 import { AdjustStoreCreditDto } from './dto/adjust-store-credit.dto';
+import { CustomerSummaryService } from 'src/domains/customers/summary/customer-summary.service';
 
 @Controller('admin/customers')
 @UseGuards(JwtAuthGuard)
@@ -35,6 +36,7 @@ export class AdminCustomersController extends BaseController {
   constructor(
     private readonly adminCustomers: AdminCustomersService,
     private readonly storeCredit: StoreCreditService,
+    private readonly summaries: CustomerSummaryService,
   ) {
     super();
   }
@@ -130,6 +132,17 @@ export class AdminCustomersController extends BaseController {
   @SetMetadata('permissions', ['customers.read'])
   get(@CurrentUser() user: User, @Param('customerId') customerId: string) {
     return this.adminCustomers.getCustomer(user.companyId, customerId);
+  }
+
+  /**
+   * The customer page's orders, channels, top products, open invoices,
+   * latest payments and next deal, each part only for a role that may read
+   * it (CustomerSummaryService).
+   */
+  @Get(':customerId/summary')
+  @SetMetadata('permissions', ['customers.read'])
+  summary(@CurrentUser() user: User, @Param('customerId') customerId: string) {
+    return this.summaries.summary(user, customerId);
   }
 
   /** The customer's store credit balance and every change behind it. */

@@ -22,6 +22,7 @@ import { CartService } from 'src/domains/commerce/cart/cart.service';
 import { CheckoutService } from 'src/domains/commerce/checkout/checkout.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { DealsService } from 'src/domains/pipeline/deals.service';
+import { DealActivitiesService } from 'src/domains/pipeline/deal-activities.service';
 import { DealSource } from 'src/infrastructure/drizzle/schema/enum.schema';
 import { InventoryTransfersService } from 'src/domains/commerce/inventory/services/inventory-transfers.service';
 import { CampaignService } from 'src/domains/campaigns/services/campaigns.service';
@@ -184,6 +185,7 @@ export class DemoHistoryService {
     private readonly checkouts: CheckoutService,
     private readonly payments: PaymentService,
     private readonly deals: DealsService,
+    private readonly dealActivities: DealActivitiesService,
     private readonly transfers: InventoryTransfersService,
     private readonly campaigns: CampaignService,
     private readonly blog: BlogService,
@@ -396,6 +398,12 @@ export class DemoHistoryService {
       items: { variant: Variant; quantity: number }[];
       /** The deal it belongs to on the Follow-ups board, if any. */
       deal?: { title: string; source: DealSource };
+      /** Calls, visits and messages logged on that deal's timeline. */
+      activities?: {
+        at: Date;
+        type: 'call' | 'visit' | 'whatsapp' | 'note';
+        body: string;
+      }[];
       created: Date;
       inProgress?: Date;
       /** Emailed to the customer, which moves its deal to Quote sent. */
@@ -476,6 +484,29 @@ export class DemoHistoryService {
           title: 'Coral Lane Suites: duvets for the new wing',
           source: 'returning',
         },
+        // The "Win bigger orders" tour reads this timeline.
+        activities: [
+          {
+            at: at(12, 10, 20),
+            type: 'call',
+            body: 'Adaeze called: the new wing opens next month with 8 king rooms. Wants sateen to match the main building.',
+          },
+          {
+            at: at(11, 15, 30),
+            type: 'visit',
+            body: 'Took samples to the site. They chose the white sateen and asked for a price on all 8 rooms.',
+          },
+          {
+            at: at(11, 16, 50),
+            type: 'whatsapp',
+            body: 'Sent Adaeze the quote with 12% off for the 8 rooms.',
+          },
+          {
+            at: at(4, 11, 15),
+            type: 'call',
+            body: 'Waiting on the owner to sign off. Adaeze says by the end of the month.',
+          },
+        ],
         created: at(12, 10, 0),
         inProgress: at(11, 16, 20),
         discountPercent: 12,
@@ -549,7 +580,12 @@ export class DemoHistoryService {
 
     for (const q of stories) {
       if (!q.items.length) continue;
-      const state: { quoteId?: string; orderId?: string; paid?: number } = {};
+      const state: {
+        quoteId?: string;
+        orderId?: string;
+        paid?: number;
+        dealId?: string;
+      } = {};
       add(q.created, async () => {
         const dealId = q.deal
           ? await this.openDeal(input, {
@@ -579,7 +615,17 @@ export class DemoHistoryService {
           input.team.manager,
         )) as { id: string };
         state.quoteId = created.id;
+        state.dealId = dealId ?? undefined;
       });
+      for (const a of q.activities ?? []) {
+        add(a.at, async () => {
+          if (!state.dealId) return;
+          await this.dealActivities.create(input.team.manager, state.dealId, {
+            type: a.type,
+            body: a.body,
+          });
+        });
+      }
       if (q.inProgress) {
         add(q.inProgress, async () => {
           if (!state.quoteId) return;

@@ -44,4 +44,9 @@ export class ListOrdersDto {
   @IsOptional()
   @IsUUID()
   locationId?: string;
+
+  /** Only this customer's orders: "View all" on a customer's page. */
+  @IsOptional()
+  @IsUUID()
+  customerId?: string;
 }

@@ -287,8 +287,9 @@ describe('AuthService', () => {
       } as any);
 
       expect(result.accessToken).toBe('new-access-token');
+      // The user, not claims: generateToken signs sub from its id.
       expect(tokenGeneratorService.generateToken).toHaveBeenCalledWith({
-        sub: '01a13c20-1d3a-74a5-925e-4931d2fe700a',
+        id: '01a13c20-1d3a-74a5-925e-4931d2fe700a',
         email: 'owner@acme.test',
       });
     });

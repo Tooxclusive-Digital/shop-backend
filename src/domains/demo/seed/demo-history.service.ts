@@ -312,6 +312,7 @@ export class DemoHistoryService {
     this.dealStories(add, input, variants, people);
     this.transferStories(add, input, variants, rng);
     this.marketingStories(add, input, variants);
+    this.tourStories(add, input, variants, people);
     return events;
   }
 
@@ -701,6 +702,81 @@ export class DemoHistoryService {
           lines,
         );
         await this.issueInvoiceFor(input, orderId);
+      });
+    }
+  }
+
+  /**
+   * What the demo tours walk through (docs/demo/tours.md). A tour saves
+   * nothing: it shows each step on a record already in that state, found
+   * by the customer's name. Visitors can still move a record on by hand
+   * before the night's rebuild, so each named one has spares in the same
+   * state for the tour to fall back on.
+   */
+  private tourStories(
+    add: (at: Date, run: () => Promise<void>) => void,
+    input: DemoHistoryInput,
+    variants: Variant[],
+    people: DemoCustomerRef[],
+  ) {
+    const at = DemoTimeline.lagos;
+    const person = (firstName: string) =>
+      people.find((c) => c.firstName === firstName);
+    const sized = (product: string, size: string) =>
+      variants.find(
+        (v) =>
+          v.product === product &&
+          (v.title ?? '').split(/\s*\/\s*/).includes(size),
+      );
+    // Minutes before this build, so "today" is today whenever it runs.
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+
+    // From WhatsApp to paid: Chiamaka's order waiting for payment, its
+    // invoice issued, and three more like it.
+    for (const [firstName, minutes] of [
+      ['Chiamaka', 40],
+      ['Folake', 55],
+      ['Tolu', 70],
+      ['Ngozi', 85],
+    ] as const) {
+      const customer = person(firstName);
+      const choices = [
+        sized('Adire Wrap Dress', 'M'),
+        sized('Satin Pyjama Set', 'M'),
+      ].filter((v): v is Variant => !!v);
+      if (!customer || !choices.length) continue;
+      add(ago(minutes), async () => {
+        const lines = await this.available(input, choices, input.ctx.ikejaId);
+        if (!lines.length) return;
+        const orderId = await this.createOrder(
+          input,
+          customer,
+          'whatsapp',
+          lines,
+        );
+        await this.issueInvoiceFor(input, orderId);
+      });
+    }
+
+    // ... and Emeka's from yesterday, paid by transfer and sent from
+    // Ikeja, with Kunle's as its spare.
+    for (const [firstName, hour] of [
+      ['Emeka', 10],
+      ['Kunle', 12],
+    ] as const) {
+      const customer = person(firstName);
+      const choices = [
+        sized('Adire Wrap Dress', 'L'),
+        sized('Satin Pyjama Set', 'S'),
+      ].filter((v): v is Variant => !!v);
+      if (!customer || !choices.length) continue;
+      this.onlineOrder(add, input, {
+        placed: at(1, hour, 20),
+        customer,
+        channel: 'whatsapp',
+        choices,
+        paid: at(1, hour + 1, 5),
+        shipped: at(1, hour + 4, 30),
       });
     }
   }

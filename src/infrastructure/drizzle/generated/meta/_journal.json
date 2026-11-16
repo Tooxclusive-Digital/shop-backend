@@ -1244,15 +1244,8 @@
     {
       "idx": 177,
       "version": "7",
-      "when": 1794861610352,
-      "tag": "0177_drop_api_keys",
-      "breakpoints": true
-    },
-    {
-      "idx": 178,
-      "version": "7",
-      "when": 1794863187752,
-      "tag": "0178_drop_company_public_demo",
+      "when": 1794865688868,
+      "tag": "0177_drop_company_public_demo",
       "breakpoints": true
     }
   ]

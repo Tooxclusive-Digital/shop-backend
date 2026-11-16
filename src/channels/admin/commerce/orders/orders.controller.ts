@@ -16,6 +16,7 @@ import {
 import { customerAsAppAddress } from 'src/domains/commerce/orders/customer-as-app-address';
 import { actorInAppMessage } from 'src/domains/commerce/orders/actor-in-app-message';
 import {
+  appVersionAtLeast,
   isBrowser,
   isLegacyApp,
 } from 'src/infrastructure/app-version/app-version';
@@ -227,11 +228,12 @@ export class OrdersController extends BaseController {
       orderScope(user, userAgent),
     );
     // Browsers (the admin) read `customer` and each event's `actorName`
-    // directly. The apps don't read `actorName`, so they get who did each
-    // thing in the event's message. Only 1.1.1 (no version sent) needs the
-    // customer put into the order's address: 2.0.0 shows `customer` in
-    // its own section and the saved address with a note of its own.
-    if (isBrowser(userAgent)) return order;
+    // directly, and so does the app from 2.0.1. Older apps don't read
+    // `actorName`, so they get who did each thing in the event's message.
+    // Only 1.1.1 (no version sent) needs the customer put into the order's
+    // address: 2.0.0 shows `customer` in its own section and the saved
+    // address with a note of its own.
+    if (isBrowser(userAgent) || appVersionAtLeast('2.0.1')) return order;
     return actorInAppMessage(
       isLegacyApp(userAgent) ? customerAsAppAddress(order) : order,
     );

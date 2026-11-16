@@ -2,8 +2,9 @@ import { runWithAppVersion } from 'src/infrastructure/app-version/app-version';
 import { OrdersController } from '../orders.controller';
 
 /**
- * GET /orders/:id by client. The admin gets the order as it is. Both apps
- * get who did what inside each event's message. Only 1.1.1 (no
+ * GET /orders/:id by client. The admin, and the app from 2.0.1, get the
+ * order as it is. Older apps get who did what inside each event's
+ * message. Only 1.1.1 (no
  * X-App-Version) gets the customer put into the address and every
  * location's orders; 2.0.0 reads `customer` itself and is scoped as the
  * admin is.
@@ -67,5 +68,15 @@ describe('OrdersController get, by client', () => {
     expect(orders.getOrder).toHaveBeenCalledWith('company-1', 'order-1', {
       userId: 'user-1',
     });
+  });
+
+  it('gives 2.0.1 on the order as the admin gets it, names apart', async () => {
+    const { controller } = setup();
+    for (const version of ['2.0.1', '2.1.0', '3.0.0']) {
+      const result = await runWithAppVersion(version, () =>
+        controller.get(user, 'order-1', 'okhttp/4.12.0'),
+      );
+      expect(result).toBe(order);
+    }
   });
 });

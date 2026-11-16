@@ -107,4 +107,44 @@ describe('AiServiceClient', () => {
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('streams newline-delimited events, even when a line is split across chunks', async () => {
+    const encoder = new TextEncoder();
+    const chunks = [
+      '{"token":"Hel',
+      'lo"}\n{"token":" there"}\n{"do',
+      'ne":{"reply":"Hello there"}}',
+    ];
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const c of chunks) controller.enqueue(encoder.encode(c));
+        controller.close();
+      },
+    });
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      body,
+    } as unknown as Response);
+    const out: Record<string, unknown>[] = [];
+    for await (const e of new AiServiceClient(configured).stream(
+      '/assistant/chat',
+      {},
+    )) {
+      out.push(e);
+    }
+    expect(out).toEqual([
+      { token: 'Hel' + 'lo' },
+      { token: ' there' },
+      { done: { reply: 'Hello there' } },
+    ]);
+  });
+
+  it('is a 503 before streaming when shop-ai is down', async () => {
+    fetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
+    const gen = new AiServiceClient(configured).stream('/assistant/chat', {});
+    await expect(gen.next()).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+  });
 });

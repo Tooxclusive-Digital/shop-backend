@@ -51,6 +51,7 @@ import { CategoryContentGenerationService } from './services/category-content-ge
   ],
   exports: [
     AssistantChatService,
+    AssistantToolsService,
     SeoGenerationService,
     ProductContentGenerationService,
     CategoryContentGenerationService,

@@ -7,6 +7,8 @@ import {
 import { ConfigService } from '@nestjs/config';
 
 const UNAVAILABLE = 'AI writing is not available right now. Try again shortly.';
+const ASSISTANT_UNAVAILABLE =
+  'The AI Assistant is not available right now. Try again shortly.';
 
 /**
  * Calls shop-ai, SalesCenta's AI service (its own repo and Railway
@@ -62,5 +64,60 @@ export class AiServiceClient {
     }
     this.logger.error(`shop-ai ${path} answered ${res.status}`);
     throw new ServiceUnavailableException(UNAVAILABLE);
+  }
+
+  /**
+   * Posts, then reads the answer as newline-delimited JSON events as they
+   * arrive (the AI Assistant's streamed reply). Errors before the first
+   * event throw as post() does; an `{ error }` event is the caller's to
+   * handle.
+   */
+  async *stream(
+    path: string,
+    body: unknown,
+  ): AsyncGenerator<Record<string, unknown>> {
+    const base = this.config.get<string>('AI_SERVICE_URL');
+    const key = this.config.get<string>('AI_SERVICE_KEY');
+    if (!base || !key) {
+      this.logger.error('AI_SERVICE_URL or AI_SERVICE_KEY is not set');
+      throw new ServiceUnavailableException(ASSISTANT_UNAVAILABLE);
+    }
+
+    let res: Response;
+    try {
+      res = await fetch(new URL(path, base), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-internal-key': key },
+        body: JSON.stringify(body),
+        // A turn can take a few model calls and tool runs.
+        signal: AbortSignal.timeout(120_000),
+      });
+    } catch (err) {
+      this.logger.error(
+        `shop-ai unreachable at ${path}: ${(err as Error).message}`,
+      );
+      throw new ServiceUnavailableException(ASSISTANT_UNAVAILABLE);
+    }
+    if (!res.ok || !res.body) {
+      this.logger.error(`shop-ai ${path} answered ${res.status}`);
+      throw new ServiceUnavailableException(ASSISTANT_UNAVAILABLE);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffered = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffered += decoder.decode(value, { stream: true });
+      let newline: number;
+      while ((newline = buffered.indexOf('\n')) >= 0) {
+        const line = buffered.slice(0, newline).trim();
+        buffered = buffered.slice(newline + 1);
+        if (line) yield JSON.parse(line) as Record<string, unknown>;
+      }
+    }
+    const rest = buffered.trim();
+    if (rest) yield JSON.parse(rest) as Record<string, unknown>;
   }
 }

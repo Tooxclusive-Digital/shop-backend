@@ -2026,4 +2026,163 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     gotchas:
       'Chats are kept for 90 days. The assistant reads your business data and explains how to do things, but it cannot change anything for you.',
   },
+  // ── Deals: pipeline, follow-ups, activities ──────────────────────────
+  // Verified 2026-11-17 against admin src/features/pipeline.
+  {
+    id: 'deal_create',
+    title: 'Add a deal to the pipeline (a new enquiry)',
+    keywords: [
+      'new deal',
+      'add deal',
+      'create deal',
+      'new enquiry',
+      'new lead',
+      'sales pipeline',
+      'crm',
+    ],
+    route: '/sales/pipeline',
+    steps: [
+      'Go to Deals → Pipeline (/sales/pipeline) and add a deal ("New deal").',
+      'Pick the Customer (search by name, phone or email), or choose New customer and enter their WhatsApp number and name.',
+      'Under "What do they want?", add the products they asked about, or give the deal a name.',
+      'Choose the Owner, the Source and the Stage, and when to follow up (Tomorrow, In 3 days, Next week or a date).',
+      'Press "Add deal". It appears on the board in that stage.',
+    ],
+    gotchas:
+      'Deals need the Follow-ups plugin on (Plugins, /plugins). Storefront quote requests can open deals by themselves (see the pipeline settings), and a stage can move deals on its own ("Moves here when").',
+    mobile: { available: false },
+  },
+  {
+    id: 'deal_progress',
+    title: 'Move a deal through the stages, or mark it won or lost',
+    keywords: [
+      'move deal',
+      'deal stage',
+      'mark won',
+      'mark lost',
+      'close deal',
+      'lost deal',
+      'deal on hold',
+    ],
+    route: '/sales/pipeline',
+    steps: [
+      'On the Pipeline board (/sales/pipeline), drag the deal to its new stage, or open the deal and move it from its stage menu.',
+      'Putting a deal on hold or marking it lost asks why ("Why is it on hold?", "Why was it lost?"), with a note for next time.',
+      'On the deal\'s page, "Mark won" closes it as won and "Mark lost" asks the reason. Both can be undone straight after.',
+      '"Move to another pipeline…" in the deal\'s menu moves it to a different pipeline.',
+    ],
+    gotchas:
+      'Switch between Board and List, and between "Deals I own or am on" and "Everyone\'s deals", at the top. The header shows the Open pipeline, its Weighted value (by each stage\'s win chance), and follow-ups Due today and Overdue.',
+    mobile: { available: false },
+  },
+  {
+    id: 'deal_follow_up',
+    title: 'Log a call or note on a deal, and complete or snooze its follow-up',
+    keywords: [
+      'follow up',
+      'follow-up',
+      'log a call',
+      'add note to deal',
+      'snooze follow up',
+      'complete follow up',
+      'next step',
+      'reminder',
+    ],
+    route: '/sales/follow-ups',
+    steps: [
+      'Open the deal from Pipeline or from Follow-ups (/sales/follow-ups).',
+      'To record what happened, choose what to log (Note, Call, WhatsApp, Visit, Email, Instagram or Follow-up), write it and save.',
+      'For the next follow-up, press "Follow up": choose Done, say what happened, then set the Next step and When; or Snooze it to a later date.',
+      'Follow-ups (/sales/follow-ups) lists what needs doing: overdue and today first, then upcoming, and what was done this week.',
+    ],
+    gotchas:
+      'Every open deal keeps a dated next step, and the team gets a reminder each morning of who to follow up. Ask me "who should I follow up today" for the list.',
+    mobile: { available: false },
+  },
+  {
+    id: 'pipeline_settings',
+    title:
+      'Set up pipelines and stages (win chance, follow-up timing, website leads)',
+    keywords: [
+      'pipeline settings',
+      'pipeline stages',
+      'add stage',
+      'win chance',
+      'pipeline template',
+      'website leads',
+      'manage pipelines',
+    ],
+    route: '/sales/pipeline/settings',
+    steps: [
+      'On Pipeline (/sales/pipeline), open "Manage pipelines" (/sales/pipeline/settings).',
+      'Rename or reorder pipelines, or add one with "New pipeline". "Change template" swaps a pipeline\'s stages for a template\'s and shows what it adds, removes and where the deals go.',
+      'For each stage set its Name, Kind, Win chance, "Follow up after" (days) and "Moves here when" (or "Only by hand"). Add a stage after another, or remove one.',
+      'Website leads: turn on "Open a deal for each request" and choose the Pipeline and Owner, so every storefront quote request becomes a deal.',
+    ],
+    gotchas: 'Only owners and managers can change pipelines.',
+    mobile: { available: false },
+  },
+  {
+    id: 'team_activity',
+    title: "See the team's sales activity (calls, visits, follow-ups)",
+    keywords: [
+      'team activity',
+      'activities',
+      'what has the team done',
+      'sales activity',
+      'calls made',
+    ],
+    route: '/sales/activities',
+    steps: [
+      'Go to Deals → Activities (/sales/activities).',
+      'Filter by kind (Follow-ups, Calls, WhatsApp, Visits, Emails, Instagram, Notes) and by period (Today, This week, Last week, This month or All time).',
+    ],
+    gotchas:
+      "Only owners and managers see the whole team's activity; everyone else sees their own work on each deal and in Follow-ups.",
+    mobile: { available: false },
+  },
+
+  // ── Settings: email and quote branding ──────────────────────────────
+  {
+    id: 'email_sender_settings',
+    title: 'Set the sender name, logo and footer of your emails',
+    keywords: [
+      'email settings',
+      'sender name',
+      'from email',
+      'email branding',
+      'email footer',
+      'email logo',
+    ],
+    route: '/settings/email-configuration',
+    steps: [
+      'Go to Settings → Email (/settings/email-configuration).',
+      'Under "Sender details", enter the Display name and the From email.',
+      'Under Branding, upload your Logo and set the Brand colour.',
+      'Under Footer, enter the Company address, an optional tagline and your social links (X, Facebook, Instagram, YouTube), check the preview and save.',
+    ],
+    gotchas:
+      'These are used on your campaigns and the emails customers get from your store.',
+    mobile: { available: false },
+  },
+  {
+    id: 'quote_branding',
+    title: 'Brand your quotes (banner, extra payment option, footer note)',
+    keywords: [
+      'quote branding',
+      'quote design',
+      'quote banner',
+      'quote footer',
+      'quote pdf',
+    ],
+    route: '/settings/quote-branding',
+    steps: [
+      'Go to Settings → Quote branding (/settings/quote-branding).',
+      'Upload a Banner image for the top of your quotes.',
+      'Optionally add a "Secondary payment method" (a label and value, e.g. International payment and your PayPal), and a Footer note such as a tax disclaimer.',
+      'Save.',
+    ],
+    gotchas: 'Invoices are branded separately, in Settings → Invoice template.',
+    mobile: { available: false },
+  },
 ];

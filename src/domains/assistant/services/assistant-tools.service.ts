@@ -648,6 +648,7 @@ export class AssistantToolsService {
       if (guide.mobile?.available === false) {
         return {
           found: true,
+          guide: guide.id,
           title: guide.title,
           route: guide.route,
           webOnly: true,
@@ -663,6 +664,7 @@ export class AssistantToolsService {
       if (guide.mobile?.steps) {
         return {
           found: true,
+          guide: guide.id,
           title: guide.title,
           route: guide.route,
           steps: guide.mobile.steps,
@@ -672,6 +674,7 @@ export class AssistantToolsService {
     }
     return {
       found: true,
+      guide: guide.id,
       title: guide.title,
       route: guide.route,
       steps: guide.steps,

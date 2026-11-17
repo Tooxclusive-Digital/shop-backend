@@ -10,6 +10,8 @@ import { CartModule } from 'src/domains/commerce/cart/cart.module';
 import { InventoryModule } from 'src/domains/commerce/inventory/inventory.module';
 import { AgentSettingsService } from './services/agent-settings.service';
 import { AgentToolsService } from './services/agent-tools.service';
+import { AgentTryService } from './services/agent-try.service';
+import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module';
 
 /**
  * The customer-facing sales agent (Temi until the merchant renames it):
@@ -26,8 +28,9 @@ import { AgentToolsService } from './services/agent-tools.service';
     CustomersModule,
     CartModule,
     InventoryModule,
+    AiServiceModule,
   ],
-  providers: [AgentSettingsService, AgentToolsService],
-  exports: [AgentSettingsService, AgentToolsService],
+  providers: [AgentSettingsService, AgentToolsService, AgentTryService],
+  exports: [AgentSettingsService, AgentToolsService, AgentTryService],
 })
 export class AgentModule {}

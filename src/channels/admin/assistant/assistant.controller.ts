@@ -2,6 +2,8 @@ import {
   Body,
   Controller,
   Get,
+  Param,
+  ParseUUIDPipe,
   Post,
   Query,
   Res,
@@ -28,12 +30,35 @@ export class AssistantController extends BaseController {
     super();
   }
 
+  // For clients that don't know about chats (the app): the latest chat
+  // from the last 24 hours.
   @Get('history')
   getHistory(@CurrentUser() user: User, @Query() query: HistoryQueryDto) {
     return this.assistantChat.getHistory(
       user.companyId,
       query.storeId,
       user.id,
+    );
+  }
+
+  /** This person's chats in the store, newest first (the last 90 days). */
+  @Get('sessions')
+  listChats(@CurrentUser() user: User, @Query() query: HistoryQueryDto) {
+    return this.assistantChat.listChats(user.companyId, query.storeId, user.id);
+  }
+
+  /** One of their chats, with its turns. */
+  @Get('sessions/:id')
+  getChat(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: HistoryQueryDto,
+  ) {
+    return this.assistantChat.getChat(
+      user.companyId,
+      query.storeId,
+      user.id,
+      id,
     );
   }
 
@@ -53,6 +78,7 @@ export class AssistantController extends BaseController {
       dto.message,
       dto.channel ?? 'web',
       dto.pageContext,
+      { sessionId: dto.sessionId, newSession: dto.newSession },
     );
   }
 
@@ -62,8 +88,6 @@ export class AssistantController extends BaseController {
   async rateMessage(@CurrentUser() user: User, @Body() dto: RateMessageDto) {
     const ok = await this.assistantChat.rateMessage(
       user.companyId,
-      dto.storeId,
-      user.id,
       dto.logId,
       dto.rating,
     );
@@ -107,6 +131,7 @@ export class AssistantController extends BaseController {
         dto.message,
         dto.channel ?? 'web',
         dto.pageContext,
+        { sessionId: dto.sessionId, newSession: dto.newSession },
       )) {
         reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
       }

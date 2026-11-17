@@ -8,6 +8,8 @@ export type AssistantLogEntry = {
   companyId: string;
   storeId: string;
   userId: string;
+  /** The chat this turn belongs to; null if the chat couldn't be saved. */
+  sessionId?: string | null;
   userMessage: string;
   assistantReply: string;
   toolCalls: LoggedToolCall[] | null;

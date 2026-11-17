@@ -16,7 +16,8 @@ import { CacheModule } from 'src/infrastructure/cache/cache.module';
 import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module';
 import { AssistantToolsService } from './services/assistant-tools.service';
 import { AssistantChatService } from './services/assistant-chat.service';
-import { AssistantHistoryService } from './services/assistant-history.service';
+import { AssistantSessionService } from './services/assistant-session.service';
+import { AssistantSessionCronService } from './services/assistant-session.cron.service';
 import { AssistantLogService } from './services/assistant-log.service';
 import { SeoGenerationService } from './services/seo-generation.service';
 import { ProductContentGenerationService } from './services/product-content-generation.service';
@@ -43,7 +44,8 @@ import { CategoryContentGenerationService } from './services/category-content-ge
   providers: [
     AssistantToolsService,
     AssistantChatService,
-    AssistantHistoryService,
+    AssistantSessionService,
+    AssistantSessionCronService,
     AssistantLogService,
     SeoGenerationService,
     ProductContentGenerationService,

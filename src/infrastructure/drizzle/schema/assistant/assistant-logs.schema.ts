@@ -10,6 +10,7 @@ import {
 import { companies } from '../companies/companies.schema';
 import { stores } from '../commerce/stores/stores.schema';
 import { users } from '../iam/users.schema';
+import { assistantSessions } from './assistant-sessions.schema';
 
 // One row per Zuri (AI assistant) question/answer turn. Captures full
 // tool-call detail (name/args/result), not just the final prose reply, so a
@@ -31,6 +32,12 @@ export const assistantLogs = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
 
+    // The chat this turn belongs to. Kept when the chat expires (set
+    // null), so the log still serves review and good examples.
+    sessionId: uuid('session_id').references(() => assistantSessions.id, {
+      onDelete: 'set null',
+    }),
+
     userMessage: text('user_message').notNull(),
     assistantReply: text('assistant_reply').notNull(),
 
@@ -49,5 +56,6 @@ export const assistantLogs = pgTable(
   (t) => [
     index('assistant_logs_company_created_idx').on(t.companyId, t.createdAt),
     index('assistant_logs_company_store_idx').on(t.companyId, t.storeId),
+    index('assistant_logs_session_idx').on(t.sessionId, t.createdAt),
   ],
 );

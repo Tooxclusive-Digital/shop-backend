@@ -1247,6 +1247,13 @@
       "when": 1794865688868,
       "tag": "0177_drop_company_public_demo",
       "breakpoints": true
+    },
+    {
+      "idx": 178,
+      "version": "7",
+      "when": 1794875639653,
+      "tag": "0178_assistant_sessions",
+      "breakpoints": true
     }
   ]
 }

@@ -217,6 +217,10 @@ export * from './schema/assistant/assistant-sessions.schema';
 export * from './schema/agent/agent-settings.schema';
 export * from './schema/agent/agent-logs.schema';
 
+// Inbox (conversations with customers: the website chat, later Instagram
+// and WhatsApp)
+export * from './schema/inbox/conversations.schema';
+
 // Nudges (proactive merchant insights)
 export * from './schema/nudges/nudges.schema';
 export * from './schema/subscriptions/subscription-addons.schema';

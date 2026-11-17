@@ -85,6 +85,11 @@ export class SaveAgentSettingsDto {
   @IsIn(AGENT_CHANNELS, { each: true })
   channels?: AgentChannel[];
 
+  /** The "[name] is answering" switch, off. */
+  @IsOptional()
+  @IsBoolean()
+  paused?: boolean;
+
   @IsOptional()
   @ValidateNested()
   @Type(() => AgentSellingDto)

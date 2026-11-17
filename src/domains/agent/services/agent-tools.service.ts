@@ -3,7 +3,13 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { carts, inventoryItems } from 'src/infrastructure/drizzle/schema';
+import {
+  carts,
+  customers as customersTable,
+  inventoryItems,
+  orderItems,
+  orders,
+} from 'src/infrastructure/drizzle/schema';
 import { ProductsService } from 'src/domains/catalog/services/products.service';
 import { BundleAvailabilityService } from 'src/domains/catalog/services/bundle-availability.service';
 import { CategoriesService } from 'src/domains/catalog/services/categories.service';
@@ -103,6 +109,8 @@ export class AgentToolsService {
           return await this.storeInfo(scope);
         case 'get_my_orders':
           return await this.myOrders(args, scope);
+        case 'get_order_status':
+          return await this.orderStatus(args, scope);
         case 'make_checkout_link':
           return await this.checkoutLink(args, scope);
         case 'hand_over':
@@ -489,6 +497,75 @@ export class AgentToolsService {
         items: o.items.map((i) => `${i.quantity} × ${i.name}`),
       })),
       ...(result.items.length ? {} : { note: 'No orders yet.' }),
+    };
+  }
+
+  /**
+   * One order for a guest, when its number and the phone on it both match
+   * (Tyler, 2026-11-17). Either wrong gets the same answer, so a guess
+   * learns nothing. Never an address.
+   */
+  private async orderStatus(
+    args: Record<string, unknown>,
+    scope: AgentToolScope,
+  ) {
+    const number = text(args.orderNumber, 40).toUpperCase().replace(/\s+/g, '');
+    const phone = lastTenDigits(text(args.phone, 30));
+    if (!number || !phone) {
+      return {
+        error: 'Ask for the order number and the phone number on the order.',
+      };
+    }
+    // "ORD-000015", or the number alone ("15").
+    const candidates = /^\d+$/.test(number)
+      ? [number, `ORD-${number.padStart(6, '0')}`]
+      : [number];
+    const [order] = await this.db
+      .select({
+        id: orders.id,
+        orderNumber: orders.orderNumber,
+        status: orders.status,
+        total: orders.total,
+        currency: orders.currency,
+        createdAt: orders.createdAt,
+        shippingAddress: orders.shippingAddress,
+        billingAddress: orders.billingAddress,
+        customerPhone: customersTable.phone,
+      })
+      .from(orders)
+      .leftJoin(customersTable, eq(customersTable.id, orders.customerId))
+      .where(
+        and(
+          eq(orders.companyId, scope.companyId),
+          eq(orders.storeId, scope.storeId),
+          inArray(sql`upper(${orders.orderNumber})`, candidates),
+        ),
+      )
+      .limit(1);
+    const phones = [
+      order?.shippingAddress?.phone,
+      order?.billingAddress?.phone,
+      order?.customerPhone,
+    ]
+      .map((p) => lastTenDigits(String(p ?? '')))
+      .filter(Boolean);
+    if (!order || !phones.includes(phone)) {
+      return {
+        found: false,
+        note: 'No order matches that number and phone. Ask them to check both, or pass it to the team.',
+      };
+    }
+    const items = await this.db
+      .select({ name: orderItems.name, quantity: orderItems.quantity })
+      .from(orderItems)
+      .where(eq(orderItems.orderId, order.id));
+    return {
+      found: true,
+      number: order.orderNumber,
+      status: order.status,
+      placed: new Date(order.createdAt).toISOString().slice(0, 10),
+      total: money(order.total, order.currency ?? 'NGN'),
+      items: items.map((i) => `${i.quantity} × ${i.name}`),
     };
   }
 
@@ -998,6 +1075,12 @@ function singular(word: string): string {
     return word.slice(0, -1);
   }
   return word;
+}
+
+/** A phone as its last ten digits: "+234 803 123 4567" and "08031234567" match. */
+function lastTenDigits(phone: string): string {
+  const digits = phone.replace(/\D+/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : '';
 }
 
 function slugify(s: string): string {

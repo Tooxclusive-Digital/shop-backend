@@ -14,10 +14,12 @@ import { StorefrontGuardsModule } from './common/guard/storefront-global.guard';
 import { StorefrontPaymentModule } from './billing/storefront-payment/payment.module';
 import { StorefrontPaymentLinksModule } from './billing/payment-links/payment-links.module';
 import { StorefrontBookingModule } from './booking/booking.module';
+import { StorefrontChatModule } from './chat/storefront-chat.module';
 
 @Module({
   imports: [
     StorefrontGuardsModule,
+    StorefrontChatModule,
     StorefrontAnalyticsModule,
     StorefrontBillingModule,
     StorefrontBlogModule,

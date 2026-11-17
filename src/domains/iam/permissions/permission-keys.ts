@@ -286,6 +286,13 @@ export const PermissionKeys = [
   'deals.update',
   'deals.settings', // stages, templates and pipeline settings
 
+  // Chats (the inbox: the website chat, later Instagram and WhatsApp).
+  // read sees every chat in their stores, reply answers and takes over
+  // from the agent, manage assigns and closes.
+  'inbox.read',
+  'inbox.reply',
+  'inbox.manage',
+
   // Mails
   'mail.subscribers.read',
   'mail.subscribers.update',

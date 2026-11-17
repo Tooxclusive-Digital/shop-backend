@@ -10,6 +10,8 @@ CREATE TABLE "agent_settings" (
 	"greeting" text,
 	"owner_reference" text DEFAULT 'the team' NOT NULL,
 	"knowledge" text DEFAULT '' NOT NULL,
+	"channels" text[] DEFAULT '{"web"}' NOT NULL,
+	"selling" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"daily_credit_limit" integer,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"updated_at" timestamp DEFAULT now() NOT NULL

@@ -1,5 +1,5 @@
 {
-  "id": "17d9612b-2ab3-4088-950e-d1f1ef192d44",
+  "id": "af4df48b-ccb3-432f-b196-a60e43c9a0a4",
   "prevId": "d4582be7-959e-4cc5-aa4e-5681e3d5a31d",
   "version": "7",
   "dialect": "postgresql",
@@ -28104,6 +28104,20 @@
           "primaryKey": false,
           "notNull": true,
           "default": "''"
+        },
+        "channels": {
+          "name": "channels",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{\"web\"}'"
+        },
+        "selling": {
+          "name": "selling",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
         },
         "daily_credit_limit": {
           "name": "daily_credit_limit",

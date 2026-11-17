@@ -418,7 +418,7 @@ describe('AgentToolsService', () => {
           { name: 'Black Sneakers (Size: 42)', quantity: 2, price: '₦45,000' },
         ],
         subtotal: '₦90,000',
-        link: null,
+        link: '[checkout link]',
       });
     });
 

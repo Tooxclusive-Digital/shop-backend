@@ -213,6 +213,10 @@ export * from './schema/loyalty/loyalty-balances.schema';
 export * from './schema/assistant/assistant-logs.schema';
 export * from './schema/assistant/assistant-sessions.schema';
 
+// Agent (Temi, the customer-facing sales agent)
+export * from './schema/agent/agent-settings.schema';
+export * from './schema/agent/agent-logs.schema';
+
 // Nudges (proactive merchant insights)
 export * from './schema/nudges/nudges.schema';
 export * from './schema/subscriptions/subscription-addons.schema';

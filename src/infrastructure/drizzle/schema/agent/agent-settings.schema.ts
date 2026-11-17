@@ -1,0 +1,52 @@
+import {
+  integer,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import { defaultId } from 'src/infrastructure/drizzle/id';
+import { companies } from '../companies/companies.schema';
+import { stores } from '../commerce/stores/stores.schema';
+
+// The customer-facing sales agent ("Temi" until the merchant renames it),
+// set up once per store. The row is created when the merchant finishes
+// setup, so there's no default persona: they always choose one.
+export const agentSettings = pgTable(
+  'agent_settings',
+  {
+    id: uuid('id').primaryKey().$defaultFn(defaultId),
+
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    storeId: uuid('store_id')
+      .notNull()
+      .references(() => stores.id, { onDelete: 'cascade' }),
+
+    name: text('name').notNull().default('Temi'),
+
+    // 'woman' | 'man' | 'assistant'. Picks the face and how the admin
+    // refers to the agent; it never changes what the agent says.
+    persona: text('persona').notNull(),
+
+    // An uploaded face. Null uses the preset for the persona.
+    avatarUrl: text('avatar_url'),
+
+    // 'warm' | 'formal'
+    tone: text('tone').notNull().default('warm'),
+
+    // The merchant's own words: returns, delivery times, payment, FAQs.
+    // The store has nowhere else to keep its policies yet.
+    knowledge: text('knowledge').notNull().default(''),
+
+    // AI credits the agent may spend in a day once it talks to customers.
+    // Null is no limit. Trying it in the admin is free.
+    dailyCreditLimit: integer('daily_credit_limit'),
+
+    createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('agent_settings_store_unique').on(t.storeId)],
+);

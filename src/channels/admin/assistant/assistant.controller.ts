@@ -78,7 +78,12 @@ export class AssistantController extends BaseController {
       dto.message,
       dto.channel ?? 'web',
       dto.pageContext,
-      { sessionId: dto.sessionId, newSession: dto.newSession },
+      {
+        sessionId: dto.sessionId,
+        newSession: dto.newSession,
+        person: { firstName: user.firstName, role: user.role },
+        locationId: dto.locationId,
+      },
     );
   }
 
@@ -131,7 +136,12 @@ export class AssistantController extends BaseController {
         dto.message,
         dto.channel ?? 'web',
         dto.pageContext,
-        { sessionId: dto.sessionId, newSession: dto.newSession },
+        {
+          sessionId: dto.sessionId,
+          newSession: dto.newSession,
+          person: { firstName: user.firstName, role: user.role },
+          locationId: dto.locationId,
+        },
       )) {
         reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
       }

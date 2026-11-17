@@ -65,4 +65,9 @@ export class ChatMessageDto {
   @IsOptional()
   @IsBoolean()
   newSession?: boolean;
+
+  /** The location the admin is showing, named in the assistant's context. */
+  @IsOptional()
+  @IsUUID()
+  locationId?: string;
 }

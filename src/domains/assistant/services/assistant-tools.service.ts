@@ -19,6 +19,7 @@ import { TaxService } from 'src/domains/billing/tax/tax.service';
 import { ProductContentGenerationService } from './product-content-generation.service';
 import { SeoGenerationService } from './seo-generation.service';
 import { HOW_TO_GUIDES } from '../data/how-to-guides';
+import { AssistantBusinessService } from './assistant-business.service';
 import { paymentMethodLabel } from 'src/domains/billing/payment/payment-method-label';
 
 // Every tool call is scoped by companyId/storeId taken from the
@@ -213,7 +214,7 @@ export const ASSISTANT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[
       function: {
         name: 'get_top_customers',
         description:
-          'List the store\'s customers ranked by total lifetime spend, highest first — each with their name, order count, and total spend. Use this for ANY question about which customer(s) spend the most / have the highest lifetime value / are the biggest buyers, e.g. "who is my highest spending customer", "top 5 customers by spend", "who are my best customers". Do NOT use get_new_vs_returning_customers for this — that tool only gives aggregate new-vs-returning totals, not a ranked list of individual customers.',
+          'List the store\'s customers ranked by total LIFETIME (all-time) spend, highest first — it has no date range — each with their name, order count, and total spend. Use this for ANY question about which customer(s) spend the most / have the highest lifetime value / are the biggest buyers, e.g. "who is my highest spending customer", "top 5 customers by spend", "who are my best customers". Do NOT use get_new_vs_returning_customers for this — that tool only gives aggregate new-vs-returning totals, not a ranked list of individual customers.',
         parameters: {
           type: 'object',
           properties: {
@@ -530,6 +531,33 @@ export const ASSISTANT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[
         },
       },
     },
+    {
+      type: 'function',
+      function: {
+        name: 'get_business_profile',
+        description:
+          'The merchant\'s own business: the company\'s name, legal name, country, VAT number, default currency, timezone, industry and size, and every store the company runs (name, currency, store email, whether it\'s active and takes bookings). Use for questions about the company or its stores, e.g. "what\'s my VAT number", "how many stores do we have", "what currency is the store in".',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_locations',
+        description:
+          'Every location of this store: shops, warehouses and the rest, each with its type, whether it\'s the default, whether online orders ship from it, whether it\'s active, and its address. Use for any question about the store\'s locations or branches, e.g. "what locations do we have", "where is our Abuja shop", "which location ships online orders".',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_team_members',
+        description:
+          'Everyone on the team: name, email, role (e.g. owner, manager, sales), whether they\'re active or removed, when they last logged in, the stores they can open and the locations they work at (their home location first). Use for questions about staff, roles or access, e.g. "who\'s on my team", "what role does Amaka have", "who works at the Lekki shop", "who are my managers".',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
   ];
 
 @Injectable()
@@ -552,6 +580,7 @@ export class AssistantToolsService {
     private readonly shippingOptions: ShippingOptionsService,
     private readonly tax: TaxService,
     private readonly storeCredit: StoreCreditService,
+    private readonly business: AssistantBusinessService,
   ) {}
 
   private toRange(range?: string) {
@@ -587,9 +616,18 @@ export class AssistantToolsService {
   ): T {
     if (!(from in obj)) return obj;
     const { [from]: value, ...rest } = obj as Record<string, unknown>;
+    // Postgres returns big sums as text ("84360000"); a number-only check
+    // let those through undivided, so kobo showed as naira, 100x too big
+    // (top customers, 2026-11-17).
+    const amount =
+      typeof value === 'string' &&
+      value.trim() !== '' &&
+      Number.isFinite(Number(value))
+        ? Number(value)
+        : value;
     return {
       ...rest,
-      [to]: typeof value === 'number' ? value / 100 : value,
+      [to]: typeof amount === 'number' ? amount / 100 : amount,
     } as T;
   }
 
@@ -856,9 +894,15 @@ export class AssistantToolsService {
           { storeId: scope.storeId, limit },
         );
 
-        return (rows as unknown as Record<string, unknown>[]).map((row) =>
-          this.divideAndRenameKey(row, 'totalSpendMinor', 'totalSpend'),
-        );
+        // Labelled, so the model can't present all-time spend as "this
+        // month" when that's what was asked (it did, 2026-11-17).
+        return {
+          period: 'all_time',
+          note: 'Lifetime spend and orders since each customer joined. NOT a date range: if a period was asked for, say these are all-time figures.',
+          customers: (rows as unknown as Record<string, unknown>[]).map((row) =>
+            this.divideAndRenameKey(row, 'totalSpendMinor', 'totalSpend'),
+          ),
+        };
       }
 
       case 'get_new_vs_returning_customers': {
@@ -977,6 +1021,15 @@ export class AssistantToolsService {
           limit,
         });
       }
+
+      case 'get_business_profile':
+        return this.business.businessProfile(scope.companyId);
+
+      case 'get_locations':
+        return this.business.locations(scope.companyId, scope.storeId);
+
+      case 'get_team_members':
+        return this.business.teamMembers(scope.companyId);
 
       case 'get_customer_store_credit': {
         return this.storeCredit.lookup(

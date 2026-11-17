@@ -18,6 +18,8 @@ import { AssistantToolsService } from './services/assistant-tools.service';
 import { AssistantChatService } from './services/assistant-chat.service';
 import { AssistantSessionService } from './services/assistant-session.service';
 import { AssistantSessionCronService } from './services/assistant-session.cron.service';
+import { AssistantContextService } from './services/assistant-context.service';
+import { AssistantBusinessService } from './services/assistant-business.service';
 import { AssistantLogService } from './services/assistant-log.service';
 import { SeoGenerationService } from './services/seo-generation.service';
 import { ProductContentGenerationService } from './services/product-content-generation.service';
@@ -46,6 +48,8 @@ import { CategoryContentGenerationService } from './services/category-content-ge
     AssistantChatService,
     AssistantSessionService,
     AssistantSessionCronService,
+    AssistantContextService,
+    AssistantBusinessService,
     AssistantLogService,
     SeoGenerationService,
     ProductContentGenerationService,

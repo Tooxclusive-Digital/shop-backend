@@ -40,6 +40,11 @@ const TOOL_PERMISSIONS: Record<string, string | null> = {
   get_shipping_options: 'shipping.zones.read',
   get_tax_rates: 'billing.taxes.read',
   get_customer_store_credit: 'customers.read',
+
+  // The business itself, with the same permissions as its settings pages
+  get_business_profile: 'settings.read',
+  get_locations: 'locations.read',
+  get_team_members: 'users.read',
 };
 
 export function canUseTool(name: string, permissions: string[]) {

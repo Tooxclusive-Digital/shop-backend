@@ -401,25 +401,26 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     },
   },
   {
-    id: 'cancel_or_refund_order',
-    title: 'Cancel an order or refund a customer',
+    id: 'cancel_order',
+    title: 'Cancel an order that has not been fulfilled (or delete a draft)',
     keywords: [
       'cancel order',
-      'refund order',
-      'refund customer',
-      'refund a payment',
-      'return money',
       'cancel a sale',
+      'cancel and refund',
+      'cancel paid order',
+      'void order',
+      'delete order',
+      'delete draft order',
     ],
     route: '/sales/orders',
     steps: [
-      'Go to Orders (/sales/orders) and open the order you want to cancel or refund.',
-      'In the "Actions" panel, click "Cancel & Refund" if the order has already been paid, or "Cancel Order" if it has not.',
-      "Read the confirmation dialog — it tells you exactly what will happen for that order's current status.",
-      'Confirm with "Yes, cancel & mark as refunded" (paid orders) or "Yes, cancel order".',
+      'Open the order from Orders (/sales/orders).',
+      'At the top, choose "Cancel & Refund" if it has been paid, or "Cancel Order" if not. When the order has several such actions they sit under "More actions".',
+      'Read the confirmation, which says what happens for this order, and confirm with "Yes, cancel & mark as refunded" (paid) or "Yes, cancel order".',
+      'A draft order is deleted instead: "Delete Order", then "Yes, delete order".',
     ],
     gotchas:
-      'There is NO standalone refund action — refunding is done by cancelling a paid order, which marks it as refunded. Crucially, this does NOT move any money: you must return the funds to the customer manually outside the system (bank transfer, your payment provider\'s dashboard, etc.). Cancelling also releases any reserved stock back to inventory. Cancel is only available while an order is pending payment, pending WhatsApp, lay-buy, paid, or awaiting dispatch — a draft order is deleted rather than cancelled, and an already-dispatched order cannot be cancelled from here. If the order is awaiting dispatch you can instead click "Cancel Dispatch Request" to call it back from the warehouse without cancelling the order itself.',
+      'Cancelling a paid order marks it refunded but does not move any money: return it to the customer yourself (bank transfer, cash, or your payment provider). Cancelling releases any reserved or held stock. Cancelling an order that is awaiting dispatch also cancels its dispatch request; to call it back from the warehouse without cancelling, use "Cancel Dispatch Request". A fulfilled order cannot be cancelled: use Refund or Return on it instead.',
   },
   {
     id: 'email_campaign',
@@ -1180,5 +1181,469 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     gotchas:
       'Store credit only shows when the sale or order has a customer who holds some. It can never pay more than is owed. The receipt for the rest of the payment shows the part "Paid with store credit".',
     mobile: { available: false },
+  },
+  // ── Orders: refunds and returns ─────────────────────────────────────
+  // Verified 2026-11-17 against admin src/features/orders (order-actions-
+  // card, start-return-sheet, process-return-client, order-returns-card).
+  {
+    id: 'refund_or_return_order',
+    title:
+      'Refund an order, or take items back (returns and exchanges), including till sales',
+    keywords: [
+      'refund',
+      'refund order',
+      'refund customer',
+      'refund a payment',
+      'refund till sale',
+      'refund pos sale',
+      'partial refund',
+      'return',
+      'returns',
+      'return item',
+      'customer returned',
+      'exchange',
+      'swap item',
+      'restock returned item',
+      'return money',
+    ],
+    route: '/sales/orders',
+    steps: [
+      'Open the order from Orders (/sales/orders). Refund and Return sit at the top of a fulfilled order; a till sale is fulfilled as soon as it is paid.',
+      'Everything is coming back and you need no line-by-line detail: press Refund and confirm "Yes, refund the whole order". The order is marked refunded and every item goes back into stock at the location it left from.',
+      'Only some items, or an exchange: press Return. In "Start a return" tick the items and quantities coming back, add a reason if you like, and press "Start return".',
+      'Once the items are back and checked, press Process on the return in the order\'s Returns card. For each line choose what happened to the item (Restock, with the location to restock to, Missing, Discard or Other) and what the customer gets (Refund, Store credit, Exchange or No payout; for Exchange pick the replacement item). Press "Confirm & process".',
+    ],
+    gotchas:
+      'Neither Refund nor Return moves money: pay the customer back yourself (cash from the till, a bank transfer or your payment provider), or choose Store credit so they spend it next time. Refund only works on a whole fulfilled order; once part of an order has been refunded, use Return for the rest. One return can be open at a time, and you need the refund permission. An order that has not been fulfilled yet is cancelled instead. The POS app can refund a whole till sale from its Orders screen.',
+    mobile: { available: false },
+  },
+
+  // ── Point of Sale: the web till (/sales/transaction) ────────────────
+  // Verified 2026-11-17 against admin src/features/pos (sales-transaction-
+  // client, complete-order-modal, sale-complete-modal, till-settings-
+  // modal, parked-sales-menu) and the shared item, price, discount and
+  // shipping modals. The Expo app has no till, hence mobile.available.
+  {
+    id: 'pos_how_it_works',
+    title: 'How the till (Point of Sale) works, start to finish',
+    keywords: [
+      'pos',
+      'point of sale',
+      'till',
+      'how does the pos work',
+      'how the till works',
+      'sell in store',
+      'sell in person',
+      'walk-in sale',
+      'counter sale',
+      'cashier',
+      'ring up a sale',
+      'in-store sale',
+      'make a sale',
+    ],
+    route: '/sales/transaction',
+    steps: [
+      'Open Point of Sale (/sales/transaction) from the sidebar. The sidebar narrows to icons to give the till room; "Show full menu" at its foot brings the full menu back.',
+      'Set the till up once with the ≡ button at the top left (Till settings): the location you sell from, whether tax is added and, on Enterprise, the order type.',
+      'Add items: tap a product tile, narrow the grid with the category chips, or type or scan a barcode, name or SKU into "Scan a barcode, or search products and SKU". An exact barcode or SKU match goes straight into the cart. The first tile, "Add Custom Item", sells something that is not in your catalogue.',
+      'Check the cart on the right: − and + change the quantity, the pencil changes the price for this sale and the bin removes the line. "Add Customer" puts a customer on the sale; without one it is a walk-in sale.',
+      'Add a discount or a shipping fee with the Discount and Shipping buttons under the cart if you need them.',
+      'Press "Complete Order", pick Cash, Card or Transfer (tick "Use store credit" first if the customer has some) and press "Confirm Payment of ₦…". The Sale Complete window shows the order and receipt numbers and has "Print receipt".',
+      'To serve someone else mid-sale, press Hold: the cart is parked and comes back from "Parked Sales".',
+    ],
+    gotchas:
+      "Every till sale becomes an order in Orders (/sales/orders), shown as Walk-in, and its payment appears in Payments (/sales/payments-received). The stock comes off the till's location, and items out of stock there are greyed out (except on Payment First). The till needs a plan that includes Point of Sale. There is also the SalesCenta POS app for tablets, which keeps selling when the internet drops.",
+    mobile: {
+      available: false,
+      gotchas:
+        'This app has no till. Sell at the counter from Point of Sale on the web admin (/sales/transaction), or with the SalesCenta POS app on a tablet.',
+    },
+  },
+  {
+    id: 'pos_add_items',
+    title:
+      'Add items at the till: tap, search, scan a barcode, or a custom item',
+    keywords: [
+      'scan barcode',
+      'barcode scanner',
+      'scan at till',
+      'search product at till',
+      'add item to sale',
+      'add to cart',
+      'custom item',
+      'item not in catalogue',
+      'sell something not listed',
+      'pos search',
+    ],
+    route: '/sales/transaction',
+    steps: [
+      'In Point of Sale (/sales/transaction), tap a product tile to add one to the cart; tap it again to add another.',
+      'Narrow the grid with the category chips across the top ("All Product" shows everything).',
+      'Or type into "Scan a barcode, or search products and SKU". With a USB or Bluetooth barcode scanner, just scan: an exact barcode or SKU match goes straight into the cart. If more than one product has that code, the till asks you to pick one.',
+      'For something that is not in your catalogue, tap "Add Custom Item" (the first tile), enter the Item name, Price and Quantity, and press "Add to order".',
+    ],
+    gotchas:
+      'A tile is greyed out when that item is out of stock at the till\'s location (Payment First on Enterprise lets you add it anyway). If a code matches nothing you see "No product has the code …": check the code on the product, or print labels from Barcodes (/barcodes). Custom items are not stock-tracked.',
+    mobile: { available: false },
+  },
+  {
+    id: 'pos_edit_cart',
+    title: 'Change a quantity or price, or remove an item, in the till cart',
+    keywords: [
+      'change price at till',
+      'edit price',
+      'override price',
+      'change quantity',
+      'remove item from cart',
+      'clear cart',
+      'till cart',
+      'review order',
+    ],
+    route: '/sales/transaction',
+    steps: [
+      'In the cart on the right of Point of Sale (/sales/transaction), use − and + on a line to change its quantity.',
+      'To sell at a different price, press the pencil on the line. "Edit Item Price" shows the original price; enter the new one and save. It applies to this sale only.',
+      'Press the bin on a line to remove it.',
+      'To start again, press Clear above the cart and confirm "Clear the cart?".',
+      'With more than five lines in the cart, a Review button appears beside "Complete Order" to check everything in one list before taking payment.',
+    ],
+    gotchas:
+      "A price change here never changes the product's price in your catalogue. Custom items have no pencil: remove and add them again to change the price.",
+    mobile: { available: false },
+  },
+  {
+    id: 'pos_customer',
+    title: 'Add a customer to a till sale',
+    keywords: [
+      'add customer to sale',
+      'customer at till',
+      'walk-in customer',
+      'new customer at till',
+      'attach customer pos',
+      'select customer pos',
+    ],
+    route: '/sales/transaction',
+    steps: [
+      'In Point of Sale (/sales/transaction), press "Add Customer" above the cart.',
+      'Type in "Type or Select Customer" to search your customers, then pick one.',
+      'Someone new? The "New Customer" link opens the new customer form (/customers/new) in a new tab. Save them there, come back to the till and search for them.',
+    ],
+    gotchas:
+      'A customer is optional: without one the sale is a walk-in. You need one for store credit (the "Use store credit" tick only shows for a customer who has some) and for the sale to show in their history. You can change the customer on the finished order later, from its page.',
+    mobile: { available: false },
+  },
+  {
+    id: 'pos_discount_shipping',
+    title: 'Give a discount or add a shipping fee at the till',
+    keywords: [
+      'discount at till',
+      'pos discount',
+      'percentage off',
+      'money off sale',
+      'shipping fee at till',
+      'delivery fee pos',
+      'add delivery charge',
+    ],
+    route: '/sales/transaction',
+    steps: [
+      'In Point of Sale (/sales/transaction), press Discount under the cart.',
+      'In "Apply Discount" choose the Discount type, Percentage or Amount, enter the value and apply it. It shows as its own line under the Subtotal; the × beside it removes it.',
+      'For delivery, press Shipping, enter the fee in "Edit Shipping Fee" and save. The × beside the Shipping line removes it.',
+    ],
+    gotchas:
+      'A percentage is worked out on the subtotal when you add it and kept as an amount, so add the discount last: items added afterwards do not raise it. You can add more than one discount. Coupon codes and loyalty points are not taken on the web till (the POS app can redeem loyalty points).',
+    mobile: { available: false },
+  },
+  {
+    id: 'pos_take_payment',
+    title:
+      'Take payment and finish a till sale (cash, card, transfer or store credit)',
+    keywords: [
+      'take payment',
+      'complete sale',
+      'complete order pos',
+      'checkout at till',
+      'pay at till',
+      'cash payment',
+      'card payment',
+      'pos machine',
+      'transfer payment',
+      'confirm payment',
+    ],
+    route: '/sales/transaction',
+    steps: [
+      'With the cart ready in Point of Sale (/sales/transaction), press "Complete Order".',
+      'The window shows the Amount to pay. If the customer has store credit, tick "Use store credit": it pays what it can and you choose how they pay the rest.',
+      'Pick the Payment method: Cash, Card (your own card machine) or Transfer.',
+      'Press "Confirm Payment of ₦…". The Sale Complete window shows the amount paid, the order number, the receipt number and "Print receipt". Press Done for the next sale.',
+    ],
+    gotchas:
+      'The web till takes the whole amount by one method (plus any store credit) and does not work out change. To take a deposit and leave a balance, use Payment First (Enterprise) or a manual order. Card records a payment made on your own card machine; the till does not charge cards itself. The payment shows in Payments (/sales/payments-received).',
+    mobile: { available: false },
+  },
+  {
+    id: 'pos_payment_first',
+    title:
+      'Payment First at the till: send to an invoice, take a deposit, hold stock (Enterprise)',
+    keywords: [
+      'payment first',
+      'stock first',
+      'order type',
+      'deposit at till',
+      'pay later at till',
+      'send to invoice',
+      'hold stock for customer',
+      'reserve stock',
+      'part payment pos',
+    ],
+    route: '/sales/transaction',
+    steps: [
+      'Open Till settings (the ≡ button at the top left of /sales/transaction), set Order type to Payment First and press Done. This browser remembers it for the store.',
+      'Build the cart as usual and press "Confirm Order".',
+      'Choose "Take payment" to take money now: enter the "Amount paid now" (all of it or a deposit; anything less shows the balance left on the invoice), pick Cash, Card or Transfer, and tick "Use store credit" if wanted. Or choose "Pay later": the order goes to its invoice unpaid.',
+      'Tick "Hold stock at <location>" to keep the items aside so they cannot be sold to anyone else before dispatch.',
+      'Press "Take ₦… and confirm" (or "Confirm order" when nothing is paid). With money taken, the Order Confirmed window shows the receipt, the balance due, whether stock is Held, and "Open invoice". With nothing taken you go straight to the invoice.',
+    ],
+    gotchas:
+      'Order type is on Enterprise only; every other plan is always Stock First (paid in full, goods handed over). On Payment First, items with no stock can still be added, since stock is checked at dispatch. Collect the balance later with "Record Payment" on the invoice (/sales/invoices). If the hold fails, or some items are short at the location, the till says so.',
+    mobile: { available: false },
+  },
+  {
+    id: 'pos_hold_sale',
+    title: 'Hold (park) a till sale and pick it up later',
+    keywords: [
+      'hold sale',
+      'park sale',
+      'parked sales',
+      'pause sale',
+      'resume sale',
+      'save cart for later',
+      'suspend sale',
+      'held sale',
+      'discard parked sale',
+    ],
+    route: '/sales/transaction',
+    steps: [
+      'In Point of Sale (/sales/transaction), press Hold above the cart. The cart is saved and cleared: "Sale held. Pick it up again from Parked Sales."',
+      'Serve the next customer as normal.',
+      'To go back to it, press "Parked Sales (n)" at the top and pick the sale. Each shows the customer (or Walk-in), how many items, when it was parked and the total.',
+      'If the cart already has items you are asked "Replace the sale in the cart?" first; hold that one too if you need it.',
+      'To throw a parked sale away, press the bin beside it and confirm "Discard this parked sale?".',
+    ],
+    gotchas:
+      'Up to 20 sales can be parked at once. They are kept in this browser, for this store and location: another computer, the POS app or another location will not see them. Parking a sale does not reserve its stock.',
+    mobile: { available: false },
+  },
+  {
+    id: 'pos_till_settings',
+    title: 'Till settings: location, tax and order type',
+    keywords: [
+      'till settings',
+      'pos settings',
+      'till location',
+      'change till location',
+      'sell from another location',
+      'tax at till',
+      'vat at till',
+      'turn off tax pos',
+    ],
+    route: '/sales/transaction',
+    steps: [
+      'In Point of Sale (/sales/transaction), press the ≡ button at the top left to open Till settings.',
+      'Location: pick the shop you are selling from. It only shows when you work at more than one; changing it also changes where you are working across the admin.',
+      'Tax: "Apply <tax> (<rate>%)" adds your store\'s tax on top of prices; "No tax" sells without it. If it says "No tax set up", add a tax in Tax Settings (/settings/tax-settings) first.',
+      'Order type (Enterprise only): Stock First or Payment First.',
+      'Press Done.',
+    ],
+    gotchas:
+      'The till only lists shops (store or retail locations); a store with no shop sells from its warehouse instead. "You don\'t work at a location in this store" means you are not assigned to one: ask an owner or admin to add you in Team & Access Control (/settings/access-control). Tax and order type are remembered per browser for each store. Switching location empties the cart and shows that location\'s parked sales.',
+    mobile: { available: false },
+  },
+  {
+    id: 'pos_receipt',
+    title: 'Print, reprint or email a receipt for a sale',
+    keywords: [
+      'print receipt',
+      'reprint receipt',
+      'receipt',
+      'till receipt',
+      'pos receipt',
+      'email receipt',
+      'send receipt',
+      'receipt number',
+    ],
+    route: '/sales/payments-received',
+    steps: [
+      'Right after a till sale, press "Print receipt" in the Sale Complete window. It opens the receipt to print or save.',
+      'Later: open the order from Orders (/sales/orders) and press the receipt button beside the payment in its Payments card ("Print receipt").',
+      'Or find the payment in Payments (/sales/payments-received), where each payment can print its receipt or email it to the customer.',
+    ],
+    gotchas:
+      'A receipt belongs to a payment, so a sale with nothing paid yet (Payment First with Pay later) has an invoice instead. On the POS app, the sale\'s result screen has "Open receipt" and, when the customer has an email address, "Email receipt".',
+  },
+  {
+    id: 'pos_find_till_sales',
+    title: 'Find till sales and see what the till took today',
+    keywords: [
+      'till sales',
+      'pos sales',
+      'today sales at till',
+      'end of day',
+      'till takings',
+      'cash up',
+      'daily sales pos',
+      'walk-in orders',
+      'find a till sale',
+    ],
+    route: '/sales/orders',
+    steps: [
+      'Open Orders (/sales/orders) and set the channel filter ("All channels") to Walk-in to list till sales. Open one to see its items, payments and receipt.',
+      "For the money taken, open Payments (/sales/payments-received) and look at the day's payments and their methods.",
+      "On the POS app, the Orders screen shows today's Total Sales, the split by payment method and a search to find any order.",
+    ],
+    gotchas:
+      "Walk-in covers till sales and manual orders marked Walk-in. I can also pull today's sales by channel or the latest payments for you.",
+  },
+
+  // ── The SalesCenta POS app (tablets) ────────────────────────────────
+  // Verified 2026-11-17 against mobile/pos on feat/pos-offline-mode, the
+  // branch its builds ship from. Answers for any channel: it's a separate
+  // app, so there's no Expo-app variant.
+  {
+    id: 'pos_app_sign_in',
+    title: 'Get started with the SalesCenta POS app (sign in and set up)',
+    keywords: [
+      'pos app',
+      'download pos app',
+      'install pos',
+      'tablet pos',
+      'ipad pos',
+      'android pos',
+      'sign in pos app',
+      'log in to pos',
+      'pos login',
+    ],
+    route: '/sales/transaction',
+    steps: [
+      'Install the SalesCenta POS app on the tablet (iPad or Android tablet).',
+      'Open it, press "Sign in" and enter your Email Address and Password (the same as for the admin). Tick "Keep me logged in" to stay signed in.',
+      'Open Settings and check the Store (when you have more than one), the Fulfilment Location you sell from, Tax and, on Enterprise, the Order Type.',
+      'Go to Sell and start ringing up sales.',
+    ],
+    gotchas:
+      'The app needs a plan that includes Point of Sale; otherwise it says "Point of Sale isn\'t available for this account." An account with two-factor authentication turned on cannot sign in to the POS app (it says to log in from the admin instead): that account can use the web till (/sales/transaction). The app is made for tablets in landscape.',
+  },
+  {
+    id: 'pos_app_sell',
+    title: 'Make a sale on the POS app',
+    keywords: [
+      'pos app sale',
+      'sell on pos app',
+      'pos app checkout',
+      'tablet till',
+      'complete sale pos app',
+      'cash change',
+      'change due',
+      'pos app discount',
+      'redeem loyalty points at till',
+      'pos app customer',
+    ],
+    route: '/sales/transaction',
+    steps: [
+      'On Sell, tap products to add them (the chips narrow by category). "Search products..." finds by name, SKU or barcode; "Add Custom Item" sells something not in your catalogue (Item name and Price).',
+      'In the cart, − and + change quantities and each line can be removed. "Add Customer" lets you search by name, email or phone, or "Add new customer" (First name, Last name, Phone, Email).',
+      'Add a Discount (Amount or Percentage; on the Loyalty tab a customer with points can "Redeem Points") or Shipping if needed.',
+      'Press "Complete Sale — ₦…" and choose Cash, POS Machine or Transfer. For cash, type the cash received or tap a quick amount and the change shows. Add a note if you like, then complete the sale.',
+      'The "Sale complete" screen shows how it was paid, the change, and the order and receipt numbers. "Open receipt" opens it to print or share; "Email receipt" sends it when the customer has an email. Press "New sale" for the next one.',
+    ],
+    gotchas:
+      'If items are short at the fulfilment location, the button reads "⚠ Stock issue"; tap it to see which. The app has no camera scanner: type the barcode into search. On Payment First (Enterprise) the button reads "Send to Invoice — ₦…" and the sale goes to an invoice to be paid later. One discount per sale: a new one replaces the old.',
+  },
+  {
+    id: 'pos_app_hold_sale',
+    title: 'Hold a sale on the POS app and resume it',
+    keywords: [
+      'hold sale pos app',
+      'park sale app',
+      'parked sales app',
+      'held sales',
+      'resume sale app',
+    ],
+    route: '/sales/transaction',
+    steps: [
+      'With items in the cart on Sell, press Hold. The sale goes to Parked Sales and the cart clears.',
+      'To pick it up, open Parked Sales (its badge shows how many are waiting) and tap the sale. If the cart has items you are asked "Replace current sale?".',
+      'To throw one away, use its discard button and confirm "Discard parked sale?".',
+    ],
+    gotchas:
+      'Up to 20 sales can be parked. They stay on that tablet: another till, or the web till, cannot see them.',
+  },
+  {
+    id: 'pos_app_offline',
+    title: 'Sell offline on the POS app (no internet)',
+    keywords: [
+      'offline',
+      'no internet',
+      'sell offline',
+      'internet down',
+      'network down',
+      'offline mode',
+      'connection lost',
+      'sync',
+      'sales waiting to sync',
+    ],
+    route: '/sales/transaction',
+    steps: [
+      'Keep selling as normal when the connection drops. The banner says "No connection — sales are being recorded and will sync automatically".',
+      'Each sale made offline is saved on the tablet, and its result screen says "Sale recorded": the receipt is ready once it syncs.',
+      'When the connection is back the app sends the waiting sales by itself ("Syncing N sales…"). If some are still waiting, tap "N sales waiting to sync — tap to retry now".',
+    ],
+    gotchas:
+      'Offline sales get their order and receipt numbers when they sync, and only then show in Orders on the admin. Products, prices and stock come from the copy the tablet last downloaded (it refreshes every 15 minutes while online). If the server turns a sale down while online, it is not queued: the app shows the reason. The web till needs a connection.',
+  },
+  {
+    id: 'pos_app_settings',
+    title: 'POS app settings: store, fulfilment location, tax and order type',
+    keywords: [
+      'pos app settings',
+      'fulfilment location',
+      'fulfillment location',
+      'change location pos app',
+      'switch store pos',
+      'tax on pos app',
+      'no tax pos app',
+    ],
+    route: '/sales/transaction',
+    steps: [
+      'Open Settings in the POS app.',
+      'Store: shown when you have more than one; pick the one you are selling for.',
+      'Fulfilment Location: the location whose stock the till sells from.',
+      'Tax: "Apply <tax>" adds your store\'s tax; "No tax" sells without it.',
+      'Order Type (Enterprise only): "Stock first" (paid at the counter, goods handed over now) or "Payment first" (sent to an invoice, paid later).',
+    ],
+    gotchas:
+      'Empty the cart first: with items in it the app says "Cart not empty". Until a location is chosen, Sell shows "No location selected". On a tablet the store and location also sit at the foot of the side menu for a quick switch.',
+  },
+  {
+    id: 'pos_app_orders',
+    title: "See today's sales, and find or refund an order, on the POS app",
+    keywords: [
+      'pos app orders',
+      'today screen',
+      'today sales app',
+      'find order pos app',
+      'refund on pos app',
+      'reprint receipt app',
+      'total sales today',
+    ],
+    route: '/sales/orders',
+    steps: [
+      'Open Orders in the POS app. Today shows Total Sales, the split by payment method and a breakdown of completed, pending and cancelled orders.',
+      'To find any order, use "Find an order" and search by order number, customer or address.',
+      'Tap an order to see its items and totals; "Receipt" opens its receipt.',
+      'For a fulfilled sale, "Refund" asks "Refund this sale?": it marks the order refunded and returns its items to stock.',
+    ],
+    gotchas:
+      'Refunding does not move money: pay the customer back yourself (cash from the till or a transfer). The app refunds whole sales only; for part of a sale or an exchange, use Return on the order in the admin (/sales/orders).',
   },
 ];

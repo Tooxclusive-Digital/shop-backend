@@ -134,7 +134,7 @@ export class AgentToolsService {
     const query = text(args.query, 100);
     const maxPrice = Number(args.maxPrice);
     const under = Number.isFinite(maxPrice) && maxPrice > 0 ? maxPrice : null;
-    if (!query && !under) return { error: 'Say what to look for.' };
+    // No words and no ceiling: what the shop sells, for "what do you sell?".
     const limit = clamp(args.limit, 1, 10, 5);
     // With a price ceiling, look wider and keep what fits under it.
     const found = await this.listCards(scope, query, under ? 40 : limit);
@@ -148,7 +148,9 @@ export class AgentToolsService {
           products: [],
           note: under
             ? `Nothing${query ? ` matching "${query}"` : ''} under ${money(under, await this.products.getStoreCurrency(scope.storeId))}.`
-            : `Nothing in the shop matches "${query}".`,
+            : query
+              ? `Nothing in the shop matches "${query}".`
+              : 'The shop has no products on its website yet.',
         };
   }
 
@@ -161,6 +163,14 @@ export class AgentToolsService {
       scope.storeId,
     )) as Array<{ name: string; slug: string }>;
     const collections = all.map((c) => ({ name: c.name, slug: c.slug }));
+    // A shop without collections still sells things: list them, so "what
+    // do you sell?" isn't answered with "no categories".
+    if (!collections.length) {
+      const products = (
+        await this.listCards(scope, '', clamp(args.limit, 1, 10, 6))
+      ).map(({ amount: _amount, ...card }) => card);
+      return { collections: [], products };
+    }
 
     const wanted = text(args.collection, 100).toLowerCase();
     const match = wanted
@@ -341,7 +351,7 @@ export class AgentToolsService {
   // ── The shop ─────────────────────────────────────────────────────────
 
   private async storeInfo(scope: AgentToolScope) {
-    const [store, website, methods, footer, agent, currency, delivery] =
+    const [store, website, methods, footer, agent, currency, delivery, pickup] =
       await Promise.all([
         this.stores.getStoreById(scope.companyId, scope.storeId),
         this.storeUrl(scope),
@@ -350,6 +360,7 @@ export class AgentToolsService {
         this.settings.get(scope.companyId, scope.storeId),
         this.products.getStoreCurrency(scope.storeId),
         this.shipping.listForState(scope.companyId, scope.storeId),
+        this.pickup.listStorefront(scope.companyId, scope.storeId),
       ]);
 
     const contactLines = Array.isArray(footer?.contacts?.lines)
@@ -408,6 +419,17 @@ export class AgentToolsService {
               ...(o.freeShippingThreshold != null
                 ? { freeOver: money(o.freeShippingThreshold, currency) }
                 : {}),
+            })),
+          }
+        : {}),
+      // Where customers can collect, for "where are you?" and pickup.
+      ...(pickup.length
+        ? {
+            pickupPoints: pickup.slice(0, 6).map((p) => ({
+              name: p.name,
+              address: [p.address1, p.address2].filter(Boolean).join(', '),
+              state: p.state,
+              ...(p.instructions ? { instructions: p.instructions } : {}),
             })),
           }
         : {}),

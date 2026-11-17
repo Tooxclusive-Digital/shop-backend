@@ -169,7 +169,16 @@ function setup(
     {} as any,
     settings as any,
   );
-  return { service, db, products, customers, carts, stores, shipping };
+  return {
+    service,
+    db,
+    products,
+    customers,
+    carts,
+    stores,
+    shipping,
+    pickup,
+  };
 }
 
 const guest: AgentToolScope = {
@@ -221,6 +230,17 @@ describe('AgentToolsService', () => {
       });
       expect(result.products[0]).not.toHaveProperty('amount');
       noCounts(result);
+    });
+
+    it('lists what the shop sells when asked for nothing in particular', async () => {
+      const { service, products } = setup();
+      const result: any = await service.runTool('search_products', {}, guest);
+      expect(products.listProducts).toHaveBeenCalledWith(
+        'c1',
+        's1',
+        expect.objectContaining({ search: '' }),
+      );
+      expect(result.products[0].name).toBe('Black Sneakers');
     });
 
     it('keeps only what fits under a price', async () => {
@@ -403,7 +423,18 @@ describe('AgentToolsService', () => {
 
   describe('the shop', () => {
     it("gives the shop's payment details and the merchant's own rules", async () => {
-      const { service } = setup({ knowledge: 'Returns within 7 days.' });
+      const { service, pickup } = setup({
+        knowledge: 'Returns within 7 days.',
+      });
+      pickup.listStorefront.mockResolvedValueOnce([
+        {
+          name: 'Lekki showroom',
+          address1: '12 Admiralty Way',
+          address2: null,
+          state: 'Lagos',
+          instructions: null,
+        },
+      ] as any);
       const result: any = await service.runTool('get_store_info', {}, guest);
       expect(result).toMatchObject({
         name: 'Ivory Lane',
@@ -411,6 +442,10 @@ describe('AgentToolsService', () => {
         contact: ['+234 801 234 5678'],
         shopRules: 'Returns within 7 days.',
       });
+      // Pickup addresses, for "where is your warehouse?".
+      expect(result.pickupPoints).toEqual([
+        { name: 'Lekki showroom', address: '12 Admiralty Way', state: 'Lagos' },
+      ]);
       // Delivery at a glance, for "is delivery free?" before a state.
       expect(result.delivery[0]).toMatchObject({
         name: 'Abuja express',

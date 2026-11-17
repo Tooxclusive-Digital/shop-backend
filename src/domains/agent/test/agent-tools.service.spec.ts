@@ -6,6 +6,7 @@ import {
   AgentToolsService,
   AgentToolScope,
   pickVariant,
+  searchWords,
 } from '../services/agent-tools.service';
 
 const SHOP = 'https://ivorylane.example';
@@ -212,6 +213,62 @@ describe('AgentToolsService', () => {
         link: `${SHOP}/products/black-sneakers`,
       });
       noCounts(result);
+    });
+
+    it('finds "beds" when the product is called "Oak king bed"', async () => {
+      const { service, products } = setup();
+      const bed = {
+        ...listRow,
+        id: 'p2',
+        name: 'Oak king bed',
+        slug: 'oak-king-bed',
+      };
+      products.listProducts.mockImplementation((async (
+        _c: string,
+        _s: string,
+        q: { search: string },
+      ) => (q.search === 'bed' ? [bed] : [])) as any);
+      const result: any = await service.runTool(
+        'search_products',
+        { query: 'beds' },
+        guest,
+      );
+      expect(result.products.map((p: any) => p.name)).toEqual(['Oak king bed']);
+    });
+
+    it('ranks products matching more of the words first', async () => {
+      const { service, products } = setup();
+      const sneakers = {
+        ...listRow,
+        id: 'a',
+        name: 'White sneakers',
+        slug: 'white-sneakers',
+      };
+      const black = {
+        ...listRow,
+        id: 'b',
+        name: 'Black sneakers',
+        slug: 'black-sneakers',
+      };
+      products.listProducts.mockImplementation((async (
+        _c: string,
+        _s: string,
+        q: { search: string },
+      ) =>
+        q.search === 'sneaker'
+          ? [sneakers, black]
+          : q.search === 'black'
+            ? [black]
+            : []) as any);
+      const result: any = await service.runTool(
+        'search_products',
+        { query: 'black sneakers' },
+        guest,
+      );
+      expect(result.products.map((p: any) => p.name)).toEqual([
+        'Black sneakers',
+        'White sneakers',
+      ]);
     });
 
     it("gives no link when the store has no website, and doesn't invent one", async () => {
@@ -427,6 +484,20 @@ describe('AgentToolsService', () => {
         guest,
       ),
     ).toEqual({ handedOver: true, reason: 'Wants a refund for order 1042' });
+  });
+});
+
+describe('searchWords', () => {
+  it('keeps the words worth searching, in the singular', () => {
+    expect(searchWords('Do you have any beds?')).toEqual(['bed']);
+    expect(searchWords("Kids' shoes and dresses")).toEqual([
+      'kid',
+      'shoe',
+      'dress',
+    ]);
+    expect(searchWords('black sneakers')).toEqual(['black', 'sneaker']);
+    expect(searchWords('glass')).toEqual(['glass']);
+    expect(searchWords('accessories')).toEqual(['accessory']);
   });
 });
 

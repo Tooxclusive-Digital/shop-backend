@@ -242,6 +242,17 @@ describe('AgentToolsService', () => {
       expect(none.note).toMatch(/under ₦20,000/);
     });
 
+    it('searches what shops call it too: "beddings" for a bedsheet set', async () => {
+      const { service, products } = setup();
+      await service.runTool('search_products', { query: 'beddings' }, guest);
+      const searched = products.listProducts.mock.calls.map(
+        (c: any[]) => c[2].search,
+      );
+      expect(searched).toEqual(
+        expect.arrayContaining(['beddings', 'bedding', 'bedsheet']),
+      );
+    });
+
     it('finds "beds" when the product is called "Oak king bed"', async () => {
       const { service, products } = setup();
       const bed = {

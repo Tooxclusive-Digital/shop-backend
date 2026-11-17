@@ -37,6 +37,11 @@ import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module
     AgentTryService,
     AgentOverviewService,
   ],
-  exports: [AgentSettingsService, AgentToolsService, AgentTryService],
+  exports: [
+    AgentSettingsService,
+    AgentToolsService,
+    AgentTryService,
+    AgentOverviewService,
+  ],
 })
 export class AgentModule {}

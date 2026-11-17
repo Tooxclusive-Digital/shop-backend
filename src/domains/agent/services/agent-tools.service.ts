@@ -136,14 +136,29 @@ export class AgentToolsService {
     const under = Number.isFinite(maxPrice) && maxPrice > 0 ? maxPrice : null;
     // No words and no ceiling: what the shop sells, for "what do you sell?".
     const limit = clamp(args.limit, 1, 10, 5);
-    // With a price ceiling, look wider and keep what fits under it.
+    // With a price ceiling, look wider and keep what fits under it. Words
+    // that match nothing under it ("living room") fall back to the shop's
+    // products under it.
     const found = await this.listCards(scope, query, under ? 40 : limit);
-    const products = (
+    let products = (
       under ? found.filter((p) => p.amount <= under) : found
     ).slice(0, limit);
+    const widened = !!(under && query && !products.length);
+    if (widened) {
+      products = (await this.listCards(scope, '', 40))
+        .filter((p) => p.amount <= under)
+        .slice(0, limit);
+    }
     const cards = products.map(({ amount: _amount, ...card }) => card);
     return cards.length
-      ? { products: cards }
+      ? {
+          products: cards,
+          ...(widened
+            ? {
+                note: `Nothing matched "${query}" under that price; these are the shop's products under it.`,
+              }
+            : {}),
+        }
       : {
           products: [],
           note: under
@@ -163,13 +178,20 @@ export class AgentToolsService {
       scope.storeId,
     )) as Array<{ name: string; slug: string }>;
     const collections = all.map((c) => ({ name: c.name, slug: c.slug }));
-    // A shop without collections still sells things: list them, so "what
-    // do you sell?" isn't answered with "no categories".
+    // A shop without collections still sells things: search for what was
+    // asked ("sofas"), or list the shop, so the answer isn't "we have none".
     if (!collections.length) {
+      const asked = text(args.collection, 100);
       const products = (
-        await this.listCards(scope, '', clamp(args.limit, 1, 10, 6))
+        await this.listCards(scope, asked, clamp(args.limit, 1, 10, 6))
       ).map(({ amount: _amount, ...card }) => card);
-      return { collections: [], products };
+      return {
+        collections: [],
+        products,
+        note: asked
+          ? `The shop has no collections; these are the products matching "${asked}".`
+          : 'The shop has no collections; these are some of its products.',
+      };
     }
 
     const wanted = text(args.collection, 100).toLowerCase();

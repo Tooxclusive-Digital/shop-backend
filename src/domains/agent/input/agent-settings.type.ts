@@ -68,3 +68,6 @@ export type SaveAgentSettingsInput = {
   knowledge?: string;
   dailyCreditLimit?: number | null;
 };
+
+/** The longest "What [name] should know" can be, in characters. */
+export const AGENT_KNOWLEDGE_MAX = 8000;

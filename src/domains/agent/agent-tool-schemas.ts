@@ -12,21 +12,26 @@ export const AGENT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[] =
       function: {
         name: 'search_products',
         description:
-          'Find products the shop sells by what the customer asked for: a name, a kind of item, a colour or a brand. Returns each match with its price (and the old price when on sale), whether it is in stock, its options such as sizes and colours, and a link to it on the shop website. ALWAYS look a product up before saying anything about its price, stock or options.',
+          'Find products the shop sells by what the customer asked for: a name, a kind of item, a colour or a brand, optionally under a price. Returns each match with its price (and the old price when on sale), whether it is in stock, a line about it, each option (size, colour) with its own price and stock, and a link to it on the shop website. ALWAYS look a product up before saying anything about its price, stock or options, and quote the price and stock of the option the customer asked about.',
         parameters: {
           type: 'object',
           properties: {
             query: {
               type: 'string',
               description:
-                'What to look for, in a few words, e.g. "black sneakers" or "ankara gown".',
+                'What to look for, in a few words, e.g. "black sneakers" or "ankara gown". Leave it empty to list what the shop sells, for "what do you sell?".',
             },
             limit: {
               type: 'integer',
               description: 'How many products, 1 to 10. Default 5.',
             },
+            maxPrice: {
+              type: 'number',
+              description:
+                'Only products at or under this price, in the shop currency, e.g. 100000 for "under 100k". The query can be left empty with it, for "anything under 20k?".',
+            },
           },
-          required: ['query'],
+          required: [],
         },
       },
     },
@@ -106,7 +111,7 @@ export const AGENT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[] =
             state: {
               type: 'string',
               description:
-                'The state or region, e.g. "Lagos", "FCT", "Rivers".',
+                'The state or region, e.g. "Lagos", "FCT", "Rivers". A city or area works too ("Ibadan", "Lekki").',
             },
           },
           required: ['state'],

@@ -21,6 +21,10 @@ import { SeoGenerationService } from './seo-generation.service';
 import { HOW_TO_GUIDES } from '../data/how-to-guides';
 import { AssistantBusinessService } from './assistant-business.service';
 import {
+  AssistantRecordsService,
+  RECORD_TOOL_SCHEMAS,
+} from './assistant-records.service';
+import {
   REPORT_RANGES,
   REPORT_ROWS_DEFAULT,
   REPORT_ROWS_MAX,
@@ -52,6 +56,9 @@ export type ToolScope = {
   /** The person's permissions, for tools checked per item (run_report).
    * From the signed turn context; without them those tools refuse. */
   permissions?: string[];
+  /** The person asking, from the signed turn context: order tools see
+   * only their locations' orders, like the Orders page. */
+  userId?: string;
 };
 
 const RANGE_PRESETS: Preset[] = [
@@ -601,6 +608,7 @@ export const ASSISTANT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[
         parameters: { type: 'object', properties: {} },
       },
     },
+    ...RECORD_TOOL_SCHEMAS,
   ];
 
 @Injectable()
@@ -626,6 +634,7 @@ export class AssistantToolsService {
     private readonly business: AssistantBusinessService,
     private readonly reportRunner: ReportRunnerService,
     private readonly subscriptions: CompanySubscriptionsService,
+    private readonly records: AssistantRecordsService,
   ) {}
 
   // Mobile app callers get app-specific steps where they exist; web-only
@@ -1503,6 +1512,11 @@ export class AssistantToolsService {
       }
 
       default:
+        if (this.records.handles(name)) {
+          return this.records.run(name, args, scope, (preset) =>
+            this.toRange(preset),
+          );
+        }
         return { error: `Unknown tool: ${name}` };
     }
   }

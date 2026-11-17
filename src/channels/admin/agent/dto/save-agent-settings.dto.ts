@@ -1,4 +1,8 @@
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -9,13 +13,30 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 import {
+  AGENT_CHANNELS,
   AGENT_PERSONAS,
   AGENT_TONES,
+  type AgentChannel,
   type AgentPersona,
   type AgentTone,
 } from 'src/domains/agent/input/agent-settings.type';
+
+class AgentSellingDto {
+  @IsOptional() @IsBoolean() checkoutLinks?: boolean;
+  @IsOptional() @IsBoolean() payInChat?: boolean;
+  @IsOptional() @IsBoolean() helpMeChoose?: boolean;
+  @IsOptional() @IsBoolean() askContact?: boolean;
+  @IsOptional() @IsBoolean() negotiate?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  negotiateFloorPercent?: number;
+}
 
 export class SaveAgentSettingsDto {
   @IsUUID()
@@ -56,6 +77,17 @@ export class SaveAgentSettingsDto {
   @IsString()
   @MaxLength(40)
   ownerReference?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(AGENT_CHANNELS.length)
+  @IsIn(AGENT_CHANNELS, { each: true })
+  channels?: AgentChannel[];
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AgentSellingDto)
+  selling?: AgentSellingDto;
 
   @IsOptional()
   @IsString()

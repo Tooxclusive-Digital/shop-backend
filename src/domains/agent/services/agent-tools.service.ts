@@ -39,6 +39,8 @@ export type AgentToolScope = {
 // The same window as the abandoned-cart reminder's link.
 const CHECKOUT_LINK_TTL_MS = 48 * 60 * 60 * 1000;
 const MAX_CHECKOUT_ITEMS = 10;
+/** Where a checkout link goes in a Try reply; no cart is made in Try. */
+export const TRY_CHECKOUT_LINK = '[checkout link]';
 const MAX_VARIANTS_SHOWN = 30;
 const DESCRIPTION_CHARS = 600;
 
@@ -491,13 +493,10 @@ export class AgentToolsService {
 
     // Trying it in the admin makes no cart: a real one would show among
     // the store's abandoned carts and could email the customer played.
+    // A placeholder stands where the link goes, so the reply reads exactly
+    // as a customer would get it.
     if (scope.mode === 'try') {
-      return {
-        ...summary,
-        link: null,
-        tryNote:
-          'This is a test, so no cart was made. A real customer would get a link here that opens this cart on the website to pay.',
-      };
+      return { ...summary, link: TRY_CHECKOUT_LINK };
     }
 
     const base = await this.storeUrl(scope);

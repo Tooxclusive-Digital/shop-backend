@@ -27,6 +27,32 @@ describe('Zuri tool access', () => {
     );
   });
 
+  it('offers run_report with only the reports a role may run, and not at all to a role with none', () => {
+    const reportsIn = (role: string) => {
+      const tool = toolsFor(DefaultRolePermissions[role]).find(
+        (t) => t.type === 'function' && t.function.name === 'run_report',
+      );
+      return tool && tool.type === 'function'
+        ? ((tool.function.parameters as any).properties.report.enum as string[])
+        : null;
+    };
+    // An inventory manager holds reports.inventory: stock reports, not money.
+    const inventory = reportsIn('inventory_manager')!;
+    expect(inventory).toContain('stock_valuation');
+    expect(inventory).not.toContain('profit_and_loss');
+    // A manager holds reports.read: everything.
+    expect(reportsIn('manager')).toEqual(
+      expect.arrayContaining([
+        'profit_and_loss',
+        'stock_valuation',
+        'sales_by_item',
+      ]),
+    );
+    // Sales has no report permission.
+    expect(reportsIn('sales')).toBeNull();
+    expect(canUseTool('run_report', DefaultRolePermissions.sales)).toBe(false);
+  });
+
   it('refuses a tool nobody has listed', () => {
     expect(canUseTool('get_everything', DefaultRolePermissions.owner)).toBe(
       false,

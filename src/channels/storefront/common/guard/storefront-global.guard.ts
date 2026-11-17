@@ -4,6 +4,7 @@ import { CartTokenGuard } from './cart-token.guard';
 import { CustomerJwtGuard } from './customer-jwt.guard';
 import { StorefrontGuard } from './storefront.guard';
 import { CustomerPrimaryGuard } from './customer-primary.guard';
+import { OptionalCustomerGuard } from './optional-customer.guard';
 
 @Global()
 @Module({
@@ -13,6 +14,7 @@ import { CustomerPrimaryGuard } from './customer-primary.guard';
     CustomerJwtGuard,
     StorefrontGuard,
     CustomerPrimaryGuard,
+    OptionalCustomerGuard,
   ],
   exports: [
     CartTokenGuard,
@@ -20,6 +22,7 @@ import { CustomerPrimaryGuard } from './customer-primary.guard';
     StorefrontGuard,
     JwtModule,
     CustomerPrimaryGuard,
+    OptionalCustomerGuard,
   ],
 })
 export class StorefrontGuardsModule {}

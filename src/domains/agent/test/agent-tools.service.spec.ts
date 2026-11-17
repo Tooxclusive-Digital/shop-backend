@@ -63,11 +63,24 @@ function setup(
     product?: Record<string, unknown> | null;
     storeUrl?: string | null;
     knowledge?: string;
+    /** What each db.select() returns, in order. */
+    selects?: unknown[];
   } = {},
 ) {
   const where = jest.fn(async () => undefined);
+  const selects = [...(opts.selects ?? [])];
+  const read = () => {
+    const q: any = {};
+    for (const m of ['from', 'leftJoin', 'innerJoin', 'where', 'limit']) {
+      q[m] = jest.fn(() => q);
+    }
+    const result = selects.shift() ?? [];
+    q.then = (ok: any, fail: any) => Promise.resolve(result).then(ok, fail);
+    return q;
+  };
   const db = {
     update: jest.fn(() => ({ set: jest.fn(() => ({ where })) })),
+    select: jest.fn(read),
   };
   const products = {
     listProducts: jest.fn(async () => [listRow]),
@@ -405,6 +418,61 @@ describe('AgentToolsService', () => {
       );
       expect(shipping.listForState).toHaveBeenCalledWith('c1', 's1', 'Osun');
       expect(result.state).toBe('Osun');
+    });
+  });
+
+  describe("a guest's order", () => {
+    const order = {
+      id: 'o1',
+      orderNumber: 'ORD-000015',
+      status: 'paid',
+      total: '450000.00',
+      currency: 'NGN',
+      createdAt: new Date('2026-11-15T10:00:00Z'),
+      shippingAddress: {
+        phone: '+234 803 777 0142',
+        address1: '12 Admiralty Way',
+      },
+      billingAddress: null,
+      customerPhone: null,
+    };
+
+    it('shows it when the number and the phone on it both match', async () => {
+      const { service } = setup({
+        selects: [[order], [{ name: 'Oak bed frame (Queen)', quantity: 1 }]],
+      });
+      const result: any = await service.runTool(
+        'get_order_status',
+        { orderNumber: '15', phone: '08037770142' },
+        guest,
+      );
+      expect(result).toEqual({
+        found: true,
+        number: 'ORD-000015',
+        status: 'paid',
+        placed: '2026-11-15',
+        total: '₦450,000',
+        items: ['1 × Oak bed frame (Queen)'],
+      });
+      // Never the address.
+      expect(JSON.stringify(result)).not.toMatch(/Admiralty/);
+    });
+
+    it('says the same thing for a wrong phone as for no order', async () => {
+      const wrongPhone = setup({ selects: [[order]] });
+      const noOrder = setup({ selects: [[]] });
+      const a: any = await wrongPhone.service.runTool(
+        'get_order_status',
+        { orderNumber: 'ORD-000015', phone: '08030000000' },
+        guest,
+      );
+      const b: any = await noOrder.service.runTool(
+        'get_order_status',
+        { orderNumber: 'ORD-999999', phone: '08037770142' },
+        guest,
+      );
+      expect(a).toEqual(b);
+      expect(a.found).toBe(false);
     });
   });
 

@@ -1,5 +1,5 @@
 {
-  "id": "9f8d3370-eb77-41b9-adc3-1ef32a4ade29",
+  "id": "17d9612b-2ab3-4088-950e-d1f1ef192d44",
   "prevId": "d4582be7-959e-4cc5-aa4e-5681e3d5a31d",
   "version": "7",
   "dialect": "postgresql",
@@ -28077,6 +28077,26 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'warm'"
+        },
+        "voice": {
+          "name": "voice",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "greeting": {
+          "name": "greeting",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "owner_reference": {
+          "name": "owner_reference",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'the team'"
         },
         "knowledge": {
           "name": "knowledge",

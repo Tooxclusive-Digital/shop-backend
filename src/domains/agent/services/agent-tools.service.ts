@@ -663,7 +663,10 @@ export class AgentToolsService {
     query: string,
     limit: number,
   ): Promise<Array<{ id: string; name: string; slug: string }>> {
-    const words = searchWords(query);
+    // The customer's words, and what shops tend to call the same thing.
+    const words = [
+      ...new Set(searchWords(query).flatMap((w) => [w, ...(SAME_AS[w] ?? [])])),
+    ];
     const terms = query
       ? [query, ...words.filter((w) => w !== query.toLowerCase())]
       : [''];
@@ -890,6 +893,17 @@ function normalise(s: string): string {
 function containsPhrase(haystack: string, needle: string): boolean {
   return needle.trim() !== '' && haystack.includes(needle);
 }
+
+// Words customers use for what shops call something else: "beddings" are
+// a bedsheet set, a "couch" is a sofa.
+const SAME_AS: Record<string, string[]> = {
+  bedding: ['bedsheet'],
+  sheet: ['bedsheet'],
+  couch: ['sofa'],
+  settee: ['sofa'],
+  wardrobe: ['closet'],
+  closet: ['wardrobe'],
+};
 
 // Short words worth searching for: "tv stand" is a TV console.
 const SHORT_WORDS = new Set(['tv', 'ac']);

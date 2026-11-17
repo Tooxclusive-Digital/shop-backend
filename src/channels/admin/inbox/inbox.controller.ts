@@ -59,7 +59,8 @@ export class InboxController extends BaseController {
     ]);
     return {
       ...counts,
-      agent: agent
+      // Not "agent": that's the count of chats the agent is answering.
+      agentProfile: agent
         ? {
             name: agent.name,
             persona: agent.persona,

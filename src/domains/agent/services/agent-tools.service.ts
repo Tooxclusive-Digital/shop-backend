@@ -22,6 +22,7 @@ import { CartService } from 'src/domains/commerce/cart/cart.service';
 import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
 import { formatAmount } from 'src/domains/notification/email/templates/format';
 import { AgentSettingsService } from './agent-settings.service';
+import { handoverKindOf } from '../agent-tool-schemas';
 
 /**
  * Who the agent is talking to, from the signed conversation context: never
@@ -103,6 +104,7 @@ export class AgentToolsService {
           return {
             handedOver: true,
             reason: text(args.reason, 300) || 'The customer needs a person.',
+            kind: handoverKindOf(args.kind),
           };
         default:
           return { error: `Unknown tool: ${name}` };
@@ -551,12 +553,7 @@ export class AgentToolsService {
     limit: number,
   ) {
     const [rows, currency, base] = await Promise.all([
-      this.products.listProducts(scope.companyId, scope.storeId, {
-        search,
-        limit,
-        offset: 0,
-        channel: 'storefront',
-      }),
+      this.searchRows(scope, search, limit),
       this.products.getStoreCurrency(scope.storeId),
       this.storeUrl(scope),
     ]);
@@ -577,6 +574,46 @@ export class AgentToolsService {
   }
 
   /**
+   * The storefront search, made forgiving for chat. It matches the whole
+   * phrase as typed, so "beds" missed "Oak king bed" and "black sneakers"
+   * missed "Sneakers, black". This searches the phrase, then each word in
+   * the singular, and ranks products by how many of the words they match.
+   */
+  private async searchRows(
+    scope: AgentToolScope,
+    query: string,
+    limit: number,
+  ): Promise<Array<{ id: string; name: string; slug: string }>> {
+    const words = searchWords(query);
+    const terms = [query, ...words.filter((w) => w !== query.toLowerCase())];
+    const found = await Promise.all(
+      terms.map(
+        (search) =>
+          this.products.listProducts(scope.companyId, scope.storeId, {
+            search,
+            limit,
+            offset: 0,
+            channel: 'storefront',
+          }) as Promise<Array<{ id: string; name: string; slug: string }>>,
+      ),
+    );
+    const byId = new Map<string, { id: string; name: string; slug: string }>();
+    for (const rows of found) {
+      for (const row of rows) if (!byId.has(row.id)) byId.set(row.id, row);
+    }
+    const hits = (name: string) => {
+      const lower = name.toLowerCase();
+      return words.filter((w) => lower.includes(w)).length;
+    };
+    // A stable sort keeps the store's own order between equal matches.
+    return [...byId.values()]
+      .map((row, i) => ({ row, i, score: hits(row.name) }))
+      .sort((a, b) => b.score - a.score || a.i - b.i)
+      .slice(0, limit)
+      .map((r) => r.row);
+  }
+
+  /**
    * One product as the website shows it, by slug or else by name. Only
    * this store's: the slug lookup alone is company-wide.
    */
@@ -588,12 +625,8 @@ export class AgentToolsService {
     const bySlug = await this.loadDetail(scope, slugify(ref)).catch(() => null);
     if (bySlug) return bySlug;
 
-    const rows = (await this.products.listProducts(
-      scope.companyId,
-      scope.storeId,
-      { search: ref, limit: 1, offset: 0, channel: 'storefront' },
-    )) as Array<{ slug: string }>;
-    return rows[0] ? this.loadDetail(scope, rows[0].slug) : null;
+    const [best] = await this.searchRows(scope, ref, 5);
+    return best ? this.loadDetail(scope, best.slug) : null;
   }
 
   private async loadDetail(
@@ -760,6 +793,54 @@ function normalise(s: string): string {
 
 function containsPhrase(haystack: string, needle: string): boolean {
   return needle.trim() !== '' && haystack.includes(needle);
+}
+
+const STOP_WORDS = new Set([
+  'a',
+  'an',
+  'and',
+  'any',
+  'do',
+  'for',
+  'have',
+  'i',
+  'in',
+  'is',
+  'it',
+  'me',
+  'my',
+  'need',
+  'of',
+  'please',
+  'pls',
+  'show',
+  'some',
+  'the',
+  'to',
+  'want',
+  'with',
+  'you',
+  'your',
+]);
+
+/** "Kids' Shoes" → ["kid", "shoe"]: the words worth searching, singular. */
+export function searchWords(query: string): string[] {
+  const words = query
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !STOP_WORDS.has(w))
+    .map(singular);
+  return [...new Set(words)].slice(0, 4);
+}
+
+function singular(word: string): string {
+  if (word.endsWith('ies') && word.length > 4) return `${word.slice(0, -3)}y`;
+  if (/(ss|sh|ch|x|z)es$/.test(word)) return word.slice(0, -2);
+  if (word.endsWith('s') && !word.endsWith('ss') && word.length > 3) {
+    return word.slice(0, -1);
+  }
+  return word;
 }
 
 function slugify(s: string): string {

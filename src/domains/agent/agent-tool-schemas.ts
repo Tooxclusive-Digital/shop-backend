@@ -200,12 +200,31 @@ export const AGENT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[] =
               description:
                 'One short sentence for the team, e.g. "Wants a refund for order 1042".',
             },
+            kind: {
+              type: 'string',
+              enum: ['cant_answer', 'needs_person'],
+              description:
+                "cant_answer: you could not answer from your tools or the shop's rules. needs_person: a complaint, refund, return, cancellation, payment problem, an upset customer, or they asked for a person.",
+            },
           },
-          required: ['reason'],
+          required: ['reason', 'kind'],
         },
       },
     },
   ];
+
+/**
+ * Why a chat was passed to a person: a gap the merchant can teach on Train
+ * (cant_answer), or something only a person at the shop can deal with
+ * (needs_person). Anything else counts as needs_person, so a complaint
+ * labelled wrongly still reaches someone.
+ */
+export const AGENT_HANDOVER_KINDS = ['cant_answer', 'needs_person'] as const;
+export type AgentHandoverKind = (typeof AGENT_HANDOVER_KINDS)[number];
+
+export function handoverKindOf(value: unknown): AgentHandoverKind {
+  return value === 'cant_answer' ? 'cant_answer' : 'needs_person';
+}
 
 export const AGENT_TOOL_NAMES: string[] = AGENT_TOOL_SCHEMAS.flatMap((tool) =>
   tool.type === 'function' ? [tool.function.name] : [],

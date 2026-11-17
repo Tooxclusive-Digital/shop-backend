@@ -1261,6 +1261,13 @@
       "when": 1794926387833,
       "tag": "0179_agent_settings_and_logs",
       "breakpoints": true
+    },
+    {
+      "idx": 180,
+      "version": "7",
+      "when": 1794933031602,
+      "tag": "0180_agent_logs_teach",
+      "breakpoints": true
     }
   ]
 }

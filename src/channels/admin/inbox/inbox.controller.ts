@@ -20,6 +20,7 @@ import {
   type Conversation,
 } from 'src/domains/inbox/conversations.service';
 import { AgentLiveService } from 'src/domains/agent/services/agent-live.service';
+import { AgentSettingsService } from 'src/domains/agent/services/agent-settings.service';
 import {
   InboxListQueryDto,
   InboxReplyDto,
@@ -39,15 +40,33 @@ export class InboxController extends BaseController {
   constructor(
     private readonly conversations: ConversationsService,
     private readonly live: AgentLiveService,
+    private readonly settings: AgentSettingsService,
   ) {
     super();
   }
 
-  /** How many chats wait in each tab, and how many are unread. */
+  /**
+   * How many chats wait in each tab, how many are unread, and who the
+   * agent is (its name and face, for everyone who sees Chats, not only
+   * those who set it up).
+   */
   @Get('counts')
   @SetMetadata('permissions', ['inbox.read'])
-  counts(@CurrentUser() user: User, @Query() query: InboxStoreQueryDto) {
-    return this.conversations.counts(user.companyId, query.storeId);
+  async counts(@CurrentUser() user: User, @Query() query: InboxStoreQueryDto) {
+    const [counts, agent] = await Promise.all([
+      this.conversations.counts(user.companyId, query.storeId),
+      this.settings.get(user.companyId, query.storeId),
+    ]);
+    return {
+      ...counts,
+      agent: agent
+        ? {
+            name: agent.name,
+            persona: agent.persona,
+            live: agent.channels.includes('web') && !agent.paused,
+          }
+        : null,
+    };
   }
 
   @Get('conversations')

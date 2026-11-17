@@ -81,7 +81,13 @@ describe('InternalAssistantController', () => {
     expect(runTool).toHaveBeenCalledWith(
       'get_recent_orders',
       { companyId: 'attacker', storeId: 'attacker', limit: 5 },
-      { companyId: 'c1', storeId: 's1', channel: 'web' },
+      // The signed permissions travel too, for tools checked per item.
+      {
+        companyId: 'c1',
+        storeId: 's1',
+        channel: 'web',
+        permissions: ['orders.read'],
+      },
     );
   });
 });

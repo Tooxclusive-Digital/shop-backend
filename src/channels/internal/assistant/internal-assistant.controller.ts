@@ -56,6 +56,7 @@ export class InternalAssistantController {
       companyId: ctx.companyId,
       storeId: ctx.storeId,
       channel: ctx.channel,
+      permissions: ctx.permissions,
     });
   }
 }

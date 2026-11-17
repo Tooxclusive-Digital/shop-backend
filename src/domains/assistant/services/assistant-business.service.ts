@@ -85,6 +85,30 @@ export class AssistantBusinessService {
       .execute();
   }
 
+  /** A location of this store by name (case-insensitive), for filters. */
+  async locationIdByName(
+    companyId: string,
+    storeId: string,
+    name: string,
+  ): Promise<string | undefined> {
+    const rows = await this.db
+      .select({ id: inventoryLocations.id, name: inventoryLocations.name })
+      .from(inventoryLocations)
+      .where(
+        and(
+          eq(inventoryLocations.companyId, companyId),
+          eq(inventoryLocations.storeId, storeId),
+          isNull(inventoryLocations.deletedAt),
+        ),
+      )
+      .execute();
+    const wanted = name.trim().toLowerCase();
+    return (
+      rows.find((r) => r.name.toLowerCase() === wanted) ??
+      rows.find((r) => r.name.toLowerCase().includes(wanted))
+    )?.id;
+  }
+
   /**
    * Everyone on the team, with their role, the stores they can open and the
    * locations they work at (home first). Removed people are included and

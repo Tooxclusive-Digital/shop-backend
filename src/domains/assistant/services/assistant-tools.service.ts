@@ -20,6 +20,23 @@ import { ProductContentGenerationService } from './product-content-generation.se
 import { SeoGenerationService } from './seo-generation.service';
 import { HOW_TO_GUIDES } from '../data/how-to-guides';
 import { AssistantBusinessService } from './assistant-business.service';
+import {
+  REPORT_RANGES,
+  REPORT_ROWS_DEFAULT,
+  REPORT_ROWS_MAX,
+  runReportSchema,
+  shapeReport,
+} from './assistant-reports';
+import { ReportRunnerService } from 'src/domains/reports/services/report-runner.service';
+import { canRunReport, findReport } from 'src/domains/reports/report-registry';
+import {
+  resolveDateRange,
+  type ReportDatePreset,
+} from 'src/domains/reports/report-date-range';
+import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
+import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
+import { planHasFeature } from 'src/domains/subscriptions/plan-features.map';
+import type { PlanFeatureKey } from 'src/domains/subscriptions/plan-feature-key';
 import { paymentMethodLabel } from 'src/domains/billing/payment/payment-method-label';
 
 // Every tool call is scoped by companyId/storeId taken from the
@@ -32,6 +49,9 @@ export type ToolScope = {
   storeId: string;
   /** Which client is asking — how-to guides differ between web and app. */
   channel?: 'web' | 'mobile';
+  /** The person's permissions, for tools checked per item (run_report).
+   * From the signed turn context; without them those tools refuse. */
+  permissions?: string[];
 };
 
 const RANGE_PRESETS: Preset[] = [
@@ -160,7 +180,7 @@ export const ASSISTANT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[
       function: {
         name: 'get_invoice_status_summary',
         description:
-          'Get a full breakdown of customer-facing sales invoices by status — draft, issued, partially_paid, paid, void — each with a count and outstanding balance, plus a ready-made "unpaid" rollup (issued + partially_paid combined). Use for ANY question about invoice counts or amounts by status, e.g. "how many invoices are unpaid", "how many invoices are paid", "how many draft invoices do I have", "how much do customers owe me". This gives the AGGREGATE breakdown only — use get_invoices instead when the merchant wants to see or list the actual individual invoices (e.g. "show me my unpaid invoices", "list draft invoices"). This is about customer-facing sales invoices, NOT the merchant\'s own platform subscription billing — use get_billing_summary for that instead.',
+          'Get a full breakdown of customer-facing sales invoices by status — draft, issued, partially_paid, paid, void — each with a count and outstanding balance, plus a ready-made "unpaid" rollup (issued + partially_paid combined). Use for ANY question about invoice counts or amounts by status, e.g. "how many invoices are unpaid", "how many invoices are paid", "how many draft invoices do I have". This gives the AGGREGATE breakdown only — use get_invoices instead when the merchant wants to see or list the actual individual invoices (e.g. "show me my unpaid invoices", "list draft invoices"). This is about customer-facing sales invoices, NOT the merchant\'s own platform subscription billing — use get_billing_summary for that instead. For "who owes us money", "how much do customers owe me", outstanding balances by customer or how overdue invoices are, use run_report with ar_aging_summary (or customer_balance_summary) instead: drafts are not owed by anyone yet.',
         parameters: {
           type: 'object',
           properties: {},
@@ -214,7 +234,7 @@ export const ASSISTANT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[
       function: {
         name: 'get_top_customers',
         description:
-          'List the store\'s customers ranked by total LIFETIME (all-time) spend, highest first — it has no date range — each with their name, order count, and total spend. Use this for ANY question about which customer(s) spend the most / have the highest lifetime value / are the biggest buyers, e.g. "who is my highest spending customer", "top 5 customers by spend", "who are my best customers". Do NOT use get_new_vs_returning_customers for this — that tool only gives aggregate new-vs-returning totals, not a ranked list of individual customers.',
+          'List the store\'s customers ranked by total LIFETIME (all-time) spend, highest first — it has no date range — each with their name, order count, and total spend. Use this ONLY for all-time questions about which customer(s) spend the most / have the highest lifetime value, e.g. "who is my highest spending customer", "who are my best customers". If the question names ANY period ("this month", "this year", "last week", "in March"), use run_report with report sales_by_customer and that period instead. Do NOT use get_new_vs_returning_customers for this — that tool only gives aggregate new-vs-returning totals, not a ranked list of individual customers.',
         parameters: {
           type: 'object',
           properties: {
@@ -222,6 +242,12 @@ export const ASSISTANT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[
               type: 'number',
               description:
                 'How many top customers to return. Default 10, max 50. Use the number the merchant asked for (e.g. "top 5" → 5, "my highest spending customer" → 1).',
+            },
+            range: {
+              type: 'string',
+              enum: ['all_time', ...REPORT_RANGES],
+              description:
+                'The period to rank by: set it whenever the question names one ("this month" → this_month, "this year" → this_year). Omit or all_time for lifetime spend.',
             },
           },
         },
@@ -531,6 +557,7 @@ export const ASSISTANT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[
         },
       },
     },
+    runReportSchema(),
     {
       type: 'function',
       function: {
@@ -581,7 +608,99 @@ export class AssistantToolsService {
     private readonly tax: TaxService,
     private readonly storeCredit: StoreCreditService,
     private readonly business: AssistantBusinessService,
+    private readonly reportRunner: ReportRunnerService,
+    private readonly subscriptions: CompanySubscriptionsService,
   ) {}
+
+  // The same plan rule as PlanGuard: a usable subscription, and the
+  // feature on the plan (a trial gets everything).
+  private async planAllows(
+    companyId: string,
+    feature: PlanFeatureKey,
+  ): Promise<boolean> {
+    const sub = await this.subscriptions.getWithPlan(companyId);
+    if (!sub || !isSubscriptionUsable(sub)) return false;
+    if (sub.status === 'trialing') return true;
+    return planHasFeature(sub.plan?.name, feature);
+  }
+
+  private async runReport(args: Record<string, unknown>, scope: ToolScope) {
+    const definition = findReport(String(args.report ?? ''));
+    if (!definition || definition.available === false) {
+      return { error: `There's no report called "${String(args.report)}".` };
+    }
+    if (!scope.permissions || !canRunReport(scope.permissions, definition)) {
+      return { error: "This person's role doesn't include this report." };
+    }
+    if (!(await this.planAllows(scope.companyId, 'revenueReports'))) {
+      return {
+        error:
+          'Reports are part of a higher plan than this store is on. The Reports page shows what each plan includes.',
+        page: '/billing/plans',
+      };
+    }
+
+    let from: string | undefined;
+    let to: string | undefined;
+    if (definition.kind === 'period') {
+      const isDate = (v: unknown) =>
+        typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v);
+      try {
+        const range =
+          isDate(args.from) && isDate(args.to)
+            ? resolveDateRange('custom', {
+                from: String(args.from),
+                to: String(args.to),
+              })
+            : resolveDateRange(
+                REPORT_RANGES.includes(args.range as ReportDatePreset)
+                  ? (args.range as ReportDatePreset)
+                  : 'this_month',
+              );
+        from = range.from.toISOString();
+        to = range.to.toISOString();
+      } catch (err) {
+        return { error: err instanceof Error ? err.message : 'Bad dates.' };
+      }
+    }
+
+    // A location by name, for reports that filter by one.
+    let locationId: string | undefined;
+    let locationNote: string | undefined;
+    if (args.location) {
+      const name = String(args.location);
+      if (!definition.filters?.includes('locationId')) {
+        locationNote = `This report covers every location; it can't be filtered to ${name}.`;
+      } else {
+        locationId = await this.business.locationIdByName(
+          scope.companyId,
+          scope.storeId,
+          name,
+        );
+        if (!locationId) {
+          return { error: `This store has no location called "${name}".` };
+        }
+      }
+    }
+
+    const limit =
+      typeof args.limit === 'number' && args.limit > 0
+        ? Math.min(args.limit, REPORT_ROWS_MAX)
+        : REPORT_ROWS_DEFAULT;
+
+    const data = await this.reportRunner.data({
+      companyId: scope.companyId,
+      reportKey: definition.key,
+      from,
+      to,
+      storeId: scope.storeId,
+      locationId,
+    });
+    return {
+      ...shapeReport(definition, data, limit),
+      ...(locationNote ? { note: locationNote } : {}),
+    };
+  }
 
   private toRange(range?: string) {
     const preset = RANGE_PRESETS.includes(range as Preset)
@@ -889,6 +1008,19 @@ export class AssistantToolsService {
             ? Math.min(args.limit, 50)
             : 10;
 
+        // A period ranks by what customers bought in it: the Sales by
+        // Customer report, with its own permission and plan checks. If
+        // those refuse, fall through to all-time and say so.
+        let periodNote: string | undefined;
+        if (args.range && args.range !== 'all_time') {
+          const report = (await this.runReport(
+            { report: 'sales_by_customer', range: args.range, limit },
+            scope,
+          )) as Record<string, unknown>;
+          if (!report.error) return report;
+          periodNote = `A ranking for that period isn't available to this person (${String(report.error)}); these are all-time figures.`;
+        }
+
         const rows = await this.adminCustomers.getTopSpendingCustomers(
           scope.companyId,
           { storeId: scope.storeId, limit },
@@ -898,9 +1030,14 @@ export class AssistantToolsService {
         // month" when that's what was asked (it did, 2026-11-17).
         return {
           period: 'all_time',
-          note: 'Lifetime spend and orders since each customer joined. NOT a date range: if a period was asked for, say these are all-time figures.',
-          customers: (rows as unknown as Record<string, unknown>[]).map((row) =>
-            this.divideAndRenameKey(row, 'totalSpendMinor', 'totalSpend'),
+          note:
+            periodNote ??
+            'Lifetime spend and orders since each customer joined. NOT a date range: if a period was asked for, say these are all-time figures.',
+          // Ranking only: contact details invited the model to pad
+          // answers with phone numbers and emails nobody asked for.
+          customers: (rows as unknown as Record<string, unknown>[]).map(
+            ({ billingEmail: _email, phone: _phone, ...ranked }) =>
+              this.divideAndRenameKey(ranked, 'totalSpendMinor', 'totalSpend'),
           ),
         };
       }
@@ -1021,6 +1158,9 @@ export class AssistantToolsService {
           limit,
         });
       }
+
+      case 'run_report':
+        return this.runReport(args, scope);
 
       case 'get_business_profile':
         return this.business.businessProfile(scope.companyId);

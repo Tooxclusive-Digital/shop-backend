@@ -14,6 +14,7 @@ import { ShippingModule } from 'src/domains/fulfillment/shipping/shipping.module
 import { TaxModule } from 'src/domains/billing/tax/tax.module';
 import { CacheModule } from 'src/infrastructure/cache/cache.module';
 import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module';
+import { ReportsModule } from 'src/domains/reports/reports.module';
 import { AssistantToolsService } from './services/assistant-tools.service';
 import { AssistantChatService } from './services/assistant-chat.service';
 import { AssistantSessionService } from './services/assistant-session.service';
@@ -42,6 +43,7 @@ import { CategoryContentGenerationService } from './services/category-content-ge
     TaxModule,
     CacheModule,
     AiServiceModule,
+    ReportsModule,
   ],
   providers: [
     AssistantToolsService,

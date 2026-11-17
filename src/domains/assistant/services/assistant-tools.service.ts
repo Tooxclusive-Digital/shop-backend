@@ -134,7 +134,7 @@ export const ASSISTANT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[
       function: {
         name: 'get_recent_orders',
         description:
-          'List recent individual orders with their order number, status, total, and date. Each result also includes an internal "id" — always render the order number as a markdown link to /sales/orders/{id}, e.g. [ORD-000097](/sales/orders/<id>), never print the bare order number or the raw id. Use this for any question asking to list, show, or describe specific orders — e.g. "give me a list of my last 3 orders", "what was my last order", "show me pending orders". Always use this tool (not get_store_overview) when the merchant wants to see actual order-by-order detail rather than a summary.',
+          'Orders within a date range, for questions about a period ("orders this week"). For "my latest orders" with no period, or to search by number, customer or status, use find_orders instead: it needs no range. List recent individual orders with their order number, status, total, and date. Each result also includes an internal "id" — always render the order number as a markdown link to /sales/orders/{id}, e.g. [ORD-000097](/sales/orders/<id>), never print the bare order number or the raw id. Use this for any question asking to list, show, or describe specific orders — e.g. "give me a list of my last 3 orders", "what was my last order", "show me pending orders". Always use this tool (not get_store_overview) when the merchant wants to see actual order-by-order detail rather than a summary.',
         parameters: {
           type: 'object',
           properties: {

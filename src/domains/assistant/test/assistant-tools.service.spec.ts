@@ -1088,7 +1088,7 @@ describe('AssistantToolsService', () => {
       ['print receipt', 'Print, reprint or email a receipt for a sale'],
       [
         'barcode scanner',
-        'Add items at the till: tap, search, scan a barcode, or a custom item',
+        'Scan a barcode or search to add items at the till (works with USB or Bluetooth scanners), or sell a custom item',
       ],
       [
         'payment first',

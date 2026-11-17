@@ -10,36 +10,13 @@ import { ConfigService } from '@nestjs/config';
 import { and, desc, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import {
-  agentLogs,
-  companies,
-  customers,
-  stores,
-} from 'src/infrastructure/drizzle/schema';
+import { agentLogs, customers } from 'src/infrastructure/drizzle/schema';
 import { AiServiceClient } from 'src/infrastructure/ai-service/ai-service.client';
 import { signConversationContext } from 'src/infrastructure/ai-service/conversation-context';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
-import { todayIn } from 'src/domains/assistant/services/assistant-context.service';
-import {
-  AGENT_TOOL_SCHEMAS,
-  handoverKindOf,
-  type AgentHandoverKind,
-} from '../agent-tool-schemas';
+import { handoverKindOf, type AgentHandoverKind } from '../agent-tool-schemas';
+import { loadShop, turnBody, type AgentTurnResult } from './agent-turn';
 import { AgentSettingsService } from './agent-settings.service';
-
-/** What shop-ai sends back for one turn. */
-type AgentTurnResult = {
-  reply: string;
-  toolCalls: Array<{
-    name: string;
-    args: Record<string, unknown>;
-    result: unknown;
-  }>;
-  handover: { reason: string } | null;
-  optOut: boolean;
-  answeredBy: 'rule' | 'model';
-  model: string | null;
-};
 
 export type TryTurnInput = {
   conversationId: string;
@@ -93,7 +70,7 @@ export class AgentTryService {
     const [customer, prior, shop] = await Promise.all([
       customerId ? this.customer(companyId, customerId) : null,
       this.history(companyId, storeId, userId, input.conversationId),
-      this.shop(companyId, storeId),
+      loadShop(this.db, this.stores, companyId, storeId),
     ]);
     if (customerId && !customer) {
       throw new NotFoundException('Customer not found');
@@ -109,35 +86,18 @@ export class AgentTryService {
     const started = Date.now();
     const result = await this.ai.post<AgentTurnResult>(
       '/agent/turn',
-      {
+      turnBody({
+        agent,
+        shop,
         message: input.message,
         history: prior.flatMap((t) => [
-          { role: 'user', content: t.customerMessage },
-          { role: 'assistant', content: t.agentReply },
+          { role: 'user' as const, content: t.customerMessage },
+          { role: 'assistant' as const, content: t.agentReply },
         ]),
-        // Checkout links switched off: the agent sends the product's own
-        // link instead.
-        tools: AGENT_TOOL_SCHEMAS.filter(
-          (t) =>
-            agent.selling.checkoutLinks ||
-            t.type !== 'function' ||
-            t.function.name !== 'make_checkout_link',
-        ),
-        agent: {
-          name: agent.name,
-          tone: agent.tone,
-          voice: agent.voice,
-          greeting: agent.greeting,
-          ownerReference: agent.ownerReference,
-          knowledge: agent.knowledge,
-        },
-        shop,
         customer: {
           signedIn: !!customer,
           firstName: customer?.firstName ?? null,
         },
-        // The shop and customer always come from here, never from the
-        // model: tools run with exactly these.
         conversationContext: signConversationContext(
           {
             companyId,
@@ -148,7 +108,7 @@ export class AgentTryService {
           },
           key,
         ),
-      },
+      }),
       UNAVAILABLE,
     );
     const latencyMs = Date.now() - started;
@@ -242,29 +202,6 @@ export class AgentTryService {
       .orderBy(desc(agentLogs.createdAt))
       .limit(HISTORY_TURNS);
     return rows.reverse();
-  }
-
-  private async shop(companyId: string, storeId: string) {
-    const [[row], { url }] = await Promise.all([
-      this.db
-        .select({
-          storeName: stores.name,
-          currency: stores.defaultCurrency,
-          timezone: companies.timezone,
-        })
-        .from(stores)
-        .innerJoin(companies, eq(companies.id, stores.companyId))
-        .where(and(eq(stores.id, storeId), eq(stores.companyId, companyId)))
-        .limit(1),
-      this.stores.getPrimaryStoreUrl(companyId, storeId),
-    ]);
-    if (!row) throw new NotFoundException('Store not found');
-    return {
-      storeName: row.storeName,
-      currency: row.currency || 'NGN',
-      website: url ? url.replace(/\/+$/, '') : null,
-      today: todayIn(row.timezone || 'UTC'),
-    };
   }
 }
 

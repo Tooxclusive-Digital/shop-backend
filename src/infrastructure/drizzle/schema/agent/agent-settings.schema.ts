@@ -1,4 +1,5 @@
 import {
+  boolean,
   integer,
   jsonb,
   pgTable,
@@ -55,9 +56,14 @@ export const agentSettings = pgTable(
     knowledge: text('knowledge').notNull().default(''),
 
     // Where the agent answers: 'web' | 'instagram' | 'facebook' |
-    // 'whatsapp'. The website is on from the start; each goes live with
-    // its channel.
-    channels: text('channels').array().notNull().default(['web']),
+    // 'whatsapp'. None until the merchant switches one on (Tyler,
+    // 2026-11-17): a store goes live when its owner chooses, after trying
+    // the agent.
+    channels: text('channels').array().notNull().default([]),
+
+    // The "[name] is answering" switch: paused, the agent replies nowhere
+    // and every chat waits for the team.
+    paused: boolean('paused').notNull().default(false),
 
     // How it sells: switches read with their defaults (AGENT_SELLING_DEFAULTS),
     // so a new switch needs no migration.

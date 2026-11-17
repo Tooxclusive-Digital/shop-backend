@@ -32,6 +32,7 @@ import { AdminNavModule } from './nav/nav.module';
 import { LoyaltyAdminModule } from './loyalty/loyalty-admin.module';
 import { AssistantAdminModule } from './assistant/assistant-admin.module';
 import { AgentAdminModule } from './agent/agent-admin.module';
+import { InboxAdminModule } from './inbox/inbox-admin.module';
 import { NudgesAdminModule } from './nudges/nudges-admin.module';
 import { AdminSeoModule } from './seo/seo.module';
 import { AdminBookingModule } from './booking/booking.module';
@@ -71,6 +72,7 @@ import { AdminReportsModule } from './reports/reports.module';
     LoyaltyAdminModule,
     AssistantAdminModule,
     AgentAdminModule,
+    InboxAdminModule,
     NudgesAdminModule,
     AdminSeoModule,
     AdminBookingModule,

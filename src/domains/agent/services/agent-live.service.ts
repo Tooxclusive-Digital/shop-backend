@@ -1,0 +1,341 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import { and, eq, gte, ne, sql } from 'drizzle-orm';
+import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { db } from 'src/infrastructure/drizzle/types/drizzle';
+import { agentLogs, customers } from 'src/infrastructure/drizzle/schema';
+import { AiServiceClient } from 'src/infrastructure/ai-service/ai-service.client';
+import { signConversationContext } from 'src/infrastructure/ai-service/conversation-context';
+import { StoresService } from 'src/domains/commerce/stores/stores.service';
+import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
+import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
+import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
+import {
+  ConversationsService,
+  type Conversation,
+  type ConversationMessage,
+} from 'src/domains/inbox/conversations.service';
+import type { AgentSettings } from '../input/agent-settings.type';
+import { AgentSettingsService } from './agent-settings.service';
+import { handoverKindFor } from './agent-try.service';
+import { loadShop, turnBody, type AgentTurnResult } from './agent-turn';
+
+export const AGENT_QUEUE = 'agentQueue';
+
+/**
+ * What one AI reply costs, from the company's credits (Tyler, 2026-11-17:
+ * every paid plan, metered by credits). Rule replies (greetings, thanks)
+ * are free.
+ */
+export const AGENT_REPLY_CREDITS = 2;
+
+// A short pause before answering, so a customer typing in bursts gets one
+// reply to all of it. Short: the model takes 2-3 seconds on top.
+const REPLY_DELAY_MS = 1000;
+// The messages the agent sees of the chat before the customer's latest.
+const HISTORY = 20;
+// One reply at a time per chat; a reply never takes this long.
+const LOCK_MS = 60_000;
+
+/**
+ * The agent answering real customers: the website chat now. A customer's
+ * message queues a reply; the reply checks the agent is live (switched on
+ * for the website, not paused, a paid plan), that the chat is still the
+ * agent's, and that there are credits, then answers in live mode (real
+ * carts), logs the turn and charges it. A handover passes the chat to the
+ * team.
+ */
+@Injectable()
+export class AgentLiveService {
+  private readonly logger = new Logger(AgentLiveService.name);
+
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly settings: AgentSettingsService,
+    private readonly stores: StoresService,
+    private readonly ai: AiServiceClient,
+    private readonly config: ConfigService,
+    private readonly conversations: ConversationsService,
+    private readonly credits: CreditService,
+    private readonly subscriptions: CompanySubscriptionsService,
+    @InjectQueue(AGENT_QUEUE) private readonly queue: Queue,
+  ) {}
+
+  /**
+   * The agent, when it answers on this store's website right now: set up,
+   * switched on for the website, not paused, and on a paid plan (trials
+   * count). Null otherwise: the chat still works, and the team answers.
+   */
+  async liveOnWeb(
+    companyId: string,
+    storeId: string,
+  ): Promise<AgentSettings | null> {
+    const agent = await this.settings.get(companyId, storeId);
+    if (!agent || agent.paused || !agent.channels.includes('web')) return null;
+    const sub = await this.subscriptions.getWithPlan(companyId);
+    if (!isSubscriptionUsable(sub)) return null;
+    const free =
+      String(sub?.plan?.name ?? '').toLowerCase() === 'free' &&
+      sub?.status !== 'trialing';
+    return free ? null : agent;
+  }
+
+  /** Queues a reply to a customer's message, after a pause for more typing. */
+  async queueReply(conversationId: string, messageId: string) {
+    await this.queue.add(
+      'reply',
+      { conversationId },
+      {
+        jobId: `reply-${messageId}`,
+        delay: REPLY_DELAY_MS,
+        removeOnComplete: true,
+        removeOnFail: 100,
+      },
+    );
+  }
+
+  /**
+   * Answers whatever the customer has said since the last reply. One reply
+   * at a time per chat: a second job waits its turn, then usually finds
+   * nothing left to answer.
+   */
+  async respond(conversationId: string) {
+    // The queue's own Redis connection: SET NX with an expiry is the lock.
+    const redis = (await this.queue.client) as unknown as {
+      set(...args: Array<string | number>): Promise<string | null>;
+      del(key: string): Promise<number>;
+    };
+    const lock = `agent:reply:${conversationId}`;
+    const locked = await redis.set(lock, '1', 'PX', LOCK_MS, 'NX');
+    if (!locked) {
+      await this.queue.add(
+        'reply',
+        { conversationId },
+        {
+          jobId: `reply-${conversationId}-${Date.now()}`,
+          delay: REPLY_DELAY_MS,
+          removeOnComplete: true,
+          removeOnFail: 100,
+        },
+      );
+      return;
+    }
+    try {
+      await this.reply(conversationId);
+    } finally {
+      await redis.del(lock);
+    }
+  }
+
+  private async reply(conversationId: string) {
+    const conversation = await this.conversations.get(conversationId);
+    if (conversation.status !== 'open' || conversation.handledBy !== 'agent') {
+      return;
+    }
+    const recent = await this.conversations.recentMessages(
+      conversationId,
+      HISTORY + 10,
+    );
+    const answered = lastIndexWhere(recent, (m) => m.direction === 'out');
+    const pending = recent
+      .slice(answered + 1)
+      .filter((m) => m.author === 'customer');
+    if (!pending.length) return;
+
+    const { companyId, storeId } = conversation;
+    const agent = await this.liveOnWeb(companyId, storeId);
+    if (!agent) return;
+
+    const short = await this.creditProblem(companyId, storeId, agent);
+    if (short) {
+      await this.passToTeam(conversation, agent, short);
+      return;
+    }
+
+    const key = this.config.get<string>('AI_SERVICE_KEY');
+    if (!key) {
+      this.logger.error('AI_SERVICE_KEY is not set');
+      return;
+    }
+
+    const [shop, customer] = await Promise.all([
+      loadShop(this.db, this.stores, companyId, storeId),
+      conversation.customerId
+        ? this.customerName(companyId, conversation.customerId)
+        : null,
+    ]);
+    const message = pending.map((m) => m.body).join('\n');
+    const started = Date.now();
+    let result: AgentTurnResult;
+    try {
+      result = await this.ai.post<AgentTurnResult>(
+        '/agent/turn',
+        turnBody({
+          agent,
+          shop,
+          message,
+          history: historyOf(recent.slice(0, answered + 1)),
+          customer: {
+            signedIn: !!conversation.customerId,
+            firstName: customer?.firstName ?? null,
+          },
+          conversationContext: signConversationContext(
+            {
+              companyId,
+              storeId,
+              conversationId,
+              customerId: conversation.customerId,
+              mode: 'live',
+            },
+            key,
+          ),
+        }),
+        'The assistant is not available right now.',
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Agent reply failed for ${conversationId}: ${(err as Error).message}`,
+      );
+      await this.passToTeam(
+        conversation,
+        agent,
+        'The assistant was unavailable.',
+      );
+      return;
+    }
+    const latencyMs = Date.now() - started;
+    const kind = handoverKindFor(result);
+
+    const [log] = await this.db
+      .insert(agentLogs)
+      .values({
+        companyId,
+        storeId,
+        conversationId,
+        channel: conversation.channel,
+        userId: null,
+        customerId: conversation.customerId,
+        customerMessage: message,
+        agentReply: result.reply,
+        toolCalls: result.toolCalls.length ? result.toolCalls : null,
+        handoverReason: result.handover?.reason ?? null,
+        handoverKind: kind,
+        model: result.model ?? 'rule',
+        latencyMs,
+      })
+      .returning({ id: agentLogs.id });
+
+    if (result.answeredBy === 'model') {
+      try {
+        await this.credits.debit(
+          companyId,
+          AGENT_REPLY_CREDITS,
+          'ai',
+          'agent_reply',
+          log.id,
+        );
+      } catch (err) {
+        // The reply is sent either way; the next one checks the balance.
+        this.logger.warn(
+          `Agent reply not charged for ${conversationId}: ${(err as Error).message}`,
+        );
+      }
+    }
+
+    await this.conversations.addMessage(conversation, {
+      author: 'agent',
+      body: result.reply,
+      agentLogId: log.id,
+    });
+    if (result.handover) {
+      await this.conversations.handOver(
+        conversation,
+        result.handover.reason,
+        kind ?? 'needs_person',
+      );
+    }
+  }
+
+  /**
+   * Why the agent can't spend on a reply, or null: out of credits, or over
+   * the store's daily limit.
+   */
+  private async creditProblem(
+    companyId: string,
+    storeId: string,
+    agent: AgentSettings,
+  ): Promise<string | null> {
+    const { balance } = await this.credits.getBalance(companyId);
+    if (Number(balance) < AGENT_REPLY_CREDITS) {
+      return 'Out of AI credits.';
+    }
+    if (agent.dailyCreditLimit == null) return null;
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+    const [row] = await this.db
+      .select({ n: sql<number>`count(*)` })
+      .from(agentLogs)
+      .where(
+        and(
+          eq(agentLogs.companyId, companyId),
+          eq(agentLogs.storeId, storeId),
+          ne(agentLogs.channel, 'try'),
+          ne(agentLogs.model, 'rule'),
+          gte(agentLogs.createdAt, startOfDay),
+        ),
+      );
+    const spent = Number(row?.n ?? 0) * AGENT_REPLY_CREDITS;
+    return spent + AGENT_REPLY_CREDITS > agent.dailyCreditLimit
+      ? 'Over the daily AI credit limit.'
+      : null;
+  }
+
+  /**
+   * The agent can't answer (no credits, or it's unavailable): the customer
+   * is told someone will reply, and the chat waits for the team. Never a
+   * silent chat.
+   */
+  private async passToTeam(
+    conversation: Conversation,
+    agent: AgentSettings,
+    reason: string,
+  ) {
+    await this.conversations.addMessage(conversation, {
+      author: 'agent',
+      body: `Thanks for your message. I've passed it to ${agent.ownerReference || 'the team'}, and someone will reply here soon.`,
+    });
+    await this.conversations.handOver(conversation, reason, 'needs_person');
+  }
+
+  private async customerName(companyId: string, customerId: string) {
+    const [row] = await this.db
+      .select({ firstName: customers.firstName })
+      .from(customers)
+      .where(
+        and(eq(customers.id, customerId), eq(customers.companyId, companyId)),
+      )
+      .limit(1);
+    return row ?? null;
+  }
+}
+
+function lastIndexWhere<T>(list: T[], test: (item: T) => boolean): number {
+  for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) return i;
+  return -1;
+}
+
+/**
+ * The chat so far as the model sees it: the customer's messages, and every
+ * reply to them (the agent's and the team's, both the shop speaking).
+ */
+export function historyOf(messages: ConversationMessage[]) {
+  return messages
+    .filter((m) => m.direction === 'in' || m.direction === 'out')
+    .slice(-HISTORY)
+    .map((m) => ({
+      role: m.direction === 'in' ? ('user' as const) : ('assistant' as const),
+      content: m.body,
+    }));
+}

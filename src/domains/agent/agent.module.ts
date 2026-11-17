@@ -1,4 +1,10 @@
 import { Module } from '@nestjs/common';
+import { BullModule } from '@nestjs/bullmq';
+import { InboxModule } from 'src/domains/inbox/inbox.module';
+import { CreditModule } from 'src/domains/subscriptions/credits/credits.module';
+import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
+import { AgentLiveService, AGENT_QUEUE } from './services/agent-live.service';
+import { AgentQueueProcessor } from './agent-queue.processor';
 import { CatalogModule } from 'src/domains/catalog/catalog.module';
 import { ShippingModule } from 'src/domains/fulfillment/shipping/shipping.module';
 import { PickupModule } from 'src/domains/fulfillment/pickup/pickup.module';
@@ -31,6 +37,10 @@ import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module
     CartModule,
     InventoryModule,
     AiServiceModule,
+    InboxModule,
+    CreditModule,
+    SubscriptionsModule,
+    BullModule.registerQueue({ name: AGENT_QUEUE }),
   ],
   providers: [
     AgentSettingsService,
@@ -38,6 +48,8 @@ import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module
     AgentTryService,
     AgentOverviewService,
     AgentTeachService,
+    AgentLiveService,
+    AgentQueueProcessor,
   ],
   exports: [
     AgentSettingsService,
@@ -45,6 +57,7 @@ import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module
     AgentTryService,
     AgentOverviewService,
     AgentTeachService,
+    AgentLiveService,
   ],
 })
 export class AgentModule {}

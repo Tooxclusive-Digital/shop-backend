@@ -65,6 +65,7 @@ export class AgentSettingsService {
       ...(input.ownerReference !== undefined
         ? { ownerReference: input.ownerReference.trim() || 'the team' }
         : {}),
+      ...(input.paused !== undefined ? { paused: input.paused } : {}),
       ...(input.channels !== undefined
         ? { channels: [...new Set(input.channels)] }
         : {}),
@@ -101,6 +102,7 @@ function toSettings(row: typeof agentSettings.$inferSelect): AgentSettings {
     greeting: row.greeting,
     ownerReference: row.ownerReference,
     channels: (row.channels ?? []) as AgentChannel[],
+    paused: row.paused,
     selling: sellingOf(row.selling),
     knowledge: row.knowledge,
     dailyCreditLimit: row.dailyCreditLimit,

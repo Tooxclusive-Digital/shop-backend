@@ -109,6 +109,7 @@ async function bootstrap() {
       'Authorization',
       'X-Store-Host',
       'X-API-Key',
+      'X-Chat-Token',
     ],
     exposedHeaders: ['Content-Length', 'Content-Type'],
   });

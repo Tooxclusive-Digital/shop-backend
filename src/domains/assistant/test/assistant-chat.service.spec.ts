@@ -1,33 +1,54 @@
 /// <reference types="jest" />
-import { ServiceUnavailableException } from '@nestjs/common';
+import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { AssistantChatService } from '../services/assistant-chat.service';
 import { ASSISTANT_TOOL_SCHEMAS } from '../services/assistant-tools.service';
 import { toolsFor } from '../services/assistant-tool-access';
+import { titleFrom } from '../services/assistant-session.service';
 import { verifyTurnContext } from 'src/infrastructure/ai-service/turn-context';
 
 const KEY = 'shared-key';
 const COMPANY = 'c0000000-0000-4000-8000-000000000001';
 const STORE = 's0000000-0000-4000-8000-000000000002';
 const USER = 'u0000000-0000-4000-8000-000000000003';
+const CHAT = {
+  id: 'chat-1',
+  title: 'Earlier',
+  createdAt: new Date(),
+  updatedAt: new Date(),
+};
+
 async function* events(...list: Record<string, unknown>[]) {
   for (const e of list) yield e;
 }
 
-function setup(stream: Record<string, unknown>[] = []) {
+function setup(
+  stream: Record<string, unknown>[] = [],
+  {
+    latest = CHAT as typeof CHAT | null,
+    found = CHAT as typeof CHAT | null,
+  } = {},
+) {
   const ai = {
     stream: jest.fn((_path: string, _body: unknown) => events(...stream)),
   };
-  const history = {
-    get: jest.fn(async () => [{ role: 'user', content: 'earlier' }]),
-    append: jest.fn(async () => undefined),
-    updateFeedback: jest.fn(),
+  const sessions = {
+    latest: jest.fn(async () => latest),
+    find: jest.fn(async () => found),
+    create: jest.fn(async (_c: string, _s: string, _u: string, q: string) => ({
+      ...CHAT,
+      id: 'chat-new',
+      title: titleFrom(q),
+    })),
+    touch: jest.fn(async () => undefined),
+    turns: jest.fn(async () => [{ role: 'user', content: 'earlier' }]),
+    list: jest.fn(async () => [CHAT]),
   };
   const log = {
     log: jest.fn(async () => 'log-1'),
     getGoodExamples: jest.fn(async () => [
       { userMessage: 'q', assistantReply: 'a' },
     ]),
-    rate: jest.fn(),
+    rate: jest.fn(async () => true),
   };
   const config = {
     get: (k: string) => (k === 'AI_SERVICE_KEY' ? KEY : undefined),
@@ -35,10 +56,10 @@ function setup(stream: Record<string, unknown>[] = []) {
   const service = new AssistantChatService(
     config as any,
     ai as any,
-    history as any,
+    sessions as any,
     log as any,
   );
-  return { service, ai, history, log };
+  return { service, ai, sessions, log };
 }
 
 const done = (reply: string, toolCalls: unknown[] = []) => ({
@@ -70,13 +91,16 @@ describe('AssistantChatService (backend side)', () => {
     expect(log.getGoodExamples).not.toHaveBeenCalled();
   });
 
-  it('sends the history and signs a turn context from the authenticated request', async () => {
-    const { service, ai } = setup([done('ok')]);
+  it("sends the chat's earlier turns and signs a turn context from the authenticated request", async () => {
+    const { service, ai, sessions } = setup([done('ok')]);
     await service.chat(COMPANY, STORE, USER, ['orders.read'], 'Hi', 'mobile', {
       page: 'orders_list',
     });
     const [path, body] = ai.stream.mock.calls[0] as any;
     expect(path).toBe('/assistant/chat');
+    // No chat chosen: the latest from the last 24 hours carries on.
+    expect(sessions.latest).toHaveBeenCalledWith(COMPANY, STORE, USER, 24);
+    expect(sessions.turns).toHaveBeenCalledWith('chat-1', 20);
     expect(body.history).toEqual([{ role: 'user', content: 'earlier' }]);
     expect(body.pageContext).toEqual({ page: 'orders_list' });
     expect(body.stream).toBe(false);
@@ -90,9 +114,9 @@ describe('AssistantChatService (backend side)', () => {
     });
   });
 
-  it('chat() returns the final reply, then logs it with its tool calls and model, and saves history', async () => {
+  it('chat() carries on the chat: returns the reply, logs the turn to it and moves it to the top', async () => {
     const toolCalls = [{ name: 'get_recent_orders', args: {}, result: [] }];
-    const { service, log, history } = setup([
+    const { service, log, sessions } = setup([
       done('Two orders today.', toolCalls),
     ]);
     const out = await service.chat(
@@ -101,23 +125,67 @@ describe('AssistantChatService (backend side)', () => {
       USER,
       [],
       'How many orders?',
+      'web',
+      undefined,
+      { sessionId: 'chat-1' },
     );
-    expect(out).toEqual({ message: 'Two orders today.', logId: 'log-1' });
+    expect(out).toEqual({
+      message: 'Two orders today.',
+      logId: 'log-1',
+      sessionId: 'chat-1',
+    });
+    expect(sessions.find).toHaveBeenCalledWith(COMPANY, STORE, USER, 'chat-1');
     expect(log.log).toHaveBeenCalledWith(
       expect.objectContaining({
+        sessionId: 'chat-1',
         assistantReply: 'Two orders today.',
         toolCalls,
         model: 'gpt-4o-mini',
         userMessage: 'How many orders?',
       }),
     );
-    expect(history.append).toHaveBeenCalledWith(COMPANY, STORE, USER, [
-      { role: 'user', content: 'How many orders?' },
-      { role: 'assistant', content: 'Two orders today.', logId: 'log-1' },
-    ]);
+    expect(sessions.touch).toHaveBeenCalledWith('chat-1');
+    expect(sessions.create).not.toHaveBeenCalled();
   });
 
-  it('chatStream() relays tokens and the correction, then gives the logId last', async () => {
+  it('a new chat starts with no history and is only saved once the answer is in, titled by the question', async () => {
+    const { service, ai, sessions, log } = setup([done('Hello!')]);
+    const out = await service.chat(
+      COMPANY,
+      STORE,
+      USER,
+      [],
+      'What  sold\nbest this week?',
+      'web',
+      undefined,
+      { newSession: true },
+    );
+    expect(sessions.latest).not.toHaveBeenCalled();
+    expect((ai.stream.mock.calls[0][1] as any).history).toEqual([]);
+    expect(sessions.create).toHaveBeenCalledWith(
+      COMPANY,
+      STORE,
+      USER,
+      'What  sold\nbest this week?',
+    );
+    expect(out.sessionId).toBe('chat-new');
+    expect(log.log).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 'chat-new' }),
+    );
+    expect(sessions.touch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a chat that isn't theirs or has expired, before asking anything", async () => {
+    const { service, ai } = setup([done('ok')], { found: null });
+    await expect(
+      service.chat(COMPANY, STORE, USER, [], 'Hi', 'web', undefined, {
+        sessionId: 'someone-elses',
+      }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(ai.stream).not.toHaveBeenCalled();
+  });
+
+  it('chatStream() relays tokens and the correction, then gives the logId and chat last', async () => {
     const { service, ai, log } = setup([
       { token: 'Latest is ' },
       { token: 'ORD-1' },
@@ -131,7 +199,7 @@ describe('AssistantChatService (backend side)', () => {
       { token: 'Latest is ' },
       { token: 'ORD-1' },
       { correctedMessage: 'Latest is [ORD-1](/sales/orders/o1)' },
-      { logId: 'log-1' },
+      { logId: 'log-1', sessionId: 'chat-1' },
     ]);
     expect((ai.stream.mock.calls[0][1] as any).stream).toBe(true);
     expect(log.log).toHaveBeenCalledWith(
@@ -142,8 +210,8 @@ describe('AssistantChatService (backend side)', () => {
     );
   });
 
-  it('is a 503 when shop-ai reports an error or ends without an answer', async () => {
-    const failing = setup([{ error: 'model down' }]);
+  it('is a 503 when shop-ai reports an error or ends without an answer, and saves nothing', async () => {
+    const failing = setup([{ error: 'model down' }], { latest: null });
     await expect(
       failing.service.chat(COMPANY, STORE, USER, [], 'Hi'),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
@@ -152,5 +220,53 @@ describe('AssistantChatService (backend side)', () => {
       collect(empty.service.chatStream(COMPANY, STORE, USER, [], 'Hi')),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(failing.log.log).not.toHaveBeenCalled();
+    expect(failing.sessions.create).not.toHaveBeenCalled();
+  });
+
+  it("still answers when the chat can't be saved", async () => {
+    const { service, sessions, log } = setup([done('ok')], { latest: null });
+    sessions.create.mockRejectedValueOnce(new Error('db down'));
+    const out = await service.chat(COMPANY, STORE, USER, [], 'Hi');
+    expect(out).toEqual({ message: 'ok', logId: 'log-1', sessionId: null });
+    expect(log.log).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: null }),
+    );
+  });
+
+  it("getHistory() (clients that don't know chats) is the latest chat from the last 24 hours, or nothing", async () => {
+    const withChat = setup();
+    expect(await withChat.service.getHistory(COMPANY, STORE, USER)).toEqual([
+      { role: 'user', content: 'earlier' },
+    ]);
+    const none = setup([], { latest: null });
+    expect(await none.service.getHistory(COMPANY, STORE, USER)).toEqual([]);
+  });
+
+  it("getChat() is a 404 for a chat that isn't theirs", async () => {
+    const { service } = setup([], { found: null });
+    await expect(
+      service.getChat(COMPANY, STORE, USER, 'nope'),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('rates the turn on its log', async () => {
+    const { service, log } = setup();
+    expect(await service.rateMessage(COMPANY, 'log-1', 'good')).toBe(true);
+    expect(log.rate).toHaveBeenCalledWith(COMPANY, 'log-1', 'good');
+  });
+});
+
+describe('titleFrom', () => {
+  it('puts the question on one line', () => {
+    expect(titleFrom('  What sold\n\nbest   this week? ')).toBe(
+      'What sold best this week?',
+    );
+  });
+
+  it('cuts a long question at a word, with an ellipsis', () => {
+    const long = `${'word '.repeat(40)}end`;
+    const title = titleFrom(long);
+    expect(title.length).toBeLessThanOrEqual(101);
+    expect(title.endsWith('word…')).toBe(true);
   });
 });

@@ -2187,4 +2187,49 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
     gotchas: 'Invoices are branded separately, in Settings → Invoice template.',
     mobile: { available: false },
   },
+  // ── Stock movements and colours, verified 2026-11-17 ────────────────
+  {
+    id: 'stock_movements',
+    title: 'See every stock change (Stock Movements)',
+    keywords: [
+      'stock movements',
+      'stock history',
+      'where did my stock go',
+      'inventory log',
+      'stock ledger',
+      'who changed stock',
+    ],
+    route: '/inventory/movements',
+    steps: [
+      'Go to Inventory → Stock Movements (/inventory/movements).',
+      'Use the tabs to narrow it: Deductions (sold or sent), Reservations and Releases (held for orders, then let go), Transfers and Adjustments.',
+      'Each row shows when it happened and how Available and Reserved changed. Search the notes to find one.',
+    ],
+    gotchas:
+      "The list is a record and can't be edited: to fix a count, adjust the stock on the Inventory page. For totals over a period, the Stock Movements and Stock Period Summary reports export it.",
+    mobile: {
+      steps: ['In the app, open More → Stock → Stock history.'],
+      gotchas: null,
+    },
+  },
+  {
+    id: 'product_colours',
+    title: 'Set up colour swatches for your products',
+    keywords: [
+      'colours',
+      'colors',
+      'colour swatch',
+      'color swatch',
+      'shade',
+      'product colours',
+    ],
+    route: '/collections',
+    steps: [
+      'Go to Products → Collections & Colours (/collections) and open the Colours tab.',
+      'Click "Add colour", give it a Name (e.g. Bordeaux), pick the shade and check the Preview, then Save.',
+      "On a product with a colour option, pick each value's colour from your palette, so the storefront shows the real shade.",
+    ],
+    gotchas: 'Editing a colour changes it everywhere it is used.',
+    mobile: { available: false },
+  },
 ];

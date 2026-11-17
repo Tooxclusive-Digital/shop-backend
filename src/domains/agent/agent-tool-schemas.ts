@@ -105,7 +105,8 @@ export const AGENT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[] =
           properties: {
             state: {
               type: 'string',
-              description: 'The state or region, e.g. "Lagos", "FCT", "Rivers".',
+              description:
+                'The state or region, e.g. "Lagos", "FCT", "Rivers".',
             },
           },
           required: ['state'],

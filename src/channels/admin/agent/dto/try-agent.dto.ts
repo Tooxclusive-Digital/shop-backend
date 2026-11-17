@@ -1,10 +1,14 @@
+import { Type } from 'class-transformer';
 import {
   IsIn,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   MaxLength,
+  Min,
 } from 'class-validator';
 
 export class TryAgentDto {
@@ -35,4 +39,17 @@ export class RateAgentReplyDto {
 
   @IsIn(['good', 'bad'])
   rating!: 'good' | 'bad';
+}
+
+export class AgentOverviewQueryDto {
+  @IsUUID()
+  storeId!: string;
+
+  /** How far back, in days. Default 30. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(365)
+  days?: number;
 }

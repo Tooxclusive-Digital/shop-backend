@@ -8,6 +8,7 @@ import {
   pickVariant,
   searchWords,
 } from '../services/agent-tools.service';
+import { stateFor } from '../nigeria-places';
 
 const SHOP = 'https://ivorylane.example';
 
@@ -168,7 +169,16 @@ function setup(
     {} as any,
     settings as any,
   );
-  return { service, db, products, customers, carts, stores };
+  return {
+    service,
+    db,
+    products,
+    customers,
+    carts,
+    stores,
+    shipping,
+    pickup,
+  };
 }
 
 const guest: AgentToolScope = {
@@ -209,10 +219,58 @@ describe('AgentToolsService', () => {
         price: '₦40,000',
         wasPrice: '₦45,000',
         inStock: true,
-        options: [{ name: 'Size', values: ['42', '43'] }],
+        about: 'Soft leather sneakers.',
+        // Each size with its own price and stock: "size 43" is sold out
+        // even though the product is in stock.
+        variants: [
+          { option: 'Size: 42', price: '₦45,000', inStock: true },
+          { option: 'Size: 43', price: '₦45,000', inStock: false },
+        ],
         link: `${SHOP}/products/black-sneakers`,
       });
+      expect(result.products[0]).not.toHaveProperty('amount');
       noCounts(result);
+    });
+
+    it('lists what the shop sells when asked for nothing in particular', async () => {
+      const { service, products } = setup();
+      const result: any = await service.runTool('search_products', {}, guest);
+      expect(products.listProducts).toHaveBeenCalledWith(
+        'c1',
+        's1',
+        expect.objectContaining({ search: '' }),
+      );
+      expect(result.products[0].name).toBe('Black Sneakers');
+    });
+
+    it('keeps only what fits under a price', async () => {
+      const { service } = setup();
+      const under: any = await service.runTool(
+        'search_products',
+        { query: 'sneakers', maxPrice: 50000 },
+        guest,
+      );
+      expect(under.products.map((p: any) => p.name)).toEqual([
+        'Black Sneakers',
+      ]);
+      const none: any = await service.runTool(
+        'search_products',
+        { maxPrice: 20000 },
+        guest,
+      );
+      expect(none.products).toEqual([]);
+      expect(none.note).toMatch(/under ₦20,000/);
+    });
+
+    it('searches what shops call it too: "beddings" for a bedsheet set', async () => {
+      const { service, products } = setup();
+      await service.runTool('search_products', { query: 'beddings' }, guest);
+      const searched = products.listProducts.mock.calls.map(
+        (c: any[]) => c[2].search,
+      );
+      expect(searched).toEqual(
+        expect.arrayContaining(['beddings', 'bedding', 'bedsheet']),
+      );
     });
 
     it('finds "beds" when the product is called "Oak king bed"', async () => {
@@ -337,17 +395,62 @@ describe('AgentToolsService', () => {
         { name: 'Nationwide', fee: 'Priced by weight at checkout' },
       ]);
     });
+
+    it('looks a city up as its state', async () => {
+      const { service, shipping } = setup();
+      const result: any = await service.runTool(
+        'get_delivery_options',
+        { state: 'Osogbo' },
+        guest,
+      );
+      expect(shipping.listForState).toHaveBeenCalledWith('c1', 's1', 'Osun');
+      expect(result.state).toBe('Osun');
+    });
+  });
+
+  describe('places', () => {
+    it('knows the state of a city or area', () => {
+      expect(stateFor('Osogbo')).toBe('Osun');
+      expect(stateFor('Lekki phase 1')).toBe('Lagos');
+      expect(stateFor('Benin City')).toBe('Edo');
+      expect(stateFor('Gwarinpa, Abuja')).toBe('FCT');
+      expect(stateFor('Port Harcourt')).toBe('Rivers');
+      // A state, or a place it doesn't know, is left as it was.
+      expect(stateFor('Kano')).toBe('Kano');
+      expect(stateFor('Ogun state')).toBe('Ogun state');
+    });
   });
 
   describe('the shop', () => {
     it("gives the shop's payment details and the merchant's own rules", async () => {
-      const { service } = setup({ knowledge: 'Returns within 7 days.' });
+      const { service, pickup } = setup({
+        knowledge: 'Returns within 7 days.',
+      });
+      pickup.listStorefront.mockResolvedValueOnce([
+        {
+          name: 'Lekki showroom',
+          address1: '12 Admiralty Way',
+          address2: null,
+          state: 'Lagos',
+          instructions: null,
+        },
+      ] as any);
       const result: any = await service.runTool('get_store_info', {}, guest);
       expect(result).toMatchObject({
         name: 'Ivory Lane',
         website: SHOP,
         contact: ['+234 801 234 5678'],
         shopRules: 'Returns within 7 days.',
+      });
+      // Pickup addresses, for "where is your warehouse?".
+      expect(result.pickupPoints).toEqual([
+        { name: 'Lekki showroom', address: '12 Admiralty Way', state: 'Lagos' },
+      ]);
+      // Delivery at a glance, for "is delivery free?" before a state.
+      expect(result.delivery[0]).toMatchObject({
+        name: 'Abuja express',
+        fee: '₦3,500',
+        freeOver: '₦100,000',
       });
       expect(result.payment).toEqual([
         { method: 'Card online' },
@@ -471,6 +574,14 @@ describe('AgentToolsService', () => {
         live,
       );
       expect(soldOut.problems[0]).toMatch(/out of stock/);
+      // Size 42 has 3: a cart for 25 is refused, without the count.
+      const tooMany: any = await service.runTool(
+        'make_checkout_link',
+        { items: [{ product: 'black-sneakers', option: '42', quantity: 25 }] },
+        live,
+      );
+      expect(tooMany.problems[0]).toMatch(/Not enough .* for 25/);
+      expect(tooMany.problems[0]).not.toMatch(/\b3\b/);
       expect(carts.createCart).not.toHaveBeenCalled();
     });
   });
@@ -512,6 +623,8 @@ describe('searchWords', () => {
       'dress',
     ]);
     expect(searchWords('black sneakers')).toEqual(['black', 'sneaker']);
+    // "tv" is short but a product word.
+    expect(searchWords('tv stand')).toEqual(['tv', 'stand']);
     expect(searchWords('glass')).toEqual(['glass']);
     expect(searchWords('accessories')).toEqual(['accessory']);
   });

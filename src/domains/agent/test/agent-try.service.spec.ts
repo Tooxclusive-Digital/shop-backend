@@ -52,7 +52,14 @@ function setup(
   const settings = {
     get: jest.fn(async () =>
       opts.agent === undefined
-        ? { name: 'Ejiro', tone: 'warm', knowledge: 'Returns in 7 days.' }
+        ? {
+            name: 'Ejiro',
+            tone: 'warm',
+            voice: 'Short and cheerful.',
+            greeting: null,
+            ownerReference: 'my boss',
+            knowledge: 'Returns in 7 days.',
+          }
         : opts.agent,
     ),
   };
@@ -131,7 +138,14 @@ describe('AgentTryService', () => {
         { role: 'user', content: 'hello' },
         { role: 'assistant', content: "Hi! I'm Ejiro." },
       ],
-      agent: { name: 'Ejiro', tone: 'warm', knowledge: 'Returns in 7 days.' },
+      agent: {
+        name: 'Ejiro',
+        tone: 'warm',
+        voice: 'Short and cheerful.',
+        greeting: null,
+        ownerReference: 'my boss',
+        knowledge: 'Returns in 7 days.',
+      },
       shop: {
         storeName: 'Ivory Lane',
         currency: 'NGN',

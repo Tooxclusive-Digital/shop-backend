@@ -280,7 +280,10 @@ describe('AssistantToolsService', () => {
         'find_orders',
         { search: '1043' },
         scope,
-        expect.any(Function),
+        expect.objectContaining({
+          range: expect.any(Function),
+          planAllows: expect.any(Function),
+        }),
       );
     });
   });

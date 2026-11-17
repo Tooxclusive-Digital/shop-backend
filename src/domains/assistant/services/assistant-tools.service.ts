@@ -1513,9 +1513,10 @@ export class AssistantToolsService {
 
       default:
         if (this.records.handles(name)) {
-          return this.records.run(name, args, scope, (preset) =>
-            this.toRange(preset),
-          );
+          return this.records.run(name, args, scope, {
+            range: (preset) => this.toRange(preset),
+            planAllows: (feature) => this.planAllows(scope.companyId, feature),
+          });
         }
         return { error: `Unknown tool: ${name}` };
     }

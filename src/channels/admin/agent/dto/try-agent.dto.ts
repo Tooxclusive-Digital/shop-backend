@@ -1,5 +1,8 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayNotEmpty,
+  IsArray,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -52,4 +55,30 @@ export class AgentOverviewQueryDto {
   @Min(1)
   @Max(365)
   days?: number;
+}
+
+/** Questions it couldn't answer, taken off Train's list without an answer. */
+export class SkipAgentQuestionDto {
+  @IsUUID()
+  storeId!: string;
+
+  /** Every turn the question stands for. */
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(500)
+  @IsUUID('all', { each: true })
+  logIds!: string[];
+}
+
+/** The merchant's answer to a question it couldn't answer. */
+export class TeachAgentDto extends SkipAgentQuestionDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  question!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(2000)
+  answer!: string;
 }

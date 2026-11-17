@@ -21,9 +21,12 @@ import { AgentTryService } from 'src/domains/agent/services/agent-try.service';
 import {
   AgentOverviewQueryDto,
   RateAgentReplyDto,
+  SkipAgentQuestionDto,
+  TeachAgentDto,
   TryAgentDto,
 } from './dto/try-agent.dto';
 import { AgentOverviewService } from 'src/domains/agent/services/agent-overview.service';
+import { AgentTeachService } from 'src/domains/agent/services/agent-teach.service';
 
 // The sales agent's setup, for owners and managers: the roles that hold
 // stores.update.
@@ -34,6 +37,7 @@ export class AgentController extends BaseController {
     private readonly settings: AgentSettingsService,
     private readonly tryChat: AgentTryService,
     private readonly overviewService: AgentOverviewService,
+    private readonly teachService: AgentTeachService,
   ) {
     super();
   }
@@ -68,6 +72,35 @@ export class AgentController extends BaseController {
   @SetMetadata('permissions', ['stores.update'])
   knows(@CurrentUser() user: User, @Query() query: HistoryQueryDto) {
     return this.overviewService.knows(user.companyId, query.storeId);
+  }
+
+  /** Questions it couldn't answer, and replies rated bad: Train's list. */
+  @Get('questions')
+  @SetMetadata('permissions', ['stores.update'])
+  questions(@CurrentUser() user: User, @Query() query: HistoryQueryDto) {
+    return this.teachService.questions(user.companyId, query.storeId);
+  }
+
+  /** Answers a question: the answer goes into what it should know. */
+  @Post('questions/teach')
+  @HttpCode(200)
+  @SetMetadata('permissions', ['stores.update'])
+  teach(@CurrentUser() user: User, @Body() dto: TeachAgentDto) {
+    const { storeId, ...input } = dto;
+    return this.teachService.teach(user.companyId, storeId, user.id, input);
+  }
+
+  /** Takes a question off the list without an answer. */
+  @Post('questions/skip')
+  @HttpCode(200)
+  @SetMetadata('permissions', ['stores.update'])
+  skip(@CurrentUser() user: User, @Body() dto: SkipAgentQuestionDto) {
+    return this.teachService.skip(
+      user.companyId,
+      dto.storeId,
+      user.id,
+      dto.logIds,
+    );
   }
 
   /** One message in "Try [name]", played as a guest or a customer. Free. */

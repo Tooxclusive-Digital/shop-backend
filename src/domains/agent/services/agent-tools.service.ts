@@ -22,6 +22,7 @@ import { CartService } from 'src/domains/commerce/cart/cart.service';
 import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
 import { formatAmount } from 'src/domains/notification/email/templates/format';
 import { AgentSettingsService } from './agent-settings.service';
+import { handoverKindOf } from '../agent-tool-schemas';
 
 /**
  * Who the agent is talking to, from the signed conversation context: never
@@ -103,6 +104,7 @@ export class AgentToolsService {
           return {
             handedOver: true,
             reason: text(args.reason, 300) || 'The customer needs a person.',
+            kind: handoverKindOf(args.kind),
           };
         default:
           return { error: `Unknown tool: ${name}` };

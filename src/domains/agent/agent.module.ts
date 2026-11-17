@@ -12,6 +12,7 @@ import { AgentSettingsService } from './services/agent-settings.service';
 import { AgentToolsService } from './services/agent-tools.service';
 import { AgentTryService } from './services/agent-try.service';
 import { AgentOverviewService } from './services/agent-overview.service';
+import { AgentTeachService } from './services/agent-teach.service';
 import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module';
 
 /**
@@ -36,12 +37,14 @@ import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module
     AgentToolsService,
     AgentTryService,
     AgentOverviewService,
+    AgentTeachService,
   ],
   exports: [
     AgentSettingsService,
     AgentToolsService,
     AgentTryService,
     AgentOverviewService,
+    AgentTeachService,
   ],
 })
 export class AgentModule {}

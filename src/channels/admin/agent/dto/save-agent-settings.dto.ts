@@ -17,6 +17,7 @@ import {
 } from 'class-validator';
 import {
   AGENT_CHANNELS,
+  AGENT_KNOWLEDGE_MAX,
   AGENT_PERSONAS,
   AGENT_TONES,
   type AgentChannel,
@@ -91,7 +92,7 @@ export class SaveAgentSettingsDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(8000)
+  @MaxLength(AGENT_KNOWLEDGE_MAX)
   knowledge?: string;
 
   // Null is no daily limit.

@@ -1,16 +1,28 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, lt, ne, sql } from 'drizzle-orm';
 import { createHash, randomBytes } from 'node:crypto';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  agentLogs,
   conversationMessages,
   conversations,
+  customers,
+  orders,
+  users,
 } from 'src/infrastructure/drizzle/schema';
 
 export type Conversation = typeof conversations.$inferSelect;
 export type ConversationMessage = typeof conversationMessages.$inferSelect;
 export type MessageAuthor = 'customer' | 'agent' | 'staff' | 'system';
+
+/**
+ * Chats' tabs in the admin. Needs you: the team has the chat and owes the
+ * customer a reply. Agent: the agent is answering. Team: the team has it.
+ * All: every chat, closed ones too.
+ */
+export const INBOX_TABS = ['needs', 'agent', 'team', 'all'] as const;
+export type InboxTab = (typeof INBOX_TABS)[number];
 
 // The most a customer message may be, and how many messages are read back
 // at once.
@@ -211,5 +223,282 @@ export class ConversationsService {
         updatedAt: now,
       })
       .where(eq(conversations.id, conversation.id));
+  }
+
+  // ── The admin's Chats ───────────────────────────────────────────────
+
+  /** The author of the chat's last message (events left out). */
+  private lastAuthor() {
+    return sql<string>`(select m.author from ${conversationMessages} m where m.conversation_id = ${conversations.id} and m.direction <> 'event' order by m.created_at desc limit 1)`;
+  }
+
+  private tabWhere(tab: InboxTab) {
+    const open = eq(conversations.status, 'open');
+    switch (tab) {
+      case 'needs':
+        return and(
+          open,
+          eq(conversations.handledBy, 'team'),
+          sql`coalesce(${this.lastAuthor()}, '') <> 'staff'`,
+        );
+      case 'agent':
+        return and(open, eq(conversations.handledBy, 'agent'));
+      case 'team':
+        return and(open, eq(conversations.handledBy, 'team'));
+      default:
+        return undefined;
+    }
+  }
+
+  /** How many chats are in each tab, and how many are unread. */
+  async counts(companyId: string, storeId: string) {
+    const scope = and(
+      eq(conversations.companyId, companyId),
+      eq(conversations.storeId, storeId),
+    );
+    const [row] = await this.db
+      .select({
+        needs: sql<number>`count(*) filter (where ${this.tabWhere('needs')})`,
+        agent: sql<number>`count(*) filter (where ${this.tabWhere('agent')})`,
+        team: sql<number>`count(*) filter (where ${this.tabWhere('team')})`,
+        all: sql<number>`count(*)`,
+        unread: sql<number>`coalesce(sum(${conversations.unreadCount}) filter (where ${conversations.status} = 'open'), 0)`,
+      })
+      .from(conversations)
+      .where(scope);
+    return {
+      needs: Number(row?.needs ?? 0),
+      agent: Number(row?.agent ?? 0),
+      team: Number(row?.team ?? 0),
+      all: Number(row?.all ?? 0),
+      unread: Number(row?.unread ?? 0),
+    };
+  }
+
+  /**
+   * One tab's chats, newest first, each with its last message and who the
+   * customer is. Older pages by `before` (a last-message time).
+   */
+  async list(
+    companyId: string,
+    storeId: string,
+    tab: InboxTab,
+    opts: { before?: Date | null; limit?: number } = {},
+  ) {
+    const rows = await this.db
+      .select({
+        id: conversations.id,
+        channel: conversations.channel,
+        status: conversations.status,
+        handledBy: conversations.handledBy,
+        handoverReason: conversations.handoverReason,
+        handoverKind: conversations.handoverKind,
+        unreadCount: conversations.unreadCount,
+        lastMessageAt: conversations.lastMessageAt,
+        contactName: conversations.contactName,
+        contactPhone: conversations.contactPhone,
+        contactEmail: conversations.contactEmail,
+        customerId: conversations.customerId,
+        customerName: customers.displayName,
+        lastAuthor: this.lastAuthor(),
+        lastBody: sql<
+          string | null
+        >`(select m.body from ${conversationMessages} m where m.conversation_id = ${conversations.id} and m.direction <> 'event' order by m.created_at desc limit 1)`,
+      })
+      .from(conversations)
+      .leftJoin(customers, eq(customers.id, conversations.customerId))
+      .where(
+        and(
+          eq(conversations.companyId, companyId),
+          eq(conversations.storeId, storeId),
+          this.tabWhere(tab),
+          opts.before
+            ? lt(conversations.lastMessageAt, opts.before)
+            : undefined,
+        ),
+      )
+      .orderBy(desc(conversations.lastMessageAt))
+      .limit(Math.min(opts.limit ?? PAGE, PAGE));
+    return rows.map((r) => ({
+      ...r,
+      name: r.customerName || r.contactName || null,
+      lastBody: r.lastBody ? r.lastBody.slice(0, 160) : null,
+    }));
+  }
+
+  /** The chat in this company, or not found. */
+  async getForCompany(companyId: string, conversationId: string) {
+    const [row] = await this.db
+      .select()
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.id, conversationId),
+          eq(conversations.companyId, companyId),
+        ),
+      )
+      .limit(1);
+    if (!row) throw new NotFoundException('Conversation not found');
+    return row;
+  }
+
+  /**
+   * One chat for the admin: its messages (the agent's with what it looked
+   * up, the team's with who wrote them), and its customer with their
+   * latest orders.
+   */
+  async thread(companyId: string, conversationId: string) {
+    const conversation = await this.getForCompany(companyId, conversationId);
+    const messages = await this.db
+      .select({
+        id: conversationMessages.id,
+        direction: conversationMessages.direction,
+        author: conversationMessages.author,
+        body: conversationMessages.body,
+        createdAt: conversationMessages.createdAt,
+        staffName: users.firstName,
+        toolCalls: agentLogs.toolCalls,
+      })
+      .from(conversationMessages)
+      .leftJoin(users, eq(users.id, conversationMessages.sentByUserId))
+      .leftJoin(agentLogs, eq(agentLogs.id, conversationMessages.agentLogId))
+      .where(eq(conversationMessages.conversationId, conversationId))
+      .orderBy(asc(conversationMessages.createdAt))
+      .limit(500);
+
+    let customer: Record<string, unknown> | null = null;
+    if (conversation.customerId) {
+      const [c] = await this.db
+        .select({
+          id: customers.id,
+          name: customers.displayName,
+          email: customers.billingEmail,
+          phone: customers.phone,
+        })
+        .from(customers)
+        .where(
+          and(
+            eq(customers.id, conversation.customerId),
+            eq(customers.companyId, companyId),
+          ),
+        )
+        .limit(1);
+      if (c) {
+        const recent = await this.db
+          .select({
+            id: orders.id,
+            orderNumber: orders.orderNumber,
+            status: orders.status,
+            total: orders.total,
+            currency: orders.currency,
+            createdAt: orders.createdAt,
+          })
+          .from(orders)
+          .where(
+            and(
+              eq(orders.companyId, companyId),
+              eq(orders.customerId, c.id),
+              ne(orders.status, 'draft'),
+            ),
+          )
+          .orderBy(desc(orders.createdAt))
+          .limit(3);
+        customer = { ...c, orders: recent };
+      }
+    }
+
+    return {
+      conversation,
+      customer,
+      messages: messages.map(({ toolCalls, ...m }) => ({
+        ...m,
+        // What the agent looked up for this reply, by tool.
+        lookedUp: Array.isArray(toolCalls)
+          ? [
+              ...new Set(
+                (toolCalls as Array<{ name?: string }>)
+                  .map((t) => t?.name)
+                  .filter((n): n is string => !!n && n !== 'hand_over'),
+              ),
+            ]
+          : [],
+      })),
+    };
+  }
+
+  /** The chat seen by the team: its unread count goes back to nothing. */
+  async markRead(conversationId: string) {
+    await this.db
+      .update(conversations)
+      .set({ unreadCount: 0 })
+      .where(eq(conversations.id, conversationId));
+  }
+
+  /**
+   * The team has the chat: the agent stops answering it until it's handed
+   * back. Assigned to whoever took it, if nobody had it.
+   */
+  async takeOver(conversation: Conversation, userId: string) {
+    await this.db
+      .update(conversations)
+      .set({
+        handledBy: 'team',
+        assignedUserId: conversation.assignedUserId ?? userId,
+        updatedAt: new Date(),
+      })
+      .where(eq(conversations.id, conversation.id));
+  }
+
+  /** Back to the agent: it answers again, and the handover is cleared. */
+  async handBack(conversation: Conversation) {
+    await this.db
+      .update(conversations)
+      .set({
+        handledBy: 'agent',
+        handoverReason: null,
+        handoverKind: null,
+        handedOverAt: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(conversations.id, conversation.id));
+  }
+
+  async setStatus(conversationId: string, status: 'open' | 'closed') {
+    await this.db
+      .update(conversations)
+      .set({ status, updatedAt: new Date() })
+      .where(eq(conversations.id, conversationId));
+  }
+
+  /** Whether the customer spoke last (events left out). */
+  async customerSpokeLast(conversationId: string) {
+    const [last] = await this.db
+      .select({ author: conversationMessages.author })
+      .from(conversationMessages)
+      .where(
+        and(
+          eq(conversationMessages.conversationId, conversationId),
+          ne(conversationMessages.direction, 'event'),
+        ),
+      )
+      .orderBy(desc(conversationMessages.createdAt))
+      .limit(1);
+    return last?.author === 'customer';
+  }
+
+  /** The newest customer message, for queueing the agent's reply to it. */
+  async lastCustomerMessageId(conversationId: string) {
+    const [last] = await this.db
+      .select({ id: conversationMessages.id })
+      .from(conversationMessages)
+      .where(
+        and(
+          eq(conversationMessages.conversationId, conversationId),
+          eq(conversationMessages.author, 'customer'),
+        ),
+      )
+      .orderBy(desc(conversationMessages.createdAt))
+      .limit(1);
+    return last?.id ?? null;
   }
 }

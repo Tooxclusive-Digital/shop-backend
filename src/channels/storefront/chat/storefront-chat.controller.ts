@@ -125,7 +125,8 @@ export class StorefrontChatController extends BaseController {
       query.after,
     );
     return {
-      messages: messages.map(shown),
+      // Events ("taken over", "handed back") are for the team.
+      messages: messages.filter((m) => m.direction !== 'event').map(shown),
       typing: await this.replyComing(companyId, storeId, conversation),
       handledBy: conversation.handledBy,
     };

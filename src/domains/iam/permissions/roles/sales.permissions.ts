@@ -39,6 +39,10 @@ export const SalesPermissions = [
   'deals.create',
   'deals.update',
 
+  // Chats: read and answer customers
+  'inbox.read',
+  'inbox.reply',
+
   // Cart — for checkout flow
   'carts.create',
   'carts.read',

@@ -247,6 +247,11 @@ export const ManagerPermissions = [
   'deals.update',
   'deals.settings',
 
+  // Chats: every chat in their stores
+  'inbox.read',
+  'inbox.reply',
+  'inbox.manage',
+
   // Mails
   'mail.subscribers.read',
   'mail.subscribers.update',

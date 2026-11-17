@@ -47,6 +47,7 @@ function setup(
     plan?: { status: string; name: string };
     reply?: object;
     locked?: boolean;
+    noKey?: boolean;
   } = {},
 ) {
   const inserted: any[] = [];
@@ -95,7 +96,9 @@ function setup(
     model: 'gpt-test',
     ...(opts.reply ?? {}),
   }));
-  const config = { get: (k: string) => (k === 'AI_SERVICE_KEY' ? KEY : '') };
+  const config = {
+    get: (k: string) => (k === 'AI_SERVICE_KEY' && !opts.noKey ? KEY : ''),
+  };
   const conversation = {
     id: CONV,
     companyId: 'c1',
@@ -263,6 +266,24 @@ describe('AgentLiveService', () => {
     expect(conversations.handOver).toHaveBeenCalledWith(
       expect.anything(),
       'Out of AI credits.',
+      'needs_person',
+    );
+  });
+
+  it('without AI_SERVICE_KEY, tells the customer the team will reply, and hands over', async () => {
+    const { service, post, conversations } = setup({ noKey: true });
+    await service.respond(CONV);
+    expect(post).not.toHaveBeenCalled();
+    expect(conversations.addMessage).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        author: 'agent',
+        body: expect.stringMatching(/passed it to the team/),
+      }),
+    );
+    expect(conversations.handOver).toHaveBeenCalledWith(
+      expect.anything(),
+      'The assistant is not set up on the server.',
       'needs_person',
     );
   });

@@ -11,6 +11,7 @@ import { InventoryModule } from 'src/domains/commerce/inventory/inventory.module
 import { AgentSettingsService } from './services/agent-settings.service';
 import { AgentToolsService } from './services/agent-tools.service';
 import { AgentTryService } from './services/agent-try.service';
+import { AgentOverviewService } from './services/agent-overview.service';
 import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module';
 
 /**
@@ -30,7 +31,12 @@ import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module
     InventoryModule,
     AiServiceModule,
   ],
-  providers: [AgentSettingsService, AgentToolsService, AgentTryService],
+  providers: [
+    AgentSettingsService,
+    AgentToolsService,
+    AgentTryService,
+    AgentOverviewService,
+  ],
   exports: [AgentSettingsService, AgentToolsService, AgentTryService],
 })
 export class AgentModule {}

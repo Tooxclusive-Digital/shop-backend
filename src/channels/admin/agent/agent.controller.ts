@@ -18,7 +18,12 @@ import { AgentSettingsService } from 'src/domains/agent/services/agent-settings.
 import { HistoryQueryDto } from '../assistant/dto/history-query.dto';
 import { SaveAgentSettingsDto } from './dto/save-agent-settings.dto';
 import { AgentTryService } from 'src/domains/agent/services/agent-try.service';
-import { RateAgentReplyDto, TryAgentDto } from './dto/try-agent.dto';
+import {
+  AgentOverviewQueryDto,
+  RateAgentReplyDto,
+  TryAgentDto,
+} from './dto/try-agent.dto';
+import { AgentOverviewService } from 'src/domains/agent/services/agent-overview.service';
 
 // The sales agent's setup, for owners and managers: the roles that hold
 // stores.update.
@@ -28,6 +33,7 @@ export class AgentController extends BaseController {
   constructor(
     private readonly settings: AgentSettingsService,
     private readonly tryChat: AgentTryService,
+    private readonly overviewService: AgentOverviewService,
   ) {
     super();
   }
@@ -44,6 +50,24 @@ export class AgentController extends BaseController {
   save(@CurrentUser() user: User, @Body() dto: SaveAgentSettingsDto) {
     const { storeId, ...input } = dto;
     return this.settings.save(user.companyId, storeId, input);
+  }
+
+  /** What the agent has done: its Overview page. */
+  @Get('overview')
+  @SetMetadata('permissions', ['stores.update'])
+  overview(@CurrentUser() user: User, @Query() query: AgentOverviewQueryDto) {
+    return this.overviewService.overview(
+      user.companyId,
+      query.storeId,
+      query.days ?? 30,
+    );
+  }
+
+  /** What the agent can answer from, with the gaps: its Train page. */
+  @Get('knows')
+  @SetMetadata('permissions', ['stores.update'])
+  knows(@CurrentUser() user: User, @Query() query: HistoryQueryDto) {
+    return this.overviewService.knows(user.companyId, query.storeId);
   }
 
   /** One message in "Try [name]", played as a guest or a customer. Free. */

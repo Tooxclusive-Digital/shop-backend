@@ -156,7 +156,15 @@ export class AgentLiveService {
 
     const key = this.config.get<string>('AI_SERVICE_KEY');
     if (!key) {
-      this.logger.error('AI_SERVICE_KEY is not set');
+      // A server set-up problem, not the customer's: they still hear back.
+      this.logger.error(
+        'AI_SERVICE_KEY is not set: the chat goes to the team unanswered',
+      );
+      await this.passToTeam(
+        conversation,
+        agent,
+        'The assistant is not set up on the server.',
+      );
       return;
     }
 

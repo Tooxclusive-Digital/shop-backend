@@ -86,22 +86,26 @@ function howToGuideSchema(): OpenAI.Chat.Completions.ChatCompletionTool {
       name: 'get_how_to_guide',
       description:
         'Get verified, step-by-step instructions for doing something in SalesCenta: the admin, the till (Point of Sale), the POS app or the mobile app. ALWAYS use this for "how do I / how to / how can I / where do I" questions about doing something, and never invent steps from general knowledge, since the real screens may differ from a guess. ' +
-        'Pick the guide whose title matches the task and pass its id as guide. Only if none fits, pass a short topic instead.\n' +
+        'Pick the guide whose title matches the task and pass its id as guide. Only if none fits, pass guide "none" and say the task in topic.\n' +
         `Guides:\n${catalogue}`,
       parameters: {
         type: 'object',
         properties: {
           guide: {
             type: 'string',
-            enum: HOW_TO_GUIDES.map((g) => g.id),
-            description: 'The id of the guide that matches the task.',
+            enum: [...HOW_TO_GUIDES.map((g) => g.id), 'none'],
+            description:
+              'The id of the guide that matches the task, or "none" when no guide fits.',
           },
           topic: {
             type: 'string',
             description:
-              'Only when no guide id fits: a short description of the task, e.g. "export customers".',
+              'Only with guide "none": a short description of the task, e.g. "export customers".',
           },
         },
+        // A required choice: left optional, the model sometimes sent only
+        // a topic, and keywords matched "store credit" to creating a store.
+        required: ['guide'],
       },
     },
   };
@@ -944,9 +948,21 @@ export class AssistantToolsService {
           limit,
         });
 
-        return (orders as unknown as Record<string, unknown>[]).map((o) =>
+        const rows = (orders as unknown as Record<string, unknown>[]).map((o) =>
           this.fixOrderAmountFields(o),
         );
+        if (rows.length > 0) return rows;
+        // Nothing in that period: the nearest answer is the latest orders,
+        // whenever they were ("my latest orders" came back empty on a
+        // one-day range).
+        const latest = await this.records.run('find_orders', { limit }, scope, {
+          range: (preset) => this.toRange(preset),
+          planAllows: (feature) => this.planAllows(scope.companyId, feature),
+        });
+        return {
+          note: 'No orders in that period. These are the latest orders, from any date.',
+          latest,
+        };
       }
 
       case 'get_sales_summary': {
@@ -1404,10 +1420,17 @@ export class AssistantToolsService {
           );
 
         // An unknown id still says what the model was after.
-        const topic = String(args.topic ?? args.guide ?? '')
+        const rawGuide = args.guide === 'none' ? '' : String(args.guide ?? '');
+        const topic = String(args.topic ?? rawGuide)
           .replace(/_/g, ' ')
           .trim();
         if (!topic) return { found: false };
+
+        // A topic that spells out a guide's id ("store credit add") is that
+        // guide, before any keyword scoring.
+        const asId = topic.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+        const spelled = HOW_TO_GUIDES.find((g) => g.id === asId);
+        if (spelled) return this.presentGuide(spelled, scope.channel);
 
         const topicWords = tokenize(topic);
         const topicLower = topic.toLowerCase();

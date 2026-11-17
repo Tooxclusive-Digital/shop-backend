@@ -257,6 +257,26 @@ describe('AssistantToolsService', () => {
     });
   });
 
+  describe('recent orders', () => {
+    it('falls back to the latest orders when the period has none', async () => {
+      mockCommerceAnalytics.recentOrders.mockResolvedValue([]);
+      mockRecords.run.mockResolvedValue({ orders: [{ orderNumber: 'ORD-1' }] });
+      const result = (await service.runTool(
+        'get_recent_orders',
+        { range: 'today', limit: 3 },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      )) as Record<string, unknown>;
+      expect(result.note).toEqual(expect.any(String));
+      expect(result.latest).toEqual({ orders: [{ orderNumber: 'ORD-1' }] });
+      expect(mockRecords.run).toHaveBeenCalledWith(
+        'find_orders',
+        { limit: 3 },
+        expect.objectContaining({ companyId: COMPANY_ID }),
+        expect.anything(),
+      );
+    });
+  });
+
   describe('record tools', () => {
     it('hands order, customer and booking tools to the records service with the turn scope', async () => {
       const scope = {
@@ -1289,6 +1309,12 @@ describe('AssistantToolsService', () => {
         expect(result.route).toBe('/sales/transaction');
       });
 
+      it('takes a topic that spells out a guide id as that guide', async () => {
+        // The eval caught "store credit add" landing on creating a store.
+        const result = await run({ guide: 'none', topic: 'store credit add' });
+        expect(result.title).toBe('Give a customer store credit');
+      });
+
       it('falls back to keyword matching when the id is not a guide', async () => {
         const result = await run({ guide: 'email_campaigns' });
         expect(result.found).toBe(true);
@@ -1315,10 +1341,13 @@ describe('AssistantToolsService', () => {
           properties: { guide: { enum: string[] } };
           required?: string[];
         };
-        expect(params.properties.guide.enum).toEqual(
-          HOW_TO_GUIDES.map((g) => g.id),
-        );
-        expect(params.required ?? []).toEqual([]);
+        // Every guide, plus an explicit "none" when nothing fits; the
+        // choice is required, so the model can't send only a topic.
+        expect(params.properties.guide.enum).toEqual([
+          ...HOW_TO_GUIDES.map((g) => g.id),
+          'none',
+        ]);
+        expect(params.required).toEqual(['guide']);
         for (const g of HOW_TO_GUIDES) {
           expect(fn.description).toContain(`${g.id}: ${g.title}`);
         }

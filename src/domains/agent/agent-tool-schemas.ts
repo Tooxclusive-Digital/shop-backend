@@ -161,6 +161,28 @@ export const AGENT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[] =
     {
       type: 'function',
       function: {
+        name: 'get_order_status',
+        description:
+          "A guest's order, by its order number and the phone number on the order; both must match. Use when a customer who isn't signed in asks about their order. Signed-in customers use get_my_orders.",
+        parameters: {
+          type: 'object',
+          properties: {
+            orderNumber: {
+              type: 'string',
+              description: 'The order number, e.g. "ORD-000123" or "123".',
+            },
+            phone: {
+              type: 'string',
+              description: 'The phone number on the order.',
+            },
+          },
+          required: ['orderNumber', 'phone'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
         name: 'make_checkout_link',
         description:
           'Put items in a cart and get a link that opens it on the shop website to pay. Use when the customer has chosen what to buy. Each product with options needs the option chosen.',

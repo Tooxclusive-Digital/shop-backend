@@ -1,7 +1,14 @@
+// The records tools reach payment links, which use nanoid (ESM).
+jest.mock('nanoid', () => ({ nanoid: () => 'testref1' }));
+
 /// <reference types="jest" />
 import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
 import { Test, TestingModule } from '@nestjs/testing';
-import { AssistantToolsService } from 'src/domains/assistant/services/assistant-tools.service';
+import {
+  AssistantToolsService,
+  ASSISTANT_TOOL_SCHEMAS,
+} from 'src/domains/assistant/services/assistant-tools.service';
+import { HOW_TO_GUIDES } from 'src/domains/assistant/data/how-to-guides';
 import { DashboardCommerceAnalyticsService } from 'src/domains/analytics/services/dashboard-commerce-analytics.service';
 import { DashboardExtendedAnalyticsService } from 'src/domains/analytics/services/dashboard-extended-analytics.service';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
@@ -19,6 +26,7 @@ import { DiscountCodesService } from 'src/domains/commerce/discounts/services/di
 import { ShippingOptionsService } from 'src/domains/fulfillment/shipping/services/shipping-options.service';
 import { TaxService } from 'src/domains/billing/tax/tax.service';
 import { AssistantBusinessService } from 'src/domains/assistant/services/assistant-business.service';
+import { AssistantRecordsService } from 'src/domains/assistant/services/assistant-records.service';
 import { ReportRunnerService } from 'src/domains/reports/services/report-runner.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 
@@ -81,6 +89,11 @@ const mockDiscountCodes = { list: jest.fn() };
 const mockShippingOptions = { list: jest.fn() };
 const mockTax = { list: jest.fn() };
 const mockStoreCredit = { lookup: jest.fn() };
+const mockRecords = {
+  handles: jest.fn((name: string) => name === 'find_orders'),
+  run: jest.fn().mockResolvedValue({ orders: [] }),
+};
+
 const mockBusiness = {
   businessProfile: jest.fn(),
   locations: jest.fn(),
@@ -136,6 +149,7 @@ describe('AssistantToolsService', () => {
         { provide: TaxService, useValue: mockTax },
         { provide: StoreCreditService, useValue: mockStoreCredit },
         { provide: AssistantBusinessService, useValue: mockBusiness },
+        { provide: AssistantRecordsService, useValue: mockRecords },
         { provide: ReportRunnerService, useValue: mockReportRunner },
         {
           provide: CompanySubscriptionsService,
@@ -239,6 +253,57 @@ describe('AssistantToolsService', () => {
 
       expect(fallbackArgs.from.toDateString()).toBe(
         explicit7dArgs.from.toDateString(),
+      );
+    });
+  });
+
+  describe('recent orders', () => {
+    it('falls back to the latest orders when the period has none', async () => {
+      mockCommerceAnalytics.recentOrders.mockResolvedValue([]);
+      mockRecords.run.mockResolvedValue({ orders: [{ orderNumber: 'ORD-1' }] });
+      const result = (await service.runTool(
+        'get_recent_orders',
+        { range: 'today', limit: 3 },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      )) as Record<string, unknown>;
+      expect(result.note).toEqual(expect.any(String));
+      expect(result.latest).toEqual({ orders: [{ orderNumber: 'ORD-1' }] });
+      expect(mockRecords.run).toHaveBeenCalledWith(
+        'find_orders',
+        { limit: 3 },
+        expect.objectContaining({ companyId: COMPANY_ID }),
+        expect.anything(),
+      );
+    });
+  });
+
+  describe('record tools', () => {
+    it('hands order, customer and booking tools to the records service with the turn scope', async () => {
+      const scope = {
+        companyId: COMPANY_ID,
+        storeId: STORE_ID,
+        userId: 'user-1',
+        permissions: ['orders.read'],
+      };
+      // Set here: the suite resets mock implementations between tests.
+      mockRecords.handles.mockImplementation(
+        (name: string) => name === 'find_orders',
+      );
+      mockRecords.run.mockResolvedValue({ orders: [] });
+      const result = await service.runTool(
+        'find_orders',
+        { search: '1043' },
+        scope,
+      );
+      expect(result).toEqual({ orders: [] });
+      expect(mockRecords.run).toHaveBeenCalledWith(
+        'find_orders',
+        { search: '1043' },
+        scope,
+        expect.objectContaining({
+          range: expect.any(Function),
+          planAllows: expect.any(Function),
+        }),
       );
     });
   });
@@ -1004,15 +1069,21 @@ describe('AssistantToolsService', () => {
       ['update stock', 'Adjust or correct stock quantity'],
       ['add a product', 'Add a new product'],
       ['create a product', 'Add a new product'],
-      ['refund an order', 'Cancel an order or refund a customer'],
-      ['cancel an order', 'Cancel an order or refund a customer'],
+      [
+        'refund an order',
+        'Refund an order, or take items back (returns and exchanges), including till sales',
+      ],
+      [
+        'cancel an order',
+        'Cancel an order that has not been fulfilled (or delete a draft)',
+      ],
       ['dispatch an order', 'Dispatch/ship an order'],
-      ['fulfill an order', 'Fulfill an order'],
+      ['fulfill an order', 'Fulfill an order (or send it to the warehouse)'],
       ['edit a product', 'Edit, archive or delete a product'],
       ['delete a product', 'Edit, archive or delete a product'],
       [
         'booking schedule',
-        'Set booking working hours, closures and appointments',
+        'Set booking working hours, days off and appointments',
       ],
       ['buy credits', 'Buy or top up marketing credits'],
       ['lay buy', 'Convert an order to lay-buy (goods now, pay later)'],
@@ -1020,26 +1091,63 @@ describe('AssistantToolsService', () => {
       ['upload logo', 'Change business details, store name or logo'],
       // Regression: the credits guide's old 'email credits' keyword hijacked
       // every email-related question.
-      ['sender email', 'Start an email marketing campaign'],
+      ['sender email', 'Send an email marketing campaign'],
       ['change my password', 'Reset or change your password'],
       ['2fa', 'Set up two-factor authentication (2FA)'],
       ['export a report', 'View and export a report'],
       ['custom domain', 'Connect a custom domain or change your subdomain'],
-      ['create a new store', 'Create or switch between stores'],
-      [
-        'contact form submissions',
-        'Read and reply to contact form submissions',
-      ],
+      ['create a new store', 'Create another store, or switch between stores'],
+      ['contact form submissions', 'Read and reply to contact form messages'],
       ['onboarding', 'Finish store setup (onboarding checklist)'],
-      // Not an admin feature: POS is a separate app, so not-found is the
-      // correct answer. (Store credit is, since docs/store-credit/plan.md.)
-      ['pos', null],
+      // The till is an admin page (/sales/transaction) with its own
+      // guides; "pos" once fell through to found: false, and the model
+      // answered "I don't have a verified guide on how the POS works".
+      ['pos', 'How the till (Point of Sale) works, start to finish'],
+      ['hold a sale', 'Hold (park) a till sale and pick it up later'],
+      ['sell offline', 'Sell offline on the POS app (no internet)'],
+      ['print receipt', 'Print, reprint or email a receipt for a sale'],
+      [
+        'barcode scanner',
+        'Scan a barcode or search to add items at the till (works with USB or Bluetooth scanners), or sell a custom item',
+      ],
+      [
+        'payment first',
+        'Payment First at the till: send to an invoice, take a deposit, hold stock (Enterprise)',
+      ],
       ['customer store credit', 'Give a customer store credit'],
       [
         'cancel subscription',
         'Change, upgrade or cancel your subscription plan',
       ],
       ['set up a booking', 'Create a bookable service'],
+      // Guides rewritten on 2026-11-17, when the old ones said discount
+      // codes and payment links did not exist.
+      [
+        'discount code',
+        'Create a discount code (coupon) for your online store',
+      ],
+      [
+        'payment link',
+        'Create a payment link to get paid without the storefront',
+      ],
+      [
+        'request stock',
+        'Request stock for your shop from another location (Sales Leads)',
+      ],
+      ['plugins', 'Turn features on or off (Plugins)'],
+      [
+        'bank account',
+        'Add a bank account (for card payouts, invoices and bank transfers)',
+      ],
+      [
+        'shipping',
+        'Set up delivery options and fees (by region or weight, with free delivery)',
+      ],
+      [
+        'transfer stock',
+        'Move stock between locations (transfers: dispatch and receive)',
+      ],
+      ['print labels', 'Generate barcodes and print labels'],
     ])('resolves %s correctly', async (topic, expectedTitle) => {
       const result = (await service.runTool(
         'get_how_to_guide',
@@ -1179,6 +1287,82 @@ describe('AssistantToolsService', () => {
 
       expect(result.error).toEqual(expect.any(String));
       expect(mockSeoGeneration.generate).not.toHaveBeenCalled();
+    });
+
+    describe('get_how_to_guide by id', () => {
+      const run = (args: Record<string, unknown>, channel?: 'mobile') =>
+        service.runTool('get_how_to_guide', args, {
+          companyId: COMPANY_ID,
+          storeId: STORE_ID,
+          ...(channel ? { channel } : {}),
+        }) as Promise<Record<string, unknown>>;
+
+      it('returns the guide the model picked by id, whatever the topic says', async () => {
+        const result = await run({
+          guide: 'pos_hold_sale',
+          topic: 'something unrelated',
+        });
+        expect(result.found).toBe(true);
+        expect(result.title).toBe(
+          'Hold (park) a till sale and pick it up later',
+        );
+        expect(result.route).toBe('/sales/transaction');
+      });
+
+      it('takes a topic that spells out a guide id as that guide', async () => {
+        // The eval caught "store credit add" landing on creating a store.
+        const result = await run({ guide: 'none', topic: 'store credit add' });
+        expect(result.title).toBe('Give a customer store credit');
+      });
+
+      it('falls back to keyword matching when the id is not a guide', async () => {
+        const result = await run({ guide: 'email_campaigns' });
+        expect(result.found).toBe(true);
+        expect(result.route).toBe('/marketing/campaigns/new');
+      });
+
+      it('serves the mobile note for a web-only guide in the app', async () => {
+        const result = await run({ guide: 'pos_how_it_works' }, 'mobile');
+        expect(result.webOnly).toBe(true);
+        expect(String((result.steps as string[])[0])).toContain(
+          'SalesCenta POS app',
+        );
+      });
+
+      it('lists every guide id and title in the tool schema', () => {
+        const schema = ASSISTANT_TOOL_SCHEMAS.find(
+          (t) =>
+            t.type === 'function' && t.function.name === 'get_how_to_guide',
+        );
+        const fn = (
+          schema as { function: { description?: string; parameters?: unknown } }
+        ).function;
+        const params = fn.parameters as {
+          properties: { guide: { enum: string[] } };
+          required?: string[];
+        };
+        // Every guide, plus an explicit "none" when nothing fits; the
+        // choice is required, so the model can't send only a topic.
+        expect(params.properties.guide.enum).toEqual([
+          ...HOW_TO_GUIDES.map((g) => g.id),
+          'none',
+        ]);
+        expect(params.required).toEqual(['guide']);
+        for (const g of HOW_TO_GUIDES) {
+          expect(fn.description).toContain(`${g.id}: ${g.title}`);
+        }
+      });
+
+      it('keeps guide ids unique and every guide complete', () => {
+        const ids = HOW_TO_GUIDES.map((g) => g.id);
+        expect(new Set(ids).size).toBe(ids.length);
+        for (const g of HOW_TO_GUIDES) {
+          expect(g.id).toMatch(/^[a-z0-9_]+$/);
+          expect(g.route.startsWith('/')).toBe(true);
+          expect(g.steps.length).toBeGreaterThan(0);
+          expect(g.keywords.length).toBeGreaterThan(0);
+        }
+      });
     });
 
     it('returns found: false for get_how_to_guide when no guide matches', async () => {

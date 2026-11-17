@@ -1,4 +1,15 @@
 import { Module } from '@nestjs/common';
+import { OrdersModule } from 'src/domains/commerce/orders/orders.module';
+import { QuoteModule } from 'src/domains/commerce/quote/quote.module';
+import { PaymentLinksModule } from 'src/domains/billing/payment-links/payment-links.module';
+import { ReviewsModule } from 'src/domains/reviews/reviews.module';
+import { CompanySettingsModule } from 'src/domains/company-settings/company-settings.module';
+import { WalletModule } from 'src/domains/billing/wallet/wallet.module';
+import { MailModule } from 'src/domains/mail/mail.module';
+import { PipelineModule } from 'src/domains/pipeline/pipeline.module';
+import { CustomerSummaryModule } from 'src/domains/customers/summary/customer-summary.module';
+import { BookingModule } from 'src/domains/booking/booking.module';
+import { AssistantRecordsService } from './services/assistant-records.service';
 import { StoreCreditModule } from 'src/domains/customers/store-credit/store-credit.module';
 import { AnalyticsModule } from 'src/domains/analytics/analytics.module';
 import { InventoryModule } from 'src/domains/commerce/inventory/inventory.module';
@@ -44,6 +55,16 @@ import { CategoryContentGenerationService } from './services/category-content-ge
     CacheModule,
     AiServiceModule,
     ReportsModule,
+    OrdersModule,
+    QuoteModule,
+    PaymentLinksModule,
+    ReviewsModule,
+    CompanySettingsModule,
+    WalletModule,
+    MailModule,
+    PipelineModule,
+    CustomerSummaryModule,
+    BookingModule,
   ],
   providers: [
     AssistantToolsService,
@@ -52,6 +73,7 @@ import { CategoryContentGenerationService } from './services/category-content-ge
     AssistantSessionCronService,
     AssistantContextService,
     AssistantBusinessService,
+    AssistantRecordsService,
     AssistantLogService,
     SeoGenerationService,
     ProductContentGenerationService,

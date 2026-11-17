@@ -21,6 +21,10 @@ import { SeoGenerationService } from './seo-generation.service';
 import { HOW_TO_GUIDES } from '../data/how-to-guides';
 import { AssistantBusinessService } from './assistant-business.service';
 import {
+  AssistantRecordsService,
+  RECORD_TOOL_SCHEMAS,
+} from './assistant-records.service';
+import {
   REPORT_RANGES,
   REPORT_ROWS_DEFAULT,
   REPORT_ROWS_MAX,
@@ -52,6 +56,9 @@ export type ToolScope = {
   /** The person's permissions, for tools checked per item (run_report).
    * From the signed turn context; without them those tools refuse. */
   permissions?: string[];
+  /** The person asking, from the signed turn context: order tools see
+   * only their locations' orders, like the Orders page. */
+  userId?: string;
 };
 
 const RANGE_PRESETS: Preset[] = [
@@ -65,6 +72,44 @@ const RANGE_PRESETS: Preset[] = [
   'last_month',
   '12m',
 ];
+
+/**
+ * get_how_to_guide, listing every guide by id and title so the model picks
+ * the one that matches by meaning. Keyword matching alone collided once
+ * there were enough guides; it stays as the fallback for a free-text topic.
+ */
+function howToGuideSchema(): OpenAI.Chat.Completions.ChatCompletionTool {
+  const catalogue = HOW_TO_GUIDES.map((g) => `${g.id}: ${g.title}`).join('\n');
+  return {
+    type: 'function',
+    function: {
+      name: 'get_how_to_guide',
+      description:
+        'Get verified, step-by-step instructions for doing something in SalesCenta: the admin, the till (Point of Sale), the POS app or the mobile app. ALWAYS use this for "how do I / how to / how can I / where do I" questions about doing something, and never invent steps from general knowledge, since the real screens may differ from a guess. ' +
+        'Pick the guide whose title matches the task and pass its id as guide. Only if none fits, pass guide "none" and say the task in topic.\n' +
+        `Guides:\n${catalogue}`,
+      parameters: {
+        type: 'object',
+        properties: {
+          guide: {
+            type: 'string',
+            enum: [...HOW_TO_GUIDES.map((g) => g.id), 'none'],
+            description:
+              'The id of the guide that matches the task, or "none" when no guide fits.',
+          },
+          topic: {
+            type: 'string',
+            description:
+              'Only with guide "none": a short description of the task, e.g. "export customers".',
+          },
+        },
+        // A required choice: left optional, the model sometimes sent only
+        // a topic, and keywords matched "store credit" to creating a store.
+        required: ['guide'],
+      },
+    },
+  };
+}
 
 export const ASSISTANT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[] =
   [
@@ -93,7 +138,7 @@ export const ASSISTANT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[
       function: {
         name: 'get_recent_orders',
         description:
-          'List recent individual orders with their order number, status, total, and date. Each result also includes an internal "id" — always render the order number as a markdown link to /sales/orders/{id}, e.g. [ORD-000097](/sales/orders/<id>), never print the bare order number or the raw id. Use this for any question asking to list, show, or describe specific orders — e.g. "give me a list of my last 3 orders", "what was my last order", "show me pending orders". Always use this tool (not get_store_overview) when the merchant wants to see actual order-by-order detail rather than a summary.',
+          'Orders within a date range, for questions about a period ("orders this week"). For "my latest orders" with no period, or to search by number, customer or status, use find_orders instead: it needs no range. List recent individual orders with their order number, status, total, and date. Each result also includes an internal "id" — always render the order number as a markdown link to /sales/orders/{id}, e.g. [ORD-000097](/sales/orders/<id>), never print the bare order number or the raw id. Use this for any question asking to list, show, or describe specific orders — e.g. "give me a list of my last 3 orders", "what was my last order", "show me pending orders". Always use this tool (not get_store_overview) when the merchant wants to see actual order-by-order detail rather than a summary.',
         parameters: {
           type: 'object',
           properties: {
@@ -349,25 +394,7 @@ export const ASSISTANT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[
         },
       },
     },
-    {
-      type: 'function',
-      function: {
-        name: 'get_how_to_guide',
-        description:
-          'Get verified, step-by-step instructions for how to do something in the admin dashboard — e.g. "how do I start an email campaign", "how do I add a product", "how do I invite a team member", "how do I set up shipping", "how do I create a manual order", "how do I set up a payment method", "how do I set up loyalty", "how do I set up a pickup location", "how do I issue an invoice", "how do I connect Google Analytics". ALWAYS use this tool for "how do I / how to / how can I" questions about doing something in the dashboard — never invent steps from general knowledge, since this platform\'s actual UI may differ from what you\'d guess. If no matching guide is found, say so plainly and point to the closest relevant admin page from the page reference instead of guessing steps.',
-        parameters: {
-          type: 'object',
-          properties: {
-            topic: {
-              type: 'string',
-              description:
-                'A short free-text description of what the merchant wants to do, e.g. "email campaign", "add a product", "invite team member", "shipping zones", "payment method", "loyalty program", "manual order", "pickup location", "issue invoice", "google analytics", "discount code".',
-            },
-          },
-          required: ['topic'],
-        },
-      },
-    },
+    howToGuideSchema(),
     {
       type: 'function',
       function: {
@@ -585,6 +612,7 @@ export const ASSISTANT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[
         parameters: { type: 'object', properties: {} },
       },
     },
+    ...RECORD_TOOL_SCHEMAS,
   ];
 
 @Injectable()
@@ -610,7 +638,53 @@ export class AssistantToolsService {
     private readonly business: AssistantBusinessService,
     private readonly reportRunner: ReportRunnerService,
     private readonly subscriptions: CompanySubscriptionsService,
+    private readonly records: AssistantRecordsService,
   ) {}
+
+  // Mobile app callers get app-specific steps where they exist; web-only
+  // flows come back flagged so the model says so plainly instead of
+  // narrating dashboard clicks inside the app.
+  private presentGuide(
+    guide: (typeof HOW_TO_GUIDES)[number],
+    channel: ToolScope['channel'],
+  ) {
+    if (channel === 'mobile') {
+      if (guide.mobile?.available === false) {
+        return {
+          found: true,
+          guide: guide.id,
+          title: guide.title,
+          route: guide.route,
+          webOnly: true,
+          // A guide's own app note names the real alternative (the till
+          // also runs in the POS app); the default only knows the web.
+          steps: [
+            guide.mobile.gotchas ??
+              `This is only available on the web admin dashboard (${guide.route}) — the mobile app doesn't have this flow. Tell the merchant to use the dashboard on a computer for this.`,
+          ],
+          gotchas: guide.mobile.gotchas ? null : guide.gotchas,
+        };
+      }
+      if (guide.mobile?.steps) {
+        return {
+          found: true,
+          guide: guide.id,
+          title: guide.title,
+          route: guide.route,
+          steps: guide.mobile.steps,
+          gotchas: guide.mobile.gotchas ?? guide.gotchas,
+        };
+      }
+    }
+    return {
+      found: true,
+      guide: guide.id,
+      title: guide.title,
+      route: guide.route,
+      steps: guide.steps,
+      gotchas: guide.gotchas,
+    };
+  }
 
   // The same plan rule as PlanGuard: a usable subscription, and the
   // feature on the plan (a trial gets everything).
@@ -874,9 +948,21 @@ export class AssistantToolsService {
           limit,
         });
 
-        return (orders as unknown as Record<string, unknown>[]).map((o) =>
+        const rows = (orders as unknown as Record<string, unknown>[]).map((o) =>
           this.fixOrderAmountFields(o),
         );
+        if (rows.length > 0) return rows;
+        // Nothing in that period: the nearest answer is the latest orders,
+        // whenever they were ("my latest orders" came back empty on a
+        // one-day range).
+        const latest = await this.records.run('find_orders', { limit }, scope, {
+          range: (preset) => this.toRange(preset),
+          planAllows: (feature) => this.planAllows(scope.companyId, feature),
+        });
+        return {
+          note: 'No orders in that period. These are the latest orders, from any date.',
+          latest,
+        };
       }
 
       case 'get_sales_summary': {
@@ -1258,6 +1344,9 @@ export class AssistantToolsService {
       }
 
       case 'get_how_to_guide': {
+        const byId = HOW_TO_GUIDES.find((g) => g.id === args.guide);
+        if (byId) return this.presentGuide(byId, scope.channel);
+
         const STOPWORDS = new Set([
           'a',
           'an',
@@ -1330,8 +1419,18 @@ export class AssistantToolsService {
               .map(stem),
           );
 
-        const topic = String(args.topic ?? '').trim();
+        // An unknown id still says what the model was after.
+        const rawGuide = args.guide === 'none' ? '' : String(args.guide ?? '');
+        const topic = String(args.topic ?? rawGuide)
+          .replace(/_/g, ' ')
+          .trim();
         if (!topic) return { found: false };
+
+        // A topic that spells out a guide's id ("store credit add") is that
+        // guide, before any keyword scoring.
+        const asId = topic.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+        const spelled = HOW_TO_GUIDES.find((g) => g.id === asId);
+        if (spelled) return this.presentGuide(spelled, scope.channel);
 
         const topicWords = tokenize(topic);
         const topicLower = topic.toLowerCase();
@@ -1435,43 +1534,16 @@ export class AssistantToolsService {
 
         if (!best) return { found: false };
 
-        // Mobile app callers get app-specific steps where they exist;
-        // web-only flows come back flagged so the model says so plainly
-        // instead of narrating dashboard clicks inside the app.
-        if (scope.channel === 'mobile') {
-          if (best.mobile?.available === false) {
-            return {
-              found: true,
-              title: best.title,
-              route: best.route,
-              webOnly: true,
-              steps: [
-                `This is only available on the web admin dashboard (${best.route}) — the mobile app doesn't have this flow. Tell the merchant to use the dashboard on a computer for this.`,
-              ],
-              gotchas: best.gotchas,
-            };
-          }
-          if (best.mobile?.steps) {
-            return {
-              found: true,
-              title: best.title,
-              route: best.route,
-              steps: best.mobile.steps,
-              gotchas: best.mobile.gotchas ?? best.gotchas,
-            };
-          }
-        }
-
-        return {
-          found: true,
-          title: best.title,
-          route: best.route,
-          steps: best.steps,
-          gotchas: best.gotchas,
-        };
+        return this.presentGuide(best, scope.channel);
       }
 
       default:
+        if (this.records.handles(name)) {
+          return this.records.run(name, args, scope, {
+            range: (preset) => this.toRange(preset),
+            planAllows: (feature) => this.planAllows(scope.companyId, feature),
+          });
+        }
         return { error: `Unknown tool: ${name}` };
     }
   }

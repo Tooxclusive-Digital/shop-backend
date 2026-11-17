@@ -1047,11 +1047,16 @@ export class AdminCustomersService {
     opts: { storeId?: string; limit?: number },
   ) {
     const limit = Math.min(opts.limit ?? 10, 50);
+    // Spelled out with its table: in a single-table select Drizzle renders
+    // customers.id as a bare "id", which inside these subqueries means the
+    // ORDER's id, so every customer came back with 0 spend and 0 orders
+    // (the AI Assistant's top customers, found 2026-11-17).
+    const CUSTOMER_ID_QUALIFIED = sql.raw('"customers"."id"');
 
     const totalSpendMinor = sql<number>`(
       SELECT COALESCE(SUM(CASE WHEN o.total_minor > 0 THEN o.total_minor ELSE ROUND(o.total::numeric * 100) END), 0)
       FROM orders o
-      WHERE o.customer_id = ${customers.id}
+      WHERE o.customer_id = ${CUSTOMER_ID_QUALIFIED}
         AND o.company_id = ${companyId}
         AND o.status IN ('paid','fulfilled','awaiting_dispatch','lay_buy')
     )`;
@@ -1066,7 +1071,7 @@ export class AdminCustomersService {
         phone: customers.phone,
         orderCount: sql<number>`(
           SELECT COUNT(*) FROM orders o
-          WHERE o.customer_id = ${customers.id}
+          WHERE o.customer_id = ${CUSTOMER_ID_QUALIFIED}
             AND o.company_id = ${companyId}
             AND o.status NOT IN ('draft','cancelled','refunded')
         )`,

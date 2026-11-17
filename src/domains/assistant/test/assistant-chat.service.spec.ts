@@ -17,6 +17,25 @@ const CHAT = {
   updatedAt: new Date(),
 };
 
+const STORE_CONTEXT = {
+  companyName: 'LSA Home',
+  storeName: 'LSA Home',
+  currency: 'NGN',
+  timezone: 'Africa/Lagos',
+  today: 'Monday 17 November 2026',
+  locations: [
+    {
+      name: 'Lekki',
+      type: 'shop',
+      isDefault: true,
+      shipsOnline: true,
+      city: 'Lagos',
+    },
+  ],
+  currentLocation: 'Lekki',
+  person: { firstName: 'Tyler', role: 'owner' },
+};
+
 async function* events(...list: Record<string, unknown>[]) {
   for (const e of list) yield e;
 }
@@ -53,13 +72,17 @@ function setup(
   const config = {
     get: (k: string) => (k === 'AI_SERVICE_KEY' ? KEY : undefined),
   };
+  const context = {
+    forTurn: jest.fn(async () => STORE_CONTEXT),
+  };
   const service = new AssistantChatService(
     config as any,
     ai as any,
     sessions as any,
     log as any,
+    context as any,
   );
-  return { service, ai, sessions, log };
+  return { service, ai, sessions, log, context };
 }
 
 const done = (reply: string, toolCalls: unknown[] = []) => ({
@@ -247,6 +270,51 @@ describe('AssistantChatService (backend side)', () => {
     await expect(
       service.getChat(COMPANY, STORE, USER, 'nope'),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('sends shop-ai the business, store, locations and person for the turn', async () => {
+    const { service, ai, context } = setup([done('ok')]);
+    await service.chat(
+      COMPANY,
+      STORE,
+      USER,
+      [],
+      'Which company is this?',
+      'web',
+      undefined,
+      {
+        person: { firstName: 'Tyler', role: 'owner' },
+        locationId: 'loc-1',
+      },
+    );
+    expect(context.forTurn).toHaveBeenCalledWith(
+      COMPANY,
+      STORE,
+      { firstName: 'Tyler', role: 'owner' },
+      'loc-1',
+    );
+    expect((ai.stream.mock.calls[0][1] as any).storeContext).toEqual(
+      STORE_CONTEXT,
+    );
+  });
+
+  it("still answers when the store context can't be built, just without it", async () => {
+    const { service, ai, context } = setup([done('ok')]);
+    context.forTurn.mockRejectedValueOnce(new Error('db blip'));
+    const out = await service.chat(
+      COMPANY,
+      STORE,
+      USER,
+      [],
+      'Hi',
+      'web',
+      undefined,
+      {
+        person: { firstName: 'Tyler', role: 'owner' },
+      },
+    );
+    expect(out.message).toBe('ok');
+    expect((ai.stream.mock.calls[0][1] as any).storeContext).toBeUndefined();
   });
 
   it('rates the turn on its log', async () => {

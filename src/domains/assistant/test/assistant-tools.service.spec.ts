@@ -18,6 +18,7 @@ import { ProductsService } from 'src/domains/catalog/services/products.service';
 import { DiscountCodesService } from 'src/domains/commerce/discounts/services/discount-codes.service';
 import { ShippingOptionsService } from 'src/domains/fulfillment/shipping/services/shipping-options.service';
 import { TaxService } from 'src/domains/billing/tax/tax.service';
+import { AssistantBusinessService } from 'src/domains/assistant/services/assistant-business.service';
 
 const COMPANY_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
 const STORE_ID = 'b2c3d4e5-0000-4000-8000-000000000002';
@@ -78,6 +79,11 @@ const mockDiscountCodes = { list: jest.fn() };
 const mockShippingOptions = { list: jest.fn() };
 const mockTax = { list: jest.fn() };
 const mockStoreCredit = { lookup: jest.fn() };
+const mockBusiness = {
+  businessProfile: jest.fn(),
+  locations: jest.fn(),
+  teamMembers: jest.fn(),
+};
 
 const mockProductContent = { generate: jest.fn() };
 const mockSeoGeneration = { generate: jest.fn() };
@@ -124,6 +130,7 @@ describe('AssistantToolsService', () => {
         { provide: ShippingOptionsService, useValue: mockShippingOptions },
         { provide: TaxService, useValue: mockTax },
         { provide: StoreCreditService, useValue: mockStoreCredit },
+        { provide: AssistantBusinessService, useValue: mockBusiness },
       ],
     }).compile();
 
@@ -618,14 +625,64 @@ describe('AssistantToolsService', () => {
         COMPANY_ID,
         { storeId: STORE_ID, limit: 10 },
       );
-      expect(result).toEqual([
+      expect(result).toEqual({
+        // Labelled all-time, so it can't be passed off as "this month".
+        period: 'all_time',
+        note: expect.stringContaining('NOT a date range'),
+        customers: [
+          {
+            id: 'cust1',
+            displayName: 'Jane Doe',
+            orderCount: 12,
+            totalSpend: 50_000,
+          },
+        ],
+      });
+    });
+
+    it('converts minor units Postgres returns as text (big sums), not just numbers', async () => {
+      mockAdminCustomers.getTopSpendingCustomers.mockResolvedValue([
+        // SUM() over bigint comes back from node-postgres as a string.
         {
-          id: 'cust1',
-          displayName: 'Jane Doe',
-          orderCount: 12,
-          totalSpend: 50_000,
+          id: 'c1',
+          displayName: 'Adebayo',
+          orderCount: '5',
+          totalSpendMinor: '84360000',
         },
       ]);
+      const result = (await service.runTool(
+        'get_top_customers',
+        {},
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      )) as { customers: Record<string, unknown>[] };
+      expect(result.customers[0].totalSpend).toBe(843_600);
+    });
+
+    it('answers about the business, its locations and its team, scoped to the turn (never the model)', async () => {
+      mockBusiness.businessProfile.mockResolvedValue({
+        company: { name: 'LSA Home' },
+        stores: [],
+      });
+      mockBusiness.locations.mockResolvedValue([
+        { name: 'Lekki', type: 'shop' },
+      ]);
+      mockBusiness.teamMembers.mockResolvedValue([
+        { name: 'Amaka Okoye', role: 'owner' },
+      ]);
+      const scope = { companyId: COMPANY_ID, storeId: STORE_ID };
+      const sneaky = { companyId: OTHER_COMPANY_ID, storeId: OTHER_STORE_ID };
+
+      expect(
+        await service.runTool('get_business_profile', sneaky, scope),
+      ).toEqual({
+        company: { name: 'LSA Home' },
+        stores: [],
+      });
+      expect(mockBusiness.businessProfile).toHaveBeenCalledWith(COMPANY_ID);
+      await service.runTool('get_locations', sneaky, scope);
+      expect(mockBusiness.locations).toHaveBeenCalledWith(COMPANY_ID, STORE_ID);
+      await service.runTool('get_team_members', sneaky, scope);
+      expect(mockBusiness.teamMembers).toHaveBeenCalledWith(COMPANY_ID);
     });
 
     it('caps get_top_customers limit at 50', async () => {

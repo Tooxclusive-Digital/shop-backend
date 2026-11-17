@@ -11,6 +11,11 @@ import { ASSISTANT_TOOL_SCHEMAS } from './assistant-tools.service';
 import { toolsFor } from './assistant-tool-access';
 import { AssistantLogService } from './assistant-log.service';
 import {
+  AssistantContextService,
+  type AssistantPerson,
+  type AssistantStoreContext,
+} from './assistant-context.service';
+import {
   AssistantSessionService,
   CONTINUE_WITHIN_HOURS,
   HISTORY_PAIRS_FOR_MODEL,
@@ -25,7 +30,7 @@ const UNAVAILABLE =
 
 type TurnDone = { reply: string; toolCalls: LoggedToolCall[]; model: string };
 
-/** Which chat a turn belongs to. */
+/** Which chat a turn belongs to, and who is asking from where. */
 export type ChatChoice = {
   /** Carry on this chat: the person's own, from the last 90 days. */
   sessionId?: string;
@@ -35,6 +40,10 @@ export type ChatChoice = {
    * as it did with the old 24-hour history.
    */
   newSession?: boolean;
+  /** Who is asking: named in the assistant's context. */
+  person?: AssistantPerson;
+  /** The location the admin is showing, if one is picked. */
+  locationId?: string;
 };
 
 /**
@@ -57,7 +66,31 @@ export class AssistantChatService {
     private readonly ai: AiServiceClient,
     private readonly sessions: AssistantSessionService,
     private readonly log: AssistantLogService,
+    private readonly context: AssistantContextService,
   ) {}
+
+  // The business, store, locations, date and person for this turn. A
+  // failure here never fails the turn: the assistant just knows less.
+  private async contextFor(
+    companyId: string,
+    storeId: string,
+    choice: ChatChoice,
+  ): Promise<AssistantStoreContext | undefined> {
+    if (!choice.person) return undefined;
+    try {
+      return await this.context.forTurn(
+        companyId,
+        storeId,
+        choice.person,
+        choice.locationId,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Could not build the store context: ${err instanceof Error ? err.message : err}`,
+      );
+      return undefined;
+    }
+  }
 
   /** For clients that don't know about chats: the latest chat's turns, if
    * it had one in the last 24 hours. */
@@ -141,6 +174,7 @@ export class AssistantChatService {
     pageContext: PageContext | undefined,
     stream: boolean,
     existing: AssistantSession | null,
+    choice: ChatChoice,
   ): Promise<AsyncGenerator<Record<string, unknown>>> {
     const key = this.config.get<string>('AI_SERVICE_KEY');
     if (!key) {
@@ -153,9 +187,10 @@ export class AssistantChatService {
 
     // Good examples are real past replies with real figures in them, so
     // they only go to someone who can see those figures anyway.
-    const [priorTurns, goodExamples] = await Promise.all([
+    const [priorTurns, goodExamples, storeContext] = await Promise.all([
       existing ? this.sessions.turns(existing.id, HISTORY_PAIRS_FOR_MODEL) : [],
       limited ? [] : this.log.getGoodExamples(companyId),
+      this.contextFor(companyId, storeId, choice),
     ]);
 
     return this.ai.stream('/assistant/chat', {
@@ -165,6 +200,7 @@ export class AssistantChatService {
       limited,
       goodExamples,
       ...(pageContext ? { pageContext } : {}),
+      ...(storeContext ? { storeContext } : {}),
       // companyId/storeId always come from the authenticated request, never
       // from the model: tools run with exactly these.
       turnContext: signTurnContext(
@@ -262,6 +298,7 @@ export class AssistantChatService {
       pageContext,
       false,
       existing,
+      choice,
     );
 
     let done: TurnDone | null = null;
@@ -322,6 +359,7 @@ export class AssistantChatService {
       pageContext,
       true,
       existing,
+      choice,
     );
 
     let done: TurnDone | null = null;

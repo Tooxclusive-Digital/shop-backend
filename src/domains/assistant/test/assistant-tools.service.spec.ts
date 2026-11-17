@@ -19,6 +19,8 @@ import { DiscountCodesService } from 'src/domains/commerce/discounts/services/di
 import { ShippingOptionsService } from 'src/domains/fulfillment/shipping/services/shipping-options.service';
 import { TaxService } from 'src/domains/billing/tax/tax.service';
 import { AssistantBusinessService } from 'src/domains/assistant/services/assistant-business.service';
+import { ReportRunnerService } from 'src/domains/reports/services/report-runner.service';
+import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 
 const COMPANY_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
 const STORE_ID = 'b2c3d4e5-0000-4000-8000-000000000002';
@@ -83,7 +85,10 @@ const mockBusiness = {
   businessProfile: jest.fn(),
   locations: jest.fn(),
   teamMembers: jest.fn(),
+  locationIdByName: jest.fn(),
 };
+const mockReportRunner = { data: jest.fn() };
+const mockSubscriptions = { getWithPlan: jest.fn() };
 
 const mockProductContent = { generate: jest.fn() };
 const mockSeoGeneration = { generate: jest.fn() };
@@ -131,6 +136,11 @@ describe('AssistantToolsService', () => {
         { provide: TaxService, useValue: mockTax },
         { provide: StoreCreditService, useValue: mockStoreCredit },
         { provide: AssistantBusinessService, useValue: mockBusiness },
+        { provide: ReportRunnerService, useValue: mockReportRunner },
+        {
+          provide: CompanySubscriptionsService,
+          useValue: mockSubscriptions,
+        },
       ],
     }).compile();
 
@@ -683,6 +693,200 @@ describe('AssistantToolsService', () => {
       expect(mockBusiness.locations).toHaveBeenCalledWith(COMPANY_ID, STORE_ID);
       await service.runTool('get_team_members', sneaky, scope);
       expect(mockBusiness.teamMembers).toHaveBeenCalledWith(COMPANY_ID);
+    });
+
+    describe('run_report', () => {
+      const OWNER = {
+        companyId: COMPANY_ID,
+        storeId: STORE_ID,
+        permissions: ['reports.read'],
+      };
+      const REPORT = {
+        columns: [
+          {
+            field: 'customer',
+            title: 'Customer',
+            linkTo: { hrefBase: '/customers', idField: 'customerId' },
+          },
+          { field: 'total', title: 'Total', money: true },
+        ],
+        rows: [
+          { customerId: 'c1', customer: 'Adebayo Interiors', total: 1178000 },
+          { customerId: '', customer: 'Unknown customer', total: 2234500 },
+          { customerId: 'c3', customer: 'Cedar Court', total: 950000 },
+        ],
+        totals: { customer: 'Total', total: 4362500 },
+        period: {
+          from: '2026-11-01T00:00:00.000Z',
+          to: '2026-11-17T23:59:59.999Z',
+        },
+      };
+
+      beforeEach(() => {
+        mockSubscriptions.getWithPlan.mockResolvedValue({
+          status: 'active',
+          plan: { name: 'Pro' },
+          currentPeriodEnd: new Date(Date.now() + 86_400_000),
+        });
+        mockReportRunner.data.mockResolvedValue(REPORT);
+      });
+
+      it("runs a period report for the turn's store, trims rows, links names and keeps totals", async () => {
+        const result = (await service.runTool(
+          'run_report',
+          {
+            report: 'sales_by_customer',
+            range: 'last_month',
+            limit: 2,
+            companyId: OTHER_COMPANY_ID,
+          },
+          OWNER,
+        )) as Record<string, any>;
+        const call = mockReportRunner.data.mock.calls[0][0];
+        expect(call).toMatchObject({
+          companyId: COMPANY_ID,
+          storeId: STORE_ID,
+          reportKey: 'sales_by_customer',
+        });
+        expect(new Date(call.from) < new Date(call.to)).toBe(true);
+        expect(result.rows).toEqual([
+          { customer: '[Adebayo Interiors](/customers/c1)', total: 1178000 },
+          // No record to open: the name stays plain.
+          { customer: 'Unknown customer', total: 2234500 },
+        ]);
+        expect(result).toMatchObject({
+          key: 'sales_by_customer',
+          rowCount: 3,
+          truncated: true,
+          totals: { total: 4362500 },
+          link: '/reports/sales_by_customer',
+        });
+      });
+
+      it('takes exact dates when no preset fits', async () => {
+        await service.runTool(
+          'run_report',
+          { report: 'profit_and_loss', from: '2026-03-01', to: '2026-03-31' },
+          OWNER,
+        );
+        const call = mockReportRunner.data.mock.calls[0][0];
+        expect(call.from.startsWith('2026-03-01')).toBe(true);
+        expect(call.to.startsWith('2026-03-31')).toBe(true);
+      });
+
+      it('gives snapshot reports no period, and filters by a location name when the report can', async () => {
+        mockBusiness.locationIdByName.mockResolvedValue('loc-ikeja');
+        await service.runTool(
+          'run_report',
+          { report: 'stock_snapshot', range: 'last_month', location: 'ikeja' },
+          OWNER,
+        );
+        const call = mockReportRunner.data.mock.calls[0][0];
+        expect(call.from).toBeUndefined();
+        expect(call.locationId).toBe('loc-ikeja');
+        expect(mockBusiness.locationIdByName).toHaveBeenCalledWith(
+          COMPANY_ID,
+          STORE_ID,
+          'ikeja',
+        );
+      });
+
+      it("says when a report can't be filtered by location, and when the location doesn't exist", async () => {
+        const noFilter = (await service.runTool(
+          'run_report',
+          { report: 'sales_by_item', location: 'Ikeja' },
+          OWNER,
+        )) as Record<string, any>;
+        expect(noFilter.note).toContain("can't be filtered");
+        mockBusiness.locationIdByName.mockResolvedValue(undefined);
+        const missing = (await service.runTool(
+          'run_report',
+          { report: 'stock_snapshot', location: 'Mars' },
+          OWNER,
+        )) as Record<string, any>;
+        expect(missing.error).toContain('no location called "Mars"');
+      });
+
+      it("refuses a report outside the person's permissions, or without them", async () => {
+        const stockOnly = { ...OWNER, permissions: ['reports.inventory'] };
+        expect(
+          await service.runTool(
+            'run_report',
+            { report: 'profit_and_loss' },
+            stockOnly,
+          ),
+        ).toEqual({ error: "This person's role doesn't include this report." });
+        expect(
+          await service.runTool(
+            'run_report',
+            { report: 'profit_and_loss' },
+            { companyId: COMPANY_ID, storeId: STORE_ID },
+          ),
+        ).toEqual({ error: "This person's role doesn't include this report." });
+        expect(mockReportRunner.data).not.toHaveBeenCalled();
+      });
+
+      it('follows the plan like the Reports page: blocked without it, open on a trial', async () => {
+        mockSubscriptions.getWithPlan.mockResolvedValue({
+          status: 'active',
+          plan: { name: 'Free' },
+          currentPeriodEnd: new Date(Date.now() + 86_400_000),
+        });
+        const blocked = (await service.runTool(
+          'run_report',
+          { report: 'sales_by_item' },
+          OWNER,
+        )) as Record<string, any>;
+        expect(blocked.error).toContain('higher plan');
+        expect(mockReportRunner.data).not.toHaveBeenCalled();
+
+        mockSubscriptions.getWithPlan.mockResolvedValue({
+          status: 'trialing',
+          plan: { name: 'Free' },
+          trialEndsAt: new Date(Date.now() + 86_400_000),
+          currentPeriodEnd: new Date(Date.now() + 86_400_000),
+        });
+        await service.runTool('run_report', { report: 'sales_by_item' }, OWNER);
+        expect(mockReportRunner.data).toHaveBeenCalled();
+      });
+
+      it('top customers for a period come from the Sales by Customer report', async () => {
+        const result = (await service.runTool(
+          'get_top_customers',
+          { range: 'this_year', limit: 5 },
+          OWNER,
+        )) as Record<string, any>;
+        expect(mockReportRunner.data.mock.calls[0][0]).toMatchObject({
+          reportKey: 'sales_by_customer',
+          storeId: STORE_ID,
+        });
+        expect(result.key).toBe('sales_by_customer');
+        expect(
+          mockAdminCustomers.getTopSpendingCustomers,
+        ).not.toHaveBeenCalled();
+      });
+
+      it("falls back to all-time top customers, saying why, when the period report isn't allowed", async () => {
+        mockAdminCustomers.getTopSpendingCustomers.mockResolvedValue([]);
+        const result = (await service.runTool(
+          'get_top_customers',
+          { range: 'this_year' },
+          {
+            companyId: COMPANY_ID,
+            storeId: STORE_ID,
+            permissions: ['analytics.read'],
+          },
+        )) as Record<string, any>;
+        expect(result.period).toBe('all_time');
+        expect(result.note).toContain('all-time figures');
+        expect(mockReportRunner.data).not.toHaveBeenCalled();
+      });
+
+      it('names an unknown report instead of guessing', async () => {
+        expect(
+          await service.runTool('run_report', { report: 'everything' }, OWNER),
+        ).toEqual({ error: 'There\'s no report called "everything".' });
+      });
     });
 
     it('caps get_top_customers limit at 50', async () => {

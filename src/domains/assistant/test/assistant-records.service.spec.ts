@@ -15,7 +15,15 @@ const USER = 'user-1';
 /** A drizzle-ish chain whose execute() hands back the next queued result. */
 function makeDb(results: unknown[][]) {
   const chain: Record<string, jest.Mock> = {};
-  for (const m of ['select', 'from', 'where', 'limit', 'orderBy']) {
+  for (const m of [
+    'select',
+    'from',
+    'where',
+    'limit',
+    'orderBy',
+    'leftJoin',
+    'groupBy',
+  ]) {
     chain[m] = jest.fn(() => chain);
   }
   chain.execute = jest.fn(() => Promise.resolve(results.shift() ?? []));
@@ -53,6 +61,13 @@ function build(
     followUps: { list: jest.fn().mockResolvedValue({ followUps: [] }) },
     wallet: { overview: jest.fn().mockResolvedValue({}) },
     companySettings: { getPluginsWithUsage: jest.fn().mockResolvedValue([]) },
+    websiteAnalytics: {
+      overview: jest.fn().mockResolvedValue({ visits: '120' }),
+      topPages: jest.fn().mockResolvedValue([{ path: '/', pageViews: '80' }]),
+      trafficSources: jest.fn().mockResolvedValue([]),
+      conversionFunnel: jest.fn().mockResolvedValue({}),
+      live: jest.fn().mockResolvedValue({ visitorsNow: 3 }),
+    },
     ...overrides,
   };
   const service = new AssistantRecordsService(
@@ -69,14 +84,19 @@ function build(
     deps.followUps as never,
     deps.wallet as never,
     deps.companySettings as never,
+    deps.websiteAnalytics as never,
   );
   return { service, deps };
 }
 
-const range = () => ({
-  from: new Date('2026-11-01T00:00:00Z'),
-  to: new Date('2026-11-17T00:00:00Z'),
+const helpers = (plan: Record<string, boolean> = {}) => ({
+  range: () => ({
+    from: new Date('2026-11-01T00:00:00Z'),
+    to: new Date('2026-11-17T00:00:00Z'),
+  }),
+  planAllows: (feature: string) => Promise.resolve(plan[feature] ?? true),
 });
+const range = helpers();
 
 describe('AssistantRecordsService', () => {
   describe('orders follow the Orders page location rule', () => {
@@ -156,6 +176,26 @@ describe('AssistantRecordsService', () => {
       expect.anything(),
     );
     expect(result.customer).toBe('Ada Obi');
+  });
+
+  it('gives the profile when a customer search finds exactly one person', async () => {
+    const { service, deps } = build({}, [[{ id: 'cust-1' }]]);
+    deps.adminCustomers.listPeople.mockResolvedValue({
+      rows: [{ id: 'cust-1', displayName: 'Cedar Court Hotel' }],
+      count: 1,
+    });
+    deps.customerSummary.summary.mockResolvedValue({
+      orders: null,
+      invoices: null,
+      payments: null,
+    });
+    const result = (await service.run(
+      'find_customers',
+      { search: 'Cedar' },
+      { companyId: COMPANY, storeId: STORE, userId: USER },
+      range,
+    )) as { profile: Record<string, unknown> };
+    expect(result.profile).toMatchObject({ found: true, id: 'cust-1' });
   });
 
   it('picks the order whose number matches exactly, not one that contains it', async () => {
@@ -283,6 +323,65 @@ describe('AssistantRecordsService', () => {
       expect(result.balances).toEqual({ held: 10_000, paid: 500 });
       expect(result.entries[0]).toEqual({ amount: 2_500, status: 'held' });
     });
+  });
+
+  describe('website traffic follows the Analytics plan rule', () => {
+    it('gives the headline numbers on basic analytics and says what needs more', async () => {
+      const { service, deps } = build();
+      const result = (await service.run(
+        'get_website_traffic',
+        {},
+        { companyId: COMPANY, storeId: STORE },
+        helpers({ analyticsBasic: true, analyticsDeep: false }),
+      )) as Record<string, unknown>;
+      expect(result.overview).toEqual({ visits: 120 });
+      expect(result.top_pages).toBe('Needs a plan with full analytics.');
+      expect(deps.websiteAnalytics.topPages).not.toHaveBeenCalled();
+    });
+
+    it('refuses without website analytics on the plan', async () => {
+      const { service } = build();
+      const result = (await service.run(
+        'get_website_traffic',
+        {},
+        { companyId: COMPANY, storeId: STORE },
+        helpers({ analyticsBasic: false, analyticsDeep: false }),
+      )) as Record<string, unknown>;
+      expect(result.error).toEqual(expect.any(String));
+    });
+  });
+
+  it('adds up fulfilled sales per location, biggest first', async () => {
+    const { service } = build({}, [
+      [
+        {
+          location: 'Lekki showroom',
+          type: 'warehouse',
+          orders: 2,
+          revenue: '150000.00',
+        },
+        {
+          location: 'Ikeja shop',
+          type: 'store',
+          orders: 5,
+          revenue: '480000.00',
+        },
+      ],
+    ]);
+    const result = (await service.run(
+      'get_sales_by_location',
+      { range: '30d' },
+      { companyId: COMPANY, storeId: STORE },
+      range,
+    )) as {
+      total: Record<string, number>;
+      locations: Record<string, unknown>[];
+    };
+    expect(result.locations[0]).toMatchObject({
+      location: 'Ikeja shop',
+      revenue: 480000,
+    });
+    expect(result.total).toEqual({ orders: 7, revenue: 630000 });
   });
 
   it('gives every record tool a page permission (or none) and a schema', () => {

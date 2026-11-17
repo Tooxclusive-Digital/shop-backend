@@ -1,13 +1,18 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type OpenAI from 'openai';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   bookingResources,
   customers,
+  inventoryLocations,
+  orders as ordersTable,
+  payments as paymentsTable,
   services,
 } from 'src/infrastructure/drizzle/schema';
+import { DashboardAnalyticsService } from 'src/domains/analytics/services/dashboard-analytics.service';
+import type { PlanFeatureKey } from 'src/domains/subscriptions/plan-feature-key';
 import { ALL_LOCATIONS_PERMISSION } from 'src/domains/auth/services/user-locations.service';
 import {
   OrdersService,
@@ -36,6 +41,11 @@ export type RecordsScope = {
 
 type Row = Record<string, unknown>;
 type Range = { from: Date; to: Date };
+/** What the tools service lends: its date presets and its plan check. */
+export type RecordsHelpers = {
+  range: (preset?: string) => Range;
+  planAllows: (feature: PlanFeatureKey) => Promise<boolean>;
+};
 
 const ORDER_STATUSES = [
   'draft',
@@ -231,6 +241,26 @@ export const RECORD_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[] =
       { range: rangeParam('to cover (defaults to the last 90 days)') },
     ),
     fn(
+      'get_website_traffic',
+      'Website traffic from Analytics: visits, page views and visitors with the change on the period before, the top pages, where visitors came from, the shopping funnel (viewed a product, added to cart, checked out, bought) and how many are on the site right now. Use for "how many people visited", "which pages are popular", "where does my traffic come from", "anyone on my site now".',
+      {
+        range: rangeParam('to cover (defaults to the last 7 days)'),
+        parts: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: ['overview', 'top_pages', 'sources', 'funnel', 'live'],
+          },
+          description: 'Which parts to fetch; leave out for all of them.',
+        },
+      },
+    ),
+    fn(
+      'get_sales_by_location',
+      'Sales per location (shop or warehouse the order was sold or shipped from): revenue and order count for each, counted like the Home dashboard (fulfilled orders, dated by when they were fulfilled). Use for "how did the Lekki shop do this month", "which branch sells most".',
+      { range: rangeParam('to cover (defaults to the last 30 days)') },
+    ),
+    fn(
       'get_plugins',
       "Which optional features (plugins) are switched on for the business: Invoices, Follow-ups, Payment links, Bundles, Campaigns, Loyalty points, Abandoned cart recovery, Blog and Barcodes. Use when a merchant can't find a page, or asks what they have turned on.",
     ),
@@ -252,6 +282,8 @@ export const RECORD_TOOL_PERMISSIONS: Record<string, string | null> = {
   get_follow_ups: 'deals.read',
   get_payout_wallet: 'billing.payments.read',
   get_plugins: null,
+  get_website_traffic: 'analytics.read',
+  get_sales_by_location: 'analytics.read',
 };
 
 const num = (v: unknown) =>
@@ -270,6 +302,26 @@ const pick = (row: Row, keys: string[]) =>
   Object.fromEntries(
     keys.filter((k) => row[k] !== undefined).map((k) => [k, row[k]]),
   );
+/** Counts arrive from Postgres as text: numbers again, lists capped. */
+const numerify = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.slice(0, 10).map(numerify);
+  if (value instanceof Date) return value;
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Row).map(([k, v]) => [k, numerify(v)]),
+    );
+  }
+  if (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value)) {
+    return Number(value);
+  }
+  return value;
+};
+/** Overdue, today or upcoming, against the follow-ups page's own today. */
+const followUpWhen = (dueAt: unknown, today: unknown) => {
+  if (!dueAt || typeof today !== 'string') return undefined;
+  const due = new Date(String(dueAt)).toISOString().slice(0, 10);
+  return due < today ? 'overdue' : due === today ? 'today' : 'upcoming';
+};
 /** An order number as typed ("1043", "#1043", "ord-1043") for searching. */
 const orderNumberText = (s: string) => s.trim().replace(/^#/, '');
 
@@ -289,22 +341,32 @@ export class AssistantRecordsService {
     private readonly followUps: FollowUpsService,
     private readonly wallet: MerchantWalletService,
     private readonly companySettings: CompanySettingsService,
+    private readonly websiteAnalytics: DashboardAnalyticsService,
   ) {}
 
   handles(name: string) {
     return name in RECORD_TOOL_PERMISSIONS;
   }
 
-  /** `range` resolves the shared presets (AssistantToolsService.toRange). */
+  /** `helpers` lends the tools service's date presets and plan check. */
   async run(
     name: string,
     args: Record<string, unknown>,
     scope: RecordsScope,
-    range: (preset?: string) => Range,
+    helpers: RecordsHelpers,
   ): Promise<unknown> {
+    const { range } = helpers;
     switch (name) {
-      case 'find_orders':
-        return this.findOrders(args, scope, range);
+      case 'find_orders': {
+        // Same for a search that lands on one order.
+        const found = await this.findOrders(args, scope, range);
+        const only = 'orders' in found && found.orders.length === 1;
+        if (!only) return found;
+        return {
+          ...found,
+          details: await this.getOrder({ orderId: found.orders[0].id }, scope),
+        };
+      }
       case 'get_order':
         return this.getOrder(args, scope);
       case 'get_order_status_counts':
@@ -313,8 +375,23 @@ export class AssistantRecordsService {
           scope.storeId,
           this.orderScope(scope),
         );
-      case 'find_customers':
-        return this.findCustomers(String(args.search ?? ''), scope, args.limit);
+      case 'find_customers': {
+        // One match is almost always "tell me about X": give the profile
+        // too, so the answer doesn't hang on which tool the model picked.
+        const found = await this.findCustomers(
+          String(args.search ?? ''),
+          scope,
+          args.limit,
+        );
+        if (found.customers.length !== 1) return found;
+        return {
+          ...found,
+          profile: await this.getCustomer(
+            { customerId: String(found.customers[0].id) },
+            scope,
+          ),
+        };
+      }
       case 'get_customer':
         return this.getCustomer(args, scope);
       case 'get_appointments':
@@ -335,6 +412,10 @@ export class AssistantRecordsService {
         return this.getPayoutWallet(args, scope, range);
       case 'get_plugins':
         return this.getPlugins(scope);
+      case 'get_website_traffic':
+        return this.getWebsiteTraffic(args, scope, helpers);
+      case 'get_sales_by_location':
+        return this.getSalesByLocation(args, scope, range);
       default:
         return { error: `Unknown tool: ${name}` };
     }
@@ -468,9 +549,31 @@ export class AssistantRecordsService {
         unitPrice: num(i.unitPrice),
         lineTotal: num(i.lineTotal),
       }));
-      const events = ((o.events as Row[]) ?? [])
-        .slice(-8)
+      // Newest first, whatever order they come in: older entries describe
+      // the order as it was then (an earlier total, an earlier balance).
+      const events = [...((o.events as Row[]) ?? [])]
+        .sort((a, b) =>
+          String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')),
+        )
+        .slice(0, 8)
         .map((e) => pick(e, ['type', 'message', 'actorName', 'createdAt']));
+      // Paid so far, like the order page's Payments card: its succeeded
+      // payments (amountMinor is kobo).
+      const [paidRow] = await this.db
+        .select({
+          paidMinor: sql<string>`coalesce(sum(${paymentsTable.amountMinor}) filter (where ${paymentsTable.status} = 'succeeded'), 0)`,
+          pendingTransfers: sql<number>`count(*) filter (where ${paymentsTable.status} = 'pending' and ${paymentsTable.method} = 'bank_transfer')::int`,
+        })
+        .from(paymentsTable)
+        .where(
+          and(
+            eq(paymentsTable.companyId, scope.companyId),
+            eq(paymentsTable.orderId, id),
+          ),
+        )
+        .execute();
+      const paid = fromMinor(paidRow?.paidMinor ?? 0) ?? 0;
+      const total = num(o.total) ?? 0;
       const customer = o.customer as Row | null | undefined;
       return {
         found: true,
@@ -479,10 +582,13 @@ export class AssistantRecordsService {
         discount: num(o.discountTotal),
         shipping: num(o.shippingTotal),
         tax: num(o.taxTotal),
+        paid,
+        balance: Math.max(Math.round((total - paid) * 100) / 100, 0),
+        bankTransfersAwaitingReview: paidRow?.pendingTransfers ?? 0,
         fulfillmentModel: o.fulfillmentModel,
-        delivery: o.deliveryMethodType ?? null,
+        deliveryMethod: o.deliveryMethodType ?? null,
         shippingMethod: o.shippingMethodLabel ?? null,
-        location: o.originLocationName ?? null,
+        soldFrom: o.originLocationName ?? null,
         stockHeld: o.stockHeld ?? undefined,
         customer: customer
           ? {
@@ -926,6 +1032,7 @@ export class AssistantRecordsService {
       counts: result.counts ?? undefined,
       today: result.today ?? undefined,
       followUps: list.map((f) => ({
+        when: followUpWhen(f.dueAt, result.today),
         deal: f.dealTitle,
         link: `/sales/pipeline/${String(f.dealId)}`,
         customer: f.customerName ?? null,
@@ -963,6 +1070,135 @@ export class AssistantRecordsService {
         pick(p, ['key', 'label', 'enabled', 'requiresAddon']),
       ),
       link: '/plugins',
+    };
+  }
+
+  // The Analytics pages' plan rule: the headline numbers are on every
+  // plan with basic analytics, the rest needs full analytics.
+  private async getWebsiteTraffic(
+    args: Row,
+    scope: RecordsScope,
+    helpers: RecordsHelpers,
+  ) {
+    const all = ['overview', 'top_pages', 'sources', 'funnel', 'live'];
+    const parts = Array.isArray(args.parts)
+      ? (args.parts as string[]).filter((p) => all.includes(p))
+      : all;
+    const [basic, deep] = await Promise.all([
+      helpers.planAllows('analyticsBasic'),
+      helpers.planAllows('analyticsDeep'),
+    ]);
+    if (!basic) {
+      return { error: "The store's plan doesn't include website analytics." };
+    }
+    const { from, to } =
+      typeof args.range === 'string' && RANGES.includes(args.range)
+        ? helpers.range(args.range)
+        : helpers.range('7d');
+    const base = {
+      companyId: scope.companyId,
+      storeId: scope.storeId,
+      from,
+      to,
+    };
+    const out: Row = {
+      period: { from: day(from), to: day(to) },
+      link: '/analytics',
+    };
+    const needsDeep = 'Needs a plan with full analytics.';
+    const jobs: Promise<void>[] = [];
+    if (parts.includes('overview')) {
+      jobs.push(
+        this.websiteAnalytics.overview(base).then((v) => {
+          out.overview = numerify(v);
+        }),
+      );
+    }
+    const deepPart = (key: string, load: () => Promise<unknown>) => {
+      if (!parts.includes(key)) return;
+      if (!deep) {
+        out[key] = needsDeep;
+        return;
+      }
+      jobs.push(
+        load().then((v) => {
+          out[key] = numerify(v);
+        }),
+      );
+    };
+    deepPart('top_pages', () =>
+      this.websiteAnalytics.topPages({ ...base, limit: 10 }),
+    );
+    deepPart('sources', () =>
+      this.websiteAnalytics.trafficSources({ ...base, limit: 10 }),
+    );
+    deepPart('funnel', () => this.websiteAnalytics.conversionFunnel(base));
+    deepPart('live', () =>
+      this.websiteAnalytics.live({
+        companyId: scope.companyId,
+        storeId: scope.storeId,
+      }),
+    );
+    await Promise.all(jobs);
+    return out;
+  }
+
+  // Counted like the Home dashboard's sales (DashboardCommerceAnalytics):
+  // fulfilled orders, dated by when they were fulfilled. order.total is
+  // naira in a numeric column.
+  private async getSalesByLocation(
+    args: Row,
+    scope: RecordsScope,
+    range: (preset?: string) => Range,
+  ) {
+    const { from, to } =
+      typeof args.range === 'string' && RANGES.includes(args.range)
+        ? range(args.range)
+        : range('30d');
+    const effectiveTs = sql`coalesce(${ordersTable.fulfilledAt}, ${ordersTable.createdAt})`;
+    const rows = await this.db
+      .select({
+        locationId: ordersTable.originInventoryLocationId,
+        location: inventoryLocations.name,
+        type: inventoryLocations.type,
+        orders: sql<number>`count(*)::int`,
+        revenue: sql<string>`coalesce(sum(${ordersTable.total}), 0)`,
+      })
+      .from(ordersTable)
+      .leftJoin(
+        inventoryLocations,
+        eq(inventoryLocations.id, ordersTable.originInventoryLocationId),
+      )
+      .where(
+        and(
+          eq(ordersTable.companyId, scope.companyId),
+          eq(ordersTable.storeId, scope.storeId),
+          eq(ordersTable.status, 'fulfilled'),
+          gte(effectiveTs, from),
+          lt(effectiveTs, to),
+        ),
+      )
+      .groupBy(
+        ordersTable.originInventoryLocationId,
+        inventoryLocations.name,
+        inventoryLocations.type,
+      )
+      .execute();
+    const locations = rows
+      .map((r) => ({
+        location: r.location ?? 'No location (older or online orders)',
+        type: r.type ?? null,
+        orders: Number(r.orders),
+        revenue: Number(r.revenue),
+      }))
+      .sort((a, b) => b.revenue - a.revenue);
+    return {
+      period: { from: day(from), to: day(to) },
+      total: {
+        orders: locations.reduce((n, l) => n + l.orders, 0),
+        revenue: locations.reduce((n, l) => n + l.revenue, 0),
+      },
+      locations,
     };
   }
 

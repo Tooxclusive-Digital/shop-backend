@@ -34,6 +34,7 @@ export class AssistantLogService {
           companyId: entry.companyId,
           storeId: entry.storeId,
           userId: entry.userId,
+          sessionId: entry.sessionId ?? null,
           userMessage: entry.userMessage,
           assistantReply: entry.assistantReply,
           toolCalls: entry.toolCalls,

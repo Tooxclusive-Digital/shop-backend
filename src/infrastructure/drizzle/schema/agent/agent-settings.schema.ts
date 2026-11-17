@@ -1,5 +1,6 @@
 import {
   integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -52,6 +53,18 @@ export const agentSettings = pgTable(
     // The merchant's own words: returns, delivery times, payment, FAQs.
     // The store has nowhere else to keep its policies yet.
     knowledge: text('knowledge').notNull().default(''),
+
+    // Where the agent answers: 'web' | 'instagram' | 'facebook' |
+    // 'whatsapp'. The website is on from the start; each goes live with
+    // its channel.
+    channels: text('channels').array().notNull().default(['web']),
+
+    // How it sells: switches read with their defaults (AGENT_SELLING_DEFAULTS),
+    // so a new switch needs no migration.
+    selling: jsonb('selling')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
 
     // AI credits the agent may spend in a day once it talks to customers.
     // Null is no limit. Trying it in the admin is free.

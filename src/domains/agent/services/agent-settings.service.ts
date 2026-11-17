@@ -3,11 +3,14 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { agentSettings, stores } from 'src/infrastructure/drizzle/schema';
-import type {
-  AgentPersona,
-  AgentSettings,
-  AgentTone,
-  SaveAgentSettingsInput,
+import {
+  AGENT_SELLING_DEFAULTS,
+  type AgentChannel,
+  type AgentPersona,
+  type AgentSelling,
+  type AgentSettings,
+  type AgentTone,
+  type SaveAgentSettingsInput,
 } from '../input/agent-settings.type';
 
 /** The sales agent's setup for one store. */
@@ -62,6 +65,12 @@ export class AgentSettingsService {
       ...(input.ownerReference !== undefined
         ? { ownerReference: input.ownerReference.trim() || 'the team' }
         : {}),
+      ...(input.channels !== undefined
+        ? { channels: [...new Set(input.channels)] }
+        : {}),
+      ...(input.selling !== undefined
+        ? { selling: sellingOf(input.selling) }
+        : {}),
       ...(input.knowledge !== undefined
         ? { knowledge: input.knowledge.trim() }
         : {}),
@@ -91,8 +100,27 @@ function toSettings(row: typeof agentSettings.$inferSelect): AgentSettings {
     voice: row.voice,
     greeting: row.greeting,
     ownerReference: row.ownerReference,
+    channels: (row.channels ?? []) as AgentChannel[],
+    selling: sellingOf(row.selling),
     knowledge: row.knowledge,
     dailyCreditLimit: row.dailyCreditLimit,
     updatedAt: row.updatedAt,
   };
+}
+
+/** The switches with their defaults filled in, and nothing else. */
+function sellingOf(stored: unknown): AgentSelling {
+  const given = (stored ?? {}) as Partial<AgentSelling>;
+  const out = { ...AGENT_SELLING_DEFAULTS };
+  for (const key of Object.keys(out) as Array<keyof AgentSelling>) {
+    const value = given[key];
+    if (typeof value === typeof out[key]) {
+      (out as Record<string, unknown>)[key] = value;
+    }
+  }
+  out.negotiateFloorPercent = Math.min(
+    Math.max(Math.round(out.negotiateFloorPercent), 1),
+    50,
+  );
+  return out;
 }

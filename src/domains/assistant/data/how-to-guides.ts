@@ -1388,7 +1388,7 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
   {
     id: 'pos_add_items',
     title:
-      'Add items at the till: tap, search, scan a barcode, or a custom item',
+      'Scan a barcode or search to add items at the till (works with USB or Bluetooth scanners), or sell a custom item',
     keywords: [
       'scan barcode',
       'barcode scanner',
@@ -1414,7 +1414,8 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
   },
   {
     id: 'pos_edit_cart',
-    title: 'Change a quantity or price, or remove an item, in the till cart',
+    title:
+      "Change an item's price or quantity for one sale, or remove it, in the till cart",
     keywords: [
       'change price at till',
       'edit price',
@@ -1460,7 +1461,8 @@ export const HOW_TO_GUIDES: HowToGuide[] = [
   },
   {
     id: 'pos_discount_shipping',
-    title: 'Give a discount or add a shipping fee at the till',
+    title:
+      'Take money off a whole till sale (discount, % or amount) or add a shipping fee',
     keywords: [
       'discount at till',
       'pos discount',

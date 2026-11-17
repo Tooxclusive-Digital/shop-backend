@@ -1,0 +1,790 @@
+import { HttpException, Inject, Injectable, Logger } from '@nestjs/common';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { randomBytes } from 'node:crypto';
+import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { db } from 'src/infrastructure/drizzle/types/drizzle';
+import { carts, inventoryItems } from 'src/infrastructure/drizzle/schema';
+import { ProductsService } from 'src/domains/catalog/services/products.service';
+import { BundleAvailabilityService } from 'src/domains/catalog/services/bundle-availability.service';
+import { CategoriesService } from 'src/domains/catalog/services/categories.service';
+import {
+  mapProductsListToStorefront,
+  mapProductToDetailResponse,
+} from 'src/domains/catalog/mappers/product.mapper';
+import { ShippingOptionsService } from 'src/domains/fulfillment/shipping/services/shipping-options.service';
+import { PickupService } from 'src/domains/fulfillment/pickup/pickup.service';
+import { StoresService } from 'src/domains/commerce/stores/stores.service';
+import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
+import { customerPaymentMethodLabel } from 'src/domains/billing/payment/payment-method-label';
+import { StorefrontConfigService } from 'src/domains/storefront-config/services/storefront-config.service';
+import { CustomersService } from 'src/domains/customers/customers.service';
+import { CartService } from 'src/domains/commerce/cart/cart.service';
+import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
+import { formatAmount } from 'src/domains/notification/email/templates/format';
+import { AgentSettingsService } from './agent-settings.service';
+
+/**
+ * Who the agent is talking to, from the signed conversation context: never
+ * from the model's arguments.
+ */
+export type AgentToolScope = {
+  companyId: string;
+  storeId: string;
+  /** Null is a guest. */
+  customerId: string | null;
+  /** 'try' writes nothing a real customer would see. */
+  mode: 'try' | 'live';
+};
+
+// The same window as the abandoned-cart reminder's link.
+const CHECKOUT_LINK_TTL_MS = 48 * 60 * 60 * 1000;
+const MAX_CHECKOUT_ITEMS = 10;
+/** Where a checkout link goes in a Try reply; no cart is made in Try. */
+export const TRY_CHECKOUT_LINK = '[checkout link]';
+const MAX_VARIANTS_SHOWN = 30;
+const DESCRIPTION_CHARS = 600;
+
+type Detail = ReturnType<typeof mapProductToDetailResponse>;
+type Variation = Detail['variations'][number];
+
+/**
+ * Runs the sales agent's tools. Everything here is what the shop already
+ * shows customers on its website, said in a chat: prices in the store's
+ * currency, stock as in stock or not (never counts), links on the shop's
+ * own domain. The only personal data is the context's own customer's
+ * orders.
+ */
+@Injectable()
+export class AgentToolsService {
+  private readonly logger = new Logger(AgentToolsService.name);
+
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly products: ProductsService,
+    private readonly bundles: BundleAvailabilityService,
+    private readonly categories: CategoriesService,
+    private readonly shipping: ShippingOptionsService,
+    private readonly pickup: PickupService,
+    private readonly stores: StoresService,
+    private readonly paymentMethods: PaymentMethodsService,
+    private readonly storefrontConfig: StorefrontConfigService,
+    private readonly customers: CustomersService,
+    private readonly carts: CartService,
+    private readonly inventory: InventoryAvailabilityService,
+    private readonly settings: AgentSettingsService,
+  ) {}
+
+  async runTool(
+    name: string,
+    args: Record<string, unknown>,
+    scope: AgentToolScope,
+  ): Promise<unknown> {
+    try {
+      switch (name) {
+        case 'search_products':
+          return await this.searchProducts(args, scope);
+        case 'browse_collection':
+          return await this.browseCollection(args, scope);
+        case 'get_product':
+          return await this.getProduct(args, scope);
+        case 'check_availability':
+          return await this.checkAvailability(args, scope);
+        case 'get_delivery_options':
+          return await this.deliveryOptions(args, scope);
+        case 'get_pickup_points':
+          return await this.pickupPoints(args, scope);
+        case 'get_store_info':
+          return await this.storeInfo(scope);
+        case 'get_my_orders':
+          return await this.myOrders(args, scope);
+        case 'make_checkout_link':
+          return await this.checkoutLink(args, scope);
+        case 'hand_over':
+          return {
+            handedOver: true,
+            reason: text(args.reason, 300) || 'The customer needs a person.',
+          };
+        default:
+          return { error: `Unknown tool: ${name}` };
+      }
+    } catch (err) {
+      // A tool's error goes back to the model as data, so it can tell the
+      // customer, not the stack: nothing internal is in it.
+      if (err instanceof HttpException) {
+        return { error: err.message };
+      }
+      this.logger.error(`Agent tool ${name} failed`, err as Error);
+      return { error: "That couldn't be looked up just now." };
+    }
+  }
+
+  // ── Products ─────────────────────────────────────────────────────────
+
+  private async searchProducts(
+    args: Record<string, unknown>,
+    scope: AgentToolScope,
+  ) {
+    const query = text(args.query, 100);
+    if (!query) return { error: 'Say what to look for.' };
+    const products = await this.listCards(
+      scope,
+      query,
+      clamp(args.limit, 1, 10, 5),
+    );
+    return products.length
+      ? { products }
+      : { products: [], note: `Nothing in the shop matches "${query}".` };
+  }
+
+  private async browseCollection(
+    args: Record<string, unknown>,
+    scope: AgentToolScope,
+  ) {
+    const all = (await this.categories.getCategoriesWithLimit(
+      scope.companyId,
+      scope.storeId,
+    )) as Array<{ name: string; slug: string }>;
+    const collections = all.map((c) => ({ name: c.name, slug: c.slug }));
+
+    const wanted = text(args.collection, 100).toLowerCase();
+    const match = wanted
+      ? (collections.find((c) => c.slug.toLowerCase() === wanted) ??
+        collections.find((c) => c.name.toLowerCase() === wanted) ??
+        collections.find((c) => c.name.toLowerCase().includes(wanted)))
+      : undefined;
+    if (!match) {
+      return {
+        collections,
+        ...(wanted ? { note: `No collection called "${wanted}".` } : {}),
+      };
+    }
+
+    const result = await this.products.listCollectionProductsByCategorySlug(
+      scope.companyId,
+      scope.storeId,
+      match.slug,
+      { limit: clamp(args.limit, 1, 10, 6), offset: 0 },
+    );
+    const rows = (result?.products ?? []) as Array<{ slug: string }>;
+    // The collection listing's shape differs from search's; reading each
+    // product through search's path keeps prices and stock identical.
+    const [currency, base] = await Promise.all([
+      this.products.getStoreCurrency(scope.storeId),
+      this.storeUrl(scope),
+    ]);
+    const products = (
+      await Promise.all(
+        rows.map((row) => this.loadDetail(scope, row.slug).catch(() => null)),
+      )
+    )
+      .filter((d): d is Detail => !!d)
+      .map((d) => cardFromDetail(d, currency, base));
+    return { collection: match.name, products };
+  }
+
+  private async getProduct(
+    args: Record<string, unknown>,
+    scope: AgentToolScope,
+  ) {
+    const detail = await this.findProduct(scope, text(args.product, 200));
+    if (!detail) return notFound(args.product);
+    const [currency, base] = await Promise.all([
+      this.products.getStoreCurrency(scope.storeId),
+      this.storeUrl(scope),
+    ]);
+
+    const variants =
+      detail.type === 'variable'
+        ? detail.variations.slice(0, MAX_VARIANTS_SHOWN).map((v) => ({
+            id: v.id,
+            option: optionLabel(v),
+            ...prices(v.price, v.regular_price, v.on_sale, currency),
+            inStock: v.stock_status === 'instock',
+          }))
+        : undefined;
+
+    return {
+      ...cardFromDetail(detail, currency, base),
+      description: plain(detail.description, DESCRIPTION_CHARS),
+      ...(variants ? { variants } : {}),
+      ...(detail.bundle_components?.length
+        ? {
+            bundleOf: detail.bundle_components.map(
+              (c) => `${c.quantity} × ${c.name}`,
+            ),
+          }
+        : {}),
+    };
+  }
+
+  private async checkAvailability(
+    args: Record<string, unknown>,
+    scope: AgentToolScope,
+  ) {
+    const detail = await this.findProduct(scope, text(args.product, 200));
+    if (!detail) return notFound(args.product);
+
+    // A product without options has nothing to choose, whatever was asked.
+    const wanted = detail.type === 'variable' ? text(args.option, 100) : '';
+    const active = detail.variations;
+    const chosen = wanted ? pickVariant(active, wanted) : null;
+    if (wanted && !chosen) {
+      return {
+        product: detail.name,
+        error: `"${wanted}" isn't one of its options.`,
+        options: active.map(optionLabel),
+      };
+    }
+    const variants = chosen ? [chosen] : active;
+    const inStock = chosen
+      ? chosen.stock_status === 'instock'
+      : detail.stock_status === 'instock';
+
+    return {
+      product: detail.name,
+      ...(chosen ? { option: optionLabel(chosen) } : {}),
+      inStockOnline: inStock,
+      pickupAt: await this.pickupPointsHolding(
+        scope,
+        variants.map((v) => v.id),
+      ),
+      ...(!chosen && detail.type === 'variable'
+        ? {
+            optionsInStock: active
+              .filter((v) => v.stock_status === 'instock')
+              .map(optionLabel),
+          }
+        : {}),
+    };
+  }
+
+  // ── Delivery ─────────────────────────────────────────────────────────
+
+  private async deliveryOptions(
+    args: Record<string, unknown>,
+    scope: AgentToolScope,
+  ) {
+    const state = text(args.state, 80);
+    if (!state) return { error: 'Which state?' };
+    const [options, currency] = await Promise.all([
+      this.shipping.listForState(scope.companyId, scope.storeId, state),
+      this.products.getStoreCurrency(scope.storeId),
+    ]);
+    if (!options.length) {
+      return {
+        state,
+        options: [],
+        note: `No delivery option covers ${state}.`,
+      };
+    }
+    return {
+      state,
+      options: options.map((o) => ({
+        name: o.name,
+        fee:
+          o.pricingMode === 'weight'
+            ? 'Priced by weight at checkout'
+            : Number(o.price) > 0
+              ? money(o.price, currency)
+              : 'Free',
+        ...(o.freeShippingThreshold != null
+          ? { freeOver: money(o.freeShippingThreshold, currency) }
+          : {}),
+      })),
+    };
+  }
+
+  private async pickupPoints(
+    args: Record<string, unknown>,
+    scope: AgentToolScope,
+  ) {
+    const state = text(args.state, 80) || undefined;
+    const rows = await this.pickup.listStorefront(
+      scope.companyId,
+      scope.storeId,
+      state,
+    );
+    return {
+      pickupPoints: rows.map((p) => ({
+        name: p.name,
+        address: [p.address1, p.address2].filter(Boolean).join(', '),
+        state: p.state,
+        ...(p.instructions ? { instructions: p.instructions } : {}),
+      })),
+      ...(rows.length
+        ? {}
+        : {
+            note: state
+              ? `No pickup point in ${state}.`
+              : 'The shop has no pickup points.',
+          }),
+    };
+  }
+
+  // ── The shop ─────────────────────────────────────────────────────────
+
+  private async storeInfo(scope: AgentToolScope) {
+    const [store, website, methods, footer, agent, currency] =
+      await Promise.all([
+        this.stores.getStoreById(scope.companyId, scope.storeId),
+        this.storeUrl(scope),
+        this.paymentMethods.getCheckoutMethods(scope.companyId, scope.storeId),
+        this.footer(scope.storeId),
+        this.settings.get(scope.companyId, scope.storeId),
+        this.products.getStoreCurrency(scope.storeId),
+      ]);
+
+    const contactLines = Array.isArray(footer?.contacts?.lines)
+      ? (footer.contacts.lines as unknown[])
+          .filter((l): l is string => typeof l === 'string' && !!l.trim())
+          .slice(0, 6)
+      : [];
+    const social = Array.isArray(footer?.social)
+      ? (footer.social as Array<{ platform?: string; href?: string }>)
+          .filter((s) => s?.platform && s?.href)
+          .map((s) => ({ platform: s.platform!, link: s.href! }))
+      : [];
+
+    return {
+      name: store?.name ?? null,
+      website,
+      currency,
+      ...(store?.storeEmail ? { email: store.storeEmail } : {}),
+      ...(contactLines.length ? { contact: contactLines } : {}),
+      ...(social.length ? { social } : {}),
+      payment: methods.methods.map((m: any) => {
+        if (m.method === 'bank_transfer') {
+          return {
+            method: 'Bank transfer',
+            ...(m.bankDetails
+              ? {
+                  bank: m.bankDetails.bankName,
+                  accountName: m.bankDetails.accountName,
+                  accountNumber: m.bankDetails.accountNumber,
+                  ...(m.bankDetails.instructions
+                    ? { instructions: m.bankDetails.instructions }
+                    : {}),
+                }
+              : {}),
+          };
+        }
+        if (m.method === 'cash') return { method: 'Cash', note: m.note };
+        if (m.method === 'whatsapp') return { method: 'Order on WhatsApp' };
+        return { method: `${customerPaymentMethodLabel(m.method)} online` };
+      }),
+      shopRules:
+        agent?.knowledge ||
+        'The shop has not written anything about its policies. For returns, delivery times or anything not covered here, hand over to the team.',
+    };
+  }
+
+  // ── The customer ─────────────────────────────────────────────────────
+
+  private async myOrders(args: Record<string, unknown>, scope: AgentToolScope) {
+    if (!scope.customerId) {
+      return {
+        signedIn: false,
+        note: "The customer isn't signed in, so their orders can't be looked up. They can sign in on the website, or the team can help.",
+      };
+    }
+    const result = await this.customers.listCustomerOrders(
+      { id: scope.customerId, companyId: scope.companyId, email: '' },
+      scope.storeId,
+      { limit: clamp(args.limit, 1, 10, 5) },
+    );
+    return {
+      orders: result.items.map((o) => ({
+        number: o.orderNumber,
+        status: o.status,
+        placed: new Date(o.createdAt).toISOString().slice(0, 10),
+        // Named totalMinor (and left off the row's type), but it's
+        // orders.total: the amount in naira, not kobo.
+        total: money(
+          (o as typeof o & { totalMinor: string | number | null }).totalMinor,
+          o.currency ?? 'NGN',
+        ),
+        items: o.items.map((i) => `${i.quantity} × ${i.name}`),
+      })),
+      ...(result.items.length ? {} : { note: 'No orders yet.' }),
+    };
+  }
+
+  private async checkoutLink(
+    args: Record<string, unknown>,
+    scope: AgentToolScope,
+  ) {
+    const asked = Array.isArray(args.items) ? args.items : [];
+    if (!asked.length) return { error: 'Which items?' };
+    if (asked.length > MAX_CHECKOUT_ITEMS) {
+      return { error: `At most ${MAX_CHECKOUT_ITEMS} items in one link.` };
+    }
+
+    const currency = await this.products.getStoreCurrency(scope.storeId);
+    const lines: Array<{
+      productId: string;
+      slug: string;
+      variantId: string;
+      name: string;
+      quantity: number;
+      unitPrice: number;
+    }> = [];
+    const problems: string[] = [];
+
+    for (const raw of asked as Array<Record<string, unknown>>) {
+      const detail = await this.findProduct(scope, text(raw?.product, 200));
+      if (!detail) {
+        problems.push(`"${text(raw?.product, 200)}" isn't in the shop.`);
+        continue;
+      }
+      if (detail.type === 'bundle') {
+        problems.push(
+          `${detail.name} is a bundle; it's chosen on the website: ${detail.permalink}`,
+        );
+        continue;
+      }
+      const wanted = text(raw?.option, 100);
+      const variant =
+        detail.type === 'variable'
+          ? wanted
+            ? pickVariant(detail.variations, wanted)
+            : null
+          : (detail.variations[0] ?? null);
+      if (!variant) {
+        problems.push(
+          wanted
+            ? `"${wanted}" isn't an option of ${detail.name}.`
+            : `${detail.name} needs an option chosen: ${detail.variations.map(optionLabel).join('; ')}.`,
+        );
+        continue;
+      }
+      if (variant.stock_status !== 'instock') {
+        problems.push(
+          `${detail.name}${detail.type === 'variable' ? ` (${optionLabel(variant)})` : ''} is out of stock.`,
+        );
+        continue;
+      }
+      lines.push({
+        productId: detail.id,
+        slug: detail.slug,
+        variantId: variant.id,
+        name:
+          detail.type === 'variable'
+            ? `${detail.name} (${optionLabel(variant)})`
+            : detail.name,
+        quantity: clamp(raw?.quantity, 1, 99, 1),
+        unitPrice: Number(variant.price),
+      });
+    }
+
+    if (problems.length) {
+      return { error: 'Some items need sorting out first.', problems };
+    }
+
+    const subtotal = lines.reduce((s, l) => s + l.unitPrice * l.quantity, 0);
+    const summary = {
+      items: lines.map((l) => ({
+        name: l.name,
+        quantity: l.quantity,
+        price: money(l.unitPrice, currency),
+      })),
+      subtotal: money(subtotal, currency),
+      note: 'Delivery is added at checkout.',
+    };
+
+    // Trying it in the admin makes no cart: a real one would show among
+    // the store's abandoned carts and could email the customer played.
+    // A placeholder stands where the link goes, so the reply reads exactly
+    // as a customer would get it.
+    if (scope.mode === 'try') {
+      return { ...summary, link: TRY_CHECKOUT_LINK };
+    }
+
+    const base = await this.storeUrl(scope);
+    if (!base) {
+      return {
+        error:
+          "The shop has no website address yet, so there's nowhere to send a checkout link.",
+      };
+    }
+
+    const cart = await this.carts.createCart(scope.companyId, scope.storeId, {
+      customerId: scope.customerId ?? undefined,
+      currency,
+      channel: 'online',
+    });
+    for (const l of lines) {
+      await this.carts.addItem(scope.companyId, scope.storeId, cart.id, {
+        productId: l.productId,
+        variantId: l.variantId,
+        quantity: l.quantity,
+        slug: l.slug,
+      });
+    }
+    // The abandoned-cart reminder's link: it restores this cart on the
+    // shop's own website, once, within 48 hours.
+    const token = randomBytes(32).toString('hex');
+    await this.db
+      .update(carts)
+      .set({
+        recoveryToken: token,
+        recoveryTokenExpiresAt: new Date(Date.now() + CHECKOUT_LINK_TTL_MS),
+      })
+      .where(and(eq(carts.id, cart.id), eq(carts.companyId, scope.companyId)));
+
+    return { ...summary, link: `${base}/cart/recover?token=${token}` };
+  }
+
+  // ── Helpers ──────────────────────────────────────────────────────────
+
+  /** The shop's website, with no trailing slash, or null without one. */
+  private async storeUrl(scope: AgentToolScope): Promise<string | null> {
+    const { url } = await this.stores.getPrimaryStoreUrl(
+      scope.companyId,
+      scope.storeId,
+    );
+    return url ? url.replace(/\/+$/, '') : null;
+  }
+
+  private async listCards(
+    scope: AgentToolScope,
+    search: string,
+    limit: number,
+  ) {
+    const [rows, currency, base] = await Promise.all([
+      this.products.listProducts(scope.companyId, scope.storeId, {
+        search,
+        limit,
+        offset: 0,
+        channel: 'storefront',
+      }),
+      this.products.getStoreCurrency(scope.storeId),
+      this.storeUrl(scope),
+    ]);
+    // Bundles are priced and stocked from their items, as on the website.
+    const cards = await this.bundles.withBundleListingPrices(
+      scope.companyId,
+      mapProductsListToStorefront(rows as any, currency),
+      currency,
+    );
+    return cards.map((p) => ({
+      name: p.name,
+      slug: p.slug,
+      ...prices(p.price, p.regular_price, p.on_sale, currency),
+      inStock: p.stock_status === 'instock',
+      ...optionsOf(p.attributes),
+      link: base ? `${base}${p.permalink}` : null,
+    }));
+  }
+
+  /**
+   * One product as the website shows it, by slug or else by name. Only
+   * this store's: the slug lookup alone is company-wide.
+   */
+  private async findProduct(
+    scope: AgentToolScope,
+    ref: string,
+  ): Promise<Detail | null> {
+    if (!ref) return null;
+    const bySlug = await this.loadDetail(scope, slugify(ref)).catch(() => null);
+    if (bySlug) return bySlug;
+
+    const rows = (await this.products.listProducts(
+      scope.companyId,
+      scope.storeId,
+      { search: ref, limit: 1, offset: 0, channel: 'storefront' },
+    )) as Array<{ slug: string }>;
+    return rows[0] ? this.loadDetail(scope, rows[0].slug) : null;
+  }
+
+  private async loadDetail(
+    scope: AgentToolScope,
+    slug: string,
+  ): Promise<Detail | null> {
+    const product = await this.products.getProductWithRelationsBySlug(
+      scope.companyId,
+      slug,
+    );
+    if (!product || (product as any).storeId !== scope.storeId) return null;
+    const currency = await this.products.getStoreCurrency(scope.storeId);
+    const detail = mapProductToDetailResponse(product as any, currency);
+    if (detail.type !== 'bundle') return detail;
+    const [priced] = await this.bundles.withBundleListingPrices(
+      scope.companyId,
+      [detail],
+      currency,
+    );
+    return priced as Detail;
+  }
+
+  /** Names of the pickup points whose location can sell these variants. */
+  private async pickupPointsHolding(
+    scope: AgentToolScope,
+    variantIds: string[],
+  ): Promise<string[]> {
+    if (!variantIds.length) return [];
+    const points = await this.pickup.listStorefront(
+      scope.companyId,
+      scope.storeId,
+    );
+    if (!points.length) return [];
+    const rows = await this.db
+      .select({ locationId: inventoryItems.locationId })
+      .from(inventoryItems)
+      .where(
+        and(
+          eq(inventoryItems.companyId, scope.companyId),
+          inArray(inventoryItems.productVariantId, variantIds),
+          inArray(
+            inventoryItems.locationId,
+            points.map((p) => p.inventoryLocationId),
+          ),
+        ),
+      )
+      .groupBy(inventoryItems.locationId)
+      // Sellable, as the website counts it: on hand less held and safety.
+      .having(
+        sql`SUM(${inventoryItems.available}) - SUM(${inventoryItems.reserved}) - SUM(${inventoryItems.safetyStock}) > 0`,
+      );
+    const holding = new Set(rows.map((r) => r.locationId));
+    return points
+      .filter((p) => holding.has(p.inventoryLocationId))
+      .map((p) => p.name);
+  }
+
+  private async footer(storeId: string): Promise<any> {
+    try {
+      const resolved =
+        await this.storefrontConfig.getResolvedByStoreId(storeId);
+      return (resolved as any)?.footer ?? null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+// ── Pure helpers ───────────────────────────────────────────────────────
+
+/** A string argument, trimmed and cut to length; '' when not a string. */
+function text(value: unknown, max: number): string {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+function clamp(value: unknown, min: number, max: number, fallback: number) {
+  const n = Math.floor(Number(value));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(Math.max(n, min), max);
+}
+
+/** An amount in major units, e.g. "₦45,000", with no ".00" on whole amounts. */
+export function money(amount: number | string | null, currency: string) {
+  return formatAmount(amount, currency).replace(/\.00$/, '');
+}
+
+function prices(
+  price: string,
+  regular: string,
+  onSale: boolean,
+  currency: string,
+) {
+  return {
+    price: money(price, currency),
+    ...(onSale && Number(regular) > Number(price)
+      ? { wasPrice: money(regular, currency) }
+      : {}),
+  };
+}
+
+function optionsOf(attributes: unknown) {
+  const list = Array.isArray(attributes)
+    ? (attributes as Array<{ name?: string; options?: unknown }>)
+    : [];
+  const options = list
+    .filter((a) => a?.name && Array.isArray(a.options) && a.options.length)
+    .map((a) => ({
+      name: a.name!,
+      values: (a.options as string[]).slice(0, 20),
+    }));
+  return options.length ? { options } : {};
+}
+
+function cardFromDetail(d: Detail, currency: string, base: string | null) {
+  return {
+    name: d.name,
+    slug: d.slug,
+    ...prices(d.price, d.regular_price, d.on_sale, currency),
+    inStock: d.stock_status === 'instock',
+    ...optionsOf(d.attributes),
+    link: base ? `${base}${d.permalink}` : null,
+  };
+}
+
+/** "Size: 42 / Colour: Black" */
+export function optionLabel(v: Variation): string {
+  return v.attributes.map((a) => `${a.name}: ${a.option}`).join(' / ');
+}
+
+/**
+ * The variant a customer means: its id, or the option values they named
+ * ("42", "black 42", "Size 42 / Black"), matched on whole values.
+ */
+export function pickVariant(
+  variants: Variation[],
+  wanted: string,
+): Variation | null {
+  const byId = variants.find((v) => v.id === wanted);
+  if (byId) return byId;
+  const words = normalise(wanted);
+  const scored = variants
+    .map((v) => {
+      const values = v.attributes.map((a) => normalise(a.option));
+      const hits = values.filter((value) => containsPhrase(words, value));
+      return { v, hits: hits.length, all: hits.length === values.length };
+    })
+    .filter((s) => s.hits > 0);
+  if (!scored.length) return null;
+  // Every option named beats some; a tie between full matches is ambiguous.
+  const full = scored.filter((s) => s.all);
+  if (full.length === 1) return full[0].v;
+  if (full.length > 1) return null;
+  const best = Math.max(...scored.map((s) => s.hits));
+  const top = scored.filter((s) => s.hits === best);
+  return top.length === 1 ? top[0].v : null;
+}
+
+function normalise(s: string): string {
+  return ` ${s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()} `;
+}
+
+function containsPhrase(haystack: string, needle: string): boolean {
+  return needle.trim() !== '' && haystack.includes(needle);
+}
+
+function slugify(s: string): string {
+  return s
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/** HTML descriptions as plain text, cut at a word near `max`. */
+function plain(html: string, max: number): string {
+  const textOnly = html
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (textOnly.length <= max) return textOnly;
+  const cut = textOnly.slice(0, max);
+  return `${cut.slice(0, cut.lastIndexOf(' ') > 0 ? cut.lastIndexOf(' ') : max)}…`;
+}
+
+function notFound(ref: unknown) {
+  return {
+    error: `No product called "${text(ref, 200)}" in the shop. Try search_products.`,
+  };
+}

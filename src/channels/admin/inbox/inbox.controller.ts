@@ -153,9 +153,10 @@ export class InboxController extends BaseController {
     const conversation = await this.open(user, id);
     if (conversation.handledBy === 'agent') return { ok: true };
     await this.conversations.handBack(conversation);
+    const agent = await this.settings.get(user.companyId, conversation.storeId);
     await this.conversations.addMessage(conversation, {
       author: 'system',
-      body: 'Handed back to the assistant.',
+      body: `${user.firstName ?? 'The team'} handed the chat back to ${agent?.name ?? 'the assistant'}.`,
       sentByUserId: user.id,
     });
     if (await this.conversations.customerSpokeLast(id)) {

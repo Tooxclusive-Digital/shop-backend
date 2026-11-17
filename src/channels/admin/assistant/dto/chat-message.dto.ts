@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsIn,
   IsNotEmpty,
   IsObject,
@@ -51,4 +52,17 @@ export class ChatMessageDto {
   @ValidateNested()
   @Type(() => PageContextDto)
   pageContext?: PageContextDto;
+
+  /** The chat to carry on (the person's own, from the last 90 days). */
+  @IsOptional()
+  @IsUUID()
+  sessionId?: string;
+
+  /**
+   * Start a new chat. With neither this nor sessionId, the latest chat from
+   * the last 24 hours carries on: what older clients (the app) get.
+   */
+  @IsOptional()
+  @IsBoolean()
+  newSession?: boolean;
 }

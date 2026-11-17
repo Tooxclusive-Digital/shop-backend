@@ -1,6 +1,7 @@
 import {
   Injectable,
   Logger,
+  NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -8,8 +9,13 @@ import { AiServiceClient } from 'src/infrastructure/ai-service/ai-service.client
 import { signTurnContext } from 'src/infrastructure/ai-service/turn-context';
 import { ASSISTANT_TOOL_SCHEMAS } from './assistant-tools.service';
 import { toolsFor } from './assistant-tool-access';
-import { AssistantHistoryService } from './assistant-history.service';
 import { AssistantLogService } from './assistant-log.service';
+import {
+  AssistantSessionService,
+  CONTINUE_WITHIN_HOURS,
+  HISTORY_PAIRS_FOR_MODEL,
+  type AssistantSession,
+} from './assistant-session.service';
 import { LoggedToolCall } from '../input/assistant-log.type';
 import { ChatTurn } from '../input/chat-turn.type';
 import { PageContext } from '../input/page-context.type';
@@ -19,17 +25,28 @@ const UNAVAILABLE =
 
 type TurnDone = { reply: string; toolCalls: LoggedToolCall[]; model: string };
 
+/** Which chat a turn belongs to. */
+export type ChatChoice = {
+  /** Carry on this chat: the person's own, from the last 90 days. */
+  sessionId?: string;
+  /**
+   * Start a new chat. With neither, the latest chat from the last 24 hours
+   * carries on: what a client that doesn't know about chats (the app) gets,
+   * as it did with the old 24-hour history.
+   */
+  newSession?: boolean;
+};
+
 /**
  * The staff AI Assistant (was Zuri). The model and its tool-calling loop
- * moved to shop-ai on 2026-11-16 (POST /assistant/chat). This side keeps
- * what belongs to the person and the data:
- * - which tools their role may use, their history and the rated good
- *   examples, sent with each turn;
+ * run in shop-ai (POST /assistant/chat). This side keeps what belongs to
+ * the person and the data:
+ * - which tools their role may use and the rated good examples, sent with
+ *   each turn, with the chat's earlier turns;
  * - a signed turn context (company, store, person, permissions) that
  *   shop-ai carries back when it runs a tool (InternalAssistantController);
- * - the durable log, the history and the ratings, written once the turn is
- *   done.
- * The admin and the app see the same endpoints and stream events as before.
+ * - the chats themselves (AssistantSessionService) and the log of every
+ *   turn, written once the turn is done.
  */
 @Injectable()
 export class AssistantChatService {
@@ -38,16 +55,79 @@ export class AssistantChatService {
   constructor(
     private readonly config: ConfigService,
     private readonly ai: AiServiceClient,
-    private readonly history: AssistantHistoryService,
+    private readonly sessions: AssistantSessionService,
     private readonly log: AssistantLogService,
   ) {}
 
+  /** For clients that don't know about chats: the latest chat's turns, if
+   * it had one in the last 24 hours. */
   async getHistory(
     companyId: string,
     storeId: string,
     userId: string,
   ): Promise<ChatTurn[]> {
-    return this.history.get(companyId, storeId, userId);
+    const latest = await this.sessions.latest(
+      companyId,
+      storeId,
+      userId,
+      CONTINUE_WITHIN_HOURS,
+    );
+    return latest ? this.sessions.turns(latest.id) : [];
+  }
+
+  /** This person's chats in this store, newest first. */
+  async listChats(companyId: string, storeId: string, userId: string) {
+    const chats = await this.sessions.list(companyId, storeId, userId);
+    return chats.map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
+  }
+
+  /** One chat with its turns. */
+  async getChat(
+    companyId: string,
+    storeId: string,
+    userId: string,
+    sessionId: string,
+  ) {
+    const chat = await this.sessions.find(
+      companyId,
+      storeId,
+      userId,
+      sessionId,
+    );
+    if (!chat) throw new NotFoundException('This chat is no longer available.');
+    return {
+      id: chat.id,
+      title: chat.title,
+      updatedAt: chat.updatedAt,
+      turns: await this.sessions.turns(chat.id),
+    };
+  }
+
+  private async existingChat(
+    companyId: string,
+    storeId: string,
+    userId: string,
+    choice: ChatChoice,
+  ): Promise<AssistantSession | null> {
+    if (choice.sessionId) {
+      const found = await this.sessions.find(
+        companyId,
+        storeId,
+        userId,
+        choice.sessionId,
+      );
+      if (!found) {
+        throw new NotFoundException('This chat is no longer available.');
+      }
+      return found;
+    }
+    if (choice.newSession) return null;
+    return this.sessions.latest(
+      companyId,
+      storeId,
+      userId,
+      CONTINUE_WITHIN_HOURS,
+    );
   }
 
   /** Starts a turn on shop-ai and returns its event stream. */
@@ -60,6 +140,7 @@ export class AssistantChatService {
     channel: 'web' | 'mobile',
     pageContext: PageContext | undefined,
     stream: boolean,
+    existing: AssistantSession | null,
   ): Promise<AsyncGenerator<Record<string, unknown>>> {
     const key = this.config.get<string>('AI_SERVICE_KEY');
     if (!key) {
@@ -73,7 +154,7 @@ export class AssistantChatService {
     // Good examples are real past replies with real figures in them, so
     // they only go to someone who can see those figures anyway.
     const [priorTurns, goodExamples] = await Promise.all([
-      this.history.get(companyId, storeId, userId),
+      existing ? this.sessions.turns(existing.id, HISTORY_PAIRS_FOR_MODEL) : [],
       limited ? [] : this.log.getGoodExamples(companyId),
     ]);
 
@@ -94,14 +175,15 @@ export class AssistantChatService {
     });
   }
 
-  /** The `done` event's payload, or a 503 if the turn ended without one. */
+  /** The `done` event's payload, or null if this event isn't it. */
   private static doneOf(event: Record<string, unknown>): TurnDone | null {
     const done = event.done as TurnDone | undefined;
     return done && typeof done.reply === 'string' ? done : null;
   }
 
-  // Returns the logId so the client can attach thumbs up/down to this exact
-  // turn. Null if logging failed: a logging error never fails the reply.
+  // Saves the turn to its chat, starting the chat now if it's new, so a
+  // turn that failed leaves no empty chat behind. Returns the logId, for
+  // thumbs up/down, and the chat. A saving error never fails the reply.
   private async finish(
     companyId: string,
     storeId: string,
@@ -109,11 +191,26 @@ export class AssistantChatService {
     userMessage: string,
     done: TurnDone,
     startedAt: number,
-  ): Promise<string | null> {
+    existing: AssistantSession | null,
+  ): Promise<{ logId: string | null; sessionId: string | null }> {
+    let sessionId = existing?.id ?? null;
+    if (!sessionId) {
+      try {
+        sessionId = (
+          await this.sessions.create(companyId, storeId, userId, userMessage)
+        ).id;
+      } catch (err) {
+        this.logger.warn(
+          `Could not start a chat: ${err instanceof Error ? err.message : err}`,
+        );
+      }
+    }
+
     const logId = await this.log.log({
       companyId,
       storeId,
       userId,
+      sessionId,
       userMessage,
       assistantReply: done.reply,
       toolCalls: done.toolCalls?.length ? done.toolCalls : null,
@@ -121,12 +218,17 @@ export class AssistantChatService {
       latencyMs: Date.now() - startedAt,
     });
 
-    await this.history.append(companyId, storeId, userId, [
-      { role: 'user', content: userMessage },
-      { role: 'assistant', content: done.reply, logId },
-    ]);
+    if (existing) {
+      await this.sessions
+        .touch(existing.id)
+        .catch((err) =>
+          this.logger.warn(
+            `Could not update the chat: ${err instanceof Error ? err.message : err}`,
+          ),
+        );
+    }
 
-    return logId;
+    return { logId, sessionId };
   }
 
   async chat(
@@ -137,8 +239,19 @@ export class AssistantChatService {
     userMessage: string,
     channel: 'web' | 'mobile' = 'web',
     pageContext?: PageContext,
-  ): Promise<{ message: string; logId: string | null }> {
+    choice: ChatChoice = {},
+  ): Promise<{
+    message: string;
+    logId: string | null;
+    sessionId: string | null;
+  }> {
     const startedAt = Date.now();
+    const existing = await this.existingChat(
+      companyId,
+      storeId,
+      userId,
+      choice,
+    );
     const events = await this.startTurn(
       companyId,
       storeId,
@@ -148,6 +261,7 @@ export class AssistantChatService {
       channel,
       pageContext,
       false,
+      existing,
     );
 
     let done: TurnDone | null = null;
@@ -160,20 +274,22 @@ export class AssistantChatService {
     }
     if (!done) throw new ServiceUnavailableException(UNAVAILABLE);
 
-    const logId = await this.finish(
+    const saved = await this.finish(
       companyId,
       storeId,
       userId,
       userMessage,
       done,
       startedAt,
+      existing,
     );
-    return { message: done.reply, logId };
+    return { message: done.reply, ...saved };
   }
 
-  // The FINAL answer streams token by token. logId comes as its own last
-  // event (after any correctedMessage), so the client only attaches the
-  // feedback buttons once it has the final text.
+  // The FINAL answer streams token by token. logId and sessionId come as
+  // the last event (after any correctedMessage), so the client only
+  // attaches the feedback buttons, and files a new chat, once the answer is
+  // complete.
   async *chatStream(
     companyId: string,
     storeId: string,
@@ -182,12 +298,20 @@ export class AssistantChatService {
     userMessage: string,
     channel: 'web' | 'mobile' = 'web',
     pageContext?: PageContext,
+    choice: ChatChoice = {},
   ): AsyncGenerator<{
     token?: string;
     correctedMessage?: string;
     logId?: string | null;
+    sessionId?: string | null;
   }> {
     const startedAt = Date.now();
+    const existing = await this.existingChat(
+      companyId,
+      storeId,
+      userId,
+      choice,
+    );
     const events = await this.startTurn(
       companyId,
       storeId,
@@ -197,6 +321,7 @@ export class AssistantChatService {
       channel,
       pageContext,
       true,
+      existing,
     );
 
     let done: TurnDone | null = null;
@@ -215,36 +340,24 @@ export class AssistantChatService {
     }
     if (!done) throw new ServiceUnavailableException(UNAVAILABLE);
 
-    const logId = await this.finish(
+    yield await this.finish(
       companyId,
       storeId,
       userId,
       userMessage,
       done,
       startedAt,
+      existing,
     );
-    yield { logId };
   }
 
-  // Called by the feedback endpoint. Thin passthrough so the controller
-  // doesn't need to talk to AssistantLogService directly.
+  // Called by the feedback endpoint. The rating lives on the turn's log,
+  // which is where a chat's turns are read from.
   async rateMessage(
     companyId: string,
-    storeId: string,
-    userId: string,
     logId: string,
     rating: 'good' | 'bad',
   ): Promise<boolean> {
-    const ok = await this.log.rate(companyId, logId, rating);
-    if (ok) {
-      await this.history.updateFeedback(
-        companyId,
-        storeId,
-        userId,
-        logId,
-        rating,
-      );
-    }
-    return ok;
+    return this.log.rate(companyId, logId, rating);
   }
 }

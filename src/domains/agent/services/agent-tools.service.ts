@@ -395,8 +395,12 @@ export class AgentToolsService {
         number: o.orderNumber,
         status: o.status,
         placed: new Date(o.createdAt).toISOString().slice(0, 10),
-        // Named totalMinor, but orders.total holds the amount in naira.
-        total: money(o.totalMinor, o.currency ?? 'NGN'),
+        // Named totalMinor (and left off the row's type), but it's
+        // orders.total: the amount in naira, not kobo.
+        total: money(
+          (o as typeof o & { totalMinor: string | number | null }).totalMinor,
+          o.currency ?? 'NGN',
+        ),
         items: o.items.map((i) => `${i.quantity} × ${i.name}`),
       })),
       ...(result.items.length ? {} : { note: 'No orders yet.' }),
@@ -542,7 +546,11 @@ export class AgentToolsService {
     return url ? url.replace(/\/+$/, '') : null;
   }
 
-  private async listCards(scope: AgentToolScope, search: string, limit: number) {
+  private async listCards(
+    scope: AgentToolScope,
+    search: string,
+    limit: number,
+  ) {
     const [rows, currency, base] = await Promise.all([
       this.products.listProducts(scope.companyId, scope.storeId, {
         search,
@@ -646,9 +654,8 @@ export class AgentToolsService {
 
   private async footer(storeId: string): Promise<any> {
     try {
-      const resolved = await this.storefrontConfig.getResolvedByStoreId(
-        storeId,
-      );
+      const resolved =
+        await this.storefrontConfig.getResolvedByStoreId(storeId);
       return (resolved as any)?.footer ?? null;
     } catch {
       return null;
@@ -694,7 +701,10 @@ function optionsOf(attributes: unknown) {
     : [];
   const options = list
     .filter((a) => a?.name && Array.isArray(a.options) && a.options.length)
-    .map((a) => ({ name: a.name!, values: (a.options as string[]).slice(0, 20) }));
+    .map((a) => ({
+      name: a.name!,
+      values: (a.options as string[]).slice(0, 20),
+    }));
   return options.length ? { options } : {};
 }
 

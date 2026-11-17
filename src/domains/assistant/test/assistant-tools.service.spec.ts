@@ -1,7 +1,11 @@
 /// <reference types="jest" />
 import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
 import { Test, TestingModule } from '@nestjs/testing';
-import { AssistantToolsService } from 'src/domains/assistant/services/assistant-tools.service';
+import {
+  AssistantToolsService,
+  ASSISTANT_TOOL_SCHEMAS,
+} from 'src/domains/assistant/services/assistant-tools.service';
+import { HOW_TO_GUIDES } from 'src/domains/assistant/data/how-to-guides';
 import { DashboardCommerceAnalyticsService } from 'src/domains/analytics/services/dashboard-commerce-analytics.service';
 import { DashboardExtendedAnalyticsService } from 'src/domains/analytics/services/dashboard-extended-analytics.service';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
@@ -1004,8 +1008,14 @@ describe('AssistantToolsService', () => {
       ['update stock', 'Adjust or correct stock quantity'],
       ['add a product', 'Add a new product'],
       ['create a product', 'Add a new product'],
-      ['refund an order', 'Cancel an order or refund a customer'],
-      ['cancel an order', 'Cancel an order or refund a customer'],
+      [
+        'refund an order',
+        'Refund an order, or take items back (returns and exchanges), including till sales',
+      ],
+      [
+        'cancel an order',
+        'Cancel an order that has not been fulfilled (or delete a draft)',
+      ],
       ['dispatch an order', 'Dispatch/ship an order'],
       ['fulfill an order', 'Fulfill an order'],
       ['edit a product', 'Edit, archive or delete a product'],
@@ -1031,9 +1041,21 @@ describe('AssistantToolsService', () => {
         'Read and reply to contact form submissions',
       ],
       ['onboarding', 'Finish store setup (onboarding checklist)'],
-      // Not an admin feature: POS is a separate app, so not-found is the
-      // correct answer. (Store credit is, since docs/store-credit/plan.md.)
-      ['pos', null],
+      // The till is an admin page (/sales/transaction) with its own
+      // guides; "pos" once fell through to found: false, and the model
+      // answered "I don't have a verified guide on how the POS works".
+      ['pos', 'How the till (Point of Sale) works, start to finish'],
+      ['hold a sale', 'Hold (park) a till sale and pick it up later'],
+      ['sell offline', 'Sell offline on the POS app (no internet)'],
+      ['print receipt', 'Print, reprint or email a receipt for a sale'],
+      [
+        'barcode scanner',
+        'Add items at the till: tap, search, scan a barcode, or a custom item',
+      ],
+      [
+        'payment first',
+        'Payment First at the till: send to an invoice, take a deposit, hold stock (Enterprise)',
+      ],
       ['customer store credit', 'Give a customer store credit'],
       [
         'cancel subscription',
@@ -1179,6 +1201,73 @@ describe('AssistantToolsService', () => {
 
       expect(result.error).toEqual(expect.any(String));
       expect(mockSeoGeneration.generate).not.toHaveBeenCalled();
+    });
+
+    describe('get_how_to_guide by id', () => {
+      const run = (args: Record<string, unknown>, channel?: 'mobile') =>
+        service.runTool('get_how_to_guide', args, {
+          companyId: COMPANY_ID,
+          storeId: STORE_ID,
+          ...(channel ? { channel } : {}),
+        }) as Promise<Record<string, unknown>>;
+
+      it('returns the guide the model picked by id, whatever the topic says', async () => {
+        const result = await run({
+          guide: 'pos_hold_sale',
+          topic: 'something unrelated',
+        });
+        expect(result.found).toBe(true);
+        expect(result.title).toBe(
+          'Hold (park) a till sale and pick it up later',
+        );
+        expect(result.route).toBe('/sales/transaction');
+      });
+
+      it('falls back to keyword matching when the id is not a guide', async () => {
+        const result = await run({ guide: 'email_campaigns' });
+        expect(result.found).toBe(true);
+        expect(result.route).toBe('/marketing/campaigns/new');
+      });
+
+      it('serves the mobile note for a web-only guide in the app', async () => {
+        const result = await run({ guide: 'pos_how_it_works' }, 'mobile');
+        expect(result.webOnly).toBe(true);
+        expect(String((result.steps as string[])[0])).toContain(
+          'SalesCenta POS app',
+        );
+      });
+
+      it('lists every guide id and title in the tool schema', () => {
+        const schema = ASSISTANT_TOOL_SCHEMAS.find(
+          (t) =>
+            t.type === 'function' && t.function.name === 'get_how_to_guide',
+        );
+        const fn = (
+          schema as { function: { description?: string; parameters?: unknown } }
+        ).function;
+        const params = fn.parameters as {
+          properties: { guide: { enum: string[] } };
+          required?: string[];
+        };
+        expect(params.properties.guide.enum).toEqual(
+          HOW_TO_GUIDES.map((g) => g.id),
+        );
+        expect(params.required ?? []).toEqual([]);
+        for (const g of HOW_TO_GUIDES) {
+          expect(fn.description).toContain(`${g.id}: ${g.title}`);
+        }
+      });
+
+      it('keeps guide ids unique and every guide complete', () => {
+        const ids = HOW_TO_GUIDES.map((g) => g.id);
+        expect(new Set(ids).size).toBe(ids.length);
+        for (const g of HOW_TO_GUIDES) {
+          expect(g.id).toMatch(/^[a-z0-9_]+$/);
+          expect(g.route.startsWith('/')).toBe(true);
+          expect(g.steps.length).toBeGreaterThan(0);
+          expect(g.keywords.length).toBeGreaterThan(0);
+        }
+      });
     });
 
     it('returns found: false for get_how_to_guide when no guide matches', async () => {

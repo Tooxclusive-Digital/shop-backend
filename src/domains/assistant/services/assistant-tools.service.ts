@@ -66,6 +66,40 @@ const RANGE_PRESETS: Preset[] = [
   '12m',
 ];
 
+/**
+ * get_how_to_guide, listing every guide by id and title so the model picks
+ * the one that matches by meaning. Keyword matching alone collided once
+ * there were enough guides; it stays as the fallback for a free-text topic.
+ */
+function howToGuideSchema(): OpenAI.Chat.Completions.ChatCompletionTool {
+  const catalogue = HOW_TO_GUIDES.map((g) => `${g.id}: ${g.title}`).join('\n');
+  return {
+    type: 'function',
+    function: {
+      name: 'get_how_to_guide',
+      description:
+        'Get verified, step-by-step instructions for doing something in SalesCenta: the admin, the till (Point of Sale), the POS app or the mobile app. ALWAYS use this for "how do I / how to / how can I / where do I" questions about doing something, and never invent steps from general knowledge, since the real screens may differ from a guess. ' +
+        'Pick the guide whose title matches the task and pass its id as guide. Only if none fits, pass a short topic instead.\n' +
+        `Guides:\n${catalogue}`,
+      parameters: {
+        type: 'object',
+        properties: {
+          guide: {
+            type: 'string',
+            enum: HOW_TO_GUIDES.map((g) => g.id),
+            description: 'The id of the guide that matches the task.',
+          },
+          topic: {
+            type: 'string',
+            description:
+              'Only when no guide id fits: a short description of the task, e.g. "export customers".',
+          },
+        },
+      },
+    },
+  };
+}
+
 export const ASSISTANT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[] =
   [
     {
@@ -349,25 +383,7 @@ export const ASSISTANT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[
         },
       },
     },
-    {
-      type: 'function',
-      function: {
-        name: 'get_how_to_guide',
-        description:
-          'Get verified, step-by-step instructions for how to do something in the admin dashboard — e.g. "how do I start an email campaign", "how do I add a product", "how do I invite a team member", "how do I set up shipping", "how do I create a manual order", "how do I set up a payment method", "how do I set up loyalty", "how do I set up a pickup location", "how do I issue an invoice", "how do I connect Google Analytics". ALWAYS use this tool for "how do I / how to / how can I" questions about doing something in the dashboard — never invent steps from general knowledge, since this platform\'s actual UI may differ from what you\'d guess. If no matching guide is found, say so plainly and point to the closest relevant admin page from the page reference instead of guessing steps.',
-        parameters: {
-          type: 'object',
-          properties: {
-            topic: {
-              type: 'string',
-              description:
-                'A short free-text description of what the merchant wants to do, e.g. "email campaign", "add a product", "invite team member", "shipping zones", "payment method", "loyalty program", "manual order", "pickup location", "issue invoice", "google analytics", "discount code".',
-            },
-          },
-          required: ['topic'],
-        },
-      },
-    },
+    howToGuideSchema(),
     {
       type: 'function',
       function: {
@@ -611,6 +627,48 @@ export class AssistantToolsService {
     private readonly reportRunner: ReportRunnerService,
     private readonly subscriptions: CompanySubscriptionsService,
   ) {}
+
+  // Mobile app callers get app-specific steps where they exist; web-only
+  // flows come back flagged so the model says so plainly instead of
+  // narrating dashboard clicks inside the app.
+  private presentGuide(
+    guide: (typeof HOW_TO_GUIDES)[number],
+    channel: ToolScope['channel'],
+  ) {
+    if (channel === 'mobile') {
+      if (guide.mobile?.available === false) {
+        return {
+          found: true,
+          title: guide.title,
+          route: guide.route,
+          webOnly: true,
+          // A guide's own app note names the real alternative (the till
+          // also runs in the POS app); the default only knows the web.
+          steps: [
+            guide.mobile.gotchas ??
+              `This is only available on the web admin dashboard (${guide.route}) — the mobile app doesn't have this flow. Tell the merchant to use the dashboard on a computer for this.`,
+          ],
+          gotchas: guide.mobile.gotchas ? null : guide.gotchas,
+        };
+      }
+      if (guide.mobile?.steps) {
+        return {
+          found: true,
+          title: guide.title,
+          route: guide.route,
+          steps: guide.mobile.steps,
+          gotchas: guide.mobile.gotchas ?? guide.gotchas,
+        };
+      }
+    }
+    return {
+      found: true,
+      title: guide.title,
+      route: guide.route,
+      steps: guide.steps,
+      gotchas: guide.gotchas,
+    };
+  }
 
   // The same plan rule as PlanGuard: a usable subscription, and the
   // feature on the plan (a trial gets everything).
@@ -1258,6 +1316,9 @@ export class AssistantToolsService {
       }
 
       case 'get_how_to_guide': {
+        const byId = HOW_TO_GUIDES.find((g) => g.id === args.guide);
+        if (byId) return this.presentGuide(byId, scope.channel);
+
         const STOPWORDS = new Set([
           'a',
           'an',
@@ -1330,7 +1391,10 @@ export class AssistantToolsService {
               .map(stem),
           );
 
-        const topic = String(args.topic ?? '').trim();
+        // An unknown id still says what the model was after.
+        const topic = String(args.topic ?? args.guide ?? '')
+          .replace(/_/g, ' ')
+          .trim();
         if (!topic) return { found: false };
 
         const topicWords = tokenize(topic);
@@ -1435,40 +1499,7 @@ export class AssistantToolsService {
 
         if (!best) return { found: false };
 
-        // Mobile app callers get app-specific steps where they exist;
-        // web-only flows come back flagged so the model says so plainly
-        // instead of narrating dashboard clicks inside the app.
-        if (scope.channel === 'mobile') {
-          if (best.mobile?.available === false) {
-            return {
-              found: true,
-              title: best.title,
-              route: best.route,
-              webOnly: true,
-              steps: [
-                `This is only available on the web admin dashboard (${best.route}) — the mobile app doesn't have this flow. Tell the merchant to use the dashboard on a computer for this.`,
-              ],
-              gotchas: best.gotchas,
-            };
-          }
-          if (best.mobile?.steps) {
-            return {
-              found: true,
-              title: best.title,
-              route: best.route,
-              steps: best.mobile.steps,
-              gotchas: best.mobile.gotchas ?? best.gotchas,
-            };
-          }
-        }
-
-        return {
-          found: true,
-          title: best.title,
-          route: best.route,
-          steps: best.steps,
-          gotchas: best.gotchas,
-        };
+        return this.presentGuide(best, scope.channel);
       }
 
       default:

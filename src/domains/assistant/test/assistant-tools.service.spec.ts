@@ -1017,12 +1017,12 @@ describe('AssistantToolsService', () => {
         'Cancel an order that has not been fulfilled (or delete a draft)',
       ],
       ['dispatch an order', 'Dispatch/ship an order'],
-      ['fulfill an order', 'Fulfill an order'],
+      ['fulfill an order', 'Fulfill an order (or send it to the warehouse)'],
       ['edit a product', 'Edit, archive or delete a product'],
       ['delete a product', 'Edit, archive or delete a product'],
       [
         'booking schedule',
-        'Set booking working hours, closures and appointments',
+        'Set booking working hours, days off and appointments',
       ],
       ['buy credits', 'Buy or top up marketing credits'],
       ['lay buy', 'Convert an order to lay-buy (goods now, pay later)'],
@@ -1030,16 +1030,13 @@ describe('AssistantToolsService', () => {
       ['upload logo', 'Change business details, store name or logo'],
       // Regression: the credits guide's old 'email credits' keyword hijacked
       // every email-related question.
-      ['sender email', 'Start an email marketing campaign'],
+      ['sender email', 'Send an email marketing campaign'],
       ['change my password', 'Reset or change your password'],
       ['2fa', 'Set up two-factor authentication (2FA)'],
       ['export a report', 'View and export a report'],
       ['custom domain', 'Connect a custom domain or change your subdomain'],
-      ['create a new store', 'Create or switch between stores'],
-      [
-        'contact form submissions',
-        'Read and reply to contact form submissions',
-      ],
+      ['create a new store', 'Create another store, or switch between stores'],
+      ['contact form submissions', 'Read and reply to contact form messages'],
       ['onboarding', 'Finish store setup (onboarding checklist)'],
       // The till is an admin page (/sales/transaction) with its own
       // guides; "pos" once fell through to found: false, and the model
@@ -1062,6 +1059,34 @@ describe('AssistantToolsService', () => {
         'Change, upgrade or cancel your subscription plan',
       ],
       ['set up a booking', 'Create a bookable service'],
+      // Guides rewritten on 2026-11-17, when the old ones said discount
+      // codes and payment links did not exist.
+      [
+        'discount code',
+        'Create a discount code (coupon) for your online store',
+      ],
+      [
+        'payment link',
+        'Create a payment link to get paid without the storefront',
+      ],
+      [
+        'request stock',
+        'Request stock for your shop from another location (Sales Leads)',
+      ],
+      ['plugins', 'Turn features on or off (Plugins)'],
+      [
+        'bank account',
+        'Add a bank account (for card payouts, invoices and bank transfers)',
+      ],
+      [
+        'shipping',
+        'Set up delivery options and fees (by region or weight, with free delivery)',
+      ],
+      [
+        'transfer stock',
+        'Move stock between locations (transfers: dispatch and receive)',
+      ],
+      ['print labels', 'Generate barcodes and print labels'],
     ])('resolves %s correctly', async (topic, expectedTitle) => {
       const result = (await service.runTool(
         'get_how_to_guide',

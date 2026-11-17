@@ -1,3 +1,4 @@
+import { runReportSchema, runnableReportsFor } from './assistant-reports';
 import { ASSISTANT_TOOL_SCHEMAS } from './assistant-tools.service';
 
 /**
@@ -45,17 +46,30 @@ const TOOL_PERMISSIONS: Record<string, string | null> = {
   get_business_profile: 'settings.read',
   get_locations: 'locations.read',
   get_team_members: 'users.read',
+
+  // Checked per report, like the Reports page: see canUseTool.
+  run_report: null,
 };
 
 export function canUseTool(name: string, permissions: string[]) {
+  // Offered to anyone who may run at least one report; which ones is
+  // checked again for each run (AssistantToolsService).
+  if (name === 'run_report') {
+    return runnableReportsFor(permissions).length > 0;
+  }
   const required = TOOL_PERMISSIONS[name];
   if (required === undefined) return false;
   return required === null || permissions.includes(required);
 }
 
 export function toolsFor(permissions: string[]) {
-  return ASSISTANT_TOOL_SCHEMAS.filter(
-    (tool) =>
-      tool.type === 'function' && canUseTool(tool.function.name, permissions),
-  );
+  return ASSISTANT_TOOL_SCHEMAS.flatMap((tool) => {
+    if (tool.type !== 'function') return [];
+    if (!canUseTool(tool.function.name, permissions)) return [];
+    // The model only sees the reports this person may run.
+    if (tool.function.name === 'run_report') {
+      return [runReportSchema(runnableReportsFor(permissions))];
+    }
+    return [tool];
+  });
 }

@@ -19,7 +19,7 @@ export const AGENT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[] =
             query: {
               type: 'string',
               description:
-                'What to look for, in a few words, e.g. "black sneakers" or "ankara gown".',
+                'What to look for, in a few words, e.g. "black sneakers" or "ankara gown". Leave it empty to list what the shop sells, for "what do you sell?".',
             },
             limit: {
               type: 'integer',

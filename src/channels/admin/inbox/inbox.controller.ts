@@ -1,0 +1,172 @@
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  SetMetadata,
+  UseGuards,
+} from '@nestjs/common';
+import { BaseController } from 'src/infrastructure/interceptor/base.controller';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { CurrentUser } from '../common/decorator/current-user.decorator';
+import { User } from 'src/domains/iam/types/user.type';
+import {
+  ConversationsService,
+  type Conversation,
+} from 'src/domains/inbox/conversations.service';
+import { AgentLiveService } from 'src/domains/agent/services/agent-live.service';
+import {
+  InboxListQueryDto,
+  InboxReplyDto,
+  InboxStatusDto,
+  InboxStoreQueryDto,
+} from './dto/inbox.dto';
+
+/**
+ * Chats: every conversation with customers in the store (the website
+ * chat now), the agent's and the team's. Reading takes inbox.read;
+ * replying, taking over and handing back take inbox.reply; closing takes
+ * inbox.manage.
+ */
+@Controller('admin/inbox')
+@UseGuards(JwtAuthGuard)
+export class InboxController extends BaseController {
+  constructor(
+    private readonly conversations: ConversationsService,
+    private readonly live: AgentLiveService,
+  ) {
+    super();
+  }
+
+  /** How many chats wait in each tab, and how many are unread. */
+  @Get('counts')
+  @SetMetadata('permissions', ['inbox.read'])
+  counts(@CurrentUser() user: User, @Query() query: InboxStoreQueryDto) {
+    return this.conversations.counts(user.companyId, query.storeId);
+  }
+
+  @Get('conversations')
+  @SetMetadata('permissions', ['inbox.read'])
+  list(@CurrentUser() user: User, @Query() query: InboxListQueryDto) {
+    return this.conversations.list(
+      user.companyId,
+      query.storeId,
+      query.tab ?? 'all',
+      { before: query.before ?? null },
+    );
+  }
+
+  /** One chat; opening it marks it read. */
+  @Get('conversations/:id')
+  @SetMetadata('permissions', ['inbox.read'])
+  async thread(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const thread = await this.conversations.thread(user.companyId, id);
+    if (thread.conversation.unreadCount > 0) {
+      await this.conversations.markRead(id);
+    }
+    return thread;
+  }
+
+  /**
+   * The team's reply to the customer. Replying takes the chat over: the
+   * agent stops answering it until it's handed back.
+   */
+  @Post('conversations/:id/messages')
+  @HttpCode(200)
+  @SetMetadata('permissions', ['inbox.reply'])
+  async reply(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: InboxReplyDto,
+  ) {
+    const conversation = await this.open(user, id);
+    if (conversation.handledBy !== 'team') {
+      await this.conversations.takeOver(conversation, user.id);
+    }
+    const message = await this.conversations.addMessage(conversation, {
+      author: 'staff',
+      body: dto.body.trim(),
+      sentByUserId: user.id,
+    });
+    await this.conversations.markRead(id);
+    return { message };
+  }
+
+  @Post('conversations/:id/take-over')
+  @HttpCode(200)
+  @SetMetadata('permissions', ['inbox.reply'])
+  async takeOver(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const conversation = await this.open(user, id);
+    if (conversation.handledBy !== 'team') {
+      await this.conversations.takeOver(conversation, user.id);
+      await this.conversations.addMessage(conversation, {
+        author: 'system',
+        body: `${user.firstName ?? 'The team'} took over the chat.`,
+        sentByUserId: user.id,
+      });
+    }
+    return { ok: true };
+  }
+
+  /**
+   * Back to the agent. If the customer is waiting on a reply, the agent
+   * answers it.
+   */
+  @Post('conversations/:id/hand-back')
+  @HttpCode(200)
+  @SetMetadata('permissions', ['inbox.reply'])
+  async handBack(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const conversation = await this.open(user, id);
+    if (conversation.handledBy === 'agent') return { ok: true };
+    await this.conversations.handBack(conversation);
+    await this.conversations.addMessage(conversation, {
+      author: 'system',
+      body: 'Handed back to the assistant.',
+      sentByUserId: user.id,
+    });
+    if (await this.conversations.customerSpokeLast(id)) {
+      const last = await this.conversations.lastCustomerMessageId(id);
+      if (last) await this.live.queueReply(id, `${last}-back-${Date.now()}`);
+    }
+    return { ok: true };
+  }
+
+  @Post('conversations/:id/status')
+  @HttpCode(200)
+  @SetMetadata('permissions', ['inbox.manage'])
+  async status(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: InboxStatusDto,
+  ) {
+    await this.conversations.getForCompany(user.companyId, id);
+    await this.conversations.setStatus(id, dto.status);
+    return { ok: true };
+  }
+
+  /** The chat, in this company and still open. */
+  private async open(user: User, id: string): Promise<Conversation> {
+    const conversation = await this.conversations.getForCompany(
+      user.companyId,
+      id,
+    );
+    if (conversation.status !== 'open') {
+      throw new ForbiddenException('Reopen the chat first.');
+    }
+    return conversation;
+  }
+}

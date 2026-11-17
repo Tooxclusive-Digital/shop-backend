@@ -115,6 +115,9 @@ export class AgentTryService {
         agent: {
           name: agent.name,
           tone: agent.tone,
+          voice: agent.voice,
+          greeting: agent.greeting,
+          ownerReference: agent.ownerReference,
           knowledge: agent.knowledge,
         },
         shop,

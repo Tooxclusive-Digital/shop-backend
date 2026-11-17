@@ -20,7 +20,11 @@ import { AiServiceClient } from 'src/infrastructure/ai-service/ai-service.client
 import { signConversationContext } from 'src/infrastructure/ai-service/conversation-context';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { todayIn } from 'src/domains/assistant/services/assistant-context.service';
-import { AGENT_TOOL_SCHEMAS } from '../agent-tool-schemas';
+import {
+  AGENT_TOOL_SCHEMAS,
+  handoverKindOf,
+  type AgentHandoverKind,
+} from '../agent-tool-schemas';
 import { AgentSettingsService } from './agent-settings.service';
 
 /** What shop-ai sends back for one turn. */
@@ -162,6 +166,7 @@ export class AgentTryService {
         agentReply: result.reply,
         toolCalls: result.toolCalls.length ? result.toolCalls : null,
         handoverReason: result.handover?.reason ?? null,
+        handoverKind: handoverKindFor(result),
         model: result.model ?? 'rule',
         latencyMs,
       })
@@ -261,4 +266,18 @@ export class AgentTryService {
       today: todayIn(row.timezone || 'UTC'),
     };
   }
+}
+
+/**
+ * Why the turn was passed to a person. The model says so when it calls
+ * hand_over. A rule's handover is always a request for a person; a reply
+ * that never came is a question it couldn't answer.
+ */
+export function handoverKindFor(
+  result: Pick<AgentTurnResult, 'handover' | 'toolCalls' | 'answeredBy'>,
+): AgentHandoverKind | null {
+  if (!result.handover) return null;
+  const call = result.toolCalls.find((c) => c.name === 'hand_over');
+  if (call) return handoverKindOf(call.args?.kind);
+  return result.answeredBy === 'rule' ? 'needs_person' : 'cant_answer';
 }

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, count, desc, eq, gte, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gte, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -15,6 +15,11 @@ import { customerPaymentMethodLabel } from 'src/domains/billing/payment/payment-
 import { AgentSettingsService } from './agent-settings.service';
 
 const RECENT = 5;
+
+// A handover only someone at the shop can deal with. Questions it couldn't
+// answer are on Train instead (AgentTeachService). Rows from before the
+// kind was kept count as needing a person.
+const NEEDS_PERSON = sql`${agentLogs.handoverReason} is not null and coalesce(${agentLogs.handoverKind}, 'needs_person') = 'needs_person'`;
 
 /**
  * What the agent has done, and what it can see in the store, for its
@@ -38,7 +43,7 @@ export class AgentOverviewService {
       gte(agentLogs.createdAt, since),
     );
 
-    const [[totals], badReplies, handovers] = await Promise.all([
+    const [[totals], handovers] = await Promise.all([
       this.db
         .select({
           live: sql<number>`count(*) filter (where ${agentLogs.channel} <> 'try')`,
@@ -46,21 +51,15 @@ export class AgentOverviewService {
           conversations: sql<number>`count(distinct ${agentLogs.conversationId}) filter (where ${agentLogs.channel} = 'try')`,
           good: sql<number>`count(*) filter (where ${agentLogs.rating} = 'good')`,
           bad: sql<number>`count(*) filter (where ${agentLogs.rating} = 'bad')`,
-          handovers: sql<number>`count(*) filter (where ${agentLogs.handoverReason} is not null)`,
+          handovers: sql<number>`count(*) filter (where ${NEEDS_PERSON})`,
+          // The typical wait for a reply the model wrote (a rule's is
+          // instant), in milliseconds.
+          replyMs: sql<
+            number | null
+          >`percentile_cont(0.5) within group (order by ${agentLogs.latencyMs}) filter (where ${agentLogs.model} <> 'rule')`,
         })
         .from(agentLogs)
         .where(scope),
-      this.db
-        .select({
-          id: agentLogs.id,
-          customerMessage: agentLogs.customerMessage,
-          agentReply: agentLogs.agentReply,
-          createdAt: agentLogs.createdAt,
-        })
-        .from(agentLogs)
-        .where(and(scope, eq(agentLogs.rating, 'bad')))
-        .orderBy(desc(agentLogs.createdAt))
-        .limit(RECENT),
       this.db
         .select({
           id: agentLogs.id,
@@ -70,7 +69,7 @@ export class AgentOverviewService {
           createdAt: agentLogs.createdAt,
         })
         .from(agentLogs)
-        .where(and(scope, isNotNull(agentLogs.handoverReason)))
+        .where(and(scope, NEEDS_PERSON))
         .orderBy(desc(agentLogs.createdAt))
         .limit(RECENT),
     ]);
@@ -89,7 +88,8 @@ export class AgentOverviewService {
         bad: Number(totals?.bad ?? 0),
       },
       handovers: Number(totals?.handovers ?? 0),
-      badReplies,
+      replyMs:
+        totals?.replyMs == null ? null : Math.round(Number(totals.replyMs)),
       recentHandovers: handovers,
     };
   }

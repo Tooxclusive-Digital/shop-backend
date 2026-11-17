@@ -1,6 +1,9 @@
 /// <reference types="jest" />
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { AgentTryService } from '../services/agent-try.service';
+import {
+  AgentTryService,
+  handoverKindFor,
+} from '../services/agent-try.service';
 import { AGENT_TOOL_SCHEMAS } from '../agent-tool-schemas';
 import { verifyConversationContext } from 'src/infrastructure/ai-service/conversation-context';
 
@@ -272,5 +275,56 @@ describe('AgentTryService', () => {
     await expect(
       service.rate('c1', 's1', 'u1', 'log-elsewhere', 'good'),
     ).rejects.toThrow(NotFoundException);
+  });
+});
+
+describe('handoverKindFor', () => {
+  const call = (kind?: string) => ({
+    name: 'hand_over',
+    args: kind ? { kind } : {},
+    result: {},
+  });
+
+  it('takes the kind the model gave hand_over', () => {
+    expect(
+      handoverKindFor({
+        handover: { reason: 'Asks about assembly' },
+        toolCalls: [call('cant_answer')],
+        answeredBy: 'model',
+      }),
+    ).toBe('cant_answer');
+  });
+
+  it('treats a missing or unknown kind as needing a person', () => {
+    expect(
+      handoverKindFor({
+        handover: { reason: 'Wants a refund' },
+        toolCalls: [call()],
+        answeredBy: 'model',
+      }),
+    ).toBe('needs_person');
+  });
+
+  it('a rule hands over to a person; a reply that never came had no answer', () => {
+    expect(
+      handoverKindFor({
+        handover: { reason: 'The customer asked for a person.' },
+        toolCalls: [],
+        answeredBy: 'rule',
+      }),
+    ).toBe('needs_person');
+    expect(
+      handoverKindFor({
+        handover: { reason: 'The assistant had no answer.' },
+        toolCalls: [],
+        answeredBy: 'model',
+      }),
+    ).toBe('cant_answer');
+  });
+
+  it('is null without a handover', () => {
+    expect(
+      handoverKindFor({ handover: null, toolCalls: [], answeredBy: 'model' }),
+    ).toBeNull();
   });
 });

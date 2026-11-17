@@ -475,15 +475,31 @@ describe('AgentToolsService', () => {
     });
   });
 
-  it('records a handover with its reason', async () => {
+  it('records a handover with its reason and kind', async () => {
     const { service } = setup();
+    expect(
+      await service.runTool(
+        'hand_over',
+        { reason: 'Asks whether we assemble', kind: 'cant_answer' },
+        guest,
+      ),
+    ).toEqual({
+      handedOver: true,
+      reason: 'Asks whether we assemble',
+      kind: 'cant_answer',
+    });
+    // No kind, or a wrong one: a person sees it.
     expect(
       await service.runTool(
         'hand_over',
         { reason: 'Wants a refund for order 1042' },
         guest,
       ),
-    ).toEqual({ handedOver: true, reason: 'Wants a refund for order 1042' });
+    ).toEqual({
+      handedOver: true,
+      reason: 'Wants a refund for order 1042',
+      kind: 'needs_person',
+    });
   });
 });
 

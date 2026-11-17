@@ -23,6 +23,7 @@ import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/ser
 import { formatAmount } from 'src/domains/notification/email/templates/format';
 import { AgentSettingsService } from './agent-settings.service';
 import { handoverKindOf } from '../agent-tool-schemas';
+import { stateFor } from '../nigeria-places';
 
 /**
  * Who the agent is talking to, from the signed conversation context: never
@@ -44,6 +45,10 @@ const MAX_CHECKOUT_ITEMS = 10;
 export const TRY_CHECKOUT_LINK = '[checkout link]';
 const MAX_VARIANTS_SHOWN = 30;
 const DESCRIPTION_CHARS = 600;
+// In search results: a line about each product, and its options one by one
+// when there are few enough to list.
+const ABOUT_CHARS = 160;
+const SEARCH_VARIANTS_SHOWN = 12;
 
 type Detail = ReturnType<typeof mapProductToDetailResponse>;
 type Variation = Detail['variations'][number];
@@ -127,15 +132,24 @@ export class AgentToolsService {
     scope: AgentToolScope,
   ) {
     const query = text(args.query, 100);
-    if (!query) return { error: 'Say what to look for.' };
-    const products = await this.listCards(
-      scope,
-      query,
-      clamp(args.limit, 1, 10, 5),
-    );
-    return products.length
-      ? { products }
-      : { products: [], note: `Nothing in the shop matches "${query}".` };
+    const maxPrice = Number(args.maxPrice);
+    const under = Number.isFinite(maxPrice) && maxPrice > 0 ? maxPrice : null;
+    if (!query && !under) return { error: 'Say what to look for.' };
+    const limit = clamp(args.limit, 1, 10, 5);
+    // With a price ceiling, look wider and keep what fits under it.
+    const found = await this.listCards(scope, query, under ? 40 : limit);
+    const products = (
+      under ? found.filter((p) => p.amount <= under) : found
+    ).slice(0, limit);
+    const cards = products.map(({ amount: _amount, ...card }) => card);
+    return cards.length
+      ? { products: cards }
+      : {
+          products: [],
+          note: under
+            ? `Nothing${query ? ` matching "${query}"` : ''} under ${money(under, await this.products.getStoreCurrency(scope.storeId))}.`
+            : `Nothing in the shop matches "${query}".`,
+        };
   }
 
   private async browseCollection(
@@ -266,8 +280,9 @@ export class AgentToolsService {
     args: Record<string, unknown>,
     scope: AgentToolScope,
   ) {
-    const state = text(args.state, 80);
-    if (!state) return { error: 'Which state?' };
+    const asked = text(args.state, 80);
+    if (!asked) return { error: 'Which state?' };
+    const state = stateFor(asked);
     const [options, currency] = await Promise.all([
       this.shipping.listForState(scope.companyId, scope.storeId, state),
       this.products.getStoreCurrency(scope.storeId),
@@ -326,7 +341,7 @@ export class AgentToolsService {
   // ── The shop ─────────────────────────────────────────────────────────
 
   private async storeInfo(scope: AgentToolScope) {
-    const [store, website, methods, footer, agent, currency] =
+    const [store, website, methods, footer, agent, currency, delivery] =
       await Promise.all([
         this.stores.getStoreById(scope.companyId, scope.storeId),
         this.storeUrl(scope),
@@ -334,6 +349,7 @@ export class AgentToolsService {
         this.footer(scope.storeId),
         this.settings.get(scope.companyId, scope.storeId),
         this.products.getStoreCurrency(scope.storeId),
+        this.shipping.listForState(scope.companyId, scope.storeId),
       ]);
 
     const contactLines = Array.isArray(footer?.contacts?.lines)
@@ -374,6 +390,27 @@ export class AgentToolsService {
         if (m.method === 'whatsapp') return { method: 'Order on WhatsApp' };
         return { method: `${customerPaymentMethodLabel(m.method)} online` };
       }),
+      // Every delivery option, for questions before a state is named.
+      ...(delivery.length
+        ? {
+            delivery: delivery.slice(0, 12).map((o) => ({
+              name: o.name,
+              covers:
+                Array.isArray(o.states) && o.states.length
+                  ? (o.states as string[]).join(', ')
+                  : 'Anywhere it delivers',
+              fee:
+                o.pricingMode === 'weight'
+                  ? 'Priced by weight at checkout'
+                  : Number(o.price) > 0
+                    ? money(o.price, currency)
+                    : 'Free',
+              ...(o.freeShippingThreshold != null
+                ? { freeOver: money(o.freeShippingThreshold, currency) }
+                : {}),
+            })),
+          }
+        : {}),
       shopRules:
         agent?.knowledge ||
         'The shop has not written anything about its policies. For returns, delivery times or anything not covered here, hand over to the team.',
@@ -459,9 +496,18 @@ export class AgentToolsService {
         );
         continue;
       }
+      const label = `${detail.name}${detail.type === 'variable' ? ` (${optionLabel(variant)})` : ''}`;
       if (variant.stock_status !== 'instock') {
+        problems.push(`${label} is out of stock.`);
+        continue;
+      }
+      // More than the shop has: say so without the count, which the
+      // customer is never told.
+      const quantity = clamp(raw?.quantity, 1, 99, 1);
+      const available = Number(variant.stock_quantity);
+      if (Number.isFinite(available) && available < quantity) {
         problems.push(
-          `${detail.name}${detail.type === 'variable' ? ` (${optionLabel(variant)})` : ''} is out of stock.`,
+          `Not enough ${label} in stock for ${quantity}. Don't say how many there are: offer fewer, or pass a large order to the shop.`,
         );
         continue;
       }
@@ -473,7 +519,7 @@ export class AgentToolsService {
           detail.type === 'variable'
             ? `${detail.name} (${optionLabel(variant)})`
             : detail.name,
-        quantity: clamp(raw?.quantity, 1, 99, 1),
+        quantity,
         unitPrice: Number(variant.price),
       });
     }
@@ -563,14 +609,47 @@ export class AgentToolsService {
       mapProductsListToStorefront(rows as any, currency),
       currency,
     );
-    return cards.map((p) => ({
-      name: p.name,
-      slug: p.slug,
-      ...prices(p.price, p.regular_price, p.on_sale, currency),
-      inStock: p.stock_status === 'instock',
-      ...optionsOf(p.attributes),
-      link: base ? `${base}${p.permalink}` : null,
-    }));
+    // The list prices a product from its cheapest option and calls it in
+    // stock when any option is. Look each match up (10 at most) for its
+    // options' own prices and stock, and what it is: otherwise "the king
+    // size bed" is quoted at the double's price, and a sold-out colour
+    // reads as available.
+    const details = await Promise.all(
+      cards.map((p) => this.loadDetail(scope, p.slug).catch(() => null)),
+    );
+    return cards.map((p, i) => {
+      const detail = details[i];
+      const listed =
+        detail?.type === 'variable' &&
+        detail.variations.length <= SEARCH_VARIANTS_SHOWN;
+      const variants = listed
+        ? detail.variations.map((v) => ({
+            option: optionLabel(v),
+            ...prices(v.price, v.regular_price, v.on_sale, currency),
+            inStock: v.stock_status === 'instock',
+          }))
+        : undefined;
+      // Too many to list: the options, and the sold-out ones by name.
+      const soldOut = !listed && detail ? soldOutOptions(detail) : [];
+      const about = detail ? plain(detail.description, ABOUT_CHARS) : '';
+      return {
+        name: p.name,
+        slug: p.slug,
+        ...prices(p.price, p.regular_price, p.on_sale, currency),
+        inStock: p.stock_status === 'instock',
+        ...(about ? { about } : {}),
+        ...(variants
+          ? { variants }
+          : {
+              ...optionsOf(p.attributes),
+              ...(soldOut.length ? { soldOut } : {}),
+            }),
+        link: base ? `${base}${p.permalink}` : null,
+        // The price as a number, for a price ceiling; dropped before the
+        // model sees it.
+        amount: Number(p.price) || 0,
+      };
+    });
   }
 
   /**
@@ -585,7 +664,9 @@ export class AgentToolsService {
     limit: number,
   ): Promise<Array<{ id: string; name: string; slug: string }>> {
     const words = searchWords(query);
-    const terms = [query, ...words.filter((w) => w !== query.toLowerCase())];
+    const terms = query
+      ? [query, ...words.filter((w) => w !== query.toLowerCase())]
+      : [''];
     const found = await Promise.all(
       terms.map(
         (search) =>
@@ -740,12 +821,27 @@ function optionsOf(attributes: unknown) {
   return options.length ? { options } : {};
 }
 
+/**
+ * The options that are sold out, for a product that's in stock in others.
+ * Without them, a search reads "grey" as available because grey is one of
+ * the colours.
+ */
+function soldOutOptions(d: Detail): string[] {
+  if (d.type !== 'variable' || d.stock_status !== 'instock') return [];
+  return d.variations
+    .filter((v) => v.stock_status !== 'instock')
+    .map(optionLabel)
+    .slice(0, 20);
+}
+
 function cardFromDetail(d: Detail, currency: string, base: string | null) {
+  const soldOut = soldOutOptions(d);
   return {
     name: d.name,
     slug: d.slug,
     ...prices(d.price, d.regular_price, d.on_sale, currency),
     inStock: d.stock_status === 'instock',
+    ...(soldOut.length ? { soldOut } : {}),
     ...optionsOf(d.attributes),
     link: base ? `${base}${d.permalink}` : null,
   };
@@ -795,6 +891,9 @@ function containsPhrase(haystack: string, needle: string): boolean {
   return needle.trim() !== '' && haystack.includes(needle);
 }
 
+// Short words worth searching for: "tv stand" is a TV console.
+const SHORT_WORDS = new Set(['tv', 'ac']);
+
 const STOP_WORDS = new Set([
   'a',
   'an',
@@ -829,7 +928,7 @@ export function searchWords(query: string): string[] {
     .toLowerCase()
     .replace(/[^a-z0-9\s]+/g, ' ')
     .split(/\s+/)
-    .filter((w) => w.length >= 3 && !STOP_WORDS.has(w))
+    .filter((w) => (w.length >= 3 || SHORT_WORDS.has(w)) && !STOP_WORDS.has(w))
     .map(singular);
   return [...new Set(words)].slice(0, 4);
 }

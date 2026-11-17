@@ -1,3 +1,6 @@
+// The records tools reach payment links, which use nanoid (ESM).
+jest.mock('nanoid', () => ({ nanoid: () => 'testref1' }));
+
 /// <reference types="jest" />
 import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
 import { Test, TestingModule } from '@nestjs/testing';
@@ -23,6 +26,7 @@ import { DiscountCodesService } from 'src/domains/commerce/discounts/services/di
 import { ShippingOptionsService } from 'src/domains/fulfillment/shipping/services/shipping-options.service';
 import { TaxService } from 'src/domains/billing/tax/tax.service';
 import { AssistantBusinessService } from 'src/domains/assistant/services/assistant-business.service';
+import { AssistantRecordsService } from 'src/domains/assistant/services/assistant-records.service';
 import { ReportRunnerService } from 'src/domains/reports/services/report-runner.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 
@@ -85,6 +89,11 @@ const mockDiscountCodes = { list: jest.fn() };
 const mockShippingOptions = { list: jest.fn() };
 const mockTax = { list: jest.fn() };
 const mockStoreCredit = { lookup: jest.fn() };
+const mockRecords = {
+  handles: jest.fn((name: string) => name === 'find_orders'),
+  run: jest.fn().mockResolvedValue({ orders: [] }),
+};
+
 const mockBusiness = {
   businessProfile: jest.fn(),
   locations: jest.fn(),
@@ -140,6 +149,7 @@ describe('AssistantToolsService', () => {
         { provide: TaxService, useValue: mockTax },
         { provide: StoreCreditService, useValue: mockStoreCredit },
         { provide: AssistantBusinessService, useValue: mockBusiness },
+        { provide: AssistantRecordsService, useValue: mockRecords },
         { provide: ReportRunnerService, useValue: mockReportRunner },
         {
           provide: CompanySubscriptionsService,
@@ -243,6 +253,34 @@ describe('AssistantToolsService', () => {
 
       expect(fallbackArgs.from.toDateString()).toBe(
         explicit7dArgs.from.toDateString(),
+      );
+    });
+  });
+
+  describe('record tools', () => {
+    it('hands order, customer and booking tools to the records service with the turn scope', async () => {
+      const scope = {
+        companyId: COMPANY_ID,
+        storeId: STORE_ID,
+        userId: 'user-1',
+        permissions: ['orders.read'],
+      };
+      // Set here: the suite resets mock implementations between tests.
+      mockRecords.handles.mockImplementation(
+        (name: string) => name === 'find_orders',
+      );
+      mockRecords.run.mockResolvedValue({ orders: [] });
+      const result = await service.runTool(
+        'find_orders',
+        { search: '1043' },
+        scope,
+      );
+      expect(result).toEqual({ orders: [] });
+      expect(mockRecords.run).toHaveBeenCalledWith(
+        'find_orders',
+        { search: '1043' },
+        scope,
+        expect.any(Function),
       );
     });
   });

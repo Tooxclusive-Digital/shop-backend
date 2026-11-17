@@ -1,3 +1,6 @@
+// The records tools reach payment links, which use nanoid (ESM).
+jest.mock('nanoid', () => ({ nanoid: () => 'testref1' }));
+
 /// <reference types="jest" />
 import { UnauthorizedException } from '@nestjs/common';
 import { InternalAssistantController } from '../internal-assistant.controller';
@@ -81,12 +84,14 @@ describe('InternalAssistantController', () => {
     expect(runTool).toHaveBeenCalledWith(
       'get_recent_orders',
       { companyId: 'attacker', storeId: 'attacker', limit: 5 },
-      // The signed permissions travel too, for tools checked per item.
+      // The signed permissions and person travel too: tools checked per
+      // item, and orders limited to the person's locations.
       {
         companyId: 'c1',
         storeId: 's1',
         channel: 'web',
         permissions: ['orders.read'],
+        userId: 'u1',
       },
     );
   });

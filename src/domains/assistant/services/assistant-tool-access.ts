@@ -1,5 +1,6 @@
 import { runReportSchema, runnableReportsFor } from './assistant-reports';
 import { ASSISTANT_TOOL_SCHEMAS } from './assistant-tools.service';
+import { RECORD_TOOL_PERMISSIONS } from './assistant-records.service';
 
 /**
  * Zuri is open to every role, so each tool asks for the same permission as
@@ -49,6 +50,10 @@ const TOOL_PERMISSIONS: Record<string, string | null> = {
 
   // Checked per report, like the Reports page: see canUseTool.
   run_report: null,
+
+  // Orders, customers, bookings, quotes and the rest, each with its page's
+  // permission (assistant-records.service.ts).
+  ...RECORD_TOOL_PERMISSIONS,
 };
 
 export function canUseTool(name: string, permissions: string[]) {

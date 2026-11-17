@@ -1,0 +1,33 @@
+import { Module } from '@nestjs/common';
+import { CatalogModule } from 'src/domains/catalog/catalog.module';
+import { ShippingModule } from 'src/domains/fulfillment/shipping/shipping.module';
+import { PickupModule } from 'src/domains/fulfillment/pickup/pickup.module';
+import { StoresModule } from 'src/domains/commerce/stores/stores.module';
+import { PaymentModule } from 'src/domains/billing/payment/payment.module';
+import { StorefrontConfigModule } from 'src/domains/storefront-config/storefront-config.module';
+import { CustomersModule } from 'src/domains/customers/customers.module';
+import { CartModule } from 'src/domains/commerce/cart/cart.module';
+import { InventoryModule } from 'src/domains/commerce/inventory/inventory.module';
+import { AgentSettingsService } from './services/agent-settings.service';
+import { AgentToolsService } from './services/agent-tools.service';
+
+/**
+ * The customer-facing sales agent (Temi until the merchant renames it):
+ * its per-store settings and the customer-safe tools shop-ai runs.
+ */
+@Module({
+  imports: [
+    CatalogModule,
+    ShippingModule,
+    PickupModule,
+    StoresModule,
+    PaymentModule,
+    StorefrontConfigModule,
+    CustomersModule,
+    CartModule,
+    InventoryModule,
+  ],
+  providers: [AgentSettingsService, AgentToolsService],
+  exports: [AgentSettingsService, AgentToolsService],
+})
+export class AgentModule {}

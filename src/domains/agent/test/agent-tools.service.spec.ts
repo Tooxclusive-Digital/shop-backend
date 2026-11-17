@@ -1,0 +1,459 @@
+// The cart and customer services reach nanoid (ESM).
+jest.mock('nanoid', () => ({ nanoid: () => 'testref1' }));
+
+/// <reference types="jest" />
+import {
+  AgentToolsService,
+  AgentToolScope,
+  pickVariant,
+} from '../services/agent-tools.service';
+
+const SHOP = 'https://ivorylane.example';
+
+const sneakers = (over: Record<string, unknown> = {}) => ({
+  id: 'p1',
+  storeId: 's1',
+  name: 'Black Sneakers',
+  slug: 'black-sneakers',
+  productType: 'variable',
+  description: '<p>Soft <b>leather</b>&nbsp;sneakers.</p>',
+  images: [],
+  productCategories: [],
+  options: [
+    { name: 'Size', position: 0, values: [{ value: '42' }, { value: '43' }] },
+  ],
+  variants: [
+    {
+      id: 'v42',
+      isActive: true,
+      regularPrice: '45000.00',
+      salePrice: null,
+      option1: '42',
+      stock: 3,
+    },
+    {
+      id: 'v43',
+      isActive: true,
+      regularPrice: '45000.00',
+      salePrice: null,
+      option1: '43',
+      stock: 0,
+    },
+  ],
+  ...over,
+});
+
+const listRow = {
+  id: 'p1',
+  name: 'Black Sneakers',
+  slug: 'black-sneakers',
+  minPrice: 45000,
+  maxPrice: 45000,
+  minSalePrice: 40000,
+  stock: 3,
+  categories: [],
+  attributes: [{ name: 'Size', options: ['42', '43'] }],
+  variations: [],
+};
+
+function setup(
+  opts: {
+    product?: Record<string, unknown> | null;
+    storeUrl?: string | null;
+    knowledge?: string;
+  } = {},
+) {
+  const where = jest.fn(async () => undefined);
+  const db = {
+    update: jest.fn(() => ({ set: jest.fn(() => ({ where })) })),
+  };
+  const products = {
+    listProducts: jest.fn(async () => [listRow]),
+    getStoreCurrency: jest.fn(async () => 'NGN'),
+    getProductWithRelationsBySlug: jest.fn(async () =>
+      opts.product === undefined ? sneakers() : opts.product,
+    ),
+    listCollectionProductsByCategorySlug: jest.fn(),
+  };
+  const bundles = {
+    withBundleListingPrices: jest.fn(
+      async (_c: string, list: unknown[]) => list,
+    ),
+  };
+  const shipping = {
+    listForState: jest.fn(async () => [
+      {
+        name: 'Abuja express',
+        pricingMode: 'flat',
+        price: '3500.00',
+        freeShippingThreshold: '100000.00',
+      },
+      {
+        name: 'Nationwide',
+        pricingMode: 'weight',
+        price: '0',
+        freeShippingThreshold: null,
+      },
+    ]),
+  };
+  const pickup = { listStorefront: jest.fn(async () => []) };
+  const stores = {
+    getPrimaryStoreUrl: jest.fn(async () => ({
+      url: opts.storeUrl === undefined ? `${SHOP}/` : opts.storeUrl,
+    })),
+    getStoreById: jest.fn(async () => ({
+      name: 'Ivory Lane',
+      storeEmail: 'hello@ivorylane.example',
+    })),
+  };
+  const paymentMethods = {
+    getCheckoutMethods: jest.fn(async () => ({
+      methods: [
+        { method: 'gateway', provider: 'paystack' },
+        {
+          method: 'bank_transfer',
+          bankDetails: {
+            bankName: 'GTBank',
+            accountName: 'Ivory Lane Ltd',
+            accountNumber: '0123456789',
+          },
+        },
+      ],
+    })),
+  };
+  const storefrontConfig = {
+    getResolvedByStoreId: jest.fn(async () => ({
+      footer: { contacts: { lines: ['+234 801 234 5678'] } },
+    })),
+  };
+  const customers = {
+    listCustomerOrders: jest.fn(async () => ({
+      items: [
+        {
+          id: 'o1',
+          orderNumber: '1042',
+          status: 'fulfilled',
+          createdAt: new Date('2026-11-10T09:00:00Z'),
+          currency: 'NGN',
+          totalMinor: '45000.00',
+          items: [{ quantity: 1, name: 'Black Sneakers - 42' }],
+        },
+      ],
+      total: 1,
+    })),
+  };
+  const carts = {
+    createCart: jest.fn(async () => ({ id: 'cart1' })),
+    addItem: jest.fn(async () => undefined),
+  };
+  const settings = {
+    get: jest.fn(async () =>
+      opts.knowledge === undefined ? null : { knowledge: opts.knowledge },
+    ),
+  };
+
+  const service = new AgentToolsService(
+    db as any,
+    products as any,
+    bundles as any,
+    {} as any,
+    shipping as any,
+    pickup as any,
+    stores as any,
+    paymentMethods as any,
+    storefrontConfig as any,
+    customers as any,
+    carts as any,
+    {} as any,
+    settings as any,
+  );
+  return { service, db, products, customers, carts, stores };
+}
+
+const guest: AgentToolScope = {
+  companyId: 'c1',
+  storeId: 's1',
+  customerId: null,
+  mode: 'try',
+};
+const signedIn: AgentToolScope = { ...guest, customerId: 'cust1' };
+const live: AgentToolScope = { ...signedIn, mode: 'live' };
+
+// "No counts" means no quantity of any kind, under any name.
+const noCounts = (result: unknown) =>
+  expect(JSON.stringify(result)).not.toMatch(/stock_quantity|"stock"|"3"/);
+
+describe('AgentToolsService', () => {
+  describe('products', () => {
+    it("searches the store's own storefront catalogue", async () => {
+      const { service, products } = setup();
+      await service.runTool('search_products', { query: 'sneakers' }, guest);
+      expect(products.listProducts).toHaveBeenCalledWith('c1', 's1', {
+        search: 'sneakers',
+        limit: 5,
+        offset: 0,
+        channel: 'storefront',
+      });
+    });
+
+    it("gives prices in the store's currency and links on its own domain", async () => {
+      const { service } = setup();
+      const result: any = await service.runTool(
+        'search_products',
+        { query: 'sneakers' },
+        guest,
+      );
+      expect(result.products[0]).toMatchObject({
+        name: 'Black Sneakers',
+        price: '₦40,000',
+        wasPrice: '₦45,000',
+        inStock: true,
+        options: [{ name: 'Size', values: ['42', '43'] }],
+        link: `${SHOP}/products/black-sneakers`,
+      });
+      noCounts(result);
+    });
+
+    it("gives no link when the store has no website, and doesn't invent one", async () => {
+      const { service } = setup({ storeUrl: null });
+      const result: any = await service.runTool(
+        'search_products',
+        { query: 'sneakers' },
+        guest,
+      );
+      expect(result.products[0].link).toBeNull();
+    });
+
+    it("won't show a product from the company's other store", async () => {
+      const { service } = setup({ product: sneakers({ storeId: 's2' }) });
+      const result: any = await service.runTool(
+        'get_product',
+        { product: 'black-sneakers' },
+        guest,
+      );
+      // The slug lookup misses, and the search fallback finds the same
+      // other-store product, which is refused again.
+      expect(result.error).toMatch(/No product called/);
+    });
+
+    it('shows each option with its price and stock, but never counts', async () => {
+      const { service } = setup();
+      const result: any = await service.runTool(
+        'get_product',
+        { product: 'black-sneakers' },
+        guest,
+      );
+      expect(result.variants).toEqual([
+        { id: 'v42', option: 'Size: 42', price: '₦45,000', inStock: true },
+        { id: 'v43', option: 'Size: 43', price: '₦45,000', inStock: false },
+      ]);
+      expect(result.description).toBe('Soft leather sneakers.');
+      noCounts(result);
+    });
+
+    it('says whether one option is in stock', async () => {
+      const { service } = setup();
+      const result: any = await service.runTool(
+        'check_availability',
+        { product: 'black-sneakers', option: 'size 43' },
+        guest,
+      );
+      expect(result).toMatchObject({
+        option: 'Size: 43',
+        inStockOnline: false,
+        pickupAt: [],
+      });
+      noCounts(result);
+    });
+  });
+
+  describe('delivery', () => {
+    it("prices delivery in the store's currency, as checkout does", async () => {
+      const { service } = setup();
+      const result: any = await service.runTool(
+        'get_delivery_options',
+        { state: 'FCT' },
+        guest,
+      );
+      expect(result.options).toEqual([
+        { name: 'Abuja express', fee: '₦3,500', freeOver: '₦100,000' },
+        { name: 'Nationwide', fee: 'Priced by weight at checkout' },
+      ]);
+    });
+  });
+
+  describe('the shop', () => {
+    it("gives the shop's payment details and the merchant's own rules", async () => {
+      const { service } = setup({ knowledge: 'Returns within 7 days.' });
+      const result: any = await service.runTool('get_store_info', {}, guest);
+      expect(result).toMatchObject({
+        name: 'Ivory Lane',
+        website: SHOP,
+        contact: ['+234 801 234 5678'],
+        shopRules: 'Returns within 7 days.',
+      });
+      expect(result.payment).toEqual([
+        { method: 'Card online' },
+        {
+          method: 'Bank transfer',
+          bank: 'GTBank',
+          accountName: 'Ivory Lane Ltd',
+          accountNumber: '0123456789',
+        },
+      ]);
+    });
+
+    it('says to hand over when the merchant wrote no rules', async () => {
+      const { service } = setup();
+      const result: any = await service.runTool('get_store_info', {}, guest);
+      expect(result.shopRules).toMatch(/hand over/);
+    });
+  });
+
+  describe("the customer's orders", () => {
+    it("looks up nobody's orders for a guest", async () => {
+      const { service, customers } = setup();
+      const result: any = await service.runTool(
+        'get_my_orders',
+        { customerId: 'cust2' },
+        guest,
+      );
+      expect(result.signedIn).toBe(false);
+      expect(customers.listCustomerOrders).not.toHaveBeenCalled();
+    });
+
+    it("reads only the context's customer, whatever the arguments say", async () => {
+      const { service, customers } = setup();
+      const result: any = await service.runTool(
+        'get_my_orders',
+        { customerId: 'cust2', companyId: 'c2' },
+        signedIn,
+      );
+      expect(customers.listCustomerOrders).toHaveBeenCalledWith(
+        { id: 'cust1', companyId: 'c1', email: '' },
+        's1',
+        { limit: 5 },
+      );
+      // orders.total is in naira, not kobo.
+      expect(result.orders).toEqual([
+        {
+          number: '1042',
+          status: 'fulfilled',
+          placed: '2026-11-10',
+          total: '₦45,000',
+          items: ['1 × Black Sneakers - 42'],
+        },
+      ]);
+    });
+  });
+
+  describe('checkout links', () => {
+    it('makes no cart when the merchant is only trying it', async () => {
+      const { service, carts } = setup();
+      const result: any = await service.runTool(
+        'make_checkout_link',
+        { items: [{ product: 'black-sneakers', option: '42', quantity: 2 }] },
+        signedIn,
+      );
+      expect(carts.createCart).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        items: [
+          { name: 'Black Sneakers (Size: 42)', quantity: 2, price: '₦45,000' },
+        ],
+        subtotal: '₦90,000',
+        link: '[checkout link]',
+      });
+    });
+
+    it("makes the customer's cart and links it on the shop's own domain", async () => {
+      const { service, carts, db } = setup();
+      const result: any = await service.runTool(
+        'make_checkout_link',
+        { items: [{ product: 'black-sneakers', option: '42' }] },
+        live,
+      );
+      expect(carts.createCart).toHaveBeenCalledWith('c1', 's1', {
+        customerId: 'cust1',
+        currency: 'NGN',
+        channel: 'online',
+      });
+      expect(carts.addItem).toHaveBeenCalledWith('c1', 's1', 'cart1', {
+        productId: 'p1',
+        variantId: 'v42',
+        quantity: 1,
+        slug: 'black-sneakers',
+      });
+      expect(db.update).toHaveBeenCalled();
+      expect(result.link).toMatch(
+        new RegExp(`^${SHOP}/cart/recover\\?token=[0-9a-f]{64}$`),
+      );
+    });
+
+    it('makes no cart for a shop with no website', async () => {
+      const { service, carts } = setup({ storeUrl: null });
+      const result: any = await service.runTool(
+        'make_checkout_link',
+        { items: [{ product: 'black-sneakers', option: '42' }] },
+        live,
+      );
+      expect(result.error).toMatch(/no website/);
+      expect(carts.createCart).not.toHaveBeenCalled();
+    });
+
+    it('asks for the option, and refuses one out of stock', async () => {
+      const { service, carts } = setup();
+      const noOption: any = await service.runTool(
+        'make_checkout_link',
+        { items: [{ product: 'black-sneakers' }] },
+        live,
+      );
+      expect(noOption.problems[0]).toMatch(/needs an option chosen/);
+      const soldOut: any = await service.runTool(
+        'make_checkout_link',
+        { items: [{ product: 'black-sneakers', option: '43' }] },
+        live,
+      );
+      expect(soldOut.problems[0]).toMatch(/out of stock/);
+      expect(carts.createCart).not.toHaveBeenCalled();
+    });
+  });
+
+  it('records a handover with its reason', async () => {
+    const { service } = setup();
+    expect(
+      await service.runTool(
+        'hand_over',
+        { reason: 'Wants a refund for order 1042' },
+        guest,
+      ),
+    ).toEqual({ handedOver: true, reason: 'Wants a refund for order 1042' });
+  });
+});
+
+describe('pickVariant', () => {
+  const v = (id: string, ...options: Array<[string, string]>) =>
+    ({
+      id,
+      attributes: options.map(([name, option]) => ({ id: 0, name, option })),
+    }) as any;
+  const shoes = [v('a', ['Size', '42']), v('b', ['Size', '43'])];
+  const dresses = [
+    v('r-s', ['Colour', 'Red'], ['Size', 'S']),
+    v('r-m', ['Colour', 'Red'], ['Size', 'M']),
+    v('n-m', ['Colour', 'Navy Blue'], ['Size', 'M']),
+  ];
+
+  it('matches whole option values, by id or by words', () => {
+    expect(pickVariant(shoes, '42')?.id).toBe('a');
+    expect(pickVariant(shoes, 'size 43 please')?.id).toBe('b');
+    expect(pickVariant(shoes, 'b')?.id).toBe('b');
+    expect(pickVariant(shoes, '4')).toBeNull();
+  });
+
+  it('needs enough to tell options apart', () => {
+    expect(pickVariant(dresses, 'red M')?.id).toBe('r-m');
+    expect(pickVariant(dresses, 'navy blue')?.id).toBe('n-m');
+    expect(pickVariant(dresses, 'red')).toBeNull();
+    expect(pickVariant(dresses, 'M')).toBeNull();
+  });
+});

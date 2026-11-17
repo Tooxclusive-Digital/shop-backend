@@ -37,6 +37,18 @@ export const agentSettings = pgTable(
     // 'warm' | 'formal'
     tone: text('tone').notNull().default('warm'),
 
+    // How the agent talks, in the merchant's own words (their brand voice),
+    // on top of the tone. Empty is none.
+    voice: text('voice').notNull().default(''),
+
+    // The first message, in the merchant's own words. Null lets the agent
+    // write it.
+    greeting: text('greeting'),
+
+    // How the agent refers to the shop's people: "the team", "my boss",
+    // "the owner" or a name, as in "I'll check with my boss".
+    ownerReference: text('owner_reference').notNull().default('the team'),
+
     // The merchant's own words: returns, delivery times, payment, FAQs.
     // The store has nowhere else to keep its policies yet.
     knowledge: text('knowledge').notNull().default(''),

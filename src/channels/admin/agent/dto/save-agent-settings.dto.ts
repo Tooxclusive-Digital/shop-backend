@@ -39,6 +39,24 @@ export class SaveAgentSettingsDto {
   @IsIn(AGENT_TONES)
   tone?: AgentTone;
 
+  // The brand voice, in the merchant's words.
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  voice?: string;
+
+  // Null or empty lets the agent write its own greeting.
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  greeting?: string | null;
+
+  // "the team", "my boss", "the owner" or a name.
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  ownerReference?: string;
+
   @IsOptional()
   @IsString()
   @MaxLength(8000)

@@ -55,6 +55,13 @@ export class AgentSettingsService {
       persona: input.persona,
       ...(input.avatarUrl !== undefined ? { avatarUrl: input.avatarUrl } : {}),
       ...(input.tone !== undefined ? { tone: input.tone } : {}),
+      ...(input.voice !== undefined ? { voice: input.voice.trim() } : {}),
+      ...(input.greeting !== undefined
+        ? { greeting: input.greeting?.trim() || null }
+        : {}),
+      ...(input.ownerReference !== undefined
+        ? { ownerReference: input.ownerReference.trim() || 'the team' }
+        : {}),
       ...(input.knowledge !== undefined
         ? { knowledge: input.knowledge.trim() }
         : {}),
@@ -81,6 +88,9 @@ function toSettings(row: typeof agentSettings.$inferSelect): AgentSettings {
     persona: row.persona as AgentPersona,
     avatarUrl: row.avatarUrl,
     tone: row.tone as AgentTone,
+    voice: row.voice,
+    greeting: row.greeting,
+    ownerReference: row.ownerReference,
     knowledge: row.knowledge,
     dailyCreditLimit: row.dailyCreditLimit,
     updatedAt: row.updatedAt,

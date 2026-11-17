@@ -58,6 +58,7 @@ function setup(
             voice: 'Short and cheerful.',
             greeting: null,
             ownerReference: 'my boss',
+            selling: { checkoutLinks: true },
             knowledge: 'Returns in 7 days.',
           }
         : opts.agent,
@@ -153,7 +154,7 @@ describe('AgentTryService', () => {
       },
       customer: { signedIn: false, firstName: null },
     });
-    expect(body.tools).toBe(AGENT_TOOL_SCHEMAS);
+    expect(body.tools).toEqual(AGENT_TOOL_SCHEMAS);
     expect(
       verifyConversationContext(body.conversationContext, KEY),
     ).toMatchObject({
@@ -195,6 +196,29 @@ describe('AgentTryService', () => {
     expect(
       verifyConversationContext(body.conversationContext, KEY)?.customerId,
     ).toBe('cust1');
+  });
+
+  it('leaves checkout links out when the merchant switched them off', async () => {
+    const { service, post, queue } = setup({
+      agent: {
+        name: 'Ejiro',
+        tone: 'warm',
+        voice: '',
+        greeting: null,
+        ownerReference: 'the team',
+        selling: { checkoutLinks: false },
+        knowledge: '',
+      },
+    });
+    queue(null);
+    await service.turn('c1', 's1', 'u1', {
+      conversationId: CONV,
+      message: 'hi',
+    });
+    const body = (post.mock.calls[0] as unknown as [string, any])[1];
+    const names = body.tools.map((t: any) => t.function.name);
+    expect(names).not.toContain('make_checkout_link');
+    expect(names).toContain('search_products');
   });
 
   it("won't play another company's customer", async () => {

@@ -111,7 +111,14 @@ export class AgentTryService {
           { role: 'user', content: t.customerMessage },
           { role: 'assistant', content: t.agentReply },
         ]),
-        tools: AGENT_TOOL_SCHEMAS,
+        // Checkout links switched off: the agent sends the product's own
+        // link instead.
+        tools: AGENT_TOOL_SCHEMAS.filter(
+          (t) =>
+            agent.selling.checkoutLinks ||
+            t.type !== 'function' ||
+            t.function.name !== 'make_checkout_link',
+        ),
         agent: {
           name: agent.name,
           tone: agent.tone,

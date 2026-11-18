@@ -4,8 +4,9 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { companies, stores } from 'src/infrastructure/drizzle/schema';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { todayIn } from 'src/domains/assistant/services/assistant-context.service';
-import { AGENT_TOOL_SCHEMAS } from '../agent-tool-schemas';
+import { AGENT_TOOL_SCHEMAS, CART_TOOLS } from '../agent-tool-schemas';
 import type { AgentSettings } from '../input/agent-settings.type';
+import { cartSummary, type ChatCartLine } from './agent-cart.service';
 
 /** What shop-ai sends back for one turn. */
 export type AgentTurnResult = {
@@ -69,19 +70,21 @@ export function turnBody(input: {
   message: string;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
   customer: { signedIn: boolean; firstName: string | null };
+  /** What's in the chat's cart; empty before anything is chosen. */
+  cart: ChatCartLine[];
   conversationContext: string;
 }) {
   const { agent } = input;
   return {
     message: input.message,
     history: input.history,
-    // Checkout links switched off: the agent sends the product's own
-    // link instead.
+    // Checkout links switched off: no cart, and the agent sends the
+    // product's own link instead.
     tools: AGENT_TOOL_SCHEMAS.filter(
       (t) =>
         agent.selling.checkoutLinks ||
         t.type !== 'function' ||
-        t.function.name !== 'make_checkout_link',
+        !CART_TOOLS.has(t.function.name),
     ),
     agent: {
       name: agent.name,
@@ -93,6 +96,11 @@ export function turnBody(input: {
     },
     shop: input.shop,
     customer: input.customer,
+    // The cart is kept per chat, so what was chosen is never lost to a
+    // long chat: the model sees it every turn.
+    cart: input.cart.length
+      ? cartSummary(input.cart, input.shop.currency)
+      : null,
     // The shop and customer always come from here, never from the model:
     // tools run with exactly these.
     conversationContext: input.conversationContext,

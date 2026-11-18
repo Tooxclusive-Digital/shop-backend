@@ -87,6 +87,7 @@ describe('InternalAgentController', () => {
     expect(runTool).toHaveBeenCalledWith('get_my_orders', expect.anything(), {
       companyId: 'c1',
       storeId: 's1',
+      conversationId: 'conv1',
       customerId: 'cust1',
       mode: 'try',
     });

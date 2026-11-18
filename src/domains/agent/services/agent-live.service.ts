@@ -20,6 +20,7 @@ import {
 } from 'src/domains/inbox/conversations.service';
 import type { AgentSettings } from '../input/agent-settings.type';
 import { AgentSettingsService } from './agent-settings.service';
+import { AgentCartService } from './agent-cart.service';
 import { handoverKindFor } from './agent-try.service';
 import { loadShop, turnBody, type AgentTurnResult } from './agent-turn';
 
@@ -61,6 +62,7 @@ export class AgentLiveService {
     private readonly conversations: ConversationsService,
     private readonly credits: CreditService,
     private readonly subscriptions: CompanySubscriptionsService,
+    private readonly chatCart: AgentCartService,
     @InjectQueue(AGENT_QUEUE) private readonly queue: Queue,
   ) {}
 
@@ -169,11 +171,19 @@ export class AgentLiveService {
       return;
     }
 
-    const [shop, customer] = await Promise.all([
+    const scope = {
+      companyId,
+      storeId,
+      conversationId,
+      customerId: conversation.customerId,
+      mode: 'live' as const,
+    };
+    const [shop, customer, cart] = await Promise.all([
       loadShop(this.db, this.stores, companyId, storeId),
       conversation.customerId
         ? this.customerName(companyId, conversation.customerId)
         : null,
+      this.chatCart.lines(scope),
     ]);
     const message = pending.map((m) => m.body).join('\n');
     const started = Date.now();
@@ -190,16 +200,8 @@ export class AgentLiveService {
             signedIn: !!conversation.customerId,
             firstName: customer?.firstName ?? null,
           },
-          conversationContext: signConversationContext(
-            {
-              companyId,
-              storeId,
-              conversationId,
-              customerId: conversation.customerId,
-              mode: 'live',
-            },
-            key,
-          ),
+          cart,
+          conversationContext: signConversationContext(scope, key),
         }),
         'The assistant is not available right now.',
       );

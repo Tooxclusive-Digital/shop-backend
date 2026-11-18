@@ -9,7 +9,6 @@ import { AiServiceClient } from 'src/infrastructure/ai-service/ai-service.client
 import { signTurnContext } from 'src/infrastructure/ai-service/turn-context';
 import { ASSISTANT_TOOL_NAMES, allowedToolsFor } from './assistant-tool-access';
 import { runnableReportsFor } from './assistant-reports';
-import { HOW_TO_GUIDES } from '../data/how-to-guides';
 import { AssistantLogService } from './assistant-log.service';
 import {
   AssistantContextService,
@@ -28,9 +27,6 @@ import { PageContext } from '../input/page-context.type';
 
 const UNAVAILABLE =
   'The AI Assistant is not available right now. Try again shortly.';
-
-// Every guide, by id and title, for shop-ai's get_how_to_guide to list.
-const GUIDES = HOW_TO_GUIDES.map(({ id, title }) => ({ id, title }));
 
 type TurnDone = { reply: string; toolCalls: LoggedToolCall[]; model: string };
 
@@ -201,10 +197,9 @@ export class AssistantChatService {
       message: userMessage,
       history: priorTurns.map((t) => ({ role: t.role, content: t.content })),
       // Which tools this person may use; shop-ai has their definitions
-      // (assistant.tools.ts there), and lists these guides and reports in
-      // get_how_to_guide and run_report.
+      // (assistant.tools.ts there) and the how-to guides, and lists these
+      // reports in run_report.
       allowedTools,
-      guides: GUIDES,
       // The admin on the web, or the app: how-to guides differ between them.
       channel,
       reports: runnableReportsFor(permissions).map(

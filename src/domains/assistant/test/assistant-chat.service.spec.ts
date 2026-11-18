@@ -8,7 +8,6 @@ import {
   ASSISTANT_TOOL_NAMES,
   allowedToolsFor,
 } from '../services/assistant-tool-access';
-import { HOW_TO_GUIDES } from '../data/how-to-guides';
 import { titleFrom } from '../services/assistant-session.service';
 import { verifyTurnContext } from 'src/infrastructure/ai-service/turn-context';
 
@@ -114,11 +113,8 @@ describe('AssistantChatService (backend side)', () => {
       ASSISTANT_TOOL_NAMES.length,
     );
     expect(body.limited).toBe(true);
-    // What get_how_to_guide lists, and no reports without a report
-    // permission.
-    expect(body.guides).toEqual(
-      HOW_TO_GUIDES.map(({ id, title }) => ({ id, title })),
-    );
+    // The guides are shop-ai's; no reports without a report permission.
+    expect(body).not.toHaveProperty('guides');
     expect(body.reports).toEqual([]);
     // Web unless the app said otherwise: how-to guides differ.
     expect(body.channel).toBe('web');

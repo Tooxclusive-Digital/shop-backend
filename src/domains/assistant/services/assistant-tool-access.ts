@@ -10,7 +10,8 @@ import { RECORD_TOOL_PERMISSIONS } from './assistant-records.service';
  * can't open up data by accident.
  */
 const TOOL_PERMISSIONS: Record<string, string | null> = {
-  // Help, and copy that's only ever a suggestion
+  // Help (run in shop-ai, with the guides), and copy that's only ever a
+  // suggestion
   get_how_to_guide: null,
   generate_product_copy: 'products.read',
   generate_seo_content: 'products.read',

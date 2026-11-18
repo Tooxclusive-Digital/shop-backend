@@ -4,7 +4,7 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { companies, stores } from 'src/infrastructure/drizzle/schema';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { todayIn } from 'src/domains/assistant/services/assistant-context.service';
-import { AGENT_TOOL_SCHEMAS, CART_TOOLS } from '../agent-tool-schemas';
+import { allowedAgentTools } from '../agent-tool-names';
 import type { AgentSettings } from '../input/agent-settings.type';
 import { cartSummary, type ChatCartLine } from './agent-cart.service';
 
@@ -60,9 +60,9 @@ export async function loadShop(
 
 /**
  * The body of one turn for shop-ai's /agent/turn: the agent's own
- * settings, its tools (without checkout links when the merchant switched
- * them off), the shop, the customer, and the signed context its tools run
- * with.
+ * settings, which tools it may use (without the cart tools when the
+ * merchant switched checkout links off; shop-ai has their definitions),
+ * the shop, the customer, and the signed context its tools run with.
  */
 export function turnBody(input: {
   agent: AgentSettings;
@@ -78,14 +78,7 @@ export function turnBody(input: {
   return {
     message: input.message,
     history: input.history,
-    // Checkout links switched off: no cart, and the agent sends the
-    // product's own link instead.
-    tools: AGENT_TOOL_SCHEMAS.filter(
-      (t) =>
-        agent.selling.checkoutLinks ||
-        t.type !== 'function' ||
-        !CART_TOOLS.has(t.function.name),
-    ),
+    allowedTools: allowedAgentTools(agent),
     agent: {
       name: agent.name,
       tone: agent.tone,

@@ -7,8 +7,9 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { AiServiceClient } from 'src/infrastructure/ai-service/ai-service.client';
 import { signTurnContext } from 'src/infrastructure/ai-service/turn-context';
-import { ASSISTANT_TOOL_SCHEMAS } from './assistant-tools.service';
-import { toolsFor } from './assistant-tool-access';
+import { ASSISTANT_TOOL_NAMES, allowedToolsFor } from './assistant-tool-access';
+import { runnableReportsFor } from './assistant-reports';
+import { HOW_TO_GUIDES } from '../data/how-to-guides';
 import { AssistantLogService } from './assistant-log.service';
 import {
   AssistantContextService,
@@ -27,6 +28,9 @@ import { PageContext } from '../input/page-context.type';
 
 const UNAVAILABLE =
   'The AI Assistant is not available right now. Try again shortly.';
+
+// Every guide, by id and title, for shop-ai's get_how_to_guide to list.
+const GUIDES = HOW_TO_GUIDES.map(({ id, title }) => ({ id, title }));
 
 type TurnDone = { reply: string; toolCalls: LoggedToolCall[]; model: string };
 
@@ -182,8 +186,8 @@ export class AssistantChatService {
       throw new ServiceUnavailableException(UNAVAILABLE);
     }
 
-    const tools = toolsFor(permissions);
-    const limited = tools.length < ASSISTANT_TOOL_SCHEMAS.length;
+    const allowedTools = allowedToolsFor(permissions);
+    const limited = allowedTools.length < ASSISTANT_TOOL_NAMES.length;
 
     // Good examples are real past replies with real figures in them, so
     // they only go to someone who can see those figures anyway.
@@ -196,7 +200,19 @@ export class AssistantChatService {
     return this.ai.stream('/assistant/chat', {
       message: userMessage,
       history: priorTurns.map((t) => ({ role: t.role, content: t.content })),
-      tools,
+      // Which tools this person may use; shop-ai has their definitions
+      // (assistant.tools.ts there), and lists these guides and reports in
+      // get_how_to_guide and run_report.
+      allowedTools,
+      guides: GUIDES,
+      reports: runnableReportsFor(permissions).map(
+        ({ key, kind, title, description }) => ({
+          key,
+          kind,
+          title,
+          description,
+        }),
+      ),
       limited,
       goodExamples,
       ...(pageContext ? { pageContext } : {}),

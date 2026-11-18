@@ -1,5 +1,4 @@
-import { runReportSchema, runnableReportsFor } from './assistant-reports';
-import { ASSISTANT_TOOL_SCHEMAS } from './assistant-tools.service';
+import { runnableReportsFor } from './assistant-reports';
 import { RECORD_TOOL_PERMISSIONS } from './assistant-records.service';
 
 /**
@@ -56,6 +55,15 @@ const TOOL_PERMISSIONS: Record<string, string | null> = {
   ...RECORD_TOOL_PERMISSIONS,
 };
 
+/**
+ * Every tool the backend runs for the assistant, by name. How the model
+ * reads them (descriptions and parameters) is shop-ai's, in
+ * src/domains/assistant/assistant.tools.ts there: a turn sends only which
+ * tools this person may use (Tyler, 2026-11-18).
+ */
+export const ASSISTANT_TOOL_NAMES: readonly string[] =
+  Object.keys(TOOL_PERMISSIONS);
+
 export function canUseTool(name: string, permissions: string[]) {
   // Offered to anyone who may run at least one report; which ones is
   // checked again for each run (AssistantToolsService).
@@ -67,14 +75,7 @@ export function canUseTool(name: string, permissions: string[]) {
   return required === null || permissions.includes(required);
 }
 
-export function toolsFor(permissions: string[]) {
-  return ASSISTANT_TOOL_SCHEMAS.flatMap((tool) => {
-    if (tool.type !== 'function') return [];
-    if (!canUseTool(tool.function.name, permissions)) return [];
-    // The model only sees the reports this person may run.
-    if (tool.function.name === 'run_report') {
-      return [runReportSchema(runnableReportsFor(permissions))];
-    }
-    return [tool];
-  });
+/** The tools this person may use, for shop-ai to offer. */
+export function allowedToolsFor(permissions: string[]): string[] {
+  return ASSISTANT_TOOL_NAMES.filter((name) => canUseTool(name, permissions));
 }

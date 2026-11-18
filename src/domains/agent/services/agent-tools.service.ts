@@ -32,7 +32,7 @@ import {
 import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
 import { money } from '../money';
 import { AgentSettingsService } from './agent-settings.service';
-import { handoverKindOf } from '../agent-tool-schemas';
+import { handoverKindOf } from '../agent-tool-names';
 import { stateFor } from '../nigeria-places';
 
 /**

@@ -19,6 +19,12 @@ export type ConversationContext = {
    * written that a real customer would see (no carts, no messages).
    */
   mode: 'try' | 'live';
+  /**
+   * The tools this turn may use (the cart tools only with checkout links),
+   * checked again on every tool call. A context signed before this was
+   * carried has none, and allows every tool, as it always did.
+   */
+  tools?: string[];
   /** Expiry, epoch ms. */
   exp: number;
 };
@@ -65,6 +71,13 @@ export function verifyConversationContext(
     if (!ctx.companyId || !ctx.storeId || !ctx.conversationId) return null;
     if (ctx.mode !== 'try' && ctx.mode !== 'live') return null;
     if (ctx.customerId !== null && typeof ctx.customerId !== 'string') {
+      return null;
+    }
+    if (
+      ctx.tools !== undefined &&
+      (!Array.isArray(ctx.tools) ||
+        ctx.tools.some((t) => typeof t !== 'string'))
+    ) {
       return null;
     }
     return ctx;

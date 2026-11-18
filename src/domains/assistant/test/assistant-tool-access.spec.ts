@@ -4,15 +4,14 @@ jest.mock('nanoid', () => ({ nanoid: () => 'testref1' }));
 /// <reference types="jest" />
 import { DefaultRolePermissions } from 'src/domains/iam/permissions/roles';
 import {
+  ASSISTANT_TOOL_NAMES,
+  allowedToolsFor,
   canUseTool,
-  toolsFor,
 } from 'src/domains/assistant/services/assistant-tool-access';
-import { ASSISTANT_TOOL_SCHEMAS } from 'src/domains/assistant/services/assistant-tools.service';
+import { runnableReportsFor } from 'src/domains/assistant/services/assistant-reports';
 
-const toolNames = (permissions: string[]) =>
-  toolsFor(permissions).map((tool) =>
-    tool.type === 'function' ? tool.function.name : '',
-  );
+// The names sent to shop-ai, which has the definitions.
+const toolNames = (permissions: string[]) => allowedToolsFor(permissions);
 
 const SALES_FIGURES = [
   'get_store_overview',
@@ -24,21 +23,17 @@ const SALES_FIGURES = [
 ];
 
 describe('Zuri tool access', () => {
-  it('gives an Owner every tool, so no tool is missing an entry', () => {
-    expect(toolNames(DefaultRolePermissions.owner)).toHaveLength(
-      ASSISTANT_TOOL_SCHEMAS.length,
-    );
+  it('gives an Owner every tool', () => {
+    expect(toolNames(DefaultRolePermissions.owner)).toEqual([
+      ...ASSISTANT_TOOL_NAMES,
+    ]);
   });
 
   it('offers run_report with only the reports a role may run, and not at all to a role with none', () => {
-    const reportsIn = (role: string) => {
-      const tool = toolsFor(DefaultRolePermissions[role]).find(
-        (t) => t.type === 'function' && t.function.name === 'run_report',
-      );
-      return tool && tool.type === 'function'
-        ? ((tool.function.parameters as any).properties.report.enum as string[])
+    const reportsIn = (role: string) =>
+      toolNames(DefaultRolePermissions[role]).includes('run_report')
+        ? runnableReportsFor(DefaultRolePermissions[role]).map((r) => r.key)
         : null;
-    };
     // An inventory manager holds reports.inventory: stock reports, not money.
     const inventory = reportsIn('inventory_manager')!;
     expect(inventory).toContain('stock_valuation');

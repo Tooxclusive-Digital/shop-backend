@@ -810,17 +810,22 @@ describe('AssistantToolsService', () => {
           reportKey: 'sales_by_customer',
         });
         expect(new Date(call.from) < new Date(call.to)).toBe(true);
-        expect(result.rows).toEqual([
-          { customer: '[Adebayo Interiors](/customers/c1)', total: 1178000 },
-          // No record to open: the name stays plain.
-          { customer: 'Unknown customer', total: 2234500 },
-        ]);
-        expect(result).toMatchObject({
+        // As it ran, trimmed to the limit with the ids its links need:
+        // shop-ai lays it out (names as links, "truncated", the page).
+        expect(result.rawReport.rows).toEqual(REPORT.rows.slice(0, 2));
+        expect(result.rawReport).toMatchObject({
           key: 'sales_by_customer',
+          title: 'Sales by Customer',
           rowCount: 3,
-          truncated: true,
           totals: { total: 4362500 },
-          link: '/reports/sales_by_customer',
+          columns: [
+            {
+              field: 'customer',
+              title: 'Customer',
+              linkTo: { hrefBase: '/customers', idField: 'customerId' },
+            },
+            { field: 'total', title: 'Total', money: true },
+          ],
         });
       });
 
@@ -921,7 +926,7 @@ describe('AssistantToolsService', () => {
           reportKey: 'sales_by_customer',
           storeId: STORE_ID,
         });
-        expect(result.key).toBe('sales_by_customer');
+        expect(result.rawReport.key).toBe('sales_by_customer');
         expect(
           mockAdminCustomers.getTopSpendingCustomers,
         ).not.toHaveBeenCalled();

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Param,
   Post,
@@ -23,6 +24,26 @@ import {
   UpsertLoyaltySettingsDto,
 } from './dto/loyalty.dto';
 
+/**
+ * The POS reads the settings and a customer's balance at the till to
+ * redeem points, so anyone who can use the till can read those two:
+ * loyalty.read, or orders.read (the till's rule, admin's Point of Sale menu
+ * item). POS checkout already redeems points for whoever rings up the
+ * sale; staff were only blocked from seeing them (2026-11-18). Changing
+ * points stays loyalty.manage.
+ */
+function assertCanReadAtTill(user: User) {
+  const permissions = user.permissions ?? [];
+  if (
+    !permissions.includes('loyalty.read') &&
+    !permissions.includes('orders.read')
+  ) {
+    throw new ForbiddenException(
+      `You don't have permission to perform this action.`,
+    );
+  }
+}
+
 @Controller('admin/loyalty')
 @UseGuards(JwtAuthGuard, PlanGuard)
 @RequirePlanFeature('loyaltyProgram')
@@ -34,8 +55,8 @@ export class LoyaltyController extends BaseController {
   // ── Settings ──────────────────────────────────────────────────────────────
 
   @Get('settings')
-  @SetMetadata('permissions', ['loyalty.read'])
   getSettings(@CurrentUser() user: User) {
+    assertCanReadAtTill(user);
     return this.loyalty.getSettings(user.companyId);
   }
 
@@ -59,11 +80,11 @@ export class LoyaltyController extends BaseController {
   // ── Per-customer ──────────────────────────────────────────────────────────
 
   @Get('customers/:customerId/balance')
-  @SetMetadata('permissions', ['loyalty.read'])
   getBalance(
     @CurrentUser() user: User,
     @Param('customerId') customerId: string,
   ) {
+    assertCanReadAtTill(user);
     return this.loyalty.getBalance(user.companyId, customerId);
   }
 

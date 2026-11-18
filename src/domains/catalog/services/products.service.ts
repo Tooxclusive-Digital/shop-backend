@@ -7,6 +7,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, eq, ilike, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import {
+  ADDED_UP_SELLABLE,
+  BEST_SHOP_SELLABLE,
+  productAddedUpSellable,
+  productBestShopSellable,
+} from 'src/domains/commerce/inventory/best-shop-stock';
 import { isUUID } from 'class-validator';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
@@ -1033,7 +1039,7 @@ export class ProductsService {
       [
         'catalog',
         'products',
-        'v8', // bump when the row shape/formula changes (v8: price_html uses the store's actual currency, not hardcoded NGN)
+        'v9', // bump when the row shape/formula changes (v9: a shopper's stock is each variant's best single online shop)
         JSON.stringify({
           storeId: storeId ?? null,
           search: search ?? null,
@@ -1138,8 +1144,9 @@ export class ProductsService {
         // uses the default newest-first order; sort only applies to
         // offset-paged (admin/mobile) listings.
         //
-        // Stock sorts order by the same aggregate the list's stock badge
-        // shows (sum of available at the online-fulfilment location), as a
+        // Stock sorts by available at the online-fulfilment locations (a
+        // close enough order for sorting; the badge itself is each variant's
+        // best single shop, best-shop-stock.ts), as a
         // correlated scalar subquery so the DB sorts the full set — not
         // just the loaded page.
         let orderBy: any[];
@@ -1198,6 +1205,10 @@ export class ProductsService {
           storeId,
           query.locationId,
         );
+        // Shoppers (the website, Temi) see what one order can take: each
+        // variant's best single shop (best-shop-stock.ts). The admin's list
+        // keeps the merchant's own count, every shop added up.
+        const forShoppers = query.channel === 'storefront';
 
         // 2) Stock + price aggregates per product (includes sale range).
         // Sellable stock per variant is available minus reserved minus the
@@ -1207,14 +1218,9 @@ export class ProductsService {
         const stockPriceRows = await this.db
           .select({
             productId: productVariants.productId,
-            stock: sql<number>`COALESCE(SUM(
-              GREATEST(
-                COALESCE(${inventoryItems.available}, 0)
-                  - COALESCE(${inventoryItems.reserved}, 0)
-                  - COALESCE(${inventoryItems.safetyStock}, 0),
-                0
-              )
-            ), 0)`,
+            stock: forShoppers
+              ? productBestShopSellable(onlineLocationIds)
+              : productAddedUpSellable(onlineLocationIds),
 
             minPrice: sql<
               string | null
@@ -1247,16 +1253,6 @@ export class ProductsService {
 `,
           })
           .from(productVariants)
-          .leftJoin(
-            inventoryItems,
-            and(
-              eq(inventoryItems.companyId, companyId),
-              eq(inventoryItems.productVariantId, productVariants.id),
-              onlineLocationIds.length
-                ? inArray(inventoryItems.locationId, onlineLocationIds)
-                : undefined,
-            ),
-          )
           .where(
             and(
               eq(productVariants.companyId, companyId),
@@ -1496,12 +1492,7 @@ export class ProductsService {
             const variantStockRows = await this.db
               .select({
                 variantId: inventoryItems.productVariantId,
-                stock: sql<number>`GREATEST(
-                  COALESCE(SUM(${inventoryItems.available}), 0)
-                    - COALESCE(SUM(${inventoryItems.reserved}), 0)
-                    - COALESCE(SUM(${inventoryItems.safetyStock}), 0),
-                  0
-                )`,
+                stock: forShoppers ? BEST_SHOP_SELLABLE : ADDED_UP_SELLABLE,
               })
               .from(inventoryItems)
               .where(
@@ -1797,14 +1788,7 @@ export class ProductsService {
       const stockRows = await this.db
         .select({
           variantId: inventoryItems.productVariantId,
-          stock: sql<number>`
-        GREATEST(
-          COALESCE(SUM(${inventoryItems.available}), 0)
-          - COALESCE(SUM(${inventoryItems.reserved}), 0)
-          - COALESCE(SUM(${inventoryItems.safetyStock}), 0),
-          0
-        )
-      `,
+          stock: BEST_SHOP_SELLABLE,
         })
         .from(inventoryItems)
         .where(
@@ -3152,7 +3136,7 @@ export class ProductsService {
       'collections',
       'products',
       'byCategorySlug',
-      'v7', // bump when the row shape/formula changes (v7: price_html uses the store's actual currency, not hardcoded NGN)
+      'v8', // bump when the row shape/formula changes (v8: stock is each variant's best single online shop)
       storeId,
       categorySlug,
       JSON.stringify({
@@ -3344,12 +3328,7 @@ export class ProductsService {
         const variantStockRows = await this.db
           .select({
             variantId: inventoryItems.productVariantId,
-            stock: sql<number>`GREATEST(
-              COALESCE(SUM(${inventoryItems.available}), 0)
-                - COALESCE(SUM(${inventoryItems.reserved}), 0)
-                - COALESCE(SUM(${inventoryItems.safetyStock}), 0),
-              0
-            )`,
+            stock: BEST_SHOP_SELLABLE,
           })
           .from(inventoryItems)
           .where(
@@ -3469,26 +3448,9 @@ export class ProductsService {
       const stockRows = await this.db
         .select({
           productId: productVariants.productId,
-          stock: sql<number>`COALESCE(SUM(
-            GREATEST(
-              COALESCE(${inventoryItems.available}, 0)
-                - COALESCE(${inventoryItems.reserved}, 0)
-                - COALESCE(${inventoryItems.safetyStock}, 0),
-              0
-            )
-          ), 0)`,
+          stock: productBestShopSellable(onlineLocationIds),
         })
         .from(productVariants)
-        .leftJoin(
-          inventoryItems,
-          and(
-            eq(inventoryItems.companyId, companyId),
-            eq(inventoryItems.productVariantId, productVariants.id),
-            onlineLocationIds.length
-              ? inArray(inventoryItems.locationId, onlineLocationIds)
-              : undefined,
-          ),
-        )
         .where(
           and(
             eq(productVariants.companyId, companyId),
@@ -3815,14 +3777,7 @@ export class ProductsService {
     const stockPriceRows = await this.db
       .select({
         productId: productVariants.productId,
-        stock: sql<number>`COALESCE(SUM(
-          GREATEST(
-            COALESCE(${inventoryItems.available}, 0)
-              - COALESCE(${inventoryItems.reserved}, 0)
-              - COALESCE(${inventoryItems.safetyStock}, 0),
-            0
-          )
-        ), 0)`,
+        stock: productBestShopSellable(onlineLocationIds),
         minPrice: sql<
           string | null
         >`MIN(NULLIF(${productVariants.regularPrice}, 0))`,
@@ -3853,16 +3808,6 @@ export class ProductsService {
     `,
       })
       .from(productVariants)
-      .leftJoin(
-        inventoryItems,
-        and(
-          eq(inventoryItems.companyId, companyId),
-          eq(inventoryItems.productVariantId, productVariants.id),
-          onlineLocationIds.length
-            ? inArray(inventoryItems.locationId, onlineLocationIds)
-            : undefined,
-        ),
-      )
       .where(
         and(
           eq(productVariants.companyId, companyId),
@@ -4009,12 +3954,7 @@ export class ProductsService {
         const variantStockRows = await this.db
           .select({
             variantId: inventoryItems.productVariantId,
-            stock: sql<number>`GREATEST(
-              COALESCE(SUM(${inventoryItems.available}), 0)
-                - COALESCE(SUM(${inventoryItems.reserved}), 0)
-                - COALESCE(SUM(${inventoryItems.safetyStock}), 0),
-              0
-            )`,
+            stock: BEST_SHOP_SELLABLE,
           })
           .from(inventoryItems)
           .where(

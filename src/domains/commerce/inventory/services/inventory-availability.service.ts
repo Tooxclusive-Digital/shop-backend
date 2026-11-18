@@ -14,6 +14,9 @@ import {
   OnlineOriginChoice,
   rankOnlineOrigins,
 } from '../online-origin';
+import { mostFromOneLocation, StockByLocation } from '../best-shop-stock';
+
+type StockLine = { variantId: string; quantity: number };
 
 @Injectable()
 export class InventoryAvailabilityService {
@@ -252,6 +255,82 @@ export class InventoryAvailabilityService {
   }
 
   /**
+   * The most of each variant that one order can take from a single one of
+   * `locationIds`: its sellable stock at the best of them
+   * (best-shop-stock.ts). A bundle counts in whole bundles, its components
+   * all from that one location. Every variant asked about is in the
+   * result, 0 when none of these locations has it.
+   */
+  async mostOneOrderCanTake(
+    companyId: string,
+    variantIds: string[],
+    locationIds: string[],
+  ): Promise<Map<string, number>> {
+    const ids = [...new Set(variantIds.filter(Boolean))];
+    const most = new Map(ids.map((id) => [id, 0]));
+    if (!ids.length || !locationIds.length) return most;
+
+    const components = await this.bundleComponentsByVariant(companyId, ids);
+    const partsOf = (id: string): StockLine[] =>
+      components.get(id) ?? [{ variantId: id, quantity: 1 }];
+    const partIds = [
+      ...new Set(ids.flatMap((id) => partsOf(id).map((p) => p.variantId))),
+    ];
+    if (!partIds.length) return most;
+
+    const rows = await this.db
+      .select({
+        locationId: inventoryItems.locationId,
+        variantId: inventoryItems.productVariantId,
+        available: inventoryItems.available,
+        reserved: inventoryItems.reserved,
+        safetyStock: inventoryItems.safetyStock,
+      })
+      .from(inventoryItems)
+      .where(
+        and(
+          eq(inventoryItems.companyId, companyId),
+          inArray(inventoryItems.locationId, locationIds),
+          inArray(inventoryItems.productVariantId, partIds),
+        ),
+      )
+      .execute();
+
+    const stock: StockByLocation = new Map();
+    for (const r of rows) {
+      const at = stock.get(r.locationId) ?? new Map<string, number>();
+      at.set(
+        r.variantId,
+        Number(r.available ?? 0) -
+          Number(r.reserved ?? 0) -
+          Number(r.safetyStock ?? 0),
+      );
+      stock.set(r.locationId, at);
+    }
+
+    for (const id of ids) {
+      most.set(id, mostFromOneLocation(partsOf(id), stock, locationIds));
+    }
+    return most;
+  }
+
+  /**
+   * The same at this store's online shops: the most one online order can
+   * take of each variant. 0 throughout when no location ships online.
+   */
+  async mostOneOnlineOrderCanTake(
+    companyId: string,
+    storeId: string,
+    variantIds: string[],
+  ): Promise<Map<string, number>> {
+    return this.mostOneOrderCanTake(
+      companyId,
+      variantIds,
+      await this.getOnlineLocationIds(companyId, storeId),
+    );
+  }
+
+  /**
    * Expands any bundle variantIds in `items` into their component
    * {variantId, quantity} pairs. Two extra queries total when at least one
    * bundle is present (regardless of cart size or component count), one
@@ -263,11 +342,45 @@ export class InventoryAvailabilityService {
    */
   async expandBundleItems(
     companyId: string,
-    items: { variantId: string; quantity: number }[],
-  ): Promise<{ variantId: string; quantity: number }[]> {
+    items: StockLine[],
+  ): Promise<StockLine[]> {
     if (!items.length) return items;
 
-    const variantIds = items.map((i) => i.variantId);
+    const components = await this.bundleComponentsByVariant(
+      companyId,
+      items.map((i) => i.variantId),
+    );
+    if (components.size === 0) return items;
+
+    const expanded: StockLine[] = [];
+    for (const item of items) {
+      const parts = components.get(item.variantId);
+      if (!parts) {
+        expanded.push(item);
+        continue;
+      }
+      for (const c of parts) {
+        expanded.push({
+          variantId: c.variantId,
+          quantity: c.quantity * item.quantity,
+        });
+      }
+    }
+
+    return expanded;
+  }
+
+  /**
+   * One unit's components, for each of these variants that is a bundle's
+   * own variant (a bundle with none configured has an empty list). Plain
+   * variants aren't in the map. One query, two when any is a bundle.
+   */
+  private async bundleComponentsByVariant(
+    companyId: string,
+    variantIds: string[],
+  ): Promise<Map<string, StockLine[]>> {
+    const components = new Map<string, StockLine[]>();
+    if (!variantIds.length) return components;
 
     const typeRows = await this.db
       .select({
@@ -285,18 +398,16 @@ export class InventoryAvailabilityService {
       )
       .execute();
 
-    const bundleProductIdByVariant = new Map<string, string>();
+    const variantsByBundle = new Map<string, string[]>();
     for (const r of typeRows) {
-      if (r.productType === 'bundle') {
-        bundleProductIdByVariant.set(r.variantId, r.productId);
-      }
+      if (r.productType !== 'bundle') continue;
+      components.set(r.variantId, []);
+      variantsByBundle.set(r.productId, [
+        ...(variantsByBundle.get(r.productId) ?? []),
+        r.variantId,
+      ]);
     }
-
-    if (bundleProductIdByVariant.size === 0) return items;
-
-    const bundleProductIds = Array.from(
-      new Set(bundleProductIdByVariant.values()),
-    );
+    if (variantsByBundle.size === 0) return components;
 
     const componentRows = await this.db
       .select({
@@ -308,33 +419,19 @@ export class InventoryAvailabilityService {
       .where(
         and(
           eq(bundleItems.companyId, companyId),
-          inArray(bundleItems.bundleProductId, bundleProductIds),
+          inArray(bundleItems.bundleProductId, [...variantsByBundle.keys()]),
         ),
       )
       .execute();
 
-    const componentsByBundle = new Map<string, typeof componentRows>();
     for (const c of componentRows) {
-      const list = componentsByBundle.get(c.bundleProductId);
-      if (list) list.push(c);
-      else componentsByBundle.set(c.bundleProductId, [c]);
-    }
-
-    const expanded: { variantId: string; quantity: number }[] = [];
-    for (const item of items) {
-      const bundleProductId = bundleProductIdByVariant.get(item.variantId);
-      if (!bundleProductId) {
-        expanded.push(item);
-        continue;
-      }
-      for (const c of componentsByBundle.get(bundleProductId) ?? []) {
-        expanded.push({
+      for (const variantId of variantsByBundle.get(c.bundleProductId) ?? []) {
+        components.get(variantId)!.push({
           variantId: c.componentVariantId,
-          quantity: c.quantity * item.quantity,
+          quantity: c.quantity,
         });
       }
     }
-
-    return expanded;
+    return components;
   }
 }

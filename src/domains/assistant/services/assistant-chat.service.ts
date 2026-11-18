@@ -205,6 +205,8 @@ export class AssistantChatService {
       // get_how_to_guide and run_report.
       allowedTools,
       guides: GUIDES,
+      // The admin on the web, or the app: how-to guides differ between them.
+      channel,
       reports: runnableReportsFor(permissions).map(
         ({ key, kind, title, description }) => ({
           key,

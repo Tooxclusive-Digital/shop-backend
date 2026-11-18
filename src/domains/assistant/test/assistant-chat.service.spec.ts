@@ -120,6 +120,8 @@ describe('AssistantChatService (backend side)', () => {
       HOW_TO_GUIDES.map(({ id, title }) => ({ id, title })),
     );
     expect(body.reports).toEqual([]);
+    // Web unless the app said otherwise: how-to guides differ.
+    expect(body.channel).toBe('web');
   });
 
   it('sends the reports a role may run, as run_report lists them', async () => {

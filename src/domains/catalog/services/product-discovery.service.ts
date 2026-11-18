@@ -1,6 +1,7 @@
 // src/modules/catalog/product-discovery.service.ts
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { productBestShopSellable } from 'src/domains/commerce/inventory/best-shop-stock';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -11,7 +12,6 @@ import {
   productReviews,
   productCategories,
   categories,
-  inventoryItems,
   productChannels,
 } from 'src/infrastructure/drizzle/schema';
 import { orders } from 'src/infrastructure/drizzle/schema'; // or wherever you export it
@@ -56,7 +56,7 @@ export class ProductDiscoveryService {
       'catalog',
       'discovery',
       'latest',
-      'v4', // bump when the row shape changes (v4: description added)
+      'v5', // bump when the row shape changes (v5: stock is each variant's best single online shop)
       storeId,
       JSON.stringify({ limit, offset, search }),
     ];
@@ -109,7 +109,7 @@ export class ProductDiscoveryService {
       'catalog',
       'discovery',
       'onSale',
-      'v4', // bump when the row shape changes (v4: description added)
+      'v5', // bump when the row shape changes (v5: stock is each variant's best single online shop)
       storeId,
       JSON.stringify({ limit, offset, search }),
     ];
@@ -198,7 +198,7 @@ export class ProductDiscoveryService {
       'catalog',
       'discovery',
       'bestSellers',
-      'v5', // bump when the row shape changes (v5: category-slug fallback merged in)
+      'v6', // bump when the row shape changes (v6: stock is each variant's best single online shop)
       storeId,
       JSON.stringify({ limit, offset, windowDays }),
     ];
@@ -445,35 +445,16 @@ export class ProductDiscoveryService {
       storeId,
     );
 
-    // Sellable stock per variant is available minus reserved minus the
-    // safety-stock buffer, floored at 0 — same formula the admin inventory
-    // page and the cart's hard-check use (InventoryStockService,
-    // InventoryAvailabilityService.assertAvailable). Summing raw
-    // `available` alone (without subtracting reservations) overstates
-    // stock for anything with pending unfulfilled orders.
+    // Each variant's sellable stock at its best single online shop, added
+    // up per product: an online order ships from one shop, as the cart
+    // checks (best-shop-stock.ts). Sellable is available minus reserved
+    // minus the safety-stock buffer, floored at 0.
     const stockRows = await this.db
       .select({
         productId: productVariants.productId,
-        stock: sql<number>`COALESCE(SUM(
-          GREATEST(
-            COALESCE(${inventoryItems.available}, 0)
-              - COALESCE(${inventoryItems.reserved}, 0)
-              - COALESCE(${inventoryItems.safetyStock}, 0),
-            0
-          )
-        ), 0)`,
+        stock: productBestShopSellable(onlineLocationIds),
       })
       .from(productVariants)
-      .leftJoin(
-        inventoryItems,
-        and(
-          eq(inventoryItems.companyId, companyId),
-          eq(inventoryItems.productVariantId, productVariants.id),
-          onlineLocationIds.length
-            ? inArray(inventoryItems.locationId, onlineLocationIds)
-            : undefined,
-        ),
-      )
       .where(
         and(
           eq(productVariants.companyId, companyId),

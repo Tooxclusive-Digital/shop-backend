@@ -28,10 +28,10 @@ export const AGENT_QUEUE = 'agentQueue';
 
 /**
  * What one AI reply costs, from the company's credits (Tyler, 2026-11-17:
- * every paid plan, metered by credits). Rule replies (greetings, thanks)
- * are free.
+ * every paid plan, metered by credits): 10, the same as AI writing (Tyler,
+ * 2026-11-18). Rule replies (greetings, thanks) are free.
  */
-export const AGENT_REPLY_CREDITS = 2;
+export const AGENT_REPLY_CREDITS = 10;
 
 // A short pause before answering, so a customer typing in bursts gets one
 // reply to all of it. Short: the model takes 2-3 seconds on top.

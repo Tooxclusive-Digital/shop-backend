@@ -15,7 +15,6 @@ import { CustomersModule } from 'src/domains/customers/customers.module';
 import { CartModule } from 'src/domains/commerce/cart/cart.module';
 import { InventoryModule } from 'src/domains/commerce/inventory/inventory.module';
 import { AgentSettingsService } from './services/agent-settings.service';
-import { AgentToolsService } from './services/agent-tools.service';
 import { AgentDataService } from './services/agent-data.service';
 import { AgentCartService } from './services/agent-cart.service';
 import { AgentTryService } from './services/agent-try.service';
@@ -25,7 +24,8 @@ import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module
 
 /**
  * The customer-facing sales agent (Temi until the merchant renames it):
- * its per-store settings and the customer-safe tools shop-ai runs.
+ * its per-store settings and the customer-safe data its tools (in shop-ai)
+ * run on.
  */
 @Module({
   imports: [
@@ -47,7 +47,6 @@ import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module
   providers: [
     AgentSettingsService,
     AgentCartService,
-    AgentToolsService,
     AgentDataService,
     AgentTryService,
     AgentOverviewService,
@@ -57,7 +56,6 @@ import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module
   ],
   exports: [
     AgentSettingsService,
-    AgentToolsService,
     AgentDataService,
     AgentTryService,
     AgentOverviewService,

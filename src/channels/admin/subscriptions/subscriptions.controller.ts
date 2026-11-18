@@ -254,10 +254,27 @@ export class SubscriptionsController extends BaseController {
     return this.topup.getHistory(user.companyId);
   }
 
+  /**
+   * Plan, status, top-ups and invoices for the billing page. Anyone without
+   * subscription.read (every staff role) gets the subscription alone: plan
+   * and status, which /subscriptions/me already gives every member. The
+   * live POS app checks the plan here at sign-in, so a 403 locked every
+   * staff member out of it (2026-11-18).
+   */
   @Get('billing-summary')
-  @SetMetadata('permissions', ['subscription.read'])
-  getBillingSummary(@CurrentUser() user: User) {
-    return this.billingSummary.get(user.companyId);
+  async getBillingSummary(@CurrentUser() user: User) {
+    if (user.permissions?.includes('subscription.read')) {
+      return this.billingSummary.get(user.companyId);
+    }
+    const sub = await this.subscriptions.getWithPlan(user.companyId);
+    const { paystackAuthorizationCode: _card, ...subscription } = (sub ??
+      {}) as Record<string, unknown>;
+    return {
+      subscription: sub ? subscription : null,
+      plans: [],
+      topups: [],
+      invoices: [],
+    };
   }
 }
 

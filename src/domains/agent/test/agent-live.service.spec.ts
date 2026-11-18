@@ -321,6 +321,37 @@ describe('AgentLiveService', () => {
   });
 });
 
+describe('AgentLiveService.shownOnWeb', () => {
+  it('shows the chat when the agent is live and can pay for a reply', async () => {
+    const { service } = setup();
+    expect(
+      await service.shownOnWeb('c1', 's1', { inChat: false }),
+    ).toMatchObject({
+      name: 'Temi',
+    });
+  });
+
+  it("hides it out of credits, so the store's WhatsApp button shows", async () => {
+    const { service } = setup({ balance: AGENT_REPLY_CREDITS - 1 });
+    expect(await service.shownOnWeb('c1', 's1', { inChat: false })).toBeNull();
+  });
+
+  it('keeps it for a visitor already in a chat, out of credits or not', async () => {
+    const { service, credits } = setup({ balance: 0 });
+    expect(
+      await service.shownOnWeb('c1', 's1', { inChat: true }),
+    ).toMatchObject({
+      name: 'Temi',
+    });
+    expect(credits.getBalance).not.toHaveBeenCalled();
+  });
+
+  it("hides it when the agent isn't live, in a chat or not", async () => {
+    const { service } = setup({ agent: null });
+    expect(await service.shownOnWeb('c1', 's1', { inChat: true })).toBeNull();
+  });
+});
+
 describe('historyOf', () => {
   it("is the customer's messages and the shop's replies, without events", () => {
     expect(

@@ -1,6 +1,7 @@
 import {
   AgentCartService,
   cartSummary,
+  lineName,
   type ChatCartScope,
 } from '../services/agent-cart.service';
 
@@ -231,6 +232,19 @@ describe('AgentCartService', () => {
       const { service } = setup({ selects: [[]] });
       expect(await service.link(live, 'https://shop.example')).toBeNull();
     });
+  });
+
+  it('names a line as a person would say it', () => {
+    expect(lineName('Brass arc floor lamp - Brass arc floor lamp')).toBe(
+      'Brass arc floor lamp',
+    );
+    expect(lineName('Round wall mirror - Default Title')).toBe(
+      'Round wall mirror',
+    );
+    expect(lineName('Orthopaedic mattress - 6x6')).toBe(
+      'Orthopaedic mattress - 6x6',
+    );
+    expect(lineName('Scented candle')).toBe('Scented candle');
   });
 
   it('sums the cart in the shop currency', () => {

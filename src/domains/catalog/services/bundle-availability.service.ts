@@ -5,6 +5,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import {
+  BEST_SHOP_SELLABLE,
+  mostFromOneLocation,
+  type StockByLocation,
+} from 'src/domains/commerce/inventory/best-shop-stock';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -72,27 +77,48 @@ export class BundleAvailabilityService {
     return this.inventoryAvailability.getOnlineLocationIds(companyId, storeId);
   }
 
+  /**
+   * How many of each fixed bundle one online order can take: the whole
+   * bundles one of its store's online shops can make up from its own
+   * stock, at the best such shop. An order ships from one shop, and the
+   * cart checks the components there (InventoryAvailabilityService
+   * .assertAvailable), so stock added up across shops promised bundles
+   * that couldn't be sent (best-shop-stock.ts).
+   */
   async getAvailability(
     companyId: string,
     bundleProductIds: string[],
   ): Promise<Record<string, number>> {
     if (bundleProductIds.length === 0) return {};
 
-    // 1) All components for every requested bundle, in one query.
-    const items = await this.db
-      .select({
-        bundleProductId: bundleItems.bundleProductId,
-        componentVariantId: bundleItems.componentVariantId,
-        quantity: bundleItems.quantity,
-      })
-      .from(bundleItems)
-      .where(
-        and(
-          eq(bundleItems.companyId, companyId),
-          inArray(bundleItems.bundleProductId, bundleProductIds),
-        ),
-      )
-      .execute();
+    // 1) All components for every requested bundle, and each bundle's
+    // store, in one round trip.
+    const [items, bundleRows] = await Promise.all([
+      this.db
+        .select({
+          bundleProductId: bundleItems.bundleProductId,
+          componentVariantId: bundleItems.componentVariantId,
+          quantity: bundleItems.quantity,
+        })
+        .from(bundleItems)
+        .where(
+          and(
+            eq(bundleItems.companyId, companyId),
+            inArray(bundleItems.bundleProductId, bundleProductIds),
+          ),
+        )
+        .execute(),
+      this.db
+        .select({ id: products.id, storeId: products.storeId })
+        .from(products)
+        .where(
+          and(
+            eq(products.companyId, companyId),
+            inArray(products.id, bundleProductIds),
+          ),
+        )
+        .execute(),
+    ]);
 
     const result: Record<string, number> = Object.fromEntries(
       bundleProductIds.map((id) => [id, 0]),
@@ -100,33 +126,48 @@ export class BundleAvailabilityService {
 
     if (items.length === 0) return result;
 
+    // 2) The shops each store ships online orders from. A store with none
+    // switched on counts every location, so browsing still works (as
+    // resolveOnlineLocationIds says).
+    const storeByBundle = new Map(bundleRows.map((r) => [r.id, r.storeId]));
+    const shopsByStore = new Map<string | null, string[]>();
+    for (const storeId of new Set(storeByBundle.values())) {
+      shopsByStore.set(
+        storeId ?? null,
+        storeId ? await this.resolveOnlineLocationIds(companyId, storeId) : [],
+      );
+    }
+    const anyLocation = [...shopsByStore.values()].some((ids) => !ids.length);
+    const shopIds = [...new Set([...shopsByStore.values()].flat())];
+
+    // 3) Sellable stock per shop for every component, in one query.
     const componentVariantIds = Array.from(
       new Set(items.map((i) => i.componentVariantId)),
     );
-
-    // 2) Sellable stock for every component variant, summed across
-    // locations, in one query.
     const stockRows = await this.db
       .select({
+        locationId: inventoryItems.locationId,
         productVariantId: inventoryItems.productVariantId,
-        sellable: sql<string>`sum(${inventoryItems.available} - ${inventoryItems.reserved} - ${inventoryItems.safetyStock})`,
+        sellable: sql<number>`${inventoryItems.available} - ${inventoryItems.reserved} - ${inventoryItems.safetyStock}`,
       })
       .from(inventoryItems)
       .where(
         and(
           eq(inventoryItems.companyId, companyId),
           inArray(inventoryItems.productVariantId, componentVariantIds),
+          anyLocation ? undefined : inArray(inventoryItems.locationId, shopIds),
         ),
       )
-      .groupBy(inventoryItems.productVariantId)
       .execute();
 
-    const stockByVariant = new Map<string, number>(
-      stockRows.map((r) => [r.productVariantId, Number(r.sellable ?? 0)]),
-    );
+    const stock: StockByLocation = new Map();
+    for (const r of stockRows) {
+      const at = stock.get(r.locationId) ?? new Map<string, number>();
+      at.set(r.productVariantId, Number(r.sellable ?? 0));
+      stock.set(r.locationId, at);
+    }
 
-    // 3) Group by bundle, then available = min over components of
-    // floor(componentStock / componentQtyPerBundle). O(total item rows).
+    // 4) Per bundle, the best shop's whole bundles.
     const itemsByBundle = new Map<string, typeof items>();
     for (const item of items) {
       const list = itemsByBundle.get(item.bundleProductId);
@@ -137,14 +178,16 @@ export class BundleAvailabilityService {
     for (const bundleProductId of bundleProductIds) {
       const components = itemsByBundle.get(bundleProductId);
       if (!components?.length) continue;
-
-      let available = Infinity;
-      for (const c of components) {
-        const stock = stockByVariant.get(c.componentVariantId) ?? 0;
-        const possible = Math.max(0, Math.floor(stock / c.quantity));
-        available = Math.min(available, possible);
-      }
-      result[bundleProductId] = available === Infinity ? 0 : available;
+      const shops =
+        shopsByStore.get(storeByBundle.get(bundleProductId) ?? null) ?? [];
+      result[bundleProductId] = mostFromOneLocation(
+        components.map((c) => ({
+          variantId: c.componentVariantId,
+          quantity: c.quantity,
+        })),
+        stock,
+        shops.length ? shops : stock.keys(),
+      );
     }
 
     return result;
@@ -374,14 +417,7 @@ export class BundleAvailabilityService {
     const rows = await this.db
       .select({
         variantId: inventoryItems.productVariantId,
-        stock: sql<number>`
-          GREATEST(
-            COALESCE(SUM(${inventoryItems.available}), 0)
-            - COALESCE(SUM(${inventoryItems.reserved}), 0)
-            - COALESCE(SUM(${inventoryItems.safetyStock}), 0),
-            0
-          )
-        `,
+        stock: BEST_SHOP_SELLABLE,
       })
       .from(inventoryItems)
       .where(
@@ -426,14 +462,7 @@ export class BundleAvailabilityService {
     const stockRows = await this.db
       .select({
         variantId: inventoryItems.productVariantId,
-        stock: sql<number>`
-          GREATEST(
-            COALESCE(SUM(${inventoryItems.available}), 0)
-            - COALESCE(SUM(${inventoryItems.reserved}), 0)
-            - COALESCE(SUM(${inventoryItems.safetyStock}), 0),
-            0
-          )
-        `,
+        stock: BEST_SHOP_SELLABLE,
       })
       .from(inventoryItems)
       .where(

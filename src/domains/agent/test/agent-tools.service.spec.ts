@@ -720,14 +720,15 @@ describe('AgentToolsService', () => {
         live,
       );
       expect(soldOut.problems[0]).toMatch(/out of stock/);
-      // Size 42 has 3: 25 is refused, without the count.
+      // Size 42 has 3: 25 is refused, saying the 3 one order can send, so
+      // the customer can take those or ask the team for the rest.
       const tooMany: any = await service.runTool(
         'make_checkout_link',
         { items: [{ product: 'black-sneakers', option: '42', quantity: 25 }] },
         live,
       );
-      expect(tooMany.problems[0]).toMatch(/Not enough .* for 25/);
-      expect(tooMany.problems[0]).not.toMatch(/\b3\b/);
+      expect(tooMany.problems[0]).toMatch(/at most 3 .*, not 25/);
+      expect(tooMany.problems[0]).toMatch(/hand_over \(needs_person\)/);
       expect(chatCart.apply).not.toHaveBeenCalled();
     });
   });

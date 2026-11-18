@@ -7,16 +7,12 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AgentToolsService } from 'src/domains/agent/services/agent-tools.service';
 import {
   AGENT_DATA_NAMES,
   AgentDataService,
   CART_DATA,
 } from 'src/domains/agent/services/agent-data.service';
-import {
-  AGENT_TOOL_NAMES,
-  CART_TOOLS,
-} from 'src/domains/agent/agent-tool-names';
+import { CART_TOOLS } from 'src/domains/agent/agent-tool-names';
 import { sameSecret } from 'src/infrastructure/ai-service/turn-context';
 import {
   verifyConversationContext,
@@ -25,47 +21,21 @@ import {
 import { RunToolDto } from '../assistant/dto/run-tool.dto';
 
 /**
- * shop-ai runs the sales agent's tools here, one call per tool the model
- * asks for. Two locks: the shared AI_SERVICE_KEY, and the conversation
- * context the backend signed when the turn began. The company, store and
- * customer come only from that context, never from the request, so a
- * customer can't talk the agent into another shop's or another customer's
- * data.
+ * The data shop-ai's Temi tools run on: products, delivery, pickup, the
+ * shop, the customer's orders and the chat's cart, with no wording (the
+ * tools themselves are shop-ai's). Two locks: the shared AI_SERVICE_KEY,
+ * and the conversation context the backend signed when the turn began.
+ * The company, store and customer come only from that context, never from
+ * the request, so a customer can't talk the agent into another shop's or
+ * another customer's data.
  */
 @Controller('internal/agent')
 export class InternalAgentController {
   constructor(
-    private readonly tools: AgentToolsService,
     private readonly data: AgentDataService,
     private readonly config: ConfigService,
   ) {}
 
-  @Post('tools/run')
-  @HttpCode(200)
-  run(
-    @Headers('x-internal-key') key: string | undefined,
-    @Headers('x-conversation-context') conversationContext: string | undefined,
-    @Body() dto: RunToolDto,
-  ) {
-    const ctx = this.verify(key, conversationContext);
-
-    if (!AGENT_TOOL_NAMES.includes(dto.name)) {
-      return { error: `Unknown tool: ${dto.name}` };
-    }
-    // Only the turn's tools should come back (shop-ai offers just those),
-    // but a model can name any: checkout links switched off means no cart.
-    if (ctx.tools && !ctx.tools.includes(dto.name)) {
-      return { error: `${dto.name} is switched off for this shop.` };
-    }
-
-    return this.tools.runTool(dto.name, dto.args ?? {}, scopeOf(ctx));
-  }
-
-  /**
-   * The data shop-ai's own Temi tools are built on: products, delivery,
-   * pickup, the shop, the customer's orders and the chat's cart, with no
-   * wording. Same two locks as the tools.
-   */
   @Post('data/run')
   @HttpCode(200)
   runData(

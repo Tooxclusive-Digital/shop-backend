@@ -1,11 +1,12 @@
 import type { AgentSettings } from './input/agent-settings.type';
 
 /**
- * The sales agent's tools, by name: what AgentToolsService runs. How the
- * model reads them (descriptions and parameters) is shop-ai's, in
- * src/domains/agent/agent.tools.ts there: a turn sends only which tools it
- * may use, so changing how a tool is described never needs the backend
- * (Tyler, 2026-11-18). Every one reads only what the shop already shows
+ * The sales agent's tools, by name. The tools themselves are shop-ai's:
+ * their definitions (src/domains/agent/agent.tools.ts there) and how they
+ * run, matching and wording included (src/domains/agent/tools/), on this
+ * backend's agent data (AgentDataService). A turn sends only which tools
+ * it may use, so changing a tool never needs the backend (Tyler,
+ * 2026-11-18). Every one reads only what the shop already shows
  * customers, plus the one customer's own orders; none takes a company,
  * store or customer from the model.
  */

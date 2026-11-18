@@ -51,6 +51,23 @@ export function cartSummary(lines: ChatCartLine[], currency: string) {
   };
 }
 
+/**
+ * A cart line's name as a person would say it. The cart names a line
+ * "product - option", and a product with no options has one option named
+ * like the product (or "Default Title" from a Shopify import): "Brass arc
+ * floor lamp - Brass arc floor lamp" reads as "Brass arc floor lamp".
+ */
+export function lineName(name: string): string {
+  const at = name.lastIndexOf(' - ');
+  if (at < 0) return name;
+  const product = name.slice(0, at);
+  const option = name.slice(at + 3);
+  return option.toLowerCase() === product.toLowerCase() ||
+    /^default( title)?$/i.test(option)
+    ? product
+    : name;
+}
+
 const sameLine = (
   a: { productId: string; variantId: string | null },
   b: { productId: string; variantId: string | null },
@@ -240,7 +257,11 @@ export class AgentCartService {
         and(eq(cartItems.cartId, cartId), eq(cartItems.companyId, companyId)),
       )
       .orderBy(asc(cartItems.createdAt));
-    return rows.map((r) => ({ ...r, unitPrice: Number(r.unitPrice) }));
+    return rows.map((r) => ({
+      ...r,
+      name: lineName(r.name),
+      unitPrice: Number(r.unitPrice),
+    }));
   }
 }
 

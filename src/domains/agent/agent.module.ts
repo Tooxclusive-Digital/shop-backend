@@ -16,6 +16,7 @@ import { CartModule } from 'src/domains/commerce/cart/cart.module';
 import { InventoryModule } from 'src/domains/commerce/inventory/inventory.module';
 import { AgentSettingsService } from './services/agent-settings.service';
 import { AgentToolsService } from './services/agent-tools.service';
+import { AgentCartService } from './services/agent-cart.service';
 import { AgentTryService } from './services/agent-try.service';
 import { AgentOverviewService } from './services/agent-overview.service';
 import { AgentTeachService } from './services/agent-teach.service';
@@ -44,6 +45,7 @@ import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module
   ],
   providers: [
     AgentSettingsService,
+    AgentCartService,
     AgentToolsService,
     AgentTryService,
     AgentOverviewService,

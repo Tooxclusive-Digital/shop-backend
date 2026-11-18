@@ -53,6 +53,7 @@ export class InternalAgentController {
     return this.tools.runTool(dto.name, dto.args ?? {}, {
       companyId: ctx.companyId,
       storeId: ctx.storeId,
+      conversationId: ctx.conversationId,
       customerId: ctx.customerId,
       mode: ctx.mode,
     });

@@ -17,6 +17,7 @@ import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { handoverKindOf, type AgentHandoverKind } from '../agent-tool-schemas';
 import { loadShop, turnBody, type AgentTurnResult } from './agent-turn';
 import { AgentSettingsService } from './agent-settings.service';
+import { AgentCartService } from './agent-cart.service';
 
 export type TryTurnInput = {
   conversationId: string;
@@ -47,6 +48,7 @@ export class AgentTryService {
     private readonly stores: StoresService,
     private readonly ai: AiServiceClient,
     private readonly config: ConfigService,
+    private readonly chatCart: AgentCartService,
   ) {}
 
   async turn(
@@ -67,10 +69,18 @@ export class AgentTryService {
     }
 
     const customerId = input.customerId ?? null;
-    const [customer, prior, shop] = await Promise.all([
+    const scope = {
+      companyId,
+      storeId,
+      conversationId: input.conversationId,
+      customerId,
+      mode: 'try' as const,
+    };
+    const [customer, prior, shop, cart] = await Promise.all([
       customerId ? this.customer(companyId, customerId) : null,
       this.history(companyId, storeId, userId, input.conversationId),
       loadShop(this.db, this.stores, companyId, storeId),
+      this.chatCart.lines(scope),
     ]);
     if (customerId && !customer) {
       throw new NotFoundException('Customer not found');
@@ -98,16 +108,8 @@ export class AgentTryService {
           signedIn: !!customer,
           firstName: customer?.firstName ?? null,
         },
-        conversationContext: signConversationContext(
-          {
-            companyId,
-            storeId,
-            conversationId: input.conversationId,
-            customerId,
-            mode: 'try',
-          },
-          key,
-        ),
+        cart,
+        conversationContext: signConversationContext(scope, key),
       }),
       UNAVAILABLE,
     );

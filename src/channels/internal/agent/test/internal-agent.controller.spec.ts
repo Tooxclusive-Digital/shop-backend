@@ -11,11 +11,13 @@ const config = {
 
 function setup() {
   const runTool = jest.fn(async () => ({ ok: true }));
+  const runData = jest.fn(async () => ({ ok: true }));
   const controller = new InternalAgentController(
     { runTool } as any,
+    { run: runData } as any,
     config as any,
   );
-  return { controller, runTool };
+  return { controller, runTool, runData };
 }
 
 const conversation = (customerId: string | null = 'cust1') =>
@@ -126,6 +128,75 @@ describe('InternalAgentController', () => {
 
     await controller.run(KEY, noCart, { name: 'get_product', args: {} });
     expect(runTool).toHaveBeenCalledTimes(1);
+  });
+
+  describe("data for shop-ai's own tools", () => {
+    const withTools = (tools?: string[]) =>
+      signConversationContext(
+        {
+          companyId: 'c1',
+          storeId: 's1',
+          conversationId: 'conv1',
+          customerId: 'cust1',
+          mode: 'live',
+          ...(tools ? { tools } : {}),
+        },
+        KEY,
+      );
+
+    it('has the same locks as the tools', () => {
+      const { controller } = setup();
+      expect(() =>
+        controller.runData('wrong', withTools(), { name: 'shop' }),
+      ).toThrow(UnauthorizedException);
+      expect(() =>
+        controller.runData(KEY, undefined, { name: 'shop' }),
+      ).toThrow(UnauthorizedException);
+    });
+
+    it('takes the shop and customer from the context, never the arguments', async () => {
+      const { controller, runData } = setup();
+      await controller.runData(KEY, withTools(), {
+        name: 'orders.mine',
+        args: { customerId: 'cust2' },
+      });
+      expect(runData).toHaveBeenCalledWith(
+        'orders.mine',
+        { customerId: 'cust2' },
+        {
+          companyId: 'c1',
+          storeId: 's1',
+          conversationId: 'conv1',
+          customerId: 'cust1',
+          mode: 'live',
+        },
+      );
+    });
+
+    it("won't read data it doesn't have", async () => {
+      const { controller, runData } = setup();
+      expect(
+        await controller.runData(KEY, withTools(), { name: 'orders.all' }),
+      ).toEqual({ error: 'Unknown data: orders.all' });
+      expect(runData).not.toHaveBeenCalled();
+    });
+
+    it('keeps the cart from a turn with no cart tools (checkout links off)', async () => {
+      const { controller, runData } = setup();
+      const noCart = withTools(['search_products', 'hand_over']);
+      expect(
+        await controller.runData(KEY, noCart, { name: 'cart.set', args: {} }),
+      ).toEqual({ error: 'The cart is switched off for this shop.' });
+      expect(runData).not.toHaveBeenCalled();
+
+      await controller.runData(KEY, noCart, { name: 'products.search' });
+      await controller.runData(KEY, withTools(['update_cart']), {
+        name: 'cart.set',
+      });
+      // A context from before tools were carried has every tool.
+      await controller.runData(KEY, withTools(), { name: 'cart.link' });
+      expect(runData).toHaveBeenCalledTimes(3);
+    });
   });
 
   it('runs any of its tools for a context signed before tools were carried', async () => {

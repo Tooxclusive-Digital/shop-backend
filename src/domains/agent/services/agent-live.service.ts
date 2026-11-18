@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { whereAmI } from '../where-am-i';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { and, eq, gte, ne, sql } from 'drizzle-orm';
@@ -158,7 +159,7 @@ export class AgentLiveService {
     if (!key) {
       // A server set-up problem, not the customer's: they still hear back.
       this.logger.error(
-        'AI_SERVICE_KEY is not set: the chat goes to the team unanswered',
+        `AI_SERVICE_KEY is not set on ${whereAmI()}: the chat goes to the team unanswered`,
       );
       await this.passToTeam(
         conversation,

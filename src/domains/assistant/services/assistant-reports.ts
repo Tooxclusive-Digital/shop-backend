@@ -45,35 +45,20 @@ export function runnableReportsFor(
 }
 
 /**
- * A report as the model gets it: titled, with its period, columns, the
- * first rows (each name linked where the report links it), the row count
- * and the totals, and the page that shows all of it.
+ * A report as it ran: the first rows up to the limit (each with the ids its
+ * linked names need), every row counted, the columns with their links and
+ * money flags, the totals and the report's own empty message. shop-ai lays
+ * it out for the model (its shapeReport): names as markdown links, the
+ * empty note, the page that shows all of it.
  */
-export function shapeReport(
+export function rawReport(
   definition: ReportDefinition,
   data: ReportData,
   limit: number,
 ) {
-  const linked = data.columns.filter((c) => c.linkTo);
-  const rows = data.rows.slice(0, limit).map((row) => {
-    const out: Record<string, unknown> = { ...row };
-    // Linked names arrive as whole markdown links, so the model copies
-    // them rather than pairing names with ids itself (it once gave an
-    // unlinked name the next row's link).
-    for (const column of linked) {
-      const { hrefBase, idField } = column.linkTo!;
-      const id = row[idField];
-      delete out[idField];
-      if (id && row[column.field]) {
-        out[column.field] = `[${String(row[column.field])}](${hrefBase}/${id})`;
-      }
-    }
-    return out;
-  });
-
   return {
-    report: definition.title,
     key: definition.key,
+    title: definition.title,
     basis: definition.basis ?? null,
     period: data.period ?? null,
     asOf: data.asOf ?? null,
@@ -81,17 +66,15 @@ export function shapeReport(
       field: c.field,
       title: c.title,
       ...(c.money ? { money: true } : {}),
+      ...(c.linkTo
+        ? {
+            linkTo: { hrefBase: c.linkTo.hrefBase, idField: c.linkTo.idField },
+          }
+        : {}),
     })),
-    rows,
+    rows: data.rows.slice(0, limit),
     rowCount: data.rows.length,
-    truncated: data.rows.length > rows.length,
     totals: data.totals ?? null,
-    ...(data.rows.length
-      ? {}
-      : {
-          empty: data.emptyMessage ?? 'Nothing in this report for the period.',
-        }),
-    // A relative admin path: link it as [title](link), never a full URL.
-    link: `/reports/${definition.key}`,
+    emptyMessage: data.emptyMessage ?? null,
   };
 }

@@ -23,7 +23,7 @@ import {
   REPORT_RANGES,
   REPORT_ROWS_DEFAULT,
   REPORT_ROWS_MAX,
-  shapeReport,
+  rawReport,
 } from './assistant-reports';
 import { ReportRunnerService } from 'src/domains/reports/services/report-runner.service';
 import { canRunReport, findReport } from 'src/domains/reports/report-registry';
@@ -184,8 +184,9 @@ export class AssistantToolsService {
       storeId: scope.storeId,
       locationId,
     });
+    // As it ran: shop-ai lays it out for the model.
     return {
-      ...shapeReport(definition, data, limit),
+      rawReport: rawReport(definition, data, limit),
       ...(locationNote ? { note: locationNote } : {}),
     };
   }

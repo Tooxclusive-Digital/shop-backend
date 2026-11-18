@@ -724,4 +724,40 @@ describe('pickVariant', () => {
     expect(pickVariant(dresses, 'red')).toBeNull();
     expect(pickVariant(dresses, 'M')).toBeNull();
   });
+
+  it('picks the most specific size when one name holds another', () => {
+    const mattress = [
+      'Twin',
+      'Twin XL',
+      'Full',
+      'Queen',
+      'King',
+      'Cal King',
+      'Grand King',
+      'US King',
+      'UK King',
+    ].map((size) => v(size.toLowerCase().replace(' ', '-'), ['Size', size]));
+    expect(pickVariant(mattress, 'Grand King')?.id).toBe('grand-king');
+    expect(pickVariant(mattress, 'the grand king size')?.id).toBe('grand-king');
+    expect(pickVariant(mattress, 'Cal King')?.id).toBe('cal-king');
+    expect(pickVariant(mattress, 'US King')?.id).toBe('us-king');
+    expect(pickVariant(mattress, 'King')?.id).toBe('king');
+    expect(pickVariant(mattress, 'Twin XL')?.id).toBe('twin-xl');
+    expect(pickVariant(mattress, 'twin')?.id).toBe('twin');
+  });
+
+  it('takes a shorter name for one option, never for two', () => {
+    const duvet = [
+      v('twin', ['Size', 'Twin']),
+      v('fq', ['Size', 'Full/Queen']),
+      v('king', ['Size', 'King']),
+    ];
+    expect(pickVariant(duvet, 'Full')?.id).toBe('fq');
+    expect(pickVariant(duvet, 'queen')?.id).toBe('fq');
+    const two = [
+      v('fq', ['Size', 'Full/Queen']),
+      v('qk', ['Size', 'Queen/King']),
+    ];
+    expect(pickVariant(two, 'queen')).toBeNull();
+  });
 });

@@ -991,17 +991,32 @@ export function pickVariant(
     .map((v) => {
       const values = v.attributes.map((a) => normalise(a.option));
       const hits = values.filter((value) => containsPhrase(words, value));
-      return { v, hits: hits.length, all: hits.length === values.length };
+      return {
+        v,
+        hits: hits.length,
+        all: hits.length === values.length,
+        // How much of what was asked the option's names cover, so "grand
+        // king" is Grand King, not King, and "twin xl" is Twin XL.
+        covered: hits.reduce((n, value) => n + value.trim().length, 0),
+      };
     })
     .filter((s) => s.hits > 0);
-  if (!scored.length) return null;
-  // Every option named beats some; a tie between full matches is ambiguous.
-  const full = scored.filter((s) => s.all);
-  if (full.length === 1) return full[0].v;
-  if (full.length > 1) return null;
-  const best = Math.max(...scored.map((s) => s.hits));
-  const top = scored.filter((s) => s.hits === best);
-  return top.length === 1 ? top[0].v : null;
+  if (scored.length) {
+    // Every option named beats some; then the most specific wins, and a
+    // tie is ambiguous.
+    const full = scored.filter((s) => s.all);
+    const best = Math.max(...scored.map((s) => s.hits));
+    const pool = full.length ? full : scored.filter((s) => s.hits === best);
+    const most = Math.max(...pool.map((s) => s.covered));
+    const top = pool.filter((s) => s.covered === most);
+    return top.length === 1 ? top[0].v : null;
+  }
+  // No option named whole: a shorter name for exactly one of them ("Full"
+  // for a "Full/Queen" size).
+  const within = variants.filter((v) =>
+    v.attributes.some((a) => containsPhrase(normalise(a.option), words)),
+  );
+  return within.length === 1 ? within[0] : null;
 }
 
 function normalise(s: string): string {

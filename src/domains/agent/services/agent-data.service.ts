@@ -54,7 +54,8 @@ export const AGENT_DATA_NAMES: readonly string[] = [
 ];
 export const CART_DATA = new Set(['cart.lines', 'cart.set', 'cart.link']);
 
-const MAX_TERMS = 6;
+// The phrase as typed, then up to four words and what shops call them.
+const MAX_TERMS = 10;
 const MAX_SLUGS = 40;
 const MAX_CART_ITEMS = 10;
 
@@ -334,11 +335,12 @@ export class AgentDataService {
         label: customerPaymentMethodLabel(m.method),
         ...(m.bankDetails
           ? {
+              // As stored: a detail left out stays out.
               bankDetails: {
-                bankName: m.bankDetails.bankName ?? null,
-                accountName: m.bankDetails.accountName ?? null,
-                accountNumber: m.bankDetails.accountNumber ?? null,
-                instructions: m.bankDetails.instructions || null,
+                bankName: m.bankDetails.bankName,
+                accountName: m.bankDetails.accountName,
+                accountNumber: m.bankDetails.accountNumber,
+                instructions: m.bankDetails.instructions,
               },
             }
           : {}),

@@ -4,9 +4,11 @@ jest.mock('nanoid', () => ({ nanoid: () => 'testref1' }));
 import {
   AssistantRecordsService,
   RECORD_TOOL_PERMISSIONS,
-  RECORD_TOOL_SCHEMAS,
 } from 'src/domains/assistant/services/assistant-records.service';
-import { canUseTool } from 'src/domains/assistant/services/assistant-tool-access';
+import {
+  ASSISTANT_TOOL_NAMES,
+  canUseTool,
+} from 'src/domains/assistant/services/assistant-tool-access';
 
 const COMPANY = 'company-1';
 const STORE = 'store-1';
@@ -384,12 +386,11 @@ describe('AssistantRecordsService', () => {
     expect(result.total).toEqual({ orders: 7, revenue: 630000 });
   });
 
-  it('gives every record tool a page permission (or none) and a schema', () => {
-    const names = RECORD_TOOL_SCHEMAS.map((t) =>
-      t.type === 'function' ? t.function.name : '',
-    );
-    expect(names.sort()).toEqual(Object.keys(RECORD_TOOL_PERMISSIONS).sort());
+  // Their definitions are shop-ai's; here each is a tool the assistant may
+  // be given, behind its page's permission.
+  it('gives every record tool a page permission (or none)', () => {
     for (const [name, permission] of Object.entries(RECORD_TOOL_PERMISSIONS)) {
+      expect(ASSISTANT_TOOL_NAMES).toContain(name);
       expect(canUseTool(name, permission ? [permission] : [])).toBe(true);
       if (permission) expect(canUseTool(name, [])).toBe(false);
     }

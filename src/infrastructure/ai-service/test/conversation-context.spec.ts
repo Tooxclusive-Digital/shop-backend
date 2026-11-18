@@ -28,6 +28,25 @@ describe('conversation context', () => {
     expect(verifyConversationContext(token, KEY)?.customerId).toBeNull();
   });
 
+  it('carries the tools the turn may use', () => {
+    const token = signConversationContext(
+      { ...ctx, tools: ['search_products', 'hand_over'] },
+      KEY,
+    );
+    expect(verifyConversationContext(token, KEY)?.tools).toEqual([
+      'search_products',
+      'hand_over',
+    ]);
+  });
+
+  it('refuses tools that are not a list of names', () => {
+    const token = signConversationContext(
+      { ...ctx, tools: 'all' as unknown as string[] },
+      KEY,
+    );
+    expect(verifyConversationContext(token, KEY)).toBeNull();
+  });
+
   it('refuses a context signed with another key', () => {
     const token = signConversationContext(ctx, 'other-key');
     expect(verifyConversationContext(token, KEY)).toBeNull();

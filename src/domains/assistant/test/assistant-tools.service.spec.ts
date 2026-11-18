@@ -4,10 +4,7 @@ jest.mock('nanoid', () => ({ nanoid: () => 'testref1' }));
 /// <reference types="jest" />
 import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
 import { Test, TestingModule } from '@nestjs/testing';
-import {
-  AssistantToolsService,
-  ASSISTANT_TOOL_SCHEMAS,
-} from 'src/domains/assistant/services/assistant-tools.service';
+import { AssistantToolsService } from 'src/domains/assistant/services/assistant-tools.service';
 import { HOW_TO_GUIDES } from 'src/domains/assistant/data/how-to-guides';
 import { DashboardCommerceAnalyticsService } from 'src/domains/analytics/services/dashboard-commerce-analytics.service';
 import { DashboardExtendedAnalyticsService } from 'src/domains/analytics/services/dashboard-extended-analytics.service';
@@ -1327,30 +1324,6 @@ describe('AssistantToolsService', () => {
         expect(String((result.steps as string[])[0])).toContain(
           'SalesCenta POS app',
         );
-      });
-
-      it('lists every guide id and title in the tool schema', () => {
-        const schema = ASSISTANT_TOOL_SCHEMAS.find(
-          (t) =>
-            t.type === 'function' && t.function.name === 'get_how_to_guide',
-        );
-        const fn = (
-          schema as { function: { description?: string; parameters?: unknown } }
-        ).function;
-        const params = fn.parameters as {
-          properties: { guide: { enum: string[] } };
-          required?: string[];
-        };
-        // Every guide, plus an explicit "none" when nothing fits; the
-        // choice is required, so the model can't send only a topic.
-        expect(params.properties.guide.enum).toEqual([
-          ...HOW_TO_GUIDES.map((g) => g.id),
-          'none',
-        ]);
-        expect(params.required).toEqual(['guide']);
-        for (const g of HOW_TO_GUIDES) {
-          expect(fn.description).toContain(`${g.id}: ${g.title}`);
-        }
       });
 
       it('keeps guide ids unique and every guide complete', () => {

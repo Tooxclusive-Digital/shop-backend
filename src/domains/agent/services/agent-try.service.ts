@@ -14,7 +14,11 @@ import { agentLogs, customers } from 'src/infrastructure/drizzle/schema';
 import { AiServiceClient } from 'src/infrastructure/ai-service/ai-service.client';
 import { signConversationContext } from 'src/infrastructure/ai-service/conversation-context';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
-import { handoverKindOf, type AgentHandoverKind } from '../agent-tool-schemas';
+import {
+  allowedAgentTools,
+  handoverKindOf,
+  type AgentHandoverKind,
+} from '../agent-tool-names';
 import { loadShop, turnBody, type AgentTurnResult } from './agent-turn';
 import { AgentSettingsService } from './agent-settings.service';
 import { AgentCartService } from './agent-cart.service';
@@ -109,7 +113,10 @@ export class AgentTryService {
           firstName: customer?.firstName ?? null,
         },
         cart,
-        conversationContext: signConversationContext(scope, key),
+        conversationContext: signConversationContext(
+          { ...scope, tools: allowedAgentTools(agent) },
+          key,
+        ),
       }),
       UNAVAILABLE,
     );

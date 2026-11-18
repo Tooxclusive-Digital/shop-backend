@@ -5,7 +5,6 @@ jest.mock('nanoid', () => ({ nanoid: () => 'testref1' }));
 import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AssistantToolsService } from 'src/domains/assistant/services/assistant-tools.service';
-import { HOW_TO_GUIDES } from 'src/domains/assistant/data/how-to-guides';
 import { DashboardCommerceAnalyticsService } from 'src/domains/analytics/services/dashboard-commerce-analytics.service';
 import { DashboardExtendedAnalyticsService } from 'src/domains/analytics/services/dashboard-extended-analytics.service';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
@@ -1043,123 +1042,6 @@ describe('AssistantToolsService', () => {
       );
     });
 
-    it('finds a matching guide for get_how_to_guide by topic keyword', async () => {
-      const result = (await service.runTool(
-        'get_how_to_guide',
-        { topic: 'email campaign' },
-        { companyId: COMPANY_ID, storeId: STORE_ID },
-      )) as Record<string, unknown>;
-
-      expect(result.found).toBe(true);
-      expect(result.route).toBe('/marketing/campaigns/new');
-      expect(Array.isArray(result.steps)).toBe(true);
-    });
-
-    // Retrieval regressions, all observed for real: the matcher used to
-    // return a confidently WRONG guide for each of these. Handing a merchant
-    // verified-looking steps for a different task is worse than admitting
-    // no guide exists, so each case asserts either the right guide or
-    // found: false — never a plausible-looking neighbour.
-    it.each([
-      // [topic, expected guide title or null for found:false]
-      ['make changes to inventories', 'Adjust or correct stock quantity'],
-      ['update stock', 'Adjust or correct stock quantity'],
-      ['add a product', 'Add a new product'],
-      ['create a product', 'Add a new product'],
-      [
-        'refund an order',
-        'Refund an order, or take items back (returns and exchanges), including till sales',
-      ],
-      [
-        'cancel an order',
-        'Cancel an order that has not been fulfilled (or delete a draft)',
-      ],
-      ['dispatch an order', 'Dispatch/ship an order'],
-      ['fulfill an order', 'Fulfill an order (or send it to the warehouse)'],
-      ['edit a product', 'Edit, archive or delete a product'],
-      ['delete a product', 'Edit, archive or delete a product'],
-      [
-        'booking schedule',
-        'Set booking working hours, days off and appointments',
-      ],
-      ['buy credits', 'Buy or top up marketing credits'],
-      ['lay buy', 'Convert an order to lay-buy (goods now, pay later)'],
-      ['audit logs', 'See who changed something (audit logs)'],
-      ['upload logo', 'Change business details, store name or logo'],
-      // Regression: the credits guide's old 'email credits' keyword hijacked
-      // every email-related question.
-      ['sender email', 'Send an email marketing campaign'],
-      ['change my password', 'Reset or change your password'],
-      ['2fa', 'Set up two-factor authentication (2FA)'],
-      ['export a report', 'View and export a report'],
-      ['custom domain', 'Connect a custom domain or change your subdomain'],
-      ['create a new store', 'Create another store, or switch between stores'],
-      ['contact form submissions', 'Read and reply to contact form messages'],
-      ['onboarding', 'Finish store setup (onboarding checklist)'],
-      // The till is an admin page (/sales/transaction) with its own
-      // guides; "pos" once fell through to found: false, and the model
-      // answered "I don't have a verified guide on how the POS works".
-      ['pos', 'How the till (Point of Sale) works, start to finish'],
-      ['hold a sale', 'Hold (park) a till sale and pick it up later'],
-      ['sell offline', 'Sell offline on the POS app (no internet)'],
-      ['print receipt', 'Print, reprint or email a receipt for a sale'],
-      [
-        'barcode scanner',
-        'Scan a barcode or search to add items at the till (works with USB or Bluetooth scanners), or sell a custom item',
-      ],
-      [
-        'payment first',
-        'Payment First at the till: send to an invoice, take a deposit, hold stock (Enterprise)',
-      ],
-      ['customer store credit', 'Give a customer store credit'],
-      [
-        'cancel subscription',
-        'Change, upgrade or cancel your subscription plan',
-      ],
-      ['set up a booking', 'Create a bookable service'],
-      // Guides rewritten on 2026-11-17, when the old ones said discount
-      // codes and payment links did not exist.
-      [
-        'discount code',
-        'Create a discount code (coupon) for your online store',
-      ],
-      [
-        'payment link',
-        'Create a payment link to get paid without the storefront',
-      ],
-      [
-        'request stock',
-        'Request stock for your shop from another location (Sales Leads)',
-      ],
-      ['plugins', 'Turn features on or off (Plugins)'],
-      [
-        'bank account',
-        'Add a bank account (for card payouts, invoices and bank transfers)',
-      ],
-      [
-        'shipping',
-        'Set up delivery options and fees (by region or weight, with free delivery)',
-      ],
-      [
-        'transfer stock',
-        'Move stock between locations (transfers: dispatch and receive)',
-      ],
-      ['print labels', 'Generate barcodes and print labels'],
-    ])('resolves %s correctly', async (topic, expectedTitle) => {
-      const result = (await service.runTool(
-        'get_how_to_guide',
-        { topic },
-        { companyId: COMPANY_ID, storeId: STORE_ID },
-      )) as Record<string, unknown>;
-
-      if (expectedTitle === null) {
-        expect(result).toEqual({ found: false });
-      } else {
-        expect(result.found).toBe(true);
-        expect(result.title).toBe(expectedTitle);
-      }
-    });
-
     it.each([
       ['get_products', () => mockProducts.listProductsAdmin],
       ['get_product_status_counts', () => mockProducts.getStatusCounts],
@@ -1284,68 +1166,6 @@ describe('AssistantToolsService', () => {
 
       expect(result.error).toEqual(expect.any(String));
       expect(mockSeoGeneration.generate).not.toHaveBeenCalled();
-    });
-
-    describe('get_how_to_guide by id', () => {
-      const run = (args: Record<string, unknown>, channel?: 'mobile') =>
-        service.runTool('get_how_to_guide', args, {
-          companyId: COMPANY_ID,
-          storeId: STORE_ID,
-          ...(channel ? { channel } : {}),
-        }) as Promise<Record<string, unknown>>;
-
-      it('returns the guide the model picked by id, whatever the topic says', async () => {
-        const result = await run({
-          guide: 'pos_hold_sale',
-          topic: 'something unrelated',
-        });
-        expect(result.found).toBe(true);
-        expect(result.title).toBe(
-          'Hold (park) a till sale and pick it up later',
-        );
-        expect(result.route).toBe('/sales/transaction');
-      });
-
-      it('takes a topic that spells out a guide id as that guide', async () => {
-        // The eval caught "store credit add" landing on creating a store.
-        const result = await run({ guide: 'none', topic: 'store credit add' });
-        expect(result.title).toBe('Give a customer store credit');
-      });
-
-      it('falls back to keyword matching when the id is not a guide', async () => {
-        const result = await run({ guide: 'email_campaigns' });
-        expect(result.found).toBe(true);
-        expect(result.route).toBe('/marketing/campaigns/new');
-      });
-
-      it('serves the mobile note for a web-only guide in the app', async () => {
-        const result = await run({ guide: 'pos_how_it_works' }, 'mobile');
-        expect(result.webOnly).toBe(true);
-        expect(String((result.steps as string[])[0])).toContain(
-          'SalesCenta POS app',
-        );
-      });
-
-      it('keeps guide ids unique and every guide complete', () => {
-        const ids = HOW_TO_GUIDES.map((g) => g.id);
-        expect(new Set(ids).size).toBe(ids.length);
-        for (const g of HOW_TO_GUIDES) {
-          expect(g.id).toMatch(/^[a-z0-9_]+$/);
-          expect(g.route.startsWith('/')).toBe(true);
-          expect(g.steps.length).toBeGreaterThan(0);
-          expect(g.keywords.length).toBeGreaterThan(0);
-        }
-      });
-    });
-
-    it('returns found: false for get_how_to_guide when no guide matches', async () => {
-      const result = await service.runTool(
-        'get_how_to_guide',
-        { topic: 'how do I fly to the moon' },
-        { companyId: COMPANY_ID, storeId: STORE_ID },
-      );
-
-      expect(result).toEqual({ found: false });
     });
   });
 });

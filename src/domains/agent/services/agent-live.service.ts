@@ -22,6 +22,7 @@ import type { AgentSettings } from '../input/agent-settings.type';
 import { AgentSettingsService } from './agent-settings.service';
 import { AgentCartService } from './agent-cart.service';
 import { handoverKindFor } from './agent-try.service';
+import { allowedAgentTools } from '../agent-tool-names';
 import { loadShop, turnBody, type AgentTurnResult } from './agent-turn';
 
 export const AGENT_QUEUE = 'agentQueue';
@@ -218,7 +219,10 @@ export class AgentLiveService {
             firstName: customer?.firstName ?? null,
           },
           cart,
-          conversationContext: signConversationContext(scope, key),
+          conversationContext: signConversationContext(
+            { ...scope, tools: allowedAgentTools(agent) },
+            key,
+          ),
         }),
         'The assistant is not available right now.',
       );

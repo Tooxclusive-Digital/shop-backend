@@ -4,7 +4,7 @@ import {
   AgentTryService,
   handoverKindFor,
 } from '../services/agent-try.service';
-import { AGENT_TOOL_SCHEMAS } from '../agent-tool-schemas';
+import { AGENT_TOOL_NAMES } from '../agent-tool-names';
 import { verifyConversationContext } from 'src/infrastructure/ai-service/conversation-context';
 
 const KEY = 'shared-key';
@@ -164,7 +164,9 @@ describe('AgentTryService', () => {
       // Nothing chosen yet.
       cart: null,
     });
-    expect(body.tools).toEqual(AGENT_TOOL_SCHEMAS);
+    // Which tools it may use; shop-ai has their definitions.
+    expect(body.allowedTools).toEqual([...AGENT_TOOL_NAMES]);
+    expect(body).not.toHaveProperty('tools');
     expect(
       verifyConversationContext(body.conversationContext, KEY),
     ).toMatchObject({
@@ -173,6 +175,7 @@ describe('AgentTryService', () => {
       conversationId: CONV,
       customerId: null,
       mode: 'try',
+      tools: [...AGENT_TOOL_NAMES],
     });
 
     expect(inserted[0]).toMatchObject({
@@ -226,10 +229,14 @@ describe('AgentTryService', () => {
       message: 'hi',
     });
     const body = (post.mock.calls[0] as unknown as [string, any])[1];
-    const names = body.tools.map((t: any) => t.function.name);
-    expect(names).not.toContain('make_checkout_link');
-    expect(names).not.toContain('update_cart');
-    expect(names).toContain('search_products');
+    const signed = verifyConversationContext(body.conversationContext, KEY);
+    // Neither offered nor runnable: the context's tools are checked on
+    // every tool call.
+    for (const names of [body.allowedTools, signed?.tools]) {
+      expect(names).not.toContain('make_checkout_link');
+      expect(names).not.toContain('update_cart');
+      expect(names).toContain('search_products');
+    }
   });
 
   it("shows the model the chat's cart, kept in try mode", async () => {

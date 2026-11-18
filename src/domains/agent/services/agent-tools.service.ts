@@ -1,10 +1,8 @@
 import { HttpException, Inject, Injectable, Logger } from '@nestjs/common';
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import { randomBytes } from 'node:crypto';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
-  carts,
   customers as customersTable,
   inventoryItems,
   orderItems,
@@ -24,9 +22,15 @@ import { PaymentMethodsService } from 'src/domains/billing/payment/services/paym
 import { customerPaymentMethodLabel } from 'src/domains/billing/payment/payment-method-label';
 import { StorefrontConfigService } from 'src/domains/storefront-config/services/storefront-config.service';
 import { CustomersService } from 'src/domains/customers/customers.service';
-import { CartService } from 'src/domains/commerce/cart/cart.service';
+import {
+  AgentCartService,
+  cartSummary,
+  type ChatCartChange,
+  type ChatCartLine,
+  type ChatCartScope,
+} from './agent-cart.service';
 import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
-import { formatAmount } from 'src/domains/notification/email/templates/format';
+import { money } from '../money';
 import { AgentSettingsService } from './agent-settings.service';
 import { handoverKindOf } from '../agent-tool-schemas';
 import { stateFor } from '../nigeria-places';
@@ -35,17 +39,8 @@ import { stateFor } from '../nigeria-places';
  * Who the agent is talking to, from the signed conversation context: never
  * from the model's arguments.
  */
-export type AgentToolScope = {
-  companyId: string;
-  storeId: string;
-  /** Null is a guest. */
-  customerId: string | null;
-  /** 'try' writes nothing a real customer would see. */
-  mode: 'try' | 'live';
-};
+export type AgentToolScope = ChatCartScope;
 
-// The same window as the abandoned-cart reminder's link.
-const CHECKOUT_LINK_TTL_MS = 48 * 60 * 60 * 1000;
 const MAX_CHECKOUT_ITEMS = 10;
 /** Where a checkout link goes in a Try reply; no cart is made in Try. */
 export const TRY_CHECKOUT_LINK = '[checkout link]';
@@ -81,7 +76,7 @@ export class AgentToolsService {
     private readonly paymentMethods: PaymentMethodsService,
     private readonly storefrontConfig: StorefrontConfigService,
     private readonly customers: CustomersService,
-    private readonly carts: CartService,
+    private readonly chatCart: AgentCartService,
     private readonly inventory: InventoryAvailabilityService,
     private readonly settings: AgentSettingsService,
   ) {}
@@ -111,6 +106,8 @@ export class AgentToolsService {
           return await this.myOrders(args, scope);
         case 'get_order_status':
           return await this.orderStatus(args, scope);
+        case 'update_cart':
+          return await this.updateCart(args, scope);
         case 'make_checkout_link':
           return await this.checkoutLink(args, scope);
         case 'hand_over':
@@ -345,7 +342,7 @@ export class AgentToolsService {
               ? money(o.price, currency)
               : 'Free',
         ...(o.freeShippingThreshold != null
-          ? { freeOver: money(o.freeShippingThreshold, currency) }
+          ? { freeDelivery: freeFrom(o.freeShippingThreshold, currency) }
           : {}),
       })),
     };
@@ -447,7 +444,7 @@ export class AgentToolsService {
                     ? money(o.price, currency)
                     : 'Free',
               ...(o.freeShippingThreshold != null
-                ? { freeOver: money(o.freeShippingThreshold, currency) }
+                ? { freeDelivery: freeFrom(o.freeShippingThreshold, currency) }
                 : {}),
             })),
           }
@@ -569,25 +566,86 @@ export class AgentToolsService {
     };
   }
 
-  private async checkoutLink(
+  /**
+   * The customer chose something: it's kept in the chat's cart, with no
+   * link yet. Each item's quantity is set as given (0 takes it out); the
+   * rest of the cart stays.
+   */
+  private async updateCart(
     args: Record<string, unknown>,
     scope: AgentToolScope,
   ) {
     const asked = Array.isArray(args.items) ? args.items : [];
     if (!asked.length) return { error: 'Which items?' };
-    if (asked.length > MAX_CHECKOUT_ITEMS) {
-      return { error: `At most ${MAX_CHECKOUT_ITEMS} items in one link.` };
+    const currency = await this.products.getStoreCurrency(scope.storeId);
+    const resolved = await this.resolveItems(asked, scope);
+    if ('error' in resolved) return resolved;
+    const lines = await this.chatCart.apply(scope, resolved.changes, currency);
+    return cartSummary(lines, currency);
+  }
+
+  /**
+   * The link that opens the chat's cart on the shop's website, with
+   * everything in it. Items given are set first, as update_cart does.
+   */
+  private async checkoutLink(
+    args: Record<string, unknown>,
+    scope: AgentToolScope,
+  ) {
+    const asked = Array.isArray(args.items) ? args.items : [];
+    const currency = await this.products.getStoreCurrency(scope.storeId);
+    const base = scope.mode === 'try' ? null : await this.storeUrl(scope);
+    if (scope.mode === 'live' && !base) {
+      return {
+        error:
+          "The shop has no website address yet, so there's nowhere to send a checkout link.",
+      };
     }
 
-    const currency = await this.products.getStoreCurrency(scope.storeId);
-    const lines: Array<{
-      productId: string;
-      slug: string;
-      variantId: string;
-      name: string;
-      quantity: number;
-      unitPrice: number;
-    }> = [];
+    let lines: ChatCartLine[];
+    if (asked.length) {
+      const resolved = await this.resolveItems(asked, scope);
+      if ('error' in resolved) return resolved;
+      lines = await this.chatCart.apply(scope, resolved.changes, currency);
+    } else {
+      lines = await this.chatCart.lines(scope);
+    }
+    if (!lines.length) {
+      return {
+        error: 'Nothing has been chosen in this chat yet. Which items?',
+      };
+    }
+
+    const summary = {
+      ...cartSummary(lines, currency),
+      note: 'Delivery is added at checkout.',
+    };
+    // Trying it in the admin makes no cart: a placeholder stands where the
+    // link goes, so the reply reads exactly as a customer would get it.
+    if (scope.mode === 'try') {
+      return { ...summary, link: TRY_CHECKOUT_LINK };
+    }
+    // The abandoned-cart reminder's link: it restores the chat's cart on
+    // the shop's own website.
+    const link = await this.chatCart.link(scope, base as string);
+    return link ? { ...summary, link } : { error: 'Which items?' };
+  }
+
+  /**
+   * The products and options the model named, as cart lines: each found,
+   * its option chosen, in stock and with enough of it. Any problem and
+   * nothing changes: the model sorts it out with the customer first.
+   */
+  private async resolveItems(
+    asked: unknown[],
+    scope: AgentToolScope,
+  ): Promise<
+    { changes: ChatCartChange[] } | { error: string; problems?: string[] }
+  > {
+    if (asked.length > MAX_CHECKOUT_ITEMS) {
+      return { error: `At most ${MAX_CHECKOUT_ITEMS} items at a time.` };
+    }
+    const changes: ChatCartChange[] = [];
     const problems: string[] = [];
 
     for (const raw of asked as Array<Record<string, unknown>>) {
@@ -618,28 +676,28 @@ export class AgentToolsService {
         continue;
       }
       const label = `${detail.name}${detail.type === 'variable' ? ` (${optionLabel(variant)})` : ''}`;
-      if (variant.stock_status !== 'instock') {
-        problems.push(`${label} is out of stock.`);
-        continue;
+      // 0 takes it out of the cart: no stock to check.
+      const quantity = clamp(raw?.quantity, 0, 99, 1);
+      if (quantity > 0) {
+        if (variant.stock_status !== 'instock') {
+          problems.push(`${label} is out of stock.`);
+          continue;
+        }
+        // More than the shop has: say so without the count, which the
+        // customer is never told.
+        const available = Number(variant.stock_quantity);
+        if (Number.isFinite(available) && available < quantity) {
+          problems.push(
+            `Not enough ${label} in stock for ${quantity}. Don't say how many there are: offer fewer, or pass a large order to the shop.`,
+          );
+          continue;
+        }
       }
-      // More than the shop has: say so without the count, which the
-      // customer is never told.
-      const quantity = clamp(raw?.quantity, 1, 99, 1);
-      const available = Number(variant.stock_quantity);
-      if (Number.isFinite(available) && available < quantity) {
-        problems.push(
-          `Not enough ${label} in stock for ${quantity}. Don't say how many there are: offer fewer, or pass a large order to the shop.`,
-        );
-        continue;
-      }
-      lines.push({
+      changes.push({
         productId: detail.id,
         slug: detail.slug,
         variantId: variant.id,
-        name:
-          detail.type === 'variable'
-            ? `${detail.name} (${optionLabel(variant)})`
-            : detail.name,
+        name: label,
         quantity,
         unitPrice: Number(variant.price),
       });
@@ -648,59 +706,7 @@ export class AgentToolsService {
     if (problems.length) {
       return { error: 'Some items need sorting out first.', problems };
     }
-
-    const subtotal = lines.reduce((s, l) => s + l.unitPrice * l.quantity, 0);
-    const summary = {
-      items: lines.map((l) => ({
-        name: l.name,
-        quantity: l.quantity,
-        price: money(l.unitPrice, currency),
-      })),
-      subtotal: money(subtotal, currency),
-      note: 'Delivery is added at checkout.',
-    };
-
-    // Trying it in the admin makes no cart: a real one would show among
-    // the store's abandoned carts and could email the customer played.
-    // A placeholder stands where the link goes, so the reply reads exactly
-    // as a customer would get it.
-    if (scope.mode === 'try') {
-      return { ...summary, link: TRY_CHECKOUT_LINK };
-    }
-
-    const base = await this.storeUrl(scope);
-    if (!base) {
-      return {
-        error:
-          "The shop has no website address yet, so there's nowhere to send a checkout link.",
-      };
-    }
-
-    const cart = await this.carts.createCart(scope.companyId, scope.storeId, {
-      customerId: scope.customerId ?? undefined,
-      currency,
-      channel: 'online',
-    });
-    for (const l of lines) {
-      await this.carts.addItem(scope.companyId, scope.storeId, cart.id, {
-        productId: l.productId,
-        variantId: l.variantId,
-        quantity: l.quantity,
-        slug: l.slug,
-      });
-    }
-    // The abandoned-cart reminder's link: it restores this cart on the
-    // shop's own website, once, within 48 hours.
-    const token = randomBytes(32).toString('hex');
-    await this.db
-      .update(carts)
-      .set({
-        recoveryToken: token,
-        recoveryTokenExpiresAt: new Date(Date.now() + CHECKOUT_LINK_TTL_MS),
-      })
-      .where(and(eq(carts.id, cart.id), eq(carts.companyId, scope.companyId)));
-
-    return { ...summary, link: `${base}/cart/recover?token=${token}` };
+    return { changes };
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────
@@ -913,9 +919,12 @@ function clamp(value: unknown, min: number, max: number, fallback: number) {
   return Math.min(Math.max(n, min), max);
 }
 
-/** An amount in major units, e.g. "₦45,000", with no ".00" on whole amounts. */
-export function money(amount: number | string | null, currency: string) {
-  return formatAmount(amount, currency).replace(/\.00$/, '');
+/**
+ * When delivery is free, said whole: "freeOver: ₦500,000" alone was read
+ * backwards ("the sofa is over ₦500,000, so the fee applies").
+ */
+function freeFrom(threshold: number | string, currency: string) {
+  return `Free when the order comes to ${money(threshold, currency)} or more`;
 }
 
 function prices(

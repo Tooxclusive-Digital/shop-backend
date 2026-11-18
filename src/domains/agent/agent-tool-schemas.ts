@@ -1,5 +1,32 @@
 import type OpenAI from 'openai';
 
+// The items of a cart, for update_cart and make_checkout_link.
+const CART_ITEMS = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: {
+      product: {
+        type: 'string',
+        description: "The product's slug or name.",
+      },
+      option: {
+        type: 'string',
+        description:
+          'The chosen option, e.g. "size 42", or a variant id from get_product.',
+      },
+      quantity: {
+        type: 'integer',
+        description: '1 unless the customer said how many. 0 takes it out.',
+      },
+    },
+    required: ['product'],
+  },
+};
+
+/** The tools that put things in a cart: off with checkout links. */
+export const CART_TOOLS = new Set(['update_cart', 'make_checkout_link']);
+
 /**
  * The sales agent's tools, as the model sees them. Every one reads only
  * what the shop already shows customers, plus the one customer's own
@@ -183,33 +210,25 @@ export const AGENT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[] =
     {
       type: 'function',
       function: {
-        name: 'make_checkout_link',
+        name: 'update_cart',
         description:
-          'Put items in a cart and get a link that opens it on the shop website to pay. Use when the customer has chosen what to buy. Each product with options needs the option chosen.',
+          "Keep what the customer chose in this chat's cart, without sending a link. Use when they choose something, change their mind (another option, another quantity) or take something out. Each item's quantity is set as given, 0 takes it out, and everything else in the cart stays. Each product with options needs the option they chose.",
         parameters: {
           type: 'object',
-          properties: {
-            items: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  product: {
-                    type: 'string',
-                    description: "The product's slug or name.",
-                  },
-                  option: {
-                    type: 'string',
-                    description:
-                      'The chosen option, e.g. "size 42", or a variant id from get_product.',
-                  },
-                  quantity: { type: 'integer', description: 'Default 1.' },
-                },
-                required: ['product'],
-              },
-            },
-          },
+          properties: { items: CART_ITEMS },
           required: ['items'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'make_checkout_link',
+        description:
+          "Get the link that opens this chat's cart on the shop website to pay, with everything in it and the subtotal. Use when the customer has finished choosing or asks to pay. Items are optional: pass only what they chose in this message that isn't in the cart yet; what's in the cart stays.",
+        parameters: {
+          type: 'object',
+          properties: { items: CART_ITEMS },
         },
       },
     },

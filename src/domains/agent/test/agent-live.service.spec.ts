@@ -140,6 +140,7 @@ function setup(
     del: jest.fn(async () => 1),
   };
   const queue = { client: Promise.resolve(redis), add: jest.fn() };
+  const chatCart = { lines: jest.fn(async () => []) };
 
   const service = new AgentLiveService(
     db as any,
@@ -150,14 +151,25 @@ function setup(
     conversations as any,
     credits as any,
     subscriptions as any,
+    chatCart as any,
     queue as any,
   );
-  return { service, post, inserted, conversations, credits, queue, redis };
+  return {
+    service,
+    post,
+    inserted,
+    conversations,
+    credits,
+    queue,
+    redis,
+    chatCart,
+  };
 }
 
 describe('AgentLiveService', () => {
   it('answers everything since the last reply, in live mode, and charges it', async () => {
-    const { service, post, inserted, conversations, credits, redis } = setup();
+    const { service, post, inserted, conversations, credits, redis, chatCart } =
+      setup();
     await service.respond(CONV);
 
     const [path, body] = post.mock.calls[0] as unknown as [string, any];
@@ -171,6 +183,15 @@ describe('AgentLiveService', () => {
     expect(
       verifyConversationContext(body.conversationContext, KEY),
     ).toMatchObject({ mode: 'live', conversationId: CONV, customerId: null });
+    // The chat's own cart, live.
+    expect(chatCart.lines).toHaveBeenCalledWith({
+      companyId: 'c1',
+      storeId: 's1',
+      conversationId: CONV,
+      customerId: null,
+      mode: 'live',
+    });
+    expect(body.cart).toBeNull();
 
     expect(inserted[0]).toMatchObject({
       channel: 'web',

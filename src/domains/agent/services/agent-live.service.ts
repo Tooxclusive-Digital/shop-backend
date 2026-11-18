@@ -85,6 +85,23 @@ export class AgentLiveService {
     return free ? null : agent;
   }
 
+  /**
+   * Whether the website shows the agent's chat: live there and able to pay
+   * for a reply (credits, the store's daily limit). Without them the
+   * storefront shows its WhatsApp button instead (Tyler, 2026-11-18). A
+   * visitor already in an open chat keeps it, so the team's replies still
+   * reach them; the agent then passes their messages to the team.
+   */
+  async shownOnWeb(
+    companyId: string,
+    storeId: string,
+    { inChat }: { inChat: boolean },
+  ): Promise<AgentSettings | null> {
+    const agent = await this.liveOnWeb(companyId, storeId);
+    if (!agent || inChat) return agent;
+    return (await this.creditProblem(companyId, storeId, agent)) ? null : agent;
+  }
+
   /** Queues a reply to a customer's message, after a pause for more typing. */
   async queueReply(conversationId: string, messageId: string) {
     await this.queue.add(

@@ -48,13 +48,25 @@ export class StorefrontChatController extends BaseController {
     super();
   }
 
-  /** Whether the agent answers here, and how it introduces itself. */
+  /**
+   * Whether the website shows the agent's chat, and how it introduces
+   * itself. Out of credits it doesn't, and the storefront shows its
+   * WhatsApp button instead.
+   */
   @Get('agent')
   async agent(
     @CurrentCompanyId() companyId: string,
     @CurrentStoreId() storeId: string,
+    @Headers('x-chat-token') token?: string,
   ) {
-    const agent = await this.live.liveOnWeb(companyId, storeId);
+    // A visitor in an open chat keeps it even when the agent can't pay
+    // for replies any more (shownOnWeb).
+    const conversation = token
+      ? await this.conversations.findByVisitorToken(storeId, token)
+      : null;
+    const agent = await this.live.shownOnWeb(companyId, storeId, {
+      inChat: conversation?.status === 'open',
+    });
     if (!agent) return { live: false };
     return {
       live: true,

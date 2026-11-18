@@ -65,6 +65,8 @@ function setup(
     knowledge?: string;
     /** What each db.select() returns, in order. */
     selects?: unknown[];
+    /** What's in the chat's cart already. */
+    cart?: Array<Record<string, any>>;
   } = {},
 ) {
   const where = jest.fn(async () => undefined);
@@ -157,9 +159,34 @@ function setup(
       total: 1,
     })),
   };
-  const carts = {
-    createCart: jest.fn(async () => ({ id: 'cart1' })),
-    addItem: jest.fn(async () => undefined),
+  // The chat's cart, kept in memory as a Try one is.
+  let cartLines = [...(opts.cart ?? [])];
+  const chatCart = {
+    lines: jest.fn(async () => cartLines),
+    apply: jest.fn(async (_scope: unknown, changes: any[]) => {
+      for (const c of changes) {
+        const rest = cartLines.filter(
+          (l) => l.productId !== c.productId || l.variantId !== c.variantId,
+        );
+        cartLines =
+          c.quantity > 0
+            ? [
+                ...rest,
+                {
+                  productId: c.productId,
+                  variantId: c.variantId,
+                  name: c.name,
+                  quantity: c.quantity,
+                  unitPrice: c.unitPrice,
+                },
+              ]
+            : rest;
+      }
+      return cartLines;
+    }),
+    link: jest.fn(async (_scope: unknown, base: string) =>
+      cartLines.length ? `${base}/cart/recover?token=${'a'.repeat(64)}` : null,
+    ),
   };
   const settings = {
     get: jest.fn(async () =>
@@ -178,7 +205,7 @@ function setup(
     paymentMethods as any,
     storefrontConfig as any,
     customers as any,
-    carts as any,
+    chatCart as any,
     {} as any,
     settings as any,
   );
@@ -187,7 +214,7 @@ function setup(
     db,
     products,
     customers,
-    carts,
+    chatCart,
     stores,
     shipping,
     pickup,
@@ -197,6 +224,7 @@ function setup(
 const guest: AgentToolScope = {
   companyId: 'c1',
   storeId: 's1',
+  conversationId: 'conv1',
   customerId: null,
   mode: 'try',
 };
@@ -404,7 +432,11 @@ describe('AgentToolsService', () => {
         guest,
       );
       expect(result.options).toEqual([
-        { name: 'Abuja express', fee: '₦3,500', freeOver: '₦100,000' },
+        {
+          name: 'Abuja express',
+          fee: '₦3,500',
+          freeDelivery: 'Free when the order comes to ₦100,000 or more',
+        },
         { name: 'Nationwide', fee: 'Priced by weight at checkout' },
       ]);
     });
@@ -518,7 +550,7 @@ describe('AgentToolsService', () => {
       expect(result.delivery[0]).toMatchObject({
         name: 'Abuja express',
         fee: '₦3,500',
-        freeOver: '₦100,000',
+        freeDelivery: 'Free when the order comes to ₦100,000 or more',
       });
       expect(result.payment).toEqual([
         { method: 'Card online' },
@@ -575,74 +607,120 @@ describe('AgentToolsService', () => {
     });
   });
 
-  describe('checkout links', () => {
-    it('makes no cart when the merchant is only trying it', async () => {
-      const { service, carts } = setup();
+  describe("the chat's cart", () => {
+    const sneakers42 = {
+      productId: 'p1',
+      variantId: 'v42',
+      name: 'Black Sneakers (Size: 42)',
+      quantity: 1,
+      unitPrice: 45000,
+    };
+
+    it('keeps a choice in the cart, with no link', async () => {
+      const { service, chatCart } = setup();
       const result: any = await service.runTool(
-        'make_checkout_link',
+        'update_cart',
         { items: [{ product: 'black-sneakers', option: '42', quantity: 2 }] },
-        signedIn,
+        live,
       );
-      expect(carts.createCart).not.toHaveBeenCalled();
-      expect(result).toMatchObject({
+      expect(chatCart.apply).toHaveBeenCalledWith(
+        live,
+        [{ ...sneakers42, slug: 'black-sneakers', quantity: 2 }],
+        'NGN',
+      );
+      expect(result).toEqual({
         items: [
           { name: 'Black Sneakers (Size: 42)', quantity: 2, price: '₦45,000' },
         ],
         subtotal: '₦90,000',
-        link: '[checkout link]',
       });
+      expect(chatCart.link).not.toHaveBeenCalled();
     });
 
-    it("makes the customer's cart and links it on the shop's own domain", async () => {
-      const { service, carts, db } = setup();
-      const result: any = await service.runTool(
-        'make_checkout_link',
-        { items: [{ product: 'black-sneakers', option: '42' }] },
-        live,
-      );
-      expect(carts.createCart).toHaveBeenCalledWith('c1', 's1', {
-        customerId: 'cust1',
-        currency: 'NGN',
-        channel: 'online',
+    it('links everything chosen earlier, however long ago', async () => {
+      const { service, chatCart } = setup({ cart: [sneakers42] });
+      const result: any = await service.runTool('make_checkout_link', {}, live);
+      expect(chatCart.apply).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        items: [
+          { name: 'Black Sneakers (Size: 42)', quantity: 1, price: '₦45,000' },
+        ],
+        subtotal: '₦45,000',
+        note: 'Delivery is added at checkout.',
       });
-      expect(carts.addItem).toHaveBeenCalledWith('c1', 's1', 'cart1', {
-        productId: 'p1',
-        variantId: 'v42',
-        quantity: 1,
-        slug: 'black-sneakers',
-      });
-      expect(db.update).toHaveBeenCalled();
       expect(result.link).toMatch(
         new RegExp(`^${SHOP}/cart/recover\\?token=[0-9a-f]{64}$`),
       );
     });
 
+    it('adds what was chosen with the link, and keeps the rest', async () => {
+      const { service, chatCart } = setup({
+        cart: [{ ...sneakers42, productId: 'p0', variantId: 'v0' }],
+      });
+      const result: any = await service.runTool(
+        'make_checkout_link',
+        { items: [{ product: 'black-sneakers', option: '42' }] },
+        signedIn,
+      );
+      expect(chatCart.apply).toHaveBeenCalled();
+      expect(result.items).toHaveLength(2);
+      expect(result.subtotal).toBe('₦90,000');
+      // Trying it: a placeholder, never a real link.
+      expect(result.link).toBe('[checkout link]');
+      expect(chatCart.link).not.toHaveBeenCalled();
+    });
+
+    it('takes an item out at 0, sold out or not', async () => {
+      const { service, chatCart } = setup({
+        cart: [sneakers42, { ...sneakers42, variantId: 'v43' }],
+      });
+      const result: any = await service.runTool(
+        'update_cart',
+        { items: [{ product: 'black-sneakers', option: '43', quantity: 0 }] },
+        live,
+      );
+      expect(chatCart.apply.mock.calls[0][1][0]).toMatchObject({
+        variantId: 'v43',
+        quantity: 0,
+      });
+      expect(result.items).toEqual([
+        { name: 'Black Sneakers (Size: 42)', quantity: 1, price: '₦45,000' },
+      ]);
+    });
+
+    it('sends no link to an empty cart', async () => {
+      const { service, chatCart } = setup();
+      const result: any = await service.runTool('make_checkout_link', {}, live);
+      expect(result.error).toMatch(/Nothing has been chosen/);
+      expect(chatCart.link).not.toHaveBeenCalled();
+    });
+
     it('makes no cart for a shop with no website', async () => {
-      const { service, carts } = setup({ storeUrl: null });
+      const { service, chatCart } = setup({ storeUrl: null });
       const result: any = await service.runTool(
         'make_checkout_link',
         { items: [{ product: 'black-sneakers', option: '42' }] },
         live,
       );
       expect(result.error).toMatch(/no website/);
-      expect(carts.createCart).not.toHaveBeenCalled();
+      expect(chatCart.apply).not.toHaveBeenCalled();
     });
 
     it('asks for the option, and refuses one out of stock', async () => {
-      const { service, carts } = setup();
+      const { service, chatCart } = setup();
       const noOption: any = await service.runTool(
-        'make_checkout_link',
+        'update_cart',
         { items: [{ product: 'black-sneakers' }] },
         live,
       );
       expect(noOption.problems[0]).toMatch(/needs an option chosen/);
       const soldOut: any = await service.runTool(
-        'make_checkout_link',
+        'update_cart',
         { items: [{ product: 'black-sneakers', option: '43' }] },
         live,
       );
       expect(soldOut.problems[0]).toMatch(/out of stock/);
-      // Size 42 has 3: a cart for 25 is refused, without the count.
+      // Size 42 has 3: 25 is refused, without the count.
       const tooMany: any = await service.runTool(
         'make_checkout_link',
         { items: [{ product: 'black-sneakers', option: '42', quantity: 25 }] },
@@ -650,7 +728,7 @@ describe('AgentToolsService', () => {
       );
       expect(tooMany.problems[0]).toMatch(/Not enough .* for 25/);
       expect(tooMany.problems[0]).not.toMatch(/\b3\b/);
-      expect(carts.createCart).not.toHaveBeenCalled();
+      expect(chatCart.apply).not.toHaveBeenCalled();
     });
   });
 

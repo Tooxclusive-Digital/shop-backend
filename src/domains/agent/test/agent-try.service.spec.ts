@@ -36,6 +36,8 @@ function setup(
     customer?: object | null;
     history?: object[];
     updated?: object[];
+    /** What's in the chat's cart. */
+    cart?: object[];
   } = {},
 ) {
   const selects: unknown[] = [];
@@ -98,14 +100,17 @@ function setup(
     ]);
   };
 
+  const chatCart = { lines: jest.fn(async () => opts.cart ?? []) };
+
   const service = new AgentTryService(
     db as any,
     settings as any,
     stores as any,
     { post } as any,
     config as any,
+    chatCart as any,
   );
-  return { service, post, inserted, queue, db };
+  return { service, post, inserted, queue, db, chatCart };
 }
 
 describe('AgentTryService', () => {
@@ -156,6 +161,8 @@ describe('AgentTryService', () => {
         website: 'https://ivorylane.example',
       },
       customer: { signedIn: false, firstName: null },
+      // Nothing chosen yet.
+      cart: null,
     });
     expect(body.tools).toEqual(AGENT_TOOL_SCHEMAS);
     expect(
@@ -221,7 +228,45 @@ describe('AgentTryService', () => {
     const body = (post.mock.calls[0] as unknown as [string, any])[1];
     const names = body.tools.map((t: any) => t.function.name);
     expect(names).not.toContain('make_checkout_link');
+    expect(names).not.toContain('update_cart');
     expect(names).toContain('search_products');
+  });
+
+  it("shows the model the chat's cart, kept in try mode", async () => {
+    const { service, post, queue, chatCart } = setup({
+      cart: [
+        {
+          productId: 'p1',
+          variantId: 'v1',
+          name: 'Oak bed frame (Size: Queen)',
+          quantity: 2,
+          unitPrice: 450000,
+        },
+      ],
+    });
+    queue(null);
+    await service.turn('c1', 's1', 'u1', {
+      conversationId: CONV,
+      message: "what's in my cart?",
+    });
+    expect(chatCart.lines).toHaveBeenCalledWith({
+      companyId: 'c1',
+      storeId: 's1',
+      conversationId: CONV,
+      customerId: null,
+      mode: 'try',
+    });
+    const body = (post.mock.calls[0] as unknown as [string, any])[1];
+    expect(body.cart).toEqual({
+      items: [
+        {
+          name: 'Oak bed frame (Size: Queen)',
+          quantity: 2,
+          price: '₦450,000',
+        },
+      ],
+      subtotal: '₦900,000',
+    });
   });
 
   it("won't play another company's customer", async () => {

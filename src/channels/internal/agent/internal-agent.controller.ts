@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AgentToolsService } from 'src/domains/agent/services/agent-tools.service';
-import { AGENT_TOOL_NAMES } from 'src/domains/agent/agent-tool-schemas';
+import { AGENT_TOOL_NAMES } from 'src/domains/agent/agent-tool-names';
 import { sameSecret } from 'src/infrastructure/ai-service/turn-context';
 import { verifyConversationContext } from 'src/infrastructure/ai-service/conversation-context';
 import { RunToolDto } from '../assistant/dto/run-tool.dto';
@@ -48,6 +48,11 @@ export class InternalAgentController {
 
     if (!AGENT_TOOL_NAMES.includes(dto.name)) {
       return { error: `Unknown tool: ${dto.name}` };
+    }
+    // Only the turn's tools should come back (shop-ai offers just those),
+    // but a model can name any: checkout links switched off means no cart.
+    if (ctx.tools && !ctx.tools.includes(dto.name)) {
+      return { error: `${dto.name} is switched off for this shop.` };
     }
 
     return this.tools.runTool(dto.name, dto.args ?? {}, {

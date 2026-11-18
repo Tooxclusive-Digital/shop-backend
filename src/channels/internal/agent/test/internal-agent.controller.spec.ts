@@ -101,4 +101,39 @@ describe('InternalAgentController', () => {
     expect(result).toEqual({ error: 'Unknown tool: get_top_customers' });
     expect(runTool).not.toHaveBeenCalled();
   });
+
+  it("won't run a cart tool when the turn was given none (checkout links off)", async () => {
+    const { controller, runTool } = setup();
+    const noCart = signConversationContext(
+      {
+        companyId: 'c1',
+        storeId: 's1',
+        conversationId: 'conv1',
+        customerId: null,
+        mode: 'live',
+        tools: ['search_products', 'get_product', 'hand_over'],
+      },
+      KEY,
+    );
+    const result = await controller.run(KEY, noCart, {
+      name: 'update_cart',
+      args: {},
+    });
+    expect(result).toEqual({
+      error: 'update_cart is switched off for this shop.',
+    });
+    expect(runTool).not.toHaveBeenCalled();
+
+    await controller.run(KEY, noCart, { name: 'get_product', args: {} });
+    expect(runTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs any of its tools for a context signed before tools were carried', async () => {
+    const { controller, runTool } = setup();
+    await controller.run(KEY, conversation(), {
+      name: 'update_cart',
+      args: {},
+    });
+    expect(runTool).toHaveBeenCalledWith('update_cart', {}, expect.anything());
+  });
 });

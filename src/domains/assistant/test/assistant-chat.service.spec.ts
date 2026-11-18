@@ -4,8 +4,11 @@ jest.mock('nanoid', () => ({ nanoid: () => 'testref1' }));
 /// <reference types="jest" />
 import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { AssistantChatService } from '../services/assistant-chat.service';
-import { ASSISTANT_TOOL_SCHEMAS } from '../services/assistant-tools.service';
-import { toolsFor } from '../services/assistant-tool-access';
+import {
+  ASSISTANT_TOOL_NAMES,
+  allowedToolsFor,
+} from '../services/assistant-tool-access';
+import { HOW_TO_GUIDES } from '../data/how-to-guides';
 import { titleFrom } from '../services/assistant-session.service';
 import { verifyTurnContext } from 'src/infrastructure/ai-service/turn-context';
 
@@ -103,10 +106,36 @@ describe('AssistantChatService (backend side)', () => {
     const { service, ai } = setup([done('ok')]);
     await service.chat(COMPANY, STORE, USER, [], 'Hi');
     const body = ai.stream.mock.calls[0][1] as any;
-    expect(body.tools).toEqual(toolsFor([]));
+    // Names only: shop-ai has the definitions.
+    expect(body.allowedTools).toEqual(allowedToolsFor([]));
+    expect(body).not.toHaveProperty('tools');
     // Someone with no permissions never gets every tool.
-    expect(toolsFor([]).length).toBeLessThan(ASSISTANT_TOOL_SCHEMAS.length);
+    expect(allowedToolsFor([]).length).toBeLessThan(
+      ASSISTANT_TOOL_NAMES.length,
+    );
     expect(body.limited).toBe(true);
+    // What get_how_to_guide lists, and no reports without a report
+    // permission.
+    expect(body.guides).toEqual(
+      HOW_TO_GUIDES.map(({ id, title }) => ({ id, title })),
+    );
+    expect(body.reports).toEqual([]);
+  });
+
+  it('sends the reports a role may run, as run_report lists them', async () => {
+    const { service, ai } = setup([done('ok')]);
+    await service.chat(COMPANY, STORE, USER, ['reports.read'], 'Profit?');
+    const body = ai.stream.mock.calls[0][1] as any;
+    expect(body.allowedTools).toContain('run_report');
+    expect(body.reports.map((r: any) => r.key)).toContain('profit_and_loss');
+    for (const report of body.reports) {
+      expect(Object.keys(report).sort()).toEqual([
+        'description',
+        'key',
+        'kind',
+        'title',
+      ]);
+    }
   });
 
   it('gives a limited role no good examples (they hold real figures)', async () => {

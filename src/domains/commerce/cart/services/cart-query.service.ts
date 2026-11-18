@@ -10,15 +10,16 @@ import {
   products,
   productVariants,
   productImages,
-  inventoryItems,
 } from 'src/infrastructure/drizzle/schema';
 import { photosOnly } from 'src/domains/catalog/utils/product-media';
+import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
 
 @Injectable()
 export class CartQueryService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
+    private readonly availability: InventoryAvailabilityService,
   ) {}
 
   async getCartByIdOnlyOrThrow(companyId: string, cartId: string) {
@@ -72,90 +73,80 @@ export class CartQueryService {
       .orderBy(productImages.productId, productImages.position)
       .as('primary_images');
 
-    const items = await this.db
-      .select({
-        id: cartItems.id,
-        cartId: cartItems.cartId,
-        productId: cartItems.productId,
-        variantId: cartItems.variantId,
-        name: cartItems.name,
-        sku: cartItems.sku,
-        quantity: cartItems.quantity,
-        unitPrice: cartItems.unitPrice,
-        lineTotal: cartItems.lineTotal,
-        metadata: cartItems.metadata,
+    const [items, cart] = await Promise.all([
+      this.db
+        .select({
+          id: cartItems.id,
+          cartId: cartItems.cartId,
+          productId: cartItems.productId,
+          variantId: cartItems.variantId,
+          name: cartItems.name,
+          sku: cartItems.sku,
+          quantity: cartItems.quantity,
+          unitPrice: cartItems.unitPrice,
+          lineTotal: cartItems.lineTotal,
+          metadata: cartItems.metadata,
 
-        weightKg: productVariants.weight,
-        variantTitle: productVariants.title,
-        image: sql<
-          string | null
-        >`COALESCE(${productImages.url}, ${primaryImages.url})`,
-        slug: products.slug,
-        cartItemId: cartItems.id,
+          weightKg: productVariants.weight,
+          variantTitle: productVariants.title,
+          image: sql<
+            string | null
+          >`COALESCE(${productImages.url}, ${primaryImages.url})`,
+          slug: products.slug,
+          cartItemId: cartItems.id,
+        })
+        .from(cartItems)
+        .innerJoin(
+          products,
+          and(
+            eq(products.id, cartItems.productId),
+            eq(products.companyId, companyId),
+            eq(products.storeId, storeId),
+          ),
+        )
+        .leftJoin(
+          productVariants,
+          and(
+            eq(productVariants.id, cartItems.variantId),
+            eq(productVariants.companyId, companyId),
+          ),
+        )
+        .leftJoin(productImages, eq(productImages.id, productVariants.imageId))
+        .leftJoin(
+          primaryImages,
+          eq(primaryImages.productId, cartItems.productId),
+        )
+        .where(
+          and(eq(cartItems.companyId, companyId), eq(cartItems.cartId, cartId)),
+        )
+        .execute(),
+      this.db.query.carts.findFirst({
+        where: and(eq(carts.companyId, companyId), eq(carts.id, cartId)),
+        columns: { channel: true, originInventoryLocationId: true },
+      }),
+    ]);
 
-        // ✅ INVENTORY
-        availableQty: sql<number>`COALESCE(SUM(${inventoryItems.available}), 0)`,
-        reservedQty: sql<number>`COALESCE(SUM(${inventoryItems.reserved}), 0)`,
-        safetyStock: sql<number>`COALESCE(SUM(${inventoryItems.safetyStock}), 0)`,
-      })
-      .from(cartItems)
-      .innerJoin(
-        products,
-        and(
-          eq(products.id, cartItems.productId),
-          eq(products.companyId, companyId),
-          eq(products.storeId, storeId),
-        ),
-      )
-      .leftJoin(
-        productVariants,
-        and(
-          eq(productVariants.id, cartItems.variantId),
-          eq(productVariants.companyId, companyId),
-        ),
-      )
-      .leftJoin(productImages, eq(productImages.id, productVariants.imageId))
-      .leftJoin(primaryImages, eq(primaryImages.productId, cartItems.productId))
-      .leftJoin(
-        inventoryItems,
-        and(
-          eq(inventoryItems.companyId, companyId),
-          eq(inventoryItems.storeId, storeId),
-          eq(inventoryItems.productVariantId, cartItems.variantId),
-        ),
-      )
-      .where(
-        and(eq(cartItems.companyId, companyId), eq(cartItems.cartId, cartId)),
-      )
-      .groupBy(
-        cartItems.id,
-        cartItems.cartId,
-        cartItems.productId,
-        cartItems.variantId,
-        cartItems.name,
-        cartItems.sku,
-        cartItems.quantity,
-        cartItems.unitPrice,
-        cartItems.lineTotal,
-        cartItems.metadata,
-        productVariants.weight,
-        productVariants.title,
-        productImages.url,
-        primaryImages.url,
-        products.slug,
-        cartItems.id,
-      )
-      .execute();
+    // What each line can go up to: what one order can take, from the till's
+    // own location for a POS sale, or the best single online shop (an
+    // online order ships from one, best-shop-stock.ts). Adding every
+    // location together let the bag offer more than could be sent.
+    const shops =
+      cart?.channel === 'pos'
+        ? cart.originInventoryLocationId
+          ? [cart.originInventoryLocationId]
+          : []
+        : await this.availability.getOnlineLocationIds(companyId, storeId);
+    const most = await this.availability.mostOneOrderCanTake(
+      companyId,
+      items.map((it) => it.variantId).filter((id): id is string => !!id),
+      shops,
+    );
 
     return items.map((it) => {
       const qtyInCart = Number(it.quantity ?? 0);
 
-      const available = Number(it.availableQty ?? 0);
-      const reserved = Number(it.reservedQty ?? 0);
-      const safetyStock = Number(it.safetyStock ?? 0);
-
       // ✅ sellable right now (what FE should allow adding/increasing)
-      const sellableQty = Math.max(0, available - reserved - safetyStock);
+      const sellableQty = it.variantId ? (most.get(it.variantId) ?? 0) : 0;
 
       // ✅ IMPORTANT:
       // maxQty must include current qty (so select can render current value even if sellable is 0)
@@ -164,9 +155,6 @@ export class CartQueryService {
       return {
         ...it,
 
-        availableQty: available,
-        reservedQty: reserved,
-        safetyStock,
         sellableQty,
 
         // FE expects maxQty
@@ -256,7 +244,8 @@ export class CartQueryService {
   async getCart(companyId: string, storeId: string, cartId: string) {
     return this.cache.getOrSetVersioned(
       companyId,
-      ['carts', 'cart', 'store', storeId, cartId, 'v1'],
+      // v2: each line's most is what one order can take
+      ['carts', 'cart', 'store', storeId, cartId, 'v2'],
       async () => {
         const cart = await this.getCartByIdOrThrow(companyId, storeId, cartId);
         const items = await this.getCartItems(companyId, storeId, cartId);

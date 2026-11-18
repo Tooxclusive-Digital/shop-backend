@@ -250,7 +250,7 @@ export const AGENT_TOOL_SCHEMAS: OpenAI.Chat.Completions.ChatCompletionTool[] =
               type: 'string',
               enum: ['cant_answer', 'needs_person'],
               description:
-                "cant_answer: you could not answer from your tools or the shop's rules. needs_person: a complaint, refund, return, cancellation, payment problem, an upset customer, or they asked for a person.",
+                "cant_answer: you could not answer from your tools or the shop's rules. needs_person: a complaint, refund, return, cancellation, payment problem, an upset customer, more than one order can send, or they asked for a person.",
             },
           },
           required: ['reason', 'kind'],

@@ -683,12 +683,14 @@ export class AgentToolsService {
           problems.push(`${label} is out of stock.`);
           continue;
         }
-        // More than the shop has: say so without the count, which the
-        // customer is never told.
-        const available = Number(variant.stock_quantity);
-        if (Number.isFinite(available) && available < quantity) {
+        // More than one order can send: the variant's stock is its best
+        // single online shop, as the website shows (best-shop-stock.ts).
+        // The one count the customer is told, so they can take that many
+        // now, or have the team sort out the rest.
+        const most = Number(variant.stock_quantity);
+        if (Number.isFinite(most) && most < quantity) {
           problems.push(
-            `Not enough ${label} in stock for ${quantity}. Don't say how many there are: offer fewer, or pass a large order to the shop.`,
+            `One order can send at most ${most} ${label}, not ${quantity}. Ask if they'd like ${most} now, or for the team to see about ${quantity}; call hand_over (needs_person) only if they want the team.`,
           );
           continue;
         }

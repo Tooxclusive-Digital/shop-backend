@@ -1,0 +1,1 @@
+ALTER TABLE "product_variants" ADD COLUMN "dimension_unit" varchar(8) DEFAULT 'cm' NOT NULL;

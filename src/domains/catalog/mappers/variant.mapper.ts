@@ -42,6 +42,8 @@ export interface VariantResponse {
   length: number | null;
   width: number | null;
   height: number | null;
+  /** What length, width and height are in: cm, m, in or ft. */
+  dimensionUnit: string;
 
   metadata: Record<string, any>;
   createdAt: Date;
@@ -85,6 +87,7 @@ export function mapVariantToResponse(row: VariantRow): VariantResponse {
     length: row.length ? Number(row.length) : null,
     width: row.width ? Number(row.width) : null,
     height: row.height ? Number(row.height) : null,
+    dimensionUnit: row.dimensionUnit,
 
     metadata: row.metadata ?? {},
     createdAt: row.createdAt,

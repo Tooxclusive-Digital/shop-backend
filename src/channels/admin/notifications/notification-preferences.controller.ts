@@ -37,16 +37,20 @@ export class NotificationPreferencesController extends BaseController {
 
   /**
    * Your email and push choices, per category. Follow-ups only shows
-   * while the company has the plugin.
+   * while the company has the plugin, and Chats once it has a sales agent
+   * or a chat.
    */
   @Get('preferences')
   async getMine(@CurrentUser() user: User) {
-    const followUps = await this.companySettings.isPluginEnabled(
-      user.companyId,
-      'follow_ups',
-    );
+    const [followUps, chats] = await Promise.all([
+      this.companySettings.isPluginEnabled(user.companyId, 'follow_ups'),
+      this.prefs.companyHasChats(user.companyId),
+    ]);
     return this.prefs.getForUser(user.id, {
-      hide: followUps ? [] : ['follow_ups'],
+      hide: [
+        ...(followUps ? [] : (['follow_ups'] as const)),
+        ...(chats ? [] : (['chats'] as const)),
+      ],
     });
   }
 

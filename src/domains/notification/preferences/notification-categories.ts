@@ -9,6 +9,7 @@ export const NOTIFICATION_CATEGORIES = [
   'orders',
   'dispatch',
   'bookings',
+  'chats',
   'follow_ups',
   'billing',
   'news',
@@ -40,6 +41,11 @@ export const CATEGORY_META: Record<
     label: 'Bookings',
     description:
       "New bookings, booking requests and cancellations. Emails come when you're on a store's email list.",
+  },
+  chats: {
+    label: 'Chats',
+    description:
+      "When a customer is waiting for you in Chats, and when they reply in a chat you've taken. Emails come when you're on a store's email list.",
   },
   follow_ups: {
     label: 'Follow-ups',
@@ -90,6 +96,9 @@ const TYPE_CATEGORY: Record<string, NotificationCategory> = {
   new_booking: 'bookings',
   new_booking_request: 'bookings',
   booking_cancelled: 'bookings',
+
+  chat_needs_you: 'chats',
+  chat_customer_replied: 'chats',
 
   follow_ups_due: 'follow_ups',
   deals_needed_soon: 'follow_ups',

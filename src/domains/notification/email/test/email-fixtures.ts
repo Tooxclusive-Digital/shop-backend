@@ -17,6 +17,7 @@ import { bookingRequestReceivedHtml } from '../templates/booking-request-receive
 import { bookingTransferDueHtml } from '../templates/booking-transfer-due.html';
 import { confirmDispatchHtml } from '../templates/confirm-dispatch.html';
 import { contactNotificationHtml } from '../templates/contact-notification.html';
+import { chatWaitingHtml } from '../templates/chat-waiting.html';
 import { depositReceivedHtml } from '../templates/deposit-received.html';
 import { storeCreditIssuedHtml } from '../templates/store-credit-issued.html';
 import { emailVerificationHtml } from '../templates/email-verification.html';
@@ -289,6 +290,25 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       message:
         'Hi, do you deliver silk pillowcases to Abuja?\nHow long does it take?',
       adminUrl: 'https://app.salescenta.com/contact-emails',
+    }),
+
+  chatWaiting: () =>
+    chatWaitingHtml({
+      storeName: 'Ivory Lane',
+      agentName: 'Temi',
+      customerName: 'Tolu',
+      contactEmail: 'tolu@example.com',
+      contactPhone: '+234 803 000 0000',
+      reason: "Temi couldn't tell which size fits 6x7.",
+      waitingMinutes: 5,
+      messages: [
+        { from: 'Tolu', text: 'do you have duvets for a 6x7 bed?' },
+        {
+          from: 'Temi',
+          text: "We have the Grand for a 7x7 bed and the King for a 6x6 bed. I've asked the Ivory Lane team which fits a 6x7, and someone will reply here soon.",
+        },
+      ],
+      chatUrl: 'https://app.salescenta.com/chats?c=0193a1b2-0000-7000-8000-000000000001',
     }),
 
   depositReceived: () =>

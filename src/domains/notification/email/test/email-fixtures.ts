@@ -308,7 +308,8 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
           text: "We have the Grand for a 7x7 bed and the King for a 6x6 bed. I've asked the Ivory Lane team which fits a 6x7, and someone will reply here soon.",
         },
       ],
-      chatUrl: 'https://app.salescenta.com/chats?c=0193a1b2-0000-7000-8000-000000000001',
+      chatUrl:
+        'https://app.salescenta.com/chats?c=0193a1b2-0000-7000-8000-000000000001',
     }),
 
   depositReceived: () =>

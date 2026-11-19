@@ -265,6 +265,46 @@ describe('AgentLiveService', () => {
     }
   });
 
+  it("passes a chat it won't answer to the team, quietly, with why", async () => {
+    for (const [opts, reason] of [
+      [
+        { agent: { name: 'Temi', channels: ['web'], paused: true } },
+        'Temi is paused.',
+      ],
+      [
+        { agent: { name: 'Temi', channels: [], paused: false } },
+        'Temi is switched off for the website.',
+      ],
+      [{ plan: { status: 'active', name: 'Free' } }, "Temi isn't on the plan."],
+    ] as const) {
+      const { service, post, conversations } = setup(opts as any);
+      await service.respond(CONV);
+      expect(post).not.toHaveBeenCalled();
+      expect(conversations.addMessage).not.toHaveBeenCalled();
+      expect(conversations.handOver).toHaveBeenCalledWith(
+        expect.objectContaining({ id: CONV }),
+        reason,
+        'needs_person',
+      );
+    }
+  });
+
+  it("doesn't pass a chat on when it isn't the agent's, or nothing's new", async () => {
+    for (const opts of [
+      { conversation: { handledBy: 'team' } },
+      {
+        recent: [
+          message('m1', 'customer', 'hi', 1),
+          message('m2', 'agent', 'Hello!', 2),
+        ],
+      },
+    ]) {
+      const { service, conversations } = setup(opts as any);
+      await service.respond(CONV);
+      expect(conversations.handOver).not.toHaveBeenCalled();
+    }
+  });
+
   it('a trial counts as a paid plan', async () => {
     const { service, post } = setup({
       plan: { status: 'trialing', name: 'Free' },

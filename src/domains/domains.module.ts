@@ -33,6 +33,7 @@ import { CreditModule } from './subscriptions/credits/credits.module';
 import { CampaignsModule } from './campaigns/campaigns.module';
 import { SubscriptionsModule } from './subscriptions/subscriptions.module';
 import { LoyaltyModule } from './loyalty/loyalty.module';
+import { ChatAlertsModule } from './inbox/alerts/chat-alerts.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { DiscountsModule } from './commerce/discounts/discounts.module';
 import { BookingModule } from './booking/booking.module';
@@ -78,6 +79,7 @@ import { WalletModule } from './billing/wallet/wallet.module';
     CampaignsModule,
     SubscriptionsModule,
     LoyaltyModule,
+    ChatAlertsModule,
     AssistantModule,
     DiscountsModule,
     BookingModule,

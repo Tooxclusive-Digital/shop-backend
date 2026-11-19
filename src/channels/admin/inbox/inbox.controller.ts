@@ -108,7 +108,9 @@ export class InboxController extends BaseController {
     @Body() dto: InboxReplyDto,
   ) {
     const conversation = await this.open(user, id);
-    if (conversation.handledBy !== 'team') {
+    // Whoever replies first has the chat, after a handover too: they're the
+    // one told when the customer writes again.
+    if (conversation.handledBy !== 'team' || !conversation.assignedUserId) {
       await this.conversations.takeOver(conversation, user.id);
     }
     const message = await this.conversations.addMessage(conversation, {

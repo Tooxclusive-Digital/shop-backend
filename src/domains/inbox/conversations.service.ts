@@ -1,16 +1,5 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  gt,
-  gte,
-  isNull,
-  lt,
-  ne,
-  sql,
-} from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, isNull, lt, ne, sql } from 'drizzle-orm';
 import { createHash, randomBytes } from 'node:crypto';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -283,7 +272,11 @@ export class ConversationsService {
         : conversations.quietReplyAt;
     const rows = await this.db
       .update(conversations)
-      .set(alert === 'email' ? { alertEmailedAt: new Date() } : { quietReplyAt: new Date() })
+      .set(
+        alert === 'email'
+          ? { alertEmailedAt: new Date() }
+          : { quietReplyAt: new Date() },
+      )
       .where(
         and(
           eq(conversations.id, conversationId),

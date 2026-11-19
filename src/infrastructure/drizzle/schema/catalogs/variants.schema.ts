@@ -80,11 +80,18 @@ export const productVariants = pgTable(
     // Currency for this price (base currency of catalog/company)
     currency: varchar('currency', { length: 10 }).notNull().default('NGN'),
 
-    // Dimensions; decide on units globally (e.g. kg / cm)
+    // Weight is always kg (shipping weight bands price on it). Length,
+    // width and height are in dimensionUnit, which the merchant picks per
+    // variant (src/domains/catalog/dimension-units.ts); sizes typed before
+    // there was a choice were cm.
     weight: numeric('weight', { precision: 10, scale: 3 }),
     length: numeric('length', { precision: 10, scale: 2 }),
     width: numeric('width', { precision: 10, scale: 2 }),
     height: numeric('height', { precision: 10, scale: 2 }),
+    dimensionUnit: varchar('dimension_unit', { length: 8 })
+      .$type<'cm' | 'm' | 'in' | 'ft'>()
+      .notNull()
+      .default('cm'),
 
     metadata: jsonb('metadata').notNull().default({}),
 

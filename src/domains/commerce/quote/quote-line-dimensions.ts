@@ -1,6 +1,10 @@
 import { inArray } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { productVariants } from 'src/infrastructure/drizzle/schema';
+import {
+  DEFAULT_DIMENSION_UNIT,
+  isDimensionUnit,
+} from 'src/domains/catalog/dimension-units';
 
 type Measure = string | number | null | undefined;
 
@@ -13,14 +17,15 @@ function measure(value: Measure): string | null {
 
 /**
  * A variant's size as its quote line prints it, under the product and
- * variant name: "L 200 × W 180 × H 30 cm". Only the sides it has, so a rug
- * reads "L 300 × W 200 cm"; with none there's no line. Centimetres, the
- * platform's unit for sizes as kg is for weight.
+ * variant name: "L 200 × W 180 × H 30 cm", in the variant's own unit
+ * ("L 75 × W 72 in"). Only the sides it has, so a rug reads
+ * "L 10 × W 8 ft"; with none there's no line.
  */
 export function dimensionsLabel(v: {
   length: Measure;
   width: Measure;
   height: Measure;
+  dimensionUnit?: string | null;
 }): string | null {
   const sides = (
     [
@@ -31,7 +36,10 @@ export function dimensionsLabel(v: {
   )
     .filter(([, n]) => n !== null)
     .map(([side, n]) => `${side} ${n}`);
-  return sides.length ? `${sides.join(' × ')} cm` : null;
+  const unit = isDimensionUnit(v.dimensionUnit)
+    ? v.dimensionUnit
+    : DEFAULT_DIMENSION_UNIT;
+  return sides.length ? `${sides.join(' × ')} ${unit}` : null;
 }
 
 /**
@@ -56,6 +64,7 @@ export async function withDimensions<T extends { variantId: string | null }>(
           length: productVariants.length,
           width: productVariants.width,
           height: productVariants.height,
+          dimensionUnit: productVariants.dimensionUnit,
         })
         .from(productVariants)
         .where(inArray(productVariants.id, ids))

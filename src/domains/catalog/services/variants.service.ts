@@ -35,6 +35,7 @@ import { isVideoMime } from '../utils/product-media';
 import { CreateVariantInput } from '../input/variants/create-variant.type';
 import { UpdateVariantInput } from '../input/variants/update-variant.type';
 import { VariantQueryInput } from '../input/variants/variant-query.type';
+import { productDimensionUnit } from '../dimension-units';
 import {
   generateVariantCombinations,
   ProductOptionWithValues,
@@ -158,6 +159,27 @@ export class VariantsService {
 
   // ----------------- Create -----------------
 
+  /** The unit a product's new variant starts in (see productDimensionUnit). */
+  private async productUnit(productId: string) {
+    const variants = await this.db
+      .select({
+        dimensionUnit: productVariants.dimensionUnit,
+        length: productVariants.length,
+        width: productVariants.width,
+        height: productVariants.height,
+        updatedAt: productVariants.updatedAt,
+      })
+      .from(productVariants)
+      .where(
+        and(
+          eq(productVariants.productId, productId),
+          isNull(productVariants.deletedAt),
+        ),
+      )
+      .execute();
+    return productDimensionUnit(variants);
+  }
+
   async createVariant(
     companyId: string,
     productId: string,
@@ -168,6 +190,10 @@ export class VariantsService {
     await this.assertCompanyExists(companyId);
     await this.assertProductBelongsToCompany(companyId, productId);
     await this.ensureSkuUnique(companyId, dto.sku);
+
+    // In its product's unit unless one is sent.
+    const dimensionUnit =
+      dto.dimensionUnit ?? (await this.productUnit(productId));
 
     const [created] = await this.db
       .insert(productVariants)
@@ -196,6 +222,7 @@ export class VariantsService {
         length: dto.length ?? null,
         width: dto.width ?? null,
         height: dto.height ?? null,
+        dimensionUnit,
 
         metadata: dto.metadata ?? {},
       })
@@ -836,6 +863,7 @@ export class VariantsService {
           length: dto.length ?? existing.length,
           width: dto.width ?? existing.width,
           height: dto.height ?? existing.height,
+          dimensionUnit: dto.dimensionUnit ?? existing.dimensionUnit,
 
           metadata: nextMetadata,
           updatedAt: new Date(),
@@ -1177,6 +1205,17 @@ export class VariantsService {
 
     if (newCombinations.length === 0) return [];
 
+    // New sizes stay in the unit the product's variants already use.
+    const dimensionUnit = productDimensionUnit(
+      existingVariants.map((v) => ({
+        dimensionUnit: v.dimensionUnit,
+        length: v.length,
+        width: v.width,
+        height: v.height,
+        updatedAt: v.updatedAt,
+      })),
+    );
+
     // 5. Insert missing variants
     const inserted = await this.db
       .insert(productVariants)
@@ -1197,6 +1236,7 @@ export class VariantsService {
           length: null,
           width: null,
           height: null,
+          dimensionUnit,
           metadata: {},
         })),
       )

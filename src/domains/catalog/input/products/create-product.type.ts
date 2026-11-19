@@ -1,3 +1,4 @@
+import type { DimensionUnit } from 'src/domains/catalog/dimension-units';
 import {
   productStatusEnum,
   productTypeEnum,
@@ -56,4 +57,6 @@ export type CreateProductInput = {
   length?: string;
   width?: string;
   height?: string;
+  // What length, width and height are in; weight is always kg.
+  dimensionUnit?: DimensionUnit;
 };

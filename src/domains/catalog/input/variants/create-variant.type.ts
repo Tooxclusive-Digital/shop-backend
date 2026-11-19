@@ -1,3 +1,5 @@
+import type { DimensionUnit } from 'src/domains/catalog/dimension-units';
+
 export type CreateVariantInput = {
   storeId: string;
   title?: string;
@@ -23,6 +25,8 @@ export type CreateVariantInput = {
   length?: string;
   width?: string;
   height?: string;
+  // What length, width and height are in; weight is always kg.
+  dimensionUnit?: DimensionUnit;
 
   metadata?: Record<string, any>;
 };

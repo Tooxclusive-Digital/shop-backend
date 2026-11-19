@@ -6,6 +6,12 @@ export type CreateQuoteItemInput = {
   attributes?: Record<string, string | null>;
   imageUrl?: string;
   quantity: number;
+  /**
+   * A custom line's price (no product or variant), in whole currency
+   * units as `addCustomItem` takes it. Kept only when staff make the
+   * quote; catalogue lines take their product's price.
+   */
+  unitPrice?: number;
 };
 
 export type CreateQuoteInput = {

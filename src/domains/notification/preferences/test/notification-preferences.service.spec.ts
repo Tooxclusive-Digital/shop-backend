@@ -51,6 +51,7 @@ describe('NotificationPreferencesService', () => {
         'orders',
         'dispatch',
         'bookings',
+        'chats',
         'follow_ups',
         'billing',
         'news',
@@ -63,6 +64,11 @@ describe('NotificationPreferencesService', () => {
         email: false,
         push: true,
       });
+      // Chats never push, so there's no Push switch to show.
+      expect(prefs.find((p) => p.category === 'chats')).toMatchObject({
+        email: true,
+        push: null,
+      });
     });
 
     it('leaves out categories the company does not use', async () => {
@@ -72,7 +78,7 @@ describe('NotificationPreferencesService', () => {
       const prefs = await svc.getForUser(OWNER_A, { hide: ['follow_ups'] });
 
       expect(prefs.map((p) => p.category)).not.toContain('follow_ups');
-      expect(prefs).toHaveLength(5);
+      expect(prefs).toHaveLength(6);
     });
 
     it('uses a saved choice over the default', async () => {

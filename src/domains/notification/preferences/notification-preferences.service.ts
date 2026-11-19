@@ -8,6 +8,8 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  agentSettings,
+  conversations,
   storeNotificationRecipients,
   stores,
   userNotificationPreferences,
@@ -15,6 +17,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import {
   CATEGORY_META,
+  NO_PUSH,
   NOTIFICATION_CATEGORIES,
   NotificationCategory,
 } from './notification-categories';
@@ -65,10 +68,32 @@ export class NotificationPreferencesService {
           email:
             row?.email ??
             (category === 'news' ? !!user.allowMarketingEmails : true),
-          push: row?.push ?? true,
+          // Null where there's no push to choose (NO_PUSH).
+          push: NO_PUSH.has(category) ? null : (row?.push ?? true),
         };
       },
     );
+  }
+
+  /**
+   * Whether the company has Chats: a sales agent set up in a store, or any
+   * chat. The same rule shows the Chats row in the admin's sidebar.
+   */
+  async companyHasChats(companyId: string): Promise<boolean> {
+    const [agent] = await this.db
+      .select({ id: agentSettings.id })
+      .from(agentSettings)
+      .where(eq(agentSettings.companyId, companyId))
+      .limit(1)
+      .execute();
+    if (agent) return true;
+    const [chat] = await this.db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.companyId, companyId))
+      .limit(1)
+      .execute();
+    return !!chat;
   }
 
   async setForUser(
@@ -80,7 +105,7 @@ export class NotificationPreferencesService {
       (c) => c.category === category,
     )!;
     const email = changes.email ?? current.email;
-    const push = changes.push ?? current.push;
+    const push = changes.push ?? current.push ?? true;
 
     await this.db
       .insert(userNotificationPreferences)
@@ -100,7 +125,7 @@ export class NotificationPreferencesService {
       })
       .execute();
 
-    return { ...current, email, push };
+    return { ...current, email, push: NO_PUSH.has(category) ? null : push };
   }
 
   /** Of these users, the ones who have turned email off for a category. */

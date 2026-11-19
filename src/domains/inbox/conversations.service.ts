@@ -1,8 +1,9 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, asc, desc, eq, gt, lt, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, isNull, lt, ne, sql } from 'drizzle-orm';
 import { createHash, randomBytes } from 'node:crypto';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
+import { DomainEvents } from 'src/infrastructure/events/domain-events';
 import {
   agentLogs,
   conversationMessages,
@@ -39,7 +40,10 @@ const hash = (token: string) =>
  */
 @Injectable()
 export class ConversationsService {
-  constructor(@Inject(DRIZZLE) private readonly db: db) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly events: DomainEvents,
+  ) {}
 
   /**
    * A website chat, and the token that opens it again. Only the token's
@@ -206,9 +210,12 @@ export class ConversationsService {
     return row;
   }
 
-  /** The agent passed the chat to the team: it waits in "Needs you". */
+  /**
+   * The agent passed the chat to the team: it waits in "Needs you", and
+   * the team is told (ChatAlertsService).
+   */
   async handOver(
-    conversation: Pick<Conversation, 'id' | 'companyId'>,
+    conversation: Pick<Conversation, 'id' | 'companyId' | 'storeId'>,
     reason: string,
     kind: 'cant_answer' | 'needs_person',
   ) {
@@ -220,9 +227,65 @@ export class ConversationsService {
         handoverReason: reason,
         handoverKind: kind,
         handedOverAt: now,
+        // A new wait: none of its alerts have gone yet.
+        alertEmailedAt: null,
+        quietReplyAt: null,
         updatedAt: now,
       })
       .where(eq(conversations.id, conversation.id));
+    this.events.emit('chat.handed_over', {
+      companyId: conversation.companyId,
+      storeId: conversation.storeId,
+      conversationId: conversation.id,
+    });
+  }
+
+  /** Whether someone on the team has written since then. */
+  async teamRepliedSince(conversationId: string, since: Date) {
+    const [row] = await this.db
+      .select({ id: conversationMessages.id })
+      .from(conversationMessages)
+      .where(
+        and(
+          eq(conversationMessages.conversationId, conversationId),
+          eq(conversationMessages.author, 'staff'),
+          gte(conversationMessages.createdAt, since),
+        ),
+      )
+      .limit(1);
+    return !!row;
+  }
+
+  /**
+   * Marks one of a handover's alerts as sent, if it hasn't gone and the
+   * chat is still on that handover. True for the one caller that marked
+   * it, so a check run twice sends nothing twice.
+   */
+  async claimAlert(
+    conversationId: string,
+    handedOverAt: Date,
+    alert: 'email' | 'quietReply',
+  ) {
+    const column =
+      alert === 'email'
+        ? conversations.alertEmailedAt
+        : conversations.quietReplyAt;
+    const rows = await this.db
+      .update(conversations)
+      .set(
+        alert === 'email'
+          ? { alertEmailedAt: new Date() }
+          : { quietReplyAt: new Date() },
+      )
+      .where(
+        and(
+          eq(conversations.id, conversationId),
+          eq(conversations.handedOverAt, handedOverAt),
+          isNull(column),
+        ),
+      )
+      .returning({ id: conversations.id });
+    return rows.length > 0;
   }
 
   // ── The admin's Chats ───────────────────────────────────────────────

@@ -21,6 +21,7 @@ describe('StorefrontChatController agent', () => {
     const controller = new StorefrontChatController(
       conversations as never,
       live as never,
+      { emit: jest.fn() } as never,
     );
     return { controller, conversations, live };
   }
@@ -60,5 +61,68 @@ describe('StorefrontChatController agent', () => {
       name: 'Temi',
       helpMeChoose: true,
     });
+  });
+});
+
+/**
+ * POST /storefront/chat/messages: the agent answers its own chats; in a
+ * chat someone on the team has taken, that person is told.
+ */
+describe('StorefrontChatController messages', () => {
+  function setup(conversation: Record<string, unknown>) {
+    const chat = {
+      id: 'conv1',
+      companyId: 'c1',
+      storeId: 's1',
+      status: 'open',
+      handledBy: 'agent',
+      assignedUserId: null,
+      ...conversation,
+    };
+    const conversations = {
+      findByVisitorToken: jest.fn(async () => chat),
+      addMessage: jest.fn(async () => ({
+        id: 'm1',
+        author: 'customer',
+        body: 'is it in stock?',
+        createdAt: new Date(),
+      })),
+    };
+    const live = { queueReply: jest.fn(async () => undefined) };
+    const events = { emit: jest.fn() };
+    const controller = new StorefrontChatController(
+      conversations as never,
+      live as never,
+      events as never,
+    );
+    return { controller, live, events };
+  }
+
+  it("queues the agent's reply in a chat it answers", async () => {
+    const { controller, live, events } = setup({});
+    await controller.send('s1', 'tok', { text: 'is it in stock?' } as never);
+    expect(live.queueReply).toHaveBeenCalledWith('conv1', 'm1');
+    expect(events.emit).not.toHaveBeenCalled();
+  });
+
+  it('tells whoever has the chat when the customer writes', async () => {
+    const { controller, live, events } = setup({
+      handledBy: 'team',
+      assignedUserId: 'u7',
+    });
+    await controller.send('s1', 'tok', { text: 'is it in stock?' } as never);
+    expect(live.queueReply).not.toHaveBeenCalled();
+    expect(events.emit).toHaveBeenCalledWith('chat.customer_replied', {
+      companyId: 'c1',
+      storeId: 's1',
+      conversationId: 'conv1',
+      userId: 'u7',
+    });
+  });
+
+  it('tells nobody again while a handover waits for anyone to take it', async () => {
+    const { controller, events } = setup({ handledBy: 'team' });
+    await controller.send('s1', 'tok', { text: 'hello?' } as never);
+    expect(events.emit).not.toHaveBeenCalled();
   });
 });

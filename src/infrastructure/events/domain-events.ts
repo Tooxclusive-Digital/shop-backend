@@ -42,6 +42,19 @@ export type DomainEventPayloads = {
     orderId: string | null;
     invoiceId: string | null;
   };
+  /** The agent passed a chat to the team: it waits in "Needs you". */
+  'chat.handed_over': {
+    companyId: string;
+    storeId: string;
+    conversationId: string;
+  };
+  /** A customer wrote in a chat someone on the team has taken. */
+  'chat.customer_replied': {
+    companyId: string;
+    storeId: string;
+    conversationId: string;
+    userId: string;
+  };
 };
 
 export type DomainEventName = keyof DomainEventPayloads;

@@ -39,6 +39,10 @@ const TYPE_PERMISSION: Record<string, string> = {
   booking_cancelled: 'bookings.appointments.read',
   // A booking deposit, sent from the appointment.
   deposit_received: 'bookings.appointments.read',
+
+  // A chat the sales agent passed to the team. A reply in a chat someone
+  // has taken goes to that person only, so it needs no entry.
+  chat_needs_you: 'inbox.read',
 };
 
 /** The permission needed to see a company-wide notification of this

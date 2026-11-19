@@ -24,6 +24,7 @@ import {
   type ConversationMessage,
 } from 'src/domains/inbox/conversations.service';
 import { AgentLiveService } from 'src/domains/agent/services/agent-live.service';
+import { DomainEvents } from 'src/infrastructure/events/domain-events';
 import {
   ChatContactDto,
   ChatMessageDto,
@@ -44,6 +45,7 @@ export class StorefrontChatController extends BaseController {
   constructor(
     private readonly conversations: ConversationsService,
     private readonly live: AgentLiveService,
+    private readonly events: DomainEvents,
   ) {
     super();
   }
@@ -119,6 +121,18 @@ export class StorefrontChatController extends BaseController {
     });
     if (conversation.handledBy === 'agent' && conversation.status === 'open') {
       await this.live.queueReply(conversation.id, message.id);
+    } else if (
+      conversation.handledBy === 'team' &&
+      conversation.status === 'open' &&
+      conversation.assignedUserId
+    ) {
+      // Someone has the chat: they're told the customer wrote.
+      this.events.emit('chat.customer_replied', {
+        companyId: conversation.companyId,
+        storeId: conversation.storeId,
+        conversationId: conversation.id,
+        userId: conversation.assignedUserId,
+      });
     }
     return { message: shown(message) };
   }

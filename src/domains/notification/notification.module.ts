@@ -39,6 +39,7 @@ import { NewSignupAdminNotificationService } from './email/services/new-signup.s
 import { FollowUpsDigestEmailService } from './email/services/follow-ups-digest.service';
 
 import { NotificationsService } from './in-app/notifications.service';
+import { ChatWaitingEmailService } from './email/services/chat-waiting.service';
 
 import { PushSenderService } from './push/push-sender.service';
 import { NotificationPreferencesService } from './preferences/notification-preferences.service';
@@ -77,6 +78,7 @@ const emailServices = [
   OnboardingDripService,
   NewSignupAdminNotificationService,
   FollowUpsDigestEmailService,
+  ChatWaitingEmailService,
 ];
 
 const inAppServices = [NotificationsService];

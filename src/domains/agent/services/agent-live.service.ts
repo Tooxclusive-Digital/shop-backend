@@ -167,7 +167,18 @@ export class AgentLiveService {
 
     const { companyId, storeId } = conversation;
     const agent = await this.liveOnWeb(companyId, storeId);
-    if (!agent) return;
+    if (!agent) {
+      // Not answering here (paused, off for the website, not on the plan):
+      // the chat goes to the team, which is told, instead of waiting on a
+      // reply that never comes. Nothing to the customer: a merchant who
+      // paused it may be answering themselves.
+      await this.conversations.handOver(
+        conversation,
+        await this.whyNotAnswering(companyId, storeId),
+        'needs_person',
+      );
+      return;
+    }
 
     const short = await this.creditProblem(companyId, storeId, agent);
     if (short) {
@@ -322,6 +333,18 @@ export class AgentLiveService {
     return spent + AGENT_REPLY_CREDITS > agent.dailyCreditLimit
       ? 'Over the daily AI credit limit.'
       : null;
+  }
+
+  /** Why the agent isn't answering a store's chats, for the team. */
+  private async whyNotAnswering(companyId: string, storeId: string) {
+    const agent = await this.settings.get(companyId, storeId);
+    if (!agent) return "The assistant isn't set up.";
+    const name = agent.name || 'The assistant';
+    if (agent.paused) return `${name} is paused.`;
+    if (!agent.channels.includes('web')) {
+      return `${name} is switched off for the website.`;
+    }
+    return `${name} isn't on the plan.`;
   }
 
   /**

@@ -56,6 +56,7 @@ import { InventoryStockService } from '../inventory/services/inventory-stock.ser
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { SalesChannel } from './input/sales-channel.type';
 import { DomainEvents } from 'src/infrastructure/events/domain-events';
+import { withDimensions } from './quote-line-dimensions';
 
 @Injectable()
 export class QuoteService {
@@ -1489,7 +1490,9 @@ export class QuoteService {
    * Get a single quote with items (cached)
    */
   async findOne(companyId: string, quoteId: string) {
-    const cacheKey = ['quotes', quoteId];
+    // 'dimensions' in the key: quotes cached before lines carried their
+    // dimensions aren't served without them.
+    const cacheKey = ['quotes', quoteId, 'dimensions'];
 
     return this.cache.getOrSetVersioned(companyId, cacheKey, async () => {
       const quote = await this.findQuoteByIdOrThrow(companyId, quoteId);
@@ -1506,7 +1509,7 @@ export class QuoteService {
         .orderBy(quoteRequestItems.position)
         .execute();
 
-      return { ...quote, items };
+      return { ...quote, items: await withDimensions(this.db, items) };
     });
   }
 

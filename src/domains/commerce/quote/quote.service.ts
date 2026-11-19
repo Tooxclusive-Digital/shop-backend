@@ -551,7 +551,12 @@ export class QuoteService {
       return quote;
     });
 
-    if (items.length) {
+    // Only a shopper's request from the storefront is news to the team. A
+    // quote made by staff (admin, the app, or from a deal) was made by
+    // someone already looking at it, so it sends no email or alert.
+    const fromStorefront = !user;
+
+    if (fromStorefront && items.length) {
       const [store] = await this.db
         .select({ storeEmail: stores.storeEmail, name: stores.name })
         .from(stores)
@@ -578,24 +583,25 @@ export class QuoteService {
       });
     }
 
-    // ✅ In-app notification after email
-    this.notifications
-      .create({
-        companyId,
-        storeId: created.storeId,
-        type: 'new_quote',
-        title: 'New quote request',
-        body: `${created.customerName ?? created.customerEmail ?? 'A customer'} submitted a quote with ${items.length} item${items.length !== 1 ? 's' : ''}`,
-        data: {
-          quoteId: created.id,
-          quoteNumber: (created as any).quoteNumber ?? null,
-          customerEmail: created.customerEmail ?? null,
-          customerName: created.customerName ?? null,
-          itemsCount: items.length,
-        },
-        channel: 'both',
-      })
-      .catch(console.error);
+    if (fromStorefront) {
+      this.notifications
+        .create({
+          companyId,
+          storeId: created.storeId,
+          type: 'new_quote',
+          title: 'New quote request',
+          body: `${created.customerName ?? created.customerEmail ?? 'A customer'} submitted a quote with ${items.length} item${items.length !== 1 ? 's' : ''}`,
+          data: {
+            quoteId: created.id,
+            quoteNumber: (created as any).quoteNumber ?? null,
+            customerEmail: created.customerEmail ?? null,
+            customerName: created.customerName ?? null,
+            itemsCount: items.length,
+          },
+          channel: 'both',
+        })
+        .catch(console.error);
+    }
 
     await this.bumpCompany(companyId);
 

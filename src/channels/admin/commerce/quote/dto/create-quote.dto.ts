@@ -40,6 +40,14 @@ class CreateQuoteItemDto {
   @IsInt()
   @Min(1)
   quantity: number;
+
+  // A custom line's price, in whole currency units, as
+  // POST :quoteId/custom-items takes it. Catalogue lines ignore it and
+  // take their product's price.
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  unitPrice?: number;
 }
 
 export class CreateQuoteDto {

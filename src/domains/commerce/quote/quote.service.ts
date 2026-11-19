@@ -383,6 +383,28 @@ export class QuoteService {
       await this.findLinkableCustomer(companyId, storeId, customerId);
     }
 
+    // A custom line (no product or variant) made by staff keeps the price
+    // it was given, checked as addCustomItem checks it. A shopper never
+    // prices their own request.
+    const isCustomLine = (item: (typeof items)[number]) =>
+      !item.productId && !item.variantId;
+    const customPrice = (item: (typeof items)[number]) =>
+      user && isCustomLine(item) && item.unitPrice != null
+        ? Number(item.unitPrice)
+        : null;
+    for (const item of items) {
+      const price = customPrice(item);
+      if (price === null) continue;
+      if (!item.name?.trim()) {
+        throw new BadRequestException('Item name is required');
+      }
+      if (!Number.isInteger(price) || price < 0) {
+        throw new BadRequestException(
+          'A custom item needs a whole-number price of 0 or more',
+        );
+      }
+    }
+
     const currency = await this.getStoreCurrency(storeId);
 
     // Each line's saved name, worked out in the transaction below and used
@@ -513,7 +535,7 @@ export class QuoteService {
         const variant = item.variantId
           ? variantById.get(item.variantId)
           : undefined;
-        if (!variant) return item.name;
+        if (!variant) return item.name.trim();
         return [variant.productName || item.name, variant.title]
           .filter(Boolean)
           .join(' - ');
@@ -537,7 +559,7 @@ export class QuoteService {
               imageUrl: item.imageUrl ?? variant?.imageUrl ?? null,
               quantity: item.quantity ?? 1,
               position: index + 1,
-              unitPriceMinor: variant?.unitPrice ?? null,
+              unitPriceMinor: variant?.unitPrice ?? customPrice(item),
             } as any;
           }),
         )
@@ -551,7 +573,12 @@ export class QuoteService {
       return quote;
     });
 
-    if (items.length) {
+    // Only a shopper's request from the storefront is news to the team. A
+    // quote made by staff (admin, the app, or from a deal) was made by
+    // someone already looking at it, so it sends no email or alert.
+    const fromStorefront = !user;
+
+    if (fromStorefront && items.length) {
       const [store] = await this.db
         .select({ storeEmail: stores.storeEmail, name: stores.name })
         .from(stores)
@@ -578,24 +605,25 @@ export class QuoteService {
       });
     }
 
-    // ✅ In-app notification after email
-    this.notifications
-      .create({
-        companyId,
-        storeId: created.storeId,
-        type: 'new_quote',
-        title: 'New quote request',
-        body: `${created.customerName ?? created.customerEmail ?? 'A customer'} submitted a quote with ${items.length} item${items.length !== 1 ? 's' : ''}`,
-        data: {
-          quoteId: created.id,
-          quoteNumber: (created as any).quoteNumber ?? null,
-          customerEmail: created.customerEmail ?? null,
-          customerName: created.customerName ?? null,
-          itemsCount: items.length,
-        },
-        channel: 'both',
-      })
-      .catch(console.error);
+    if (fromStorefront) {
+      this.notifications
+        .create({
+          companyId,
+          storeId: created.storeId,
+          type: 'new_quote',
+          title: 'New quote request',
+          body: `${created.customerName ?? created.customerEmail ?? 'A customer'} submitted a quote with ${items.length} item${items.length !== 1 ? 's' : ''}`,
+          data: {
+            quoteId: created.id,
+            quoteNumber: (created as any).quoteNumber ?? null,
+            customerEmail: created.customerEmail ?? null,
+            customerName: created.customerName ?? null,
+            itemsCount: items.length,
+          },
+          channel: 'both',
+        })
+        .catch(console.error);
+    }
 
     await this.bumpCompany(companyId);
 

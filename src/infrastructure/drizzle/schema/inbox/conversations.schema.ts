@@ -58,6 +58,11 @@ export const conversations = pgTable(
     handoverReason: text('handover_reason'),
     handoverKind: text('handover_kind'),
     handedOverAt: timestamp('handed_over_at', { mode: 'date' }),
+    // A handover still waiting after a few minutes: when the store was
+    // emailed and when the agent told the customer the team will reply.
+    // Each goes once per handover (workspace/docs/temi/handover-alerts.md).
+    alertEmailedAt: timestamp('alert_emailed_at', { mode: 'date' }),
+    quietReplyAt: timestamp('quiet_reply_at', { mode: 'date' }),
 
     // Where the chat started on the website, and the product in view
     // ("Help me choose").

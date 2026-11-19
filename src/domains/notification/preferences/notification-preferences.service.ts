@@ -8,6 +8,8 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  agentSettings,
+  conversations,
   storeNotificationRecipients,
   stores,
   userNotificationPreferences,
@@ -69,6 +71,27 @@ export class NotificationPreferencesService {
         };
       },
     );
+  }
+
+  /**
+   * Whether the company has Chats: a sales agent set up in a store, or any
+   * chat. The same rule shows the Chats row in the admin's sidebar.
+   */
+  async companyHasChats(companyId: string): Promise<boolean> {
+    const [agent] = await this.db
+      .select({ id: agentSettings.id })
+      .from(agentSettings)
+      .where(eq(agentSettings.companyId, companyId))
+      .limit(1)
+      .execute();
+    if (agent) return true;
+    const [chat] = await this.db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.companyId, companyId))
+      .limit(1)
+      .execute();
+    return !!chat;
   }
 
   async setForUser(

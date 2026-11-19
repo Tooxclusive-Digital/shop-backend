@@ -383,6 +383,28 @@ export class QuoteService {
       await this.findLinkableCustomer(companyId, storeId, customerId);
     }
 
+    // A custom line (no product or variant) made by staff keeps the price
+    // it was given, checked as addCustomItem checks it. A shopper never
+    // prices their own request.
+    const isCustomLine = (item: (typeof items)[number]) =>
+      !item.productId && !item.variantId;
+    const customPrice = (item: (typeof items)[number]) =>
+      user && isCustomLine(item) && item.unitPrice != null
+        ? Number(item.unitPrice)
+        : null;
+    for (const item of items) {
+      const price = customPrice(item);
+      if (price === null) continue;
+      if (!item.name?.trim()) {
+        throw new BadRequestException('Item name is required');
+      }
+      if (!Number.isInteger(price) || price < 0) {
+        throw new BadRequestException(
+          'A custom item needs a whole-number price of 0 or more',
+        );
+      }
+    }
+
     const currency = await this.getStoreCurrency(storeId);
 
     // Each line's saved name, worked out in the transaction below and used
@@ -513,7 +535,7 @@ export class QuoteService {
         const variant = item.variantId
           ? variantById.get(item.variantId)
           : undefined;
-        if (!variant) return item.name;
+        if (!variant) return item.name.trim();
         return [variant.productName || item.name, variant.title]
           .filter(Boolean)
           .join(' - ');
@@ -537,7 +559,7 @@ export class QuoteService {
               imageUrl: item.imageUrl ?? variant?.imageUrl ?? null,
               quantity: item.quantity ?? 1,
               position: index + 1,
-              unitPriceMinor: variant?.unitPrice ?? null,
+              unitPriceMinor: variant?.unitPrice ?? customPrice(item),
             } as any;
           }),
         )

@@ -348,7 +348,7 @@ ${
       <td style="padding:12px 16px; color:#333;">${i + 1}</td>
       <td style="padding:12px 16px; color:#333;">
         ${escapeHtml(l.description)}
-        ${l.dimensions ? `<div style="margin-top:3px; font-size:11px; color:#777;">${escapeHtml(l.dimensions)}</div>` : ''}
+        ${l.dimensions ? `<div style="margin-top:2px; font-size:9px; color:#888;">${escapeHtml(l.dimensions)}</div>` : ''}
       </td>
       <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice === null ? '' : l.quantity}</td>
       <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice ?? ''}</td>

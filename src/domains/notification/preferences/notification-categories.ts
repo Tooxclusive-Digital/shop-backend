@@ -63,6 +63,13 @@ export const CATEGORY_META: Record<
 };
 
 /**
+ * Categories that never push: their settings have no Push switch. Chats
+ * reach the bell and email only, as the app has no Chats (Tyler,
+ * 2026-11-19).
+ */
+export const NO_PUSH: ReadonlySet<NotificationCategory> = new Set(['chats']);
+
+/**
  * Which category an in-app notification's type belongs to, for push.
  * A type not listed here has no category and is always pushed.
  */

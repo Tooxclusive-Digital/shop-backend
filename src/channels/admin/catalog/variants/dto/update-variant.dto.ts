@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   IsObject,
   IsOptional,
+  IsIn,
   IsString,
   IsNumber,
   IsNumberString,
@@ -9,6 +10,10 @@ import {
   IsInt,
   ValidateIf,
 } from 'class-validator';
+import {
+  DIMENSION_UNITS,
+  DimensionUnit,
+} from 'src/domains/catalog/dimension-units';
 
 export class UpdateVariantDto {
   // ---------- Status ----------
@@ -76,6 +81,11 @@ export class UpdateVariantDto {
   @IsOptional()
   @IsNumberString()
   height?: string;
+
+  // What length, width and height are in; weight is always kg.
+  @IsOptional()
+  @IsIn(DIMENSION_UNITS, { message: 'dimensionUnit must be cm, m, in or ft' })
+  dimensionUnit?: DimensionUnit;
 
   // ---------- Metadata ----------
   @IsOptional()

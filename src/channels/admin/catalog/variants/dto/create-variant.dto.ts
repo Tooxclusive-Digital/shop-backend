@@ -1,11 +1,16 @@
 import {
   IsString,
   IsOptional,
+  IsIn,
   IsBoolean,
   IsNumber,
   IsObject,
   IsUUID,
 } from 'class-validator';
+import {
+  DIMENSION_UNITS,
+  DimensionUnit,
+} from 'src/domains/catalog/dimension-units';
 import { Type } from 'class-transformer';
 
 export class CreateVariantDto {
@@ -83,6 +88,11 @@ export class CreateVariantDto {
   @Type(() => String)
   @IsNumber()
   height?: string;
+
+  // What length, width and height are in; weight is always kg.
+  @IsOptional()
+  @IsIn(DIMENSION_UNITS, { message: 'dimensionUnit must be cm, m, in or ft' })
+  dimensionUnit?: DimensionUnit;
 
   @IsOptional()
   @IsObject()

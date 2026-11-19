@@ -1,6 +1,7 @@
 import {
   IsString,
   IsOptional,
+  IsIn,
   IsBoolean,
   IsEnum,
   IsObject,
@@ -12,6 +13,10 @@ import {
   IsNumberString,
   ValidateIf,
 } from 'class-validator';
+import {
+  DIMENSION_UNITS,
+  DimensionUnit,
+} from 'src/domains/catalog/dimension-units';
 import { Type } from 'class-transformer';
 import { salesChannelEnum } from 'src/infrastructure/drizzle/schema/enum.schema';
 import {
@@ -212,4 +217,9 @@ export class UpdateProductDto {
   @IsOptional()
   @IsNumberString({}, { message: 'height must be a numeric string' })
   height?: string;
+
+  // What length, width and height are in; weight is always kg.
+  @IsOptional()
+  @IsIn(DIMENSION_UNITS, { message: 'dimensionUnit must be cm, m, in or ft' })
+  dimensionUnit?: DimensionUnit;
 }

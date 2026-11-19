@@ -14,6 +14,7 @@ import {
   productBestShopSellable,
 } from 'src/domains/commerce/inventory/best-shop-stock';
 import { isUUID } from 'class-validator';
+import { DEFAULT_DIMENSION_UNIT } from '../dimension-units';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
@@ -600,6 +601,7 @@ export class ProductsService {
             length: dto.length?.trim() ? dto.length.trim() : null,
             width: dto.width?.trim() ? dto.width.trim() : null,
             height: dto.height?.trim() ? dto.height.trim() : null,
+            dimensionUnit: dto.dimensionUnit ?? DEFAULT_DIMENSION_UNIT,
 
             metadata: variantMetadata,
           })
@@ -2071,6 +2073,7 @@ export class ProductsService {
             length: productVariants.length,
             width: productVariants.width,
             height: productVariants.height,
+            dimensionUnit: productVariants.dimensionUnit,
           })
           .from(productVariants)
           .leftJoin(
@@ -2164,6 +2167,8 @@ export class ProductsService {
           length: defaultVariant?.length ?? null,
           width: defaultVariant?.width ?? null,
           height: defaultVariant?.height ?? null,
+          dimensionUnit:
+            defaultVariant?.dimensionUnit ?? DEFAULT_DIMENSION_UNIT,
         };
       },
     );
@@ -2747,6 +2752,8 @@ export class ProductsService {
             updates.width = dto.width?.trim() ? dto.width.trim() : null;
           if (dto.height !== undefined)
             updates.height = dto.height?.trim() ? dto.height.trim() : null;
+          if (dto.dimensionUnit !== undefined)
+            updates.dimensionUnit = dto.dimensionUnit;
 
           // If you want to keep variant image aligned with product default image:
           if (productRow) updates.imageId = productRow.defaultImageId ?? null;
@@ -2808,6 +2815,7 @@ export class ProductsService {
               length: dto.length?.trim() ? dto.length.trim() : null,
               width: dto.width?.trim() ? dto.width.trim() : null,
               height: dto.height?.trim() ? dto.height.trim() : null,
+              dimensionUnit: dto.dimensionUnit ?? DEFAULT_DIMENSION_UNIT,
               metadata: variantMetadataPatch,
             })
             .returning()

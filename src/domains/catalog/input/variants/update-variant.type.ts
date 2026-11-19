@@ -1,3 +1,5 @@
+import type { DimensionUnit } from 'src/domains/catalog/dimension-units';
+
 export type UpdateVariantInput = {
   // Status
   removeSalePrice: boolean;
@@ -20,6 +22,8 @@ export type UpdateVariantInput = {
   length?: string;
   width?: string;
   height?: string;
+  // What length, width and height are in; weight is always kg.
+  dimensionUnit?: DimensionUnit;
 
   // Metadata
   metadata?: Record<string, unknown>;

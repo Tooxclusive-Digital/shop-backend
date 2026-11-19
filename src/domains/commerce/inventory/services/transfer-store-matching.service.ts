@@ -657,6 +657,7 @@ export class TransferStoreMatchingService {
             length: v.length,
             width: v.width,
             height: v.height,
+            dimensionUnit: v.dimensionUnit,
             metadata: v.metadata ?? {},
           })
           .returning({ id: productVariants.id })

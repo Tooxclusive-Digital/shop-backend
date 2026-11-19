@@ -1275,6 +1275,13 @@
       "when": 1794953727947,
       "tag": "0181_website_chat",
       "breakpoints": true
+    },
+    {
+      "idx": 182,
+      "version": "7",
+      "when": 1795099129282,
+      "tag": "0182_chat_alerts",
+      "breakpoints": true
     }
   ]
 }

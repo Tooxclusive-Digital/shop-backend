@@ -64,6 +64,11 @@ describe('NotificationPreferencesService', () => {
         email: false,
         push: true,
       });
+      // Chats never push, so there's no Push switch to show.
+      expect(prefs.find((p) => p.category === 'chats')).toMatchObject({
+        email: true,
+        push: null,
+      });
     });
 
     it('leaves out categories the company does not use', async () => {

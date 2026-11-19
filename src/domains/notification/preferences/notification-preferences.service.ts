@@ -17,6 +17,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import {
   CATEGORY_META,
+  NO_PUSH,
   NOTIFICATION_CATEGORIES,
   NotificationCategory,
 } from './notification-categories';
@@ -67,7 +68,8 @@ export class NotificationPreferencesService {
           email:
             row?.email ??
             (category === 'news' ? !!user.allowMarketingEmails : true),
-          push: row?.push ?? true,
+          // Null where there's no push to choose (NO_PUSH).
+          push: NO_PUSH.has(category) ? null : (row?.push ?? true),
         };
       },
     );
@@ -103,7 +105,7 @@ export class NotificationPreferencesService {
       (c) => c.category === category,
     )!;
     const email = changes.email ?? current.email;
-    const push = changes.push ?? current.push;
+    const push = changes.push ?? current.push ?? true;
 
     await this.db
       .insert(userNotificationPreferences)
@@ -123,7 +125,7 @@ export class NotificationPreferencesService {
       })
       .execute();
 
-    return { ...current, email, push };
+    return { ...current, email, push: NO_PUSH.has(category) ? null : push };
   }
 
   /** Of these users, the ones who have turned email off for a category. */

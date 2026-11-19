@@ -5,7 +5,17 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { aliasedTable, and, eq, gt, ilike, isNull, or, sql } from 'drizzle-orm';
+import {
+  aliasedTable,
+  and,
+  asc,
+  eq,
+  gt,
+  ilike,
+  isNull,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import {
@@ -560,7 +570,7 @@ export class VariantsService {
       'variants',
       // v5: search matches the barcode too — bumped so a cached v4
       // result for a scanned code (searched without it) isn't served.
-      'pos-search-v5',
+      'pos-search-v6',
       'store',
       storeId,
       'location',
@@ -712,6 +722,15 @@ export class VariantsService {
           products.name,
         )
         .having(sql`1=1`) // show all — including 0 stock, UI will warn
+        // A fixed order, so paging is stable. Without one Postgres can
+        // return the rows in a different order on each request, and the
+        // POS app (60 a page) and its offline sync (200 a page) got some
+        // variants twice and never got others (2026-11-19).
+        .orderBy(
+          asc(products.name),
+          asc(productVariants.title),
+          asc(productVariants.id),
+        )
         .limit(limit)
         .offset(offset)
         .execute();

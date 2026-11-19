@@ -17,6 +17,7 @@ import { buildSalesCentaPoweredByFooter } from 'src/infrastructure/utils/salesce
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { loadCustomerBillTo } from 'src/domains/billing/invoice/load-customer-bill-to';
 import { InvoiceCustomerSnapshot } from 'src/domains/billing/invoice/invoice-customer-snapshot';
+import { withDimensions } from './quote-line-dimensions';
 
 // Locale follows the currency so the symbol resolves — Intl with no
 // locale prints the bare ISO code for many currencies.
@@ -120,17 +121,20 @@ export class QuotePdfService {
 
     if (!quote) throw new BadRequestException('Quote not found');
 
-    const items = await this.db
-      .select()
-      .from(quoteRequestItems)
-      .where(
-        and(
-          eq(quoteRequestItems.quoteRequestId, quoteId),
-          isNull(quoteRequestItems.deletedAt),
-        ),
-      )
-      .orderBy(asc(quoteRequestItems.position))
-      .execute();
+    const items = await withDimensions(
+      this.db,
+      await this.db
+        .select()
+        .from(quoteRequestItems)
+        .where(
+          and(
+            eq(quoteRequestItems.quoteRequestId, quoteId),
+            isNull(quoteRequestItems.deletedAt),
+          ),
+        )
+        .orderBy(asc(quoteRequestItems.position))
+        .execute(),
+    );
 
     const resolvedStoreId = storeId ?? quote.storeId ?? null;
     const branding = await this.getBranding(companyId, resolvedStoreId);
@@ -166,6 +170,7 @@ export class QuotePdfService {
 
       return {
         description: it.nameSnapshot ?? 'Item',
+        dimensions: it.dimensions,
         quantity,
         unitPrice: hasUnitPrice ? fmt(it.unitPriceMinor as any) : null,
         lineTotal: hasUnitPrice
@@ -342,7 +347,8 @@ ${
     <tr style="border-bottom:1px solid #f5f5f5;">
       <td style="padding:12px 16px; color:#333;">${i + 1}</td>
       <td style="padding:12px 16px; color:#333;">
-        ${l.description}
+        ${escapeHtml(l.description)}
+        ${l.dimensions ? `<div style="margin-top:2px; font-size:9px; color:#888;">${escapeHtml(l.dimensions)}</div>` : ''}
       </td>
       <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice === null ? '' : l.quantity}</td>
       <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice ?? ''}</td>

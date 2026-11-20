@@ -66,6 +66,11 @@ import { PaymentService } from 'src/domains/billing/payment/services/payment.ser
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { RecordOrderPaymentInput } from './input/record-order-payment.type';
 import { SetOrderDeliveryInput } from './input/set-order-delivery.type';
+import {
+  CHANNEL_LABELS,
+  channelLockedReason,
+  type PickableChannel,
+} from './input/sales-channel.type';
 import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
 import { orderAddressFromSaved } from './order-address';
 import {
@@ -2153,6 +2158,61 @@ export class OrdersService {
 
     await this.cache.bumpCompanyVersion(companyId);
     return result;
+  }
+
+  /**
+   * Puts right the channel of an order entered by hand (a WhatsApp sale
+   * recorded as Instagram), so "sales by channel" counts it where it
+   * happened. Website orders and till sales keep theirs
+   * (channelLockedReason). Nothing else on the order changes.
+   */
+  async setChannel(
+    companyId: string,
+    orderId: string,
+    channel: PickableChannel,
+    user?: User,
+    ip?: string,
+  ) {
+    const result = await this.db.transaction(async (tx) => {
+      const [order] = await tx
+        .select()
+        .from(orders)
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .for('update')
+        .execute();
+
+      if (!order) throw new NotFoundException('Order not found');
+      const locked = channelLockedReason({
+        channel: order.channel,
+        checkoutId: order.checkoutId ?? null,
+        status: order.status,
+      });
+      if (locked) throw new BadRequestException(locked);
+      if (order.channel === channel) return { order, changed: false };
+
+      const [updated] = await tx
+        .update(orders)
+        .set({ channel, updatedAt: new Date() })
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+        .returning()
+        .execute();
+
+      const label = (c: string) => CHANNEL_LABELS[c] ?? c;
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId,
+        type: 'channel_updated',
+        actorUserId: user?.id ?? null,
+        ipAddress: ip ?? null,
+        message: `Channel changed from ${label(order.channel)} to ${label(channel)}`,
+      });
+
+      return { order: updated, changed: true };
+    });
+
+    // Sales by channel is cached per company.
+    if (result.changed) await this.cache.bumpCompanyVersion(companyId);
+    return result.order;
   }
 
   /** The order's totals with its delivery fee set to `amount`. */

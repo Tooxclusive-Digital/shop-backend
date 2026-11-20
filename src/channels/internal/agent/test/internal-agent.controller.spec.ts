@@ -120,4 +120,20 @@ describe('InternalAgentController', () => {
     await controller.runData(KEY, conversation(), { name: 'cart.link' });
     expect(runData).toHaveBeenCalledTimes(3);
   });
+
+  it('keeps services from a turn with no service tools (no bookings)', async () => {
+    const { controller, runData } = setup();
+    const products = conversation({ tools: ['search_products', 'hand_over'] });
+    expect(
+      await controller.runData(KEY, products, { name: 'services.list' }),
+    ).toEqual({ error: "This shop doesn't take bookings." });
+    expect(runData).not.toHaveBeenCalled();
+
+    await controller.runData(
+      KEY,
+      conversation({ tools: ['find_services', 'hand_over'] }),
+      { name: 'services.times', args: { slug: 'standard-glam' } },
+    );
+    expect(runData).toHaveBeenCalledTimes(1);
+  });
 });

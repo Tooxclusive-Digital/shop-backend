@@ -4,7 +4,12 @@ import {
   AgentTryService,
   handoverKindFor,
 } from '../services/agent-try.service';
-import { AGENT_TOOL_NAMES } from '../agent-tool-names';
+import { AGENT_TOOL_NAMES, SERVICE_TOOLS } from '../agent-tool-names';
+
+// A store selling products, without bookings: every tool but the services.
+const PRODUCT_STORE_TOOLS = AGENT_TOOL_NAMES.filter(
+  (n) => !SERVICE_TOOLS.has(n),
+);
 import { verifyConversationContext } from 'src/infrastructure/ai-service/conversation-context';
 
 const KEY = 'shared-key';
@@ -98,6 +103,8 @@ function setup(
     selects.push([
       { storeName: 'Ivory Lane', currency: 'NGN', timezone: 'Africa/Lagos' },
     ]);
+    // loadShop: one product on the website.
+    selects.push([{ id: 'p1' }]);
   };
 
   const chatCart = { lines: jest.fn(async () => opts.cart ?? []) };
@@ -165,7 +172,7 @@ describe('AgentTryService', () => {
       cart: null,
     });
     // Which tools it may use; shop-ai has their definitions.
-    expect(body.allowedTools).toEqual([...AGENT_TOOL_NAMES]);
+    expect(body.allowedTools).toEqual(PRODUCT_STORE_TOOLS);
     expect(body).not.toHaveProperty('tools');
     expect(
       verifyConversationContext(body.conversationContext, KEY),
@@ -175,7 +182,7 @@ describe('AgentTryService', () => {
       conversationId: CONV,
       customerId: null,
       mode: 'try',
-      tools: [...AGENT_TOOL_NAMES],
+      tools: PRODUCT_STORE_TOOLS,
     });
 
     expect(inserted[0]).toMatchObject({

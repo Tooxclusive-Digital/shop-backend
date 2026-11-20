@@ -1,5 +1,6 @@
 import { HttpException, Inject, Injectable, Logger } from '@nestjs/common';
 import { and, eq, inArray, sql } from 'drizzle-orm';
+import { formatInTimeZone } from 'date-fns-tz';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -22,6 +23,11 @@ import { PaymentMethodsService } from 'src/domains/billing/payment/services/paym
 import { customerPaymentMethodLabel } from 'src/domains/billing/payment/payment-method-label';
 import { StorefrontConfigService } from 'src/domains/storefront-config/services/storefront-config.service';
 import { CustomersService } from 'src/domains/customers/customers.service';
+import { ServicesService } from 'src/domains/booking/services/services.service';
+import { ServiceCategoriesService } from 'src/domains/booking/services/service-categories.service';
+import { ServiceAddonsService } from 'src/domains/booking/services/service-addons.service';
+import { AvailabilitySlotsService } from 'src/domains/booking/services/availability-slots.service';
+import { BookingProfileService } from 'src/domains/booking/services/booking-profile.service';
 import {
   AgentCartService,
   type ChatCartChange,
@@ -51,13 +57,24 @@ export const AGENT_DATA_NAMES: readonly string[] = [
   'cart.lines',
   'cart.set',
   'cart.link',
+  'services.list',
+  'services.times',
 ];
 export const CART_DATA = new Set(['cart.lines', 'cart.set', 'cart.link']);
+/** The services data: only for a turn with the service tools. */
+export const SERVICE_DATA = new Set(['services.list', 'services.times']);
 
 // The phrase as typed, then up to four words and what shops call them.
 const MAX_TERMS = 10;
 const MAX_SLUGS = 40;
 const MAX_CART_ITEMS = 10;
+const MAX_SERVICES = 100;
+// Free times: one day asked for, or the next days with any, looking up to
+// two weeks ahead and stopping at three days that have times.
+const TIMES_LOOK_AHEAD_DAYS = 14;
+const TIMES_DAYS_WITH_TIMES = 3;
+const TIMES_PER_DAY = 24;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 type Detail = ReturnType<typeof mapProductToDetailResponse>;
 type Variation = Detail['variations'][number];
@@ -88,6 +105,11 @@ export class AgentDataService {
     private readonly customers: CustomersService,
     private readonly chatCart: AgentCartService,
     private readonly settings: AgentSettingsService,
+    private readonly bookingServices: ServicesService,
+    private readonly serviceCategories: ServiceCategoriesService,
+    private readonly serviceAddons: ServiceAddonsService,
+    private readonly slots: AvailabilitySlotsService,
+    private readonly bookingProfile: BookingProfileService,
   ) {}
 
   async run(
@@ -130,6 +152,10 @@ export class AgentDataService {
           return await this.setCart(args, scope);
         case 'cart.link':
           return await this.cartLink(scope);
+        case 'services.list':
+          return await this.servicesList(scope);
+        case 'services.times':
+          return await this.serviceTimes(args, scope);
         default:
           return { error: `Unknown data: ${name}` };
       }
@@ -487,6 +513,138 @@ export class AgentDataService {
     return { link: await this.chatCart.link(scope, website), website };
   }
 
+  // ── Services (bookings) ──────────────────────────────────────────────
+
+  /**
+   * The services a store takes bookings for, as its booking pages show
+   * them: price, deposit, length, who does it and the page to book on,
+   * with the store's add-ons, opening hours and address. Nothing for a
+   * store that doesn't take bookings, as on its website.
+   */
+  private async servicesList(scope: AgentDataScope) {
+    const { companyId, storeId } = scope;
+    if (!(await this.bookingServices.storeTakesBookings(companyId, storeId))) {
+      return { bookings: false, services: [] };
+    }
+    const [rows, categories, addons, profile, website, currency] =
+      await Promise.all([
+        this.bookingServices.list(companyId, storeId, { activeOnly: true }),
+        this.serviceCategories.list(companyId, storeId),
+        this.serviceAddons.list(companyId, storeId, { activeOnly: true }),
+        this.bookingProfile.getStorefrontProfile(companyId, storeId),
+        this.storeUrl(scope),
+        this.bookingServices.getStoreCurrency(storeId),
+      ]);
+    const categoryOf = new Map(
+      categories.filter((c) => c.isActive).map((c) => [c.id, c.name]),
+    );
+    return {
+      bookings: true,
+      currency,
+      services: rows.slice(0, MAX_SERVICES).map((s) => ({
+        slug: s.slug,
+        name: s.name,
+        category: (s.categoryId && categoryOf.get(s.categoryId)) || null,
+        description: s.description ?? '',
+        features: s.featuresHtml ?? '',
+        pricingType: s.pricingType,
+        priceMinor: s.priceMinor,
+        priceSuffix: s.priceSuffix,
+        depositPercent: s.depositPercent,
+        durationMinutes: s.durationMinutes,
+        maxPartySize: s.maxPartySize,
+        bookableOnline: s.isBookableOnline,
+        link: website ? `${website}/services/${s.slug}` : null,
+        staff: profile.team
+          .filter((m) => m.serviceIds.includes(s.id))
+          .map((m) => m.name),
+      })),
+      addons: addons.map((a) => ({
+        name: a.name,
+        description: a.description ?? '',
+        priceMinor: a.priceMinor,
+      })),
+      hours: profile.hours,
+      location: profile.location,
+      timezone: profile.timezone,
+    };
+  }
+
+  /**
+   * A service's free start times, from the same availability its booking
+   * page uses (staff hours, days off, bookings already made, lead time):
+   * on one day, or the next days that have any. In the store's own time.
+   * Nothing is held: the customer books on the service's page.
+   */
+  private async serviceTimes(
+    args: Record<string, unknown>,
+    scope: AgentDataScope,
+  ) {
+    const { companyId, storeId } = scope;
+    if (!(await this.bookingServices.storeTakesBookings(companyId, storeId))) {
+      return { error: "This shop doesn't take bookings." };
+    }
+    const slug = text(args.slug, 200);
+    const service = slug
+      ? await this.bookingServices
+          .getBySlug(companyId, storeId, slug)
+          .catch(() => null)
+      : null;
+    if (!service || !service.isActive) return { found: false };
+
+    const website = await this.storeUrl(scope);
+    const link = website ? `${website}/services/${service.slug}` : null;
+    if (!service.isBookableOnline) {
+      return { found: true, name: service.name, bookableOnline: false, link };
+    }
+
+    const profile = await this.bookingProfile.getStorefrontProfile(
+      companyId,
+      storeId,
+    );
+    const timezone = profile.timezone || 'UTC';
+    const asked = text(args.date, 10);
+    const dates = DATE_RE.test(asked)
+      ? [asked]
+      : nextDates(timezone, TIMES_LOOK_AHEAD_DAYS);
+
+    const days: Array<{ date: string; times: string[] }> = [];
+    for (const date of dates) {
+      const slots = await this.slots.getAvailableSlots(
+        companyId,
+        storeId,
+        service.id,
+        date,
+      );
+      // Several people can do a service: a time anyone has is free.
+      const times = [
+        ...new Set(
+          slots.map((s) =>
+            formatInTimeZone(new Date(s.startAt), timezone, 'HH:mm'),
+          ),
+        ),
+      ].sort();
+      if (times.length || dates.length === 1) {
+        days.push({ date, times: times.slice(0, TIMES_PER_DAY) });
+      }
+      if (
+        dates.length > 1 &&
+        days.filter((d) => d.times.length).length >= TIMES_DAYS_WITH_TIMES
+      ) {
+        break;
+      }
+    }
+    return {
+      found: true,
+      name: service.name,
+      bookableOnline: true,
+      timezone,
+      link,
+      days,
+      lookedAheadDays: dates.length,
+    };
+  }
+
   // ── Helpers ──────────────────────────────────────────────────────────
 
   /** The shop's website, with no trailing slash, or null without one. */
@@ -602,6 +760,15 @@ function clamp(value: unknown, min: number, max: number, fallback: number) {
   const n = Math.floor(Number(value));
   if (!Number.isFinite(n)) return fallback;
   return Math.min(Math.max(n, min), max);
+}
+
+/** Today and the days after it, as "YYYY-MM-DD" in a timezone. */
+export function nextDates(timezone: string, count: number, from = new Date()) {
+  const today = formatInTimeZone(from, timezone, 'yyyy-MM-dd');
+  const [y, m, d] = today.split('-').map(Number);
+  return Array.from({ length: count }, (_, i) =>
+    new Date(Date.UTC(y, m - 1, d + i)).toISOString().slice(0, 10),
+  );
 }
 
 /** A phone as its last ten digits: "+234 803 123 4567" and "08031234567" match. */

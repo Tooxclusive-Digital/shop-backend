@@ -21,6 +21,7 @@ import { AgentTryService } from './services/agent-try.service';
 import { AgentOverviewService } from './services/agent-overview.service';
 import { AgentTeachService } from './services/agent-teach.service';
 import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module';
+import { BookingModule } from 'src/domains/booking/booking.module';
 
 /**
  * The customer-facing sales agent (Temi until the merchant renames it):
@@ -39,6 +40,7 @@ import { AiServiceModule } from 'src/infrastructure/ai-service/ai-service.module
     CartModule,
     InventoryModule,
     AiServiceModule,
+    BookingModule,
     InboxModule,
     CreditModule,
     SubscriptionsModule,

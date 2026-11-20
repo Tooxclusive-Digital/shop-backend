@@ -7,7 +7,9 @@ import {
   pickupLocations,
   productChannels,
   products,
+  services,
   shippingOptions,
+  stores,
 } from 'src/infrastructure/drizzle/schema';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
@@ -96,47 +98,62 @@ export class AgentOverviewService {
 
   /**
    * What the agent can answer from, so the merchant sees the gaps: no
-   * delivery options means it can't quote a delivery fee.
+   * delivery options means it can't quote a delivery fee. Services only
+   * for a store that takes bookings (null otherwise).
    */
   async knows(companyId: string, storeId: string) {
-    const [[productRow], [deliveryRow], [pickupRow], { url }, methods, agent] =
-      await Promise.all([
-        this.db
-          .select({ n: count() })
-          .from(products)
-          .where(
-            and(
-              eq(products.companyId, companyId),
-              eq(products.storeId, storeId),
-              eq(products.status, 'active'),
-              isNull(products.deletedAt),
-              sql`exists (select 1 from ${productChannels} pc where pc.product_id = ${products.id} and pc.channel = 'storefront')`,
-            ),
+    const [
+      [productRow],
+      [deliveryRow],
+      [pickupRow],
+      { url },
+      methods,
+      agent,
+      [serviceRow],
+    ] = await Promise.all([
+      this.db
+        .select({ n: count() })
+        .from(products)
+        .where(
+          and(
+            eq(products.companyId, companyId),
+            eq(products.storeId, storeId),
+            eq(products.status, 'active'),
+            isNull(products.deletedAt),
+            sql`exists (select 1 from ${productChannels} pc where pc.product_id = ${products.id} and pc.channel = 'storefront')`,
           ),
-        this.db
-          .select({ n: count() })
-          .from(shippingOptions)
-          .where(
-            and(
-              eq(shippingOptions.companyId, companyId),
-              eq(shippingOptions.storeId, storeId),
-              eq(shippingOptions.isActive, true),
-            ),
+        ),
+      this.db
+        .select({ n: count() })
+        .from(shippingOptions)
+        .where(
+          and(
+            eq(shippingOptions.companyId, companyId),
+            eq(shippingOptions.storeId, storeId),
+            eq(shippingOptions.isActive, true),
           ),
-        this.db
-          .select({ n: count() })
-          .from(pickupLocations)
-          .where(
-            and(
-              eq(pickupLocations.companyId, companyId),
-              eq(pickupLocations.storeId, storeId),
-              eq(pickupLocations.isActive, true),
-            ),
+        ),
+      this.db
+        .select({ n: count() })
+        .from(pickupLocations)
+        .where(
+          and(
+            eq(pickupLocations.companyId, companyId),
+            eq(pickupLocations.storeId, storeId),
+            eq(pickupLocations.isActive, true),
           ),
-        this.stores.getPrimaryStoreUrl(companyId, storeId),
-        this.paymentMethods.getCheckoutMethods(companyId, storeId),
-        this.settings.get(companyId, storeId),
-      ]);
+        ),
+      this.stores.getPrimaryStoreUrl(companyId, storeId),
+      this.paymentMethods.getCheckoutMethods(companyId, storeId),
+      this.settings.get(companyId, storeId),
+      this.db
+        .select({
+          bookings: stores.bookingsEnabled,
+          n: sql<number>`(select count(*) from ${services} s where s.company_id = ${companyId} and s.store_id = ${storeId} and s.is_active and s.deleted_at is null)`,
+        })
+        .from(stores)
+        .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId))),
+    ]);
 
     const list = methods.methods as Array<{
       method: string;
@@ -145,6 +162,7 @@ export class AgentOverviewService {
     return {
       website: url ? url.replace(/\/+$/, '') : null,
       products: Number(productRow?.n ?? 0),
+      services: serviceRow?.bookings ? Number(serviceRow.n ?? 0) : null,
       deliveryOptions: Number(deliveryRow?.n ?? 0),
       pickupPoints: Number(pickupRow?.n ?? 0),
       paymentMethods: [

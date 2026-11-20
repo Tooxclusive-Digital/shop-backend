@@ -11,8 +11,9 @@ import {
   AGENT_DATA_NAMES,
   AgentDataService,
   CART_DATA,
+  SERVICE_DATA,
 } from 'src/domains/agent/services/agent-data.service';
-import { CART_TOOLS } from 'src/domains/agent/agent-tool-names';
+import { CART_TOOLS, SERVICE_TOOLS } from 'src/domains/agent/agent-tool-names';
 import { sameSecret } from 'src/infrastructure/ai-service/turn-context';
 import {
   verifyConversationContext,
@@ -56,6 +57,15 @@ export class InternalAgentController {
       !ctx.tools.some((t) => CART_TOOLS.has(t))
     ) {
       return { error: 'The cart is switched off for this shop.' };
+    }
+    // Services only for a turn with the service tools: a store that takes
+    // bookings.
+    if (
+      SERVICE_DATA.has(dto.name) &&
+      ctx.tools &&
+      !ctx.tools.some((t) => SERVICE_TOOLS.has(t))
+    ) {
+      return { error: "This shop doesn't take bookings." };
     }
 
     return this.data.run(dto.name, dto.args ?? {}, scopeOf(ctx));

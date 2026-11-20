@@ -1,10 +1,15 @@
 import { NotFoundException } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { companies, stores } from 'src/infrastructure/drizzle/schema';
+import {
+  companies,
+  productChannels,
+  products,
+  stores,
+} from 'src/infrastructure/drizzle/schema';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { todayIn } from 'src/domains/assistant/services/assistant-context.service';
-import { allowedAgentTools } from '../agent-tool-names';
+import { allowedAgentTools, type StoreOffer } from '../agent-tool-names';
 import type { AgentSettings } from '../input/agent-settings.type';
 import { cartSummary, type ChatCartLine } from './agent-cart.service';
 
@@ -27,27 +32,47 @@ export type AgentShop = {
   currency: string;
   website: string | null;
   today: string;
+  /** What it offers, for the tools the agent gets. Not sent to shop-ai. */
+  offer: StoreOffer;
 };
 
-/** The shop as the agent knows it: name, currency, website and today. */
+/**
+ * The shop as the agent knows it: name, currency, website and today, and
+ * what it offers: products on its website, bookings, or both.
+ */
 export async function loadShop(
   conn: db,
   storesService: StoresService,
   companyId: string,
   storeId: string,
 ): Promise<AgentShop> {
-  const [[row], { url }] = await Promise.all([
+  const [[row], { url }, [product]] = await Promise.all([
     conn
       .select({
         storeName: stores.name,
         currency: stores.defaultCurrency,
         timezone: companies.timezone,
+        bookingsEnabled: stores.bookingsEnabled,
       })
       .from(stores)
       .innerJoin(companies, eq(companies.id, stores.companyId))
       .where(and(eq(stores.id, storeId), eq(stores.companyId, companyId)))
       .limit(1),
     storesService.getPrimaryStoreUrl(companyId, storeId),
+    // One product on the website is enough to sell products.
+    conn
+      .select({ id: products.id })
+      .from(products)
+      .where(
+        and(
+          eq(products.companyId, companyId),
+          eq(products.storeId, storeId),
+          eq(products.status, 'active'),
+          isNull(products.deletedAt),
+          sql`exists (select 1 from ${productChannels} pc where pc.product_id = ${products.id} and pc.channel = 'storefront')`,
+        ),
+      )
+      .limit(1),
   ]);
   if (!row) throw new NotFoundException('Store not found');
   return {
@@ -55,6 +80,7 @@ export async function loadShop(
     currency: row.currency || 'NGN',
     website: url ? url.replace(/\/+$/, '') : null,
     today: todayIn(row.timezone || 'UTC'),
+    offer: { products: !!product, services: row.bookingsEnabled === true },
   };
 }
 
@@ -75,10 +101,11 @@ export function turnBody(input: {
   conversationContext: string;
 }) {
   const { agent } = input;
+  const { offer, ...shop } = input.shop;
   return {
     message: input.message,
     history: input.history,
-    allowedTools: allowedAgentTools(agent),
+    allowedTools: allowedAgentTools(agent, offer),
     agent: {
       name: agent.name,
       tone: agent.tone,
@@ -87,7 +114,7 @@ export function turnBody(input: {
       ownerReference: agent.ownerReference,
       knowledge: agent.knowledge,
     },
-    shop: input.shop,
+    shop,
     customer: input.customer,
     // The cart is kept per chat, so what was chosen is never lost to a
     // long chat: the model sees it every turn.

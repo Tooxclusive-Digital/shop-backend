@@ -22,23 +22,58 @@ export const AGENT_TOOL_NAMES: readonly string[] = [
   'get_order_status',
   'update_cart',
   'make_checkout_link',
+  'find_services',
+  'check_service_times',
   'hand_over',
 ];
 
 /** The tools that put things in a cart: off with checkout links. */
 export const CART_TOOLS = new Set(['update_cart', 'make_checkout_link']);
 
+/** The tools about the shop's products: stock, delivery and the cart. */
+export const PRODUCT_TOOLS = new Set([
+  'search_products',
+  'browse_collection',
+  'get_product',
+  'check_availability',
+  'get_delivery_options',
+  'get_pickup_points',
+  ...CART_TOOLS,
+]);
+
+/** The tools about the services a store takes bookings for. */
+export const SERVICE_TOOLS = new Set(['find_services', 'check_service_times']);
+
 /**
- * The tools a turn may use. Checkout links switched off: no cart, and the
- * agent sends the product's own link instead. Sent to shop-ai and signed
- * into the turn's context, so a tool call is checked against it too.
+ * What a store offers customers: products on its website, bookings for
+ * its services, or both. A store with neither still gets the product
+ * tools, so a new shop's agent says what it can't find rather than
+ * nothing.
+ */
+export type StoreOffer = { products: boolean; services: boolean };
+
+export const PRODUCTS_ONLY: StoreOffer = { products: true, services: false };
+
+/**
+ * The tools a turn may use:
+ * - the product tools where the store sells products (or offers nothing
+ *   yet), without the cart when checkout links are switched off (the
+ *   agent sends the product's own link instead);
+ * - the service tools where it takes bookings, so a makeup artist's agent
+ *   is never offered a cart or a delivery fee.
+ * Sent to shop-ai and signed into the turn's context, so a tool call is
+ * checked against it too.
  */
 export function allowedAgentTools(
   agent: Pick<AgentSettings, 'selling'>,
+  offer: StoreOffer = PRODUCTS_ONLY,
 ): string[] {
-  return AGENT_TOOL_NAMES.filter(
-    (name) => agent.selling.checkoutLinks || !CART_TOOLS.has(name),
-  );
+  const products = offer.products || !offer.services;
+  return AGENT_TOOL_NAMES.filter((name) => {
+    if (SERVICE_TOOLS.has(name)) return offer.services;
+    if (PRODUCT_TOOLS.has(name) && !products) return false;
+    return agent.selling.checkoutLinks || !CART_TOOLS.has(name);
+  });
 }
 
 /**

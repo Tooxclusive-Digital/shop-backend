@@ -2182,7 +2182,11 @@ export class OrdersService {
         .execute();
 
       if (!order) throw new NotFoundException('Order not found');
-      const locked = channelLockedReason(order);
+      const locked = channelLockedReason({
+        channel: order.channel,
+        checkoutId: order.checkoutId ?? null,
+        status: order.status,
+      });
       if (locked) throw new BadRequestException(locked);
       if (order.channel === channel) return { order, changed: false };
 

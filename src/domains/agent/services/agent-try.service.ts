@@ -114,7 +114,7 @@ export class AgentTryService {
         },
         cart,
         conversationContext: signConversationContext(
-          { ...scope, tools: allowedAgentTools(agent) },
+          { ...scope, tools: allowedAgentTools(agent, shop.offer) },
           key,
         ),
       }),

@@ -13,10 +13,7 @@ import {
   CART_DATA,
   SERVICE_DATA,
 } from 'src/domains/agent/services/agent-data.service';
-import {
-  CART_TOOLS,
-  SERVICE_TOOLS,
-} from 'src/domains/agent/agent-tool-names';
+import { CART_TOOLS, SERVICE_TOOLS } from 'src/domains/agent/agent-tool-names';
 import { sameSecret } from 'src/infrastructure/ai-service/turn-context';
 import {
   verifyConversationContext,

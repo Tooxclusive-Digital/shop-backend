@@ -151,6 +151,11 @@ function setup(
     customers as any,
     chatCart as any,
     {} as any,
+    {} as any, // booking services
+    {} as any, // service categories
+    {} as any, // service add-ons
+    {} as any, // availability slots
+    {} as any, // booking profile
   );
   return { service, db, products, customers, chatCart };
 }

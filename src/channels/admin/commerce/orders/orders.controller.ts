@@ -29,6 +29,7 @@ import { AddManualOrderCustomItemDto } from './dto/add-manual-order-custom-item.
 import { UpdateManualOrderCustomItemDto } from './dto/update-manual-order-custom-item.dto';
 import { CreateManualOrderDto } from './dto/create-manual-order.dto';
 import { SetOrderDeliveryDto } from './dto/set-order-delivery.dto';
+import { SetOrderChannelDto } from './dto/set-order-channel.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PlanGuard } from '../../common/guards/plan.guard';
 import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
@@ -467,6 +468,21 @@ export class OrdersController extends BaseController {
       await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
     }
     return order;
+  }
+
+  /**
+   * The sales channel of an order entered by hand, put right after the
+   * sale. Website orders and till sales keep theirs.
+   */
+  @Patch(':id/channel')
+  @SetMetadata('permissions', ['orders.update'])
+  setChannel(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body() body: SetOrderChannelDto,
+    @Ip() ip: string,
+  ) {
+    return this.orders.setChannel(user.companyId, id, body.channel, user, ip);
   }
 
   @Patch(':id/origin-location')

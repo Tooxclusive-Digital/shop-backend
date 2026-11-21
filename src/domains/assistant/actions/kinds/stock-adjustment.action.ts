@@ -139,9 +139,12 @@ export class StockAdjustmentAction implements ActionKind {
       !w.variantId && w.productId ? [w.productId] : [],
     );
 
+    // A product id sent as a variantId still finds its product: ids are
+    // unique across tables, and the model mixes them up.
     const lookUp = [
       ...new Set([
         ...productIds,
+        ...variantIds,
         ...(await this.productsOf(variantIds, scope)),
       ]),
     ];
@@ -181,20 +184,22 @@ export class StockAdjustmentAction implements ActionKind {
 
     const resolved: (typeof variantRows)[number][] = [];
     for (const w of wanted) {
-      if (w.variantId) {
-        const row = variantRows.find((r) => r.variantId === w.variantId);
-        if (!row) {
-          return { error: `Variant ${w.variantId} isn't in this store.` };
-        }
-        resolved.push(row);
+      const asVariant = w.variantId
+        ? variantRows.find((r) => r.variantId === w.variantId)
+        : undefined;
+      if (asVariant) {
+        resolved.push(asVariant);
         continue;
       }
-      if (!w.productId) {
+      const productId = w.productId ?? w.variantId;
+      if (!productId) {
         return { error: 'Each item needs a variantId or a productId.' };
       }
-      const list = variantsOfProduct.get(w.productId) ?? [];
+      const list = variantsOfProduct.get(productId) ?? [];
       if (!list.length) {
-        return { error: `Product ${w.productId} isn't in this store.` };
+        return {
+          error: `${productId} isn't a product or variant in this store. Look it up with get_stock_by_sku.`,
+        };
       }
       if (list.length > 1) {
         return {

@@ -56,18 +56,21 @@ export class ProductCategoriesAction implements ActionKind {
     args: Record<string, unknown>,
     scope: ActionScope,
   ): Promise<Prepared> {
-    const notIds = (Array.isArray(args.productIds) ? args.productIds : []).filter(
-      (v) => !isUuid(v),
-    );
+    const notIds = (
+      Array.isArray(args.productIds) ? args.productIds : []
+    ).filter((v) => !isUuid(v));
     if (notIds.length) {
       return {
         error: `"${String(notIds[0]).slice(0, 60)}" isn't a product id. Look the products up with get_products; never make one up.`,
       };
     }
     const ids = uuidList(args.productIds);
-    if (!ids.length) return { error: 'Pass productIds: the products to change.' };
+    if (!ids.length)
+      return { error: 'Pass productIds: the products to change.' };
     if (ids.length > MAX_ACTION_ROWS) {
-      return { error: `One change can cover at most ${MAX_ACTION_ROWS} products.` };
+      return {
+        error: `One change can cover at most ${MAX_ACTION_ROWS} products.`,
+      };
     }
     const add = names(args.add);
     const remove = names(args.remove);
@@ -92,21 +95,27 @@ export class ProductCategoriesAction implements ActionKind {
     );
     if (missing.length) {
       return {
-        error: `No category called ${missing.map((m) => `"${m}"`).join(', ')}. New categories are made under Collections. This store's categories: ${all
-          .map((c) => c.name)
-          .slice(0, 40)
-          .join(', ') || 'none yet'}.`,
+        error: `No category called ${missing.map((m) => `"${m}"`).join(', ')}. New categories are made under Collections. This store's categories: ${
+          all
+            .map((c) => c.name)
+            .slice(0, 40)
+            .join(', ') || 'none yet'
+        }.`,
       };
     }
     const addIds = add.map((n) => byName.get(n.toLowerCase())!.id);
-    const removeIds = new Set(remove.map((n) => byName.get(n.toLowerCase())!.id));
+    const removeIds = new Set(
+      remove.map((n) => byName.get(n.toLowerCase())!.id),
+    );
     const nameOf = new Map(all.map((c) => [c.id, c.name]));
 
     const rows = await this.find(scope.companyId, scope.storeId, ids);
-    if (!rows.length) return { error: 'None of those products are in this store.' };
+    if (!rows.length)
+      return { error: 'None of those products are in this store.' };
     const current = await this.current(rows.map((r) => r.id));
 
-    const changes: (CategoryParams['changes'][number] & { name: string })[] = [];
+    const changes: (CategoryParams['changes'][number] & { name: string })[] =
+      [];
     for (const r of rows) {
       const before = current.get(r.id) ?? [];
       const after = [

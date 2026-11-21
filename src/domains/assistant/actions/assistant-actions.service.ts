@@ -27,6 +27,11 @@ import {
 import { PriceChangeAction } from './kinds/price-change.action';
 import { StockAdjustmentAction } from './kinds/stock-adjustment.action';
 import { ProductCopyAction } from './kinds/product-copy.action';
+import { ProductStatusAction } from './kinds/product-status.action';
+import { ProductCategoriesAction } from './kinds/product-categories.action';
+import { MainPhotoAction } from './kinds/main-photo.action';
+import { AddVariantAction } from './kinds/add-variant.action';
+import { CreateProductAction } from './kinds/create-product.action';
 
 type ActionRow = typeof assistantActions.$inferSelect;
 
@@ -67,9 +72,23 @@ export class AssistantActionsService {
     priceChange: PriceChangeAction,
     stockAdjustment: StockAdjustmentAction,
     productCopy: ProductCopyAction,
+    productStatus: ProductStatusAction,
+    productCategories: ProductCategoriesAction,
+    mainPhoto: MainPhotoAction,
+    addVariant: AddVariantAction,
+    createProduct: CreateProductAction,
   ) {
     this.kinds = new Map(
-      [priceChange, stockAdjustment, productCopy].map((k) => [k.kind, k]),
+      [
+        priceChange,
+        stockAdjustment,
+        productCopy,
+        productStatus,
+        productCategories,
+        mainPhoto,
+        addVariant,
+        createProduct,
+      ].map((k) => [k.kind, k]),
     );
   }
 

@@ -11,7 +11,17 @@ export const ACTION_TOOL_PERMISSIONS: Record<string, readonly string[]> = {
   propose_price_change: ['products.update'],
   propose_stock_adjustment: ['inventory.items.update', 'inventory.adjust'],
   propose_product_copy: ['products.update'],
+  propose_product_status: ['products.update'],
+  propose_product_categories: ['products.update'],
+  propose_main_photo: ['products.update'],
+  propose_add_variant: ['products.update'],
+  propose_create_product: ['products.create'],
 };
+
+/** Setting opening stock on a new product or variant also needs the
+ * Inventory page's adjust permissions. */
+export const STOCK_PERMISSIONS: readonly string[] =
+  ACTION_TOOL_PERMISSIONS.propose_stock_adjustment;
 
 export const ACTION_TOOL_NAMES: readonly string[] = Object.keys(
   ACTION_TOOL_PERMISSIONS,
@@ -21,6 +31,11 @@ export const ACTION_KIND_BY_TOOL: Record<string, string> = {
   propose_price_change: 'price_change',
   propose_stock_adjustment: 'stock_adjustment',
   propose_product_copy: 'product_copy',
+  propose_product_status: 'product_status',
+  propose_product_categories: 'product_categories',
+  propose_main_photo: 'main_photo',
+  propose_add_variant: 'add_variant',
+  propose_create_product: 'create_product',
 };
 
 /** A pending card can be confirmed for this long. */

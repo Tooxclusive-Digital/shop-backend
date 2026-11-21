@@ -26,6 +26,8 @@ export type AssistantStoreContext = {
   }[];
   currentLocation: string | null;
   person: AssistantPerson;
+  /** Whether the store takes bookings (services, staff, a Schedule). */
+  takesBookings: boolean;
 };
 
 /** "Monday, 17 November 2026", in the business's own timezone. */
@@ -76,7 +78,11 @@ export class AssistantContextService {
         .execute()
         .then((rows) => rows[0]),
       this.db
-        .select({ name: stores.name, currency: stores.defaultCurrency })
+        .select({
+          name: stores.name,
+          currency: stores.defaultCurrency,
+          bookingsEnabled: stores.bookingsEnabled,
+        })
         .from(stores)
         .where(and(eq(stores.id, storeId), eq(stores.companyId, companyId)))
         .limit(1)
@@ -119,6 +125,7 @@ export class AssistantContextService {
         ? (locations.find((l) => l.id === currentLocationId)?.name ?? null)
         : null,
       person,
+      takesBookings: store?.bookingsEnabled === true,
     };
   }
 }

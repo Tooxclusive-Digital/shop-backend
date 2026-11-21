@@ -22,6 +22,9 @@ import {
   numberArg,
 } from '../action.types';
 import { DELIVERY_WORDS } from './delivery-shared';
+import { samePrefix } from './orders-shared';
+
+const QUOTE_WORDS = ['quote', 'quotes', 'rfq', 'no'];
 import { ProductLine, resolveLines } from './order-lines-shared';
 
 // Every amount on a quote is whole naira, despite the *_minor names
@@ -98,8 +101,16 @@ export async function findQuote(
   const exact = found.filter(
     (q) => q.id === ref || q.quoteNumber?.toLowerCase() === ref.toLowerCase(),
   );
+  // "QT-000017", "17" or "quote 17"; never "ORD-000017", an order's.
+  const byNumber = found.filter((q) =>
+    samePrefix(ref, q.quoteNumber ?? '', QUOTE_WORDS),
+  );
   const quote =
-    exact.length === 1 ? exact[0] : found.length === 1 ? found[0] : null;
+    exact.length === 1
+      ? exact[0]
+      : !isUuid(ref) && byNumber.length === 1
+        ? byNumber[0]
+        : null;
   if (!quote) {
     return {
       error: `No quote "${ref.slice(0, 60)}" in this store${found.length > 1 ? ' (that number matches more than one: use the full number)' : ''}. Look quotes up with get_quotes.`,
@@ -278,6 +289,8 @@ export class EditQuoteAction implements ActionKind {
       price?: number;
     }[] = [];
     const itemsArg = Array.isArray(args.items) ? args.items : [];
+    // A one-off line named among the items is handled as one.
+    const extraCustom: Record<string, unknown>[] = [];
     for (const raw of itemsArg) {
       const i = (raw ?? {}) as Record<string, unknown>;
       const variantId = isUuid(i.variantId) ? String(i.variantId) : null;
@@ -348,6 +361,16 @@ export class EditQuoteAction implements ActionKind {
         continue;
       }
       if (!variantId && !productId) {
+        const oneOff = name
+          ? matchItem(
+              items.filter((x) => !x.variantId),
+              name,
+            )
+          : null;
+        if (oneOff && 'row' in oneOff) {
+          extraCustom.push({ name: oneOff.row.name, quantity, price });
+          continue;
+        }
         return {
           error: `No line "${String(name ?? '').slice(0, 60)}" on ${label} (it has: ${onQuote()}). To add a product, look it up with get_products and pass its variantId.`,
         };
@@ -386,7 +409,10 @@ export class EditQuoteAction implements ActionKind {
     }
 
     // One-off lines, by name.
-    const customArg = Array.isArray(args.customItems) ? args.customItems : [];
+    const customArg = [
+      ...(Array.isArray(args.customItems) ? args.customItems : []),
+      ...extraCustom,
+    ];
     for (const raw of customArg) {
       const c = (raw ?? {}) as Record<string, unknown>;
       const name =
@@ -407,16 +433,17 @@ export class EditQuoteAction implements ActionKind {
           error: 'Quote prices are whole amounts above 0 (no kobo/pence).',
         };
       }
-      if (quantity !== 0 && DELIVERY_WORDS.test(name)) {
-        return {
-          error:
-            "Delivery goes in as the quote's delivery fee, not a one-off line: pass deliveryFee.",
-        };
-      }
       const hit = matchItem(
         items.filter((x) => !x.variantId),
         name,
       );
+      if (quantity !== 0 && DELIVERY_WORDS.test(name)) {
+        if (!hit && !price) continue;
+        return {
+          error:
+            "Delivery goes in as the quote's delivery fee, not a one-off line: pass deliveryFee (and take an old delivery line off with quantity 0).",
+        };
+      }
       if (hit && 'ambiguous' in hit) {
         return {
           error: `More than one one-off line matches "${name}": ${hit.ambiguous.map((r) => r.name).join(', ')}.`,

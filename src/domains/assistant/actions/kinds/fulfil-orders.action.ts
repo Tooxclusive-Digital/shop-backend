@@ -89,19 +89,20 @@ export class FulfilOrdersAction implements ActionKind {
         );
         continue;
       }
+      // The order page's own choice. Without dispatch (every plan but
+      // Enterprise) it always offers Fulfil and lets the fulfilment check
+      // the stock, so this does too: a pre-check here refused an order the
+      // page then fulfilled (Tyler, 2026-11-21). Enterprise fulfils
+      // directly only where its store allows it and the stock is at the
+      // origin, otherwise it goes to the warehouse.
       const opts = await this.orders.getFulfilmentOptions(
         scope.companyId,
         o.id,
       );
-      let step: Step | null = null;
-      if (opts.directAllowed && opts.stockAtOrigin) step = 'fulfil';
-      else if (opts.usesDispatch) step = 'dispatch';
-      if (!step) {
-        problems.push(
-          `${o.orderNumber}: ${opts.reason ?? "it can't be fulfilled yet"}`,
-        );
-        continue;
-      }
+      const step: Step =
+        !opts.usesDispatch || (opts.directAllowed && opts.stockAtOrigin)
+          ? 'fulfil'
+          : 'dispatch';
       changes.push({
         orderId: o.id,
         orderNumber: o.orderNumber,

@@ -82,6 +82,10 @@ function setup(
     forTurn: jest.fn(async () => STORE_CONTEXT),
   };
   const bookings = { takesBookings: jest.fn(async () => takesBookings) };
+  const actions = {
+    attachToLog: jest.fn(async () => [] as unknown[]),
+    cardsForLogs: jest.fn(async () => new Map()),
+  };
   const service = new AssistantChatService(
     config as any,
     ai as any,
@@ -89,8 +93,9 @@ function setup(
     log as any,
     context as any,
     bookings as any,
+    actions as any,
   );
-  return { service, ai, sessions, log, context, bookings };
+  return { service, ai, sessions, log, context, bookings, actions };
 }
 
 const done = (reply: string, toolCalls: unknown[] = []) => ({

@@ -1,5 +1,6 @@
 import {
   ForbiddenException,
+  HttpException,
   Inject,
   Injectable,
   Logger,
@@ -28,6 +29,15 @@ import { StockAdjustmentAction } from './kinds/stock-adjustment.action';
 import { ProductCopyAction } from './kinds/product-copy.action';
 
 type ActionRow = typeof assistantActions.$inferSelect;
+
+// Refusals written for the merchant: ours, and the services' own 4xx
+// errors ("Insufficient stock…"), which the admin pages show as they are.
+function isRefusal(err: unknown): err is Error {
+  return (
+    err instanceof ActionRefused ||
+    (err instanceof HttpException && err.getStatus() < 500)
+  );
+}
 
 // What the model reads back once a card is made. It must not say the
 // change is done: the merchant hasn't pressed Confirm.
@@ -85,7 +95,7 @@ export class AssistantActionsService {
     if (!scope.userId || !scope.turnId || !scope.permissions) {
       return {
         error:
-          "Changes can only be prepared in the AI Assistant in the web admin. Tell the merchant how to do it themselves instead.",
+          'Changes can only be prepared in the AI Assistant in the web admin. Tell the merchant how to do it themselves instead.',
       };
     }
     if (!kind.permissions.every((p) => scope.permissions!.includes(p))) {
@@ -256,9 +266,16 @@ export class AssistantActionsService {
     if (row.status !== 'pending') return this.toCard(row);
     const [done] = await this.db
       .update(assistantActions)
-      .set({ status: 'cancelled', cancelledAt: new Date(), updatedAt: new Date() })
+      .set({
+        status: 'cancelled',
+        cancelledAt: new Date(),
+        updatedAt: new Date(),
+      })
       .where(
-        and(eq(assistantActions.id, row.id), eq(assistantActions.status, 'pending')),
+        and(
+          eq(assistantActions.id, row.id),
+          eq(assistantActions.status, 'pending'),
+        ),
       )
       .returning()
       .execute();
@@ -305,15 +322,19 @@ export class AssistantActionsService {
         .where(eq(assistantActions.id, row.id))
         .returning()
         .execute();
-      await this.record(row, kind, actor, `Undid: ${row.title}, via AI Assistant`);
+      await this.record(
+        row,
+        kind,
+        actor,
+        `Undid: ${row.title}, via AI Assistant`,
+      );
       return this.toCard(done);
     } catch (err) {
       // Still confirmed: the change stands, and Undo can be tried again.
-      const message =
-        err instanceof ActionRefused || err instanceof ForbiddenException
-          ? err.message
-          : 'Undo failed. Nothing was changed back.';
-      if (!(err instanceof ActionRefused)) {
+      const message = isRefusal(err)
+        ? err.message
+        : 'Undo failed. Nothing was changed back.';
+      if (!isRefusal(err)) {
         this.logger.error(
           `Undo of ${row.kind} ${row.id} failed: ${err instanceof Error ? err.message : err}`,
         );
@@ -351,7 +372,8 @@ export class AssistantActionsService {
 
   private kindOf(row: ActionRow): ActionKind {
     const kind = this.kinds.get(row.kind);
-    if (!kind) throw new NotFoundException('This change is no longer supported.');
+    if (!kind)
+      throw new NotFoundException('This change is no longer supported.');
     return kind;
   }
 
@@ -369,7 +391,8 @@ export class AssistantActionsService {
       )
       .limit(1)
       .execute();
-    if (!row) throw new NotFoundException('This change is no longer available.');
+    if (!row)
+      throw new NotFoundException('This change is no longer available.');
     return row;
   }
 
@@ -377,7 +400,9 @@ export class AssistantActionsService {
     const [row] = await this.db
       .update(assistantActions)
       .set({ status: to, updatedAt: new Date() })
-      .where(and(eq(assistantActions.id, id), eq(assistantActions.status, from)))
+      .where(
+        and(eq(assistantActions.id, id), eq(assistantActions.status, from)),
+      )
       .returning({ id: assistantActions.id })
       .execute();
     return !!row;
@@ -387,14 +412,16 @@ export class AssistantActionsService {
     const [row] = await this.db
       .update(assistantActions)
       .set({ status: to, updatedAt: new Date() })
-      .where(and(eq(assistantActions.id, id), eq(assistantActions.status, from)))
+      .where(
+        and(eq(assistantActions.id, id), eq(assistantActions.status, from)),
+      )
       .returning()
       .execute();
     return row;
   }
 
   private async fail(id: string, err: unknown) {
-    const refused = err instanceof ActionRefused || err instanceof ForbiddenException;
+    const refused = isRefusal(err);
     if (!refused) {
       this.logger.error(
         `Assistant action ${id} failed: ${err instanceof Error ? err.message : err}`,
@@ -405,7 +432,7 @@ export class AssistantActionsService {
       .set({
         status: 'failed',
         error: refused
-          ? (err as Error).message
+          ? err.message
           : 'That change could not be made. Nothing was changed.',
         updatedAt: new Date(),
       })

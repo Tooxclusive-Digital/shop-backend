@@ -1,4 +1,8 @@
 import { runnableReportsFor } from './assistant-reports';
+import {
+  ACTION_TOOL_NAMES,
+  ACTION_TOOL_PERMISSIONS,
+} from '../actions/action.types';
 import { RECORD_TOOL_PERMISSIONS } from './assistant-records.service';
 
 /**
@@ -66,6 +70,9 @@ export const ASSISTANT_TOOL_NAMES: readonly string[] =
   Object.keys(TOOL_PERMISSIONS);
 
 export function canUseTool(name: string, permissions: string[]) {
+  // Changes need every permission their page's endpoint needs.
+  const forAction = ACTION_TOOL_PERMISSIONS[name];
+  if (forAction) return forAction.every((p) => permissions.includes(p));
   // Offered to anyone who may run at least one report; which ones is
   // checked again for each run (AssistantToolsService).
   if (name === 'run_report') {
@@ -76,7 +83,15 @@ export function canUseTool(name: string, permissions: string[]) {
   return required === null || permissions.includes(required);
 }
 
-/** The tools this person may use, for shop-ai to offer. */
+/**
+ * The tools this person may use, for shop-ai to offer: the reading tools
+ * (ASSISTANT_TOOL_NAMES, which "limited" is measured against), then the
+ * changes their role can make.
+ */
 export function allowedToolsFor(permissions: string[]): string[] {
-  return ASSISTANT_TOOL_NAMES.filter((name) => canUseTool(name, permissions));
+  return [...ASSISTANT_TOOL_NAMES, ...ACTION_TOOL_NAMES].filter((name) =>
+    canUseTool(name, permissions),
+  );
 }
+
+export { ACTION_TOOL_NAMES };

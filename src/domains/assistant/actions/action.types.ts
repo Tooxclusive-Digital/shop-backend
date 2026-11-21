@@ -121,17 +121,14 @@ export interface ActionKind {
 /** A refusal the merchant should read as is, on the card. */
 export class ActionRefused extends Error {}
 
-const UUID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The model's id list, keeping only well-formed, distinct UUIDs. */
 export function uuidList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return [
     ...new Set(
-      value
-        .map((v) => String(v ?? '').trim())
-        .filter((v) => UUID.test(v)),
+      value.map((v) => String(v ?? '').trim()).filter((v) => UUID.test(v)),
     ),
   ];
 }
@@ -162,4 +159,5 @@ export function money(value: number | string, currency = 'NGN'): string {
 }
 
 /** Two decimal places, as numeric(10,2) stores it. */
-export const toPriceString = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
+export const toPriceString = (n: number) =>
+  (Math.round(n * 100) / 100).toFixed(2);

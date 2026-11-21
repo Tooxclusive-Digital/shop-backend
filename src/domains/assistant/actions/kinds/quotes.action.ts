@@ -346,7 +346,9 @@ export class ConvertQuoteAction implements ActionKind {
       ? await customerForOrder(this.db, scope, quote.customerId)
       : null;
     const priced = items.every((i) => i.unitPriceMinor !== null);
-    const totalMinor = items.reduce(
+    // unitPriceMinor holds whole currency units, not kobo: a naming
+    // leftover (see quote.service.ts, where it's written).
+    const total = items.reduce(
       (s, i) => s + (i.unitPriceMinor ?? 0) * i.quantity,
       0,
     );
@@ -366,11 +368,11 @@ export class ConvertQuoteAction implements ActionKind {
         billingAddress: customer?.billingAddress ?? null,
       } satisfies ConvertParams,
       preview: {
-        summary: `${quote.customerName ?? customer?.displayName ?? 'No customer'} · from ${location.name}${priced ? ` · ${money(totalMinor / 100, currency)}` : ''}`,
+        summary: `${quote.customerName ?? customer?.displayName ?? 'No customer'} · from ${location.name}${priced ? ` · ${money(total, currency)}` : ''}`,
         rows: items.map((i) => ({
           label: i.name,
           before: '—',
-          after: `${i.quantity}${i.unitPriceMinor !== null ? ` × ${money(i.unitPriceMinor / 100, currency)}` : ''}`,
+          after: `${i.quantity}${i.unitPriceMinor !== null ? ` × ${money(i.unitPriceMinor, currency)}` : ''}`,
         })),
         warnings: [
           ...(priced

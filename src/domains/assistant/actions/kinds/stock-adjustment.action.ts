@@ -70,6 +70,18 @@ export class StockAdjustmentAction implements ActionKind {
       };
     }
 
+    // A made-up id ("lekki-showroom-id") is said to be one, so the model
+    // looks it up rather than being asked which location again.
+    if (
+      args.locationId !== undefined &&
+      args.locationId !== null &&
+      args.locationId !== '' &&
+      !isUuid(args.locationId)
+    ) {
+      return {
+        error: `"${String(args.locationId).slice(0, 60)}" isn't a location id. Use the locationId from get_stock_by_sku or get_locations; never make one up.`,
+      };
+    }
     const location = await this.pickLocation(args.locationId, scope);
     if ('error' in location) return location;
 
@@ -96,6 +108,18 @@ export class StockAdjustmentAction implements ActionKind {
       return {
         error: `One change can cover at most ${MAX_ACTION_ROWS} items. Ask the merchant to narrow it down.`,
       };
+    }
+
+    for (const raw of items) {
+      const item = (raw ?? {}) as Record<string, unknown>;
+      for (const key of ['variantId', 'productId'] as const) {
+        const v = item[key];
+        if (v !== undefined && v !== null && v !== '' && !isUuid(v)) {
+          return {
+            error: `"${String(v).slice(0, 60)}" isn't a ${key}. Look the item up with get_stock_by_sku and pass its ids; never make one up.`,
+          };
+        }
+      }
     }
 
     const wanted = items.map((raw) => {
@@ -187,8 +211,14 @@ export class StockAdjustmentAction implements ActionKind {
       location.id,
       resolved.map((r) => r.variantId),
     );
+    const reserved = await this.reservedAt(
+      scope.companyId,
+      location.id,
+      resolved.map((r) => r.variantId),
+    );
 
     const changes: (StockChange & { label: string })[] = [];
+    const heldShort: string[] = [];
     let emptied = 0;
     for (let i = 0; i < resolved.length; i++) {
       const r = resolved[i];
@@ -222,6 +252,8 @@ export class StockAdjustmentAction implements ActionKind {
         };
       }
       if (after === 0) emptied++;
+      const held = reserved.get(r.variantId) ?? 0;
+      if (after < held) heldShort.push(`${label} (${held} held)`);
       changes.push({
         variantId: r.variantId,
         productId: r.productId,
@@ -249,18 +281,25 @@ export class StockAdjustmentAction implements ActionKind {
         })),
       } satisfies StockParams,
       preview: {
-        summary: `${changes.length} ${changes.length === 1 ? 'item' : 'items'} · Reason: ${reason}`,
+        // On hand: the physical count, which adjusting changes. What's free
+        // to sell (inStock) is that less what's held for orders.
+        summary: `On hand · ${changes.length} ${changes.length === 1 ? 'item' : 'items'} · Reason: ${reason}`,
         rows: changes.map((c) => ({
           label: c.label,
           before: String(c.before),
           after: `${c.before + c.delta} (${c.delta > 0 ? '+' : ''}${c.delta})`,
           href: `/products/${c.productId}`,
         })),
-        warnings: emptied
-          ? [
-              `${emptied === 1 ? '1 item' : `${emptied} items`} will be out of stock at ${location.name}.`,
-            ]
-          : [],
+        warnings: [
+          ...(emptied
+            ? [
+                `${emptied === 1 ? '1 item' : `${emptied} items`} will be out of stock at ${location.name}.`,
+              ]
+            : []),
+          ...(heldShort.length
+            ? [`Fewer than are held for orders: ${heldShort.join(', ')}.`]
+            : []),
+        ],
       },
     };
   }
@@ -406,6 +445,29 @@ export class StockAdjustmentAction implements ActionKind {
       )
       .execute();
     return rows.map((r) => r.productId);
+  }
+
+  private async reservedAt(
+    companyId: string,
+    locationId: string,
+    variantIds: string[],
+  ) {
+    if (!variantIds.length) return new Map<string, number>();
+    const rows = await this.db
+      .select({
+        variantId: inventoryItems.productVariantId,
+        reserved: inventoryItems.reserved,
+      })
+      .from(inventoryItems)
+      .where(
+        and(
+          eq(inventoryItems.companyId, companyId),
+          eq(inventoryItems.locationId, locationId),
+          inArray(inventoryItems.productVariantId, variantIds),
+        ),
+      )
+      .execute();
+    return new Map(rows.map((r) => [r.variantId, r.reserved]));
   }
 
   private async levels(

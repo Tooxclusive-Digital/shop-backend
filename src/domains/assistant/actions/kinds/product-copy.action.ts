@@ -85,8 +85,9 @@ export class ProductCopyAction implements ActionKind {
   ): Promise<Prepared> {
     if (!isUuid(args.productId)) {
       return {
-        error:
-          'Pass the productId (from get_products or the product the merchant is on).',
+        error: args.productId
+          ? `"${String(args.productId).slice(0, 60)}" isn't a product id. Look the product up with get_products and pass its id; never make one up.`
+          : 'Pass the productId (from get_products or the product the merchant is on).',
       };
     }
     const product = await this.find(

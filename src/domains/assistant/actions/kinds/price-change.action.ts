@@ -12,6 +12,7 @@ import {
   ActionScope,
   MAX_ACTION_ROWS,
   Prepared,
+  isUuid,
   money,
   numberArg,
   toPriceString,
@@ -52,6 +53,15 @@ export class PriceChangeAction implements ActionKind {
     args: Record<string, unknown>,
     scope: ActionScope,
   ): Promise<Prepared> {
+    const notIds = [
+      ...(Array.isArray(args.productIds) ? args.productIds : []),
+      ...(Array.isArray(args.variantIds) ? args.variantIds : []),
+    ].filter((v) => !isUuid(v));
+    if (notIds.length) {
+      return {
+        error: `"${String(notIds[0]).slice(0, 60)}" isn't a product id. Look the products up with get_products and pass their ids; never make one up.`,
+      };
+    }
     const productIds = uuidList(args.productIds);
     const variantIds = uuidList(args.variantIds);
     if (!productIds.length && !variantIds.length) {

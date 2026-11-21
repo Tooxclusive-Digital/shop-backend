@@ -131,7 +131,9 @@ export class OrderDeliveryAction implements ActionKind {
     if (!ref) return { error: 'Which order? Pass order: its number or id.' };
     const { found, missing } = await findOrders(this.db, scope, [ref]);
     if (missing.length || !found.length) {
-      return { error: ordersRefError(missing.length ? missing : [String(ref)]) };
+      return {
+        error: ordersRefError(missing.length ? missing : [String(ref)]),
+      };
     }
     const order = found[0];
     if (!(await canActOnOrder(this.locationAccess, scope, order))) {
@@ -142,7 +144,9 @@ export class OrderDeliveryAction implements ActionKind {
     const now = await this.state(scope.companyId, order.id);
     if (!now) return { error: ordersRefError([String(ref)]) };
     if (order.status === 'cancelled') {
-      return { error: `${order.orderNumber} is cancelled, so its delivery stays.` };
+      return {
+        error: `${order.orderNumber} is cancelled, so its delivery stays.`,
+      };
     }
     const currency = order.currency;
 
@@ -155,7 +159,8 @@ export class OrderDeliveryAction implements ActionKind {
     let type: DeliveryType | null = typeArg ?? null;
     if ((type === 'pickup' || type === 'in_store') && feeArg) {
       return {
-        error: 'Pickup and in-store orders carry no delivery fee. For a fee, make it delivery.',
+        error:
+          'Pickup and in-store orders carry no delivery fee. For a fee, make it delivery.',
       };
     }
     // A fee means it's delivered, as the order page's fee editor has it.
@@ -366,10 +371,13 @@ export class OrderDeliveryAction implements ActionKind {
         p.orderId,
         {
           type,
-          ...(type === 'pickup' ? { pickupLocationId: p.pickupLocationId } : {}),
+          ...(type === 'pickup'
+            ? { pickupLocationId: p.pickupLocationId }
+            : {}),
           ...(type === 'shipping'
             ? {
-                methodLabel: p.before.type === 'shipping' ? p.before.label : null,
+                methodLabel:
+                  p.before.type === 'shipping' ? p.before.label : null,
                 ...(p.fee !== null ? { fee: p.fee } : {}),
               }
             : {}),

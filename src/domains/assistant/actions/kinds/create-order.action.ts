@@ -218,7 +218,8 @@ export class CreateOrderAction implements ActionKind {
       typeArg ?? (feeArg ? 'shipping' : undefined);
     if (deliveryType && deliveryType !== 'shipping' && feeArg) {
       return {
-        error: 'Pickup and in-store orders carry no delivery fee. For a fee, make it delivery.',
+        error:
+          'Pickup and in-store orders carry no delivery fee. For a fee, make it delivery.',
       };
     }
     let pickup: { id: string; name: string } | null = null;
@@ -240,7 +241,8 @@ export class CreateOrderAction implements ActionKind {
     if (args.address) {
       if (!customer) {
         return {
-          error: 'An address is saved on the customer: pass customerId too (add the customer first if they are new).',
+          error:
+            'An address is saved on the customer: pass customerId too (add the customer first if they are new).',
         };
       }
       const parsed = await addressArg(this.db, scope.companyId, args.address);

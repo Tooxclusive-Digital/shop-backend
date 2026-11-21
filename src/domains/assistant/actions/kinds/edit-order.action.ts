@@ -36,7 +36,6 @@ import { DELIVERY_WORDS } from './delivery-shared';
 // asks whether it will owe more or give store credit back.
 const EDITABLE = ['draft', 'pending_payment', 'lay_buy'];
 
-
 type LineChange =
   | {
       op: 'add';
@@ -179,7 +178,9 @@ export class EditOrderAction implements ActionKind {
     if (!ref) return { error: 'Which order? Pass order: its number or id.' };
     const { found, missing } = await findOrders(this.db, scope, [ref]);
     if (missing.length || !found.length) {
-      return { error: ordersRefError(missing.length ? missing : [String(ref)]) };
+      return {
+        error: ordersRefError(missing.length ? missing : [String(ref)]),
+      };
     }
     const order = found[0];
     if (!(await canActOnOrder(this.locationAccess, scope, order))) {
@@ -249,8 +250,13 @@ export class EditOrderAction implements ActionKind {
 
     // Items: existing lines by variant, product or name; new ones by id.
     const changes: LineChange[] = [];
-    const toAdd: { variantId?: string; productId?: string; quantity: number; price?: number }[] =
-      [];
+    const toAdd: {
+      variantId?: string;
+      productId?: string;
+      variant?: string;
+      quantity: number;
+      price?: number;
+    }[] = [];
     const increases = new Map<string, number>();
     const itemsArg = Array.isArray(args.items) ? args.items : [];
     for (const raw of itemsArg) {
@@ -265,8 +271,13 @@ export class EditOrderAction implements ActionKind {
             : null;
       const quantity = numberArg(i.quantity);
       const price = numberArg(i.price ?? i.unitPrice);
-      if (quantity !== undefined && (!Number.isInteger(quantity) || quantity < 0)) {
-        return { error: 'Quantities must be whole numbers (0 takes the line off).' };
+      if (
+        quantity !== undefined &&
+        (!Number.isInteger(quantity) || quantity < 0)
+      ) {
+        return {
+          error: 'Quantities must be whole numbers (0 takes the line off).',
+        };
       }
       if (price !== undefined && !(price > 0)) {
         return {
@@ -338,6 +349,7 @@ export class EditOrderAction implements ActionKind {
       }
       toAdd.push({
         ...(variantId ? { variantId } : { productId: productId! }),
+        ...(typeof i.variant === 'string' ? { variant: i.variant } : {}),
         quantity: quantity ?? 1,
         ...(price !== undefined ? { price } : {}),
       });
@@ -348,13 +360,7 @@ export class EditOrderAction implements ActionKind {
     const stockFirst = o?.fulfillmentModel !== 'payment_first';
     const location = order.originInventoryLocationId;
     if (toAdd.length) {
-      const resolved = await resolveLines(
-        this.db,
-        scope,
-        toAdd,
-        [],
-        location,
-      );
+      const resolved = await resolveLines(this.db, scope, toAdd, [], location);
       if ('error' in resolved) return resolved;
       for (const l of resolved.lines as ProductLine[]) {
         const already = lines.find((x) => x.variantId === l.variantId);
@@ -402,12 +408,18 @@ export class EditOrderAction implements ActionKind {
     const customArg = Array.isArray(args.customItems) ? args.customItems : [];
     for (const raw of customArg) {
       const c = (raw ?? {}) as Record<string, unknown>;
-      const name = typeof c.name === 'string' ? c.name.trim().slice(0, 200) : '';
+      const name =
+        typeof c.name === 'string' ? c.name.trim().slice(0, 200) : '';
       const quantity = numberArg(c.quantity);
       const price = numberArg(c.price ?? c.unitPrice);
       if (!name) return { error: 'Each one-off line needs its name.' };
-      if (quantity !== undefined && (!Number.isInteger(quantity) || quantity < 0)) {
-        return { error: 'Quantities must be whole numbers (0 takes the line off).' };
+      if (
+        quantity !== undefined &&
+        (!Number.isInteger(quantity) || quantity < 0)
+      ) {
+        return {
+          error: 'Quantities must be whole numbers (0 takes the line off).',
+        };
       }
       if (price !== undefined && !(price > 0)) {
         return { error: 'A one-off line needs a price above 0.' };
@@ -456,9 +468,16 @@ export class EditOrderAction implements ActionKind {
         };
       }
       if (price === undefined) {
-        return { error: `What's the price of "${name}"? Ask before adding it.` };
+        return {
+          error: `What's the price of "${name}"? Ask before adding it.`,
+        };
       }
-      custom.push({ op: 'add', name, quantity: quantity ?? 1, unitPrice: price });
+      custom.push({
+        op: 'add',
+        name,
+        quantity: quantity ?? 1,
+        unitPrice: price,
+      });
     }
 
     // The subtotal once the lines change, for the discount and the card.
@@ -530,11 +549,15 @@ export class EditOrderAction implements ActionKind {
             error: `A ${money(amount, currency)} discount is more than the items come to (${money(subtotalAfter, currency)}).`,
           };
         }
-        discount = { before: discountBefore, to: { type: 'flat', value: amount } };
+        discount = {
+          before: discountBefore,
+          to: { type: 'flat', value: amount },
+        };
         discountAfter = amount;
       } else {
         return {
-          error: 'Pass the discount as percent (e.g. 10) or amount (₦), or remove: true.',
+          error:
+            'Pass the discount as percent (e.g. 10) or amount (₦), or remove: true.',
         };
       }
     }
@@ -555,7 +578,10 @@ export class EditOrderAction implements ActionKind {
     const totalBefore = Number(o?.total ?? 0);
     const totalAfter =
       Math.round(
-        (totalBefore + (subtotalAfter - subtotalBefore) - (discountAfter - discountBefore)) * 100,
+        (totalBefore +
+          (subtotalAfter - subtotalBefore) -
+          (discountAfter - discountBefore)) *
+          100,
       ) / 100;
     if (paid > 0 && totalAfter < paid - 0.005) {
       return {
@@ -577,7 +603,9 @@ export class EditOrderAction implements ActionKind {
         before:
           c.op === 'add' ? '—' : each(c.beforeQty, c.beforePrice, currency),
         after:
-          c.op === 'remove' ? 'Taken off' : each(c.quantity, c.unitPrice, currency),
+          c.op === 'remove'
+            ? 'Taken off'
+            : each(c.quantity, c.unitPrice, currency),
         href,
       });
     }
@@ -587,7 +615,9 @@ export class EditOrderAction implements ActionKind {
         before:
           c.op === 'add' ? '—' : each(c.beforeQty, c.beforePrice, currency),
         after:
-          c.op === 'remove' ? 'Taken off' : each(c.quantity, c.unitPrice, currency),
+          c.op === 'remove'
+            ? 'Taken off'
+            : each(c.quantity, c.unitPrice, currency),
         href,
       });
     }
@@ -638,7 +668,9 @@ export class EditOrderAction implements ActionKind {
         (c.op === 'set' && c.unitPrice !== c.beforePrice),
     );
     if (priced.length) {
-      warnings.push(`Agreed prices on ${priced.map((c) => c.name).join(', ')}.`);
+      warnings.push(
+        `Agreed prices on ${priced.map((c) => c.name).join(', ')}.`,
+      );
     }
 
     return {
@@ -857,7 +889,14 @@ export class EditOrderAction implements ActionKind {
       async (tx, ctx) => {
         const opts = { tx, ...ctx };
         for (const id of added) {
-          await this.manualOrders.removeItem(companyId, p.orderId, id, user, ip, opts);
+          await this.manualOrders.removeItem(
+            companyId,
+            p.orderId,
+            id,
+            user,
+            ip,
+            opts,
+          );
         }
         for (const id of addedCustom) {
           await this.manualOrders.removeCustomItem(
@@ -876,7 +915,9 @@ export class EditOrderAction implements ActionKind {
               {
                 orderId: p.orderId,
                 itemId: c.itemId,
-                ...(c.quantity !== c.beforeQty ? { quantity: c.beforeQty } : {}),
+                ...(c.quantity !== c.beforeQty
+                  ? { quantity: c.beforeQty }
+                  : {}),
                 ...(c.unitPrice !== c.beforePrice
                   ? { unitPrice: c.beforePrice }
                   : {}),

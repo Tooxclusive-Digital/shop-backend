@@ -15,6 +15,19 @@ import {
 } from '../actions/kinds/customers.action';
 import { CreateOrderAction } from '../actions/kinds/create-order.action';
 import { CreateQuoteAction } from '../actions/kinds/quotes.action';
+import { EditOrderAction } from '../actions/kinds/edit-order.action';
+import { OrderDeliveryAction } from '../actions/kinds/order-delivery.action';
+import {
+  EditQuoteAction,
+  SendQuoteAction,
+} from '../actions/kinds/quote-edits.action';
+import {
+  DELIVERY_WORDS,
+  deliveryTypeArg,
+  describeDelivery,
+} from '../actions/kinds/delivery-shared';
+import { canActOnOrder } from '../actions/kinds/orders-shared';
+import { isBrowser } from 'src/infrastructure/app-version/app-version';
 import type { ActionScope } from '../actions/action.types';
 
 const SCOPE: ActionScope = {
@@ -168,6 +181,8 @@ describe('assistant change kinds: refused from the arguments', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any,
+      {} as any,
     );
     expect(
       errorOf(await order.prepare({ customerId: 'ada', items: [] }, SCOPE)),
@@ -180,5 +195,86 @@ describe('assistant change kinds: refused from the arguments', () => {
     expect(errorOf(await quote.prepare({}, SCOPE))).toContain(
       'Who is the quote for',
     );
+  });
+});
+
+describe('assistant order and quote changes: refused from the arguments', () => {
+  it('changing an order or its delivery needs the order', async () => {
+    const edit = new EditOrderAction(
+      untouchable as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+    expect(errorOf(await edit.prepare({}, SCOPE))).toContain('Which order');
+    const delivery = new OrderDeliveryAction(
+      untouchable as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+    expect(errorOf(await delivery.prepare({}, SCOPE))).toContain('Which order');
+  });
+
+  it('changing or sending a quote needs the quote', async () => {
+    const edit = new EditQuoteAction(untouchable as any, {} as any);
+    expect(errorOf(await edit.prepare({}, SCOPE))).toContain('Which quote');
+    const send = new SendQuoteAction(untouchable as any, {} as any);
+    expect(errorOf(await send.prepare({}, SCOPE))).toContain('Which quote');
+  });
+});
+
+describe('delivery on an order', () => {
+  it('reads what the merchant says as a delivery method', () => {
+    expect(deliveryTypeArg('delivery')).toBe('shipping');
+    expect(deliveryTypeArg('Collect')).toBe('pickup');
+    expect(deliveryTypeArg('in store')).toBe('in_store');
+    expect(deliveryTypeArg(undefined)).toBeUndefined();
+    expect(deliveryTypeArg('courier')).toEqual({
+      error: expect.stringContaining('delivery, pickup or in_store'),
+    });
+  });
+
+  it('knows a delivery charge from other one-off lines', () => {
+    expect(DELIVERY_WORDS.test('Delivery to Lekki')).toBe(true);
+    expect(DELIVERY_WORDS.test('Shipping')).toBe(true);
+    expect(DELIVERY_WORDS.test('Gift wrap')).toBe(false);
+    expect(DELIVERY_WORDS.test('Installation')).toBe(false);
+  });
+
+  it('describes it as the order page does', () => {
+    expect(describeDelivery('shipping', null, 5000, 'NGN')).toBe(
+      'Delivery · ₦5,000.00',
+    );
+    expect(describeDelivery('pickup', 'Pickup - Lekki', 0, 'NGN')).toBe(
+      'Pickup - Lekki',
+    );
+    expect(describeDelivery('in_store', null, 0, 'NGN')).toBe('In store');
+    expect(describeDelivery(null, null, 0, 'NGN')).toBe('Not set');
+  });
+});
+
+describe('the location rule on order cards', () => {
+  // Without a browser agent, assertCanActAt lets the request through as an
+  // old app; the cards are web admin only, so it must always apply.
+  it('checks as the web admin, so the rule is never skipped', async () => {
+    const assertCanActAt = jest.fn().mockResolvedValue(undefined);
+    await canActOnOrder({ assertCanActAt } as any, SCOPE, {
+      originInventoryLocationId: 'loc-1',
+    } as any);
+    const [, agent, location] = assertCanActAt.mock.calls[0];
+    expect(isBrowser(agent)).toBe(true);
+    expect(location).toBe('loc-1');
+  });
+
+  it('refuses an order at a location the person does not work at', async () => {
+    const assertCanActAt = jest.fn().mockRejectedValue(new Error('no'));
+    expect(
+      await canActOnOrder({ assertCanActAt } as any, SCOPE, {
+        originInventoryLocationId: 'loc-2',
+      } as any),
+    ).toBe(false);
   });
 });

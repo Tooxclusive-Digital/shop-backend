@@ -96,6 +96,7 @@ const mockBusiness = {
   locations: jest.fn(),
   teamMembers: jest.fn(),
   locationIdByName: jest.fn(),
+  stockLocations: jest.fn(),
 };
 const mockReportRunner = { data: jest.fn() };
 const mockSubscriptions = { getWithPlan: jest.fn() };
@@ -1120,6 +1121,47 @@ describe('AssistantToolsService', () => {
         COMPANY_ID,
         expect.objectContaining({ limit: 50 }),
       );
+    });
+
+    it('reads stock at every location, and finds a variant asked for by name', async () => {
+      mockBusiness.stockLocations.mockResolvedValue([
+        { id: 'loc-ikeja', name: 'Ikeja' },
+        { id: 'loc-lekki', name: 'Lekki' },
+      ]);
+      // Only the product's name matches; the variant is a row of it.
+      mockInventoryStock.getInventoryOverview.mockImplementation(
+        async (_c: string, q: { locationId: string; search?: string }) =>
+          q.search === 'Oak king bed' && q.locationId === 'loc-lekki'
+            ? [
+                {
+                  productName: 'Oak king bed',
+                  variantTitle: 'King',
+                  available: 1,
+                },
+                {
+                  productName: 'Oak king bed',
+                  variantTitle: 'Queen',
+                  available: 3,
+                },
+              ]
+            : [],
+      );
+
+      const out = (await service.runTool(
+        'get_stock_by_sku',
+        { search: 'Oak king bed in Queen' },
+        { companyId: COMPANY_ID, storeId: STORE_ID },
+      )) as {
+        locations: string[];
+        rows: { variantTitle: string }[];
+        note?: string;
+      };
+
+      expect(out.locations).toEqual(['Ikeja', 'Lekki']);
+      expect(out.rows.map((r) => r.variantTitle)).toEqual(['Queen']);
+      expect(out.note).toContain('Oak king bed');
+      mockInventoryStock.getInventoryOverview.mockReset();
+      mockBusiness.stockLocations.mockReset();
     });
 
     it('searches stock by SKU through the inventory overview', async () => {

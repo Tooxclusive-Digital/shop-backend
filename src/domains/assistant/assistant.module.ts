@@ -46,6 +46,9 @@ import { ProductCategoriesAction } from './actions/kinds/product-categories.acti
 import { MainPhotoAction } from './actions/kinds/main-photo.action';
 import { AddVariantAction } from './actions/kinds/add-variant.action';
 import { CreateProductAction } from './actions/kinds/create-product.action';
+import { RecordPaymentAction } from './actions/kinds/record-payment.action';
+import { FulfilOrdersAction } from './actions/kinds/fulfil-orders.action';
+import { CancelOrdersAction } from './actions/kinds/cancel-orders.action';
 
 @Module({
   imports: [
@@ -98,6 +101,9 @@ import { CreateProductAction } from './actions/kinds/create-product.action';
     MainPhotoAction,
     AddVariantAction,
     CreateProductAction,
+    RecordPaymentAction,
+    FulfilOrdersAction,
+    CancelOrdersAction,
   ],
   exports: [
     AssistantChatService,

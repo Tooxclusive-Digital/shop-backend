@@ -32,6 +32,9 @@ import { ProductCategoriesAction } from './kinds/product-categories.action';
 import { MainPhotoAction } from './kinds/main-photo.action';
 import { AddVariantAction } from './kinds/add-variant.action';
 import { CreateProductAction } from './kinds/create-product.action';
+import { RecordPaymentAction } from './kinds/record-payment.action';
+import { FulfilOrdersAction } from './kinds/fulfil-orders.action';
+import { CancelOrdersAction } from './kinds/cancel-orders.action';
 
 type ActionRow = typeof assistantActions.$inferSelect;
 
@@ -77,6 +80,9 @@ export class AssistantActionsService {
     mainPhoto: MainPhotoAction,
     addVariant: AddVariantAction,
     createProduct: CreateProductAction,
+    recordPayment: RecordPaymentAction,
+    fulfilOrders: FulfilOrdersAction,
+    cancelOrders: CancelOrdersAction,
   ) {
     this.kinds = new Map(
       [
@@ -88,6 +94,9 @@ export class AssistantActionsService {
         mainPhoto,
         addVariant,
         createProduct,
+        recordPayment,
+        fulfilOrders,
+        cancelOrders,
       ].map((k) => [k.kind, k]),
     );
   }
@@ -263,7 +272,8 @@ export class AssistantActionsService {
         .set({
           status: 'confirmed',
           result,
-          error: null,
+          // Done in part (a batch that stopped): what didn't happen.
+          error: typeof result.notice === 'string' ? result.notice : null,
           confirmedAt: now,
           undoUntil: kind.undoable
             ? new Date(now.getTime() + UNDO_WINDOW_MS)

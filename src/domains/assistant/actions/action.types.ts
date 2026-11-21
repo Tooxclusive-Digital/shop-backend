@@ -16,6 +16,11 @@ export const ACTION_TOOL_PERMISSIONS: Record<string, readonly string[]> = {
   propose_main_photo: ['products.update'],
   propose_add_variant: ['products.update'],
   propose_create_product: ['products.create'],
+  propose_record_payment: ['orders.update'],
+  propose_fulfil_orders: ['orders.update'],
+  propose_cancel_orders: ['orders.update'],
+  propose_create_customer: ['customers.create'],
+  propose_update_customer: ['customers.update'],
 };
 
 /** Setting opening stock on a new product or variant also needs the
@@ -36,6 +41,11 @@ export const ACTION_KIND_BY_TOOL: Record<string, string> = {
   propose_main_photo: 'main_photo',
   propose_add_variant: 'add_variant',
   propose_create_product: 'create_product',
+  propose_record_payment: 'record_payment',
+  propose_fulfil_orders: 'fulfil_orders',
+  propose_cancel_orders: 'cancel_orders',
+  propose_create_customer: 'create_customer',
+  propose_update_customer: 'update_customer',
 };
 
 /** A pending card can be confirmed for this long. */

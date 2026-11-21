@@ -1,4 +1,6 @@
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsIn,
   IsNotEmpty,
@@ -10,6 +12,29 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+
+class PageSelectionItemDto {
+  @IsUUID()
+  id: string;
+
+  /** What the row is called: an order number, a product or customer name. */
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  label: string;
+}
+
+/** Rows the merchant ticked in a table and asked the assistant about. */
+export class PageSelectionDto {
+  @IsIn(['orders', 'products', 'customers'])
+  kind: 'orders' | 'products' | 'customers';
+
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => PageSelectionItemDto)
+  items: PageSelectionItemDto[];
+}
 
 /**
  * Where in the admin the merchant was when they asked. Optional and purely
@@ -32,6 +57,12 @@ export class PageContextDto {
   @IsOptional()
   @IsUUID()
   entityId?: string;
+
+  /** Rows ticked in the page's table and asked about (its Ask AI bar). */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => PageSelectionDto)
+  selection?: PageSelectionDto;
 }
 
 export class ChatMessageDto {

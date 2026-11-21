@@ -10,6 +10,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
 import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
+import { pickLocation } from './locations';
 import {
   ACTION_TOOL_PERMISSIONS,
   ActionActor,
@@ -70,32 +71,13 @@ export class StockAdjustmentAction implements ActionKind {
       };
     }
 
-    // A made-up id ("lekki-showroom-id") is said to be one, so the model
-    // looks it up rather than being asked which location again.
-    if (
-      args.locationId !== undefined &&
-      args.locationId !== null &&
-      args.locationId !== '' &&
-      !isUuid(args.locationId)
-    ) {
-      return {
-        error: `"${String(args.locationId).slice(0, 60)}" isn't a location id. Use the locationId from get_stock_by_sku or get_locations; never make one up.`,
-      };
-    }
-    const location = await this.pickLocation(args.locationId, scope);
+    const location = await pickLocation(
+      this.db,
+      this.locationAccess,
+      args.locationId,
+      scope,
+    );
     if ('error' in location) return location;
-
-    try {
-      await this.locationAccess.assertCanActAt(
-        { id: scope.userId, permissions: scope.permissions },
-        undefined,
-        location.id,
-      );
-    } catch {
-      return {
-        error: `This person can only change stock at their own locations, and ${location.name} isn't one of them.`,
-      };
-    }
 
     const items = Array.isArray(args.items) ? args.items.slice(0, 200) : [];
     if (!items.length) {
@@ -405,36 +387,6 @@ export class StockAdjustmentAction implements ActionKind {
       restored++;
     }
     return { restored, skipped };
-  }
-
-  // The location named, or the store's only one.
-  private async pickLocation(
-    locationId: unknown,
-    scope: ActionScope,
-  ): Promise<{ id: string; name: string } | { error: string }> {
-    const rows = await this.db
-      .select({ id: inventoryLocations.id, name: inventoryLocations.name })
-      .from(inventoryLocations)
-      .where(
-        and(
-          eq(inventoryLocations.companyId, scope.companyId),
-          eq(inventoryLocations.storeId, scope.storeId),
-          eq(inventoryLocations.isActive, true),
-        ),
-      )
-      .execute();
-    if (isUuid(locationId)) {
-      const found = rows.find((r) => r.id === String(locationId).trim());
-      if (found) return found;
-      return { error: "That location isn't one of this store's." };
-    }
-    if (rows.length === 1) return rows[0];
-    if (!rows.length) return { error: 'This store has no active locations.' };
-    return {
-      error: `Ask which location, then pass its locationId: ${rows
-        .map((r) => `${r.name} (${r.id})`)
-        .join(', ')}.`,
-    };
   }
 
   private async productsOf(variantIds: string[], scope: ActionScope) {

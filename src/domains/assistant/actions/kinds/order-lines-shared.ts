@@ -171,34 +171,44 @@ export async function resolveLines(
     }
   }
 
-  const ids = [...new Set(wanted.map((w) => w.id!))];
-  const rows = ids.length
-    ? await database
-        .select({
-          variantId: productVariants.id,
-          productId: productVariants.productId,
-          title: productVariants.title,
-          regularPrice: productVariants.regularPrice,
-          salePrice: productVariants.salePrice,
-          currency: productVariants.currency,
-          productName: products.name,
-        })
-        .from(productVariants)
-        .innerJoin(products, eq(products.id, productVariants.productId))
-        .where(
-          and(
-            eq(productVariants.companyId, scope.companyId),
-            eq(products.storeId, scope.storeId),
-            isNull(productVariants.deletedAt),
-            isNull(products.deletedAt),
-            or(
-              inArray(productVariants.id, ids),
-              inArray(productVariants.productId, ids),
+  const load = (ids: string[]) =>
+    ids.length
+      ? database
+          .select({
+            variantId: productVariants.id,
+            productId: productVariants.productId,
+            title: productVariants.title,
+            regularPrice: productVariants.regularPrice,
+            salePrice: productVariants.salePrice,
+            currency: productVariants.currency,
+            productName: products.name,
+          })
+          .from(productVariants)
+          .innerJoin(products, eq(products.id, productVariants.productId))
+          .where(
+            and(
+              eq(productVariants.companyId, scope.companyId),
+              eq(products.storeId, scope.storeId),
+              isNull(productVariants.deletedAt),
+              isNull(products.deletedAt),
+              or(
+                inArray(productVariants.id, ids),
+                inArray(productVariants.productId, ids),
+              ),
             ),
-          ),
-        )
-        .execute()
-    : [];
+          )
+          .execute()
+      : Promise.resolve([]);
+  let rows = await load([...new Set(wanted.map((w) => w.id!))]);
+  // An id copied with a character or two wrong (models do) is put right
+  // when exactly one of the store's products or variants is that close.
+  const unmatched = wanted.filter(
+    (w) => !rows.some((r) => r.variantId === w.id || r.productId === w.id),
+  );
+  if (unmatched.length) {
+    await correctMistypedIds(database, scope, unmatched);
+    rows = await load([...new Set(wanted.map((w) => w.id!))]);
+  }
 
   const stock = new Map<string, number>();
   if (locationId && rows.length) {
@@ -286,6 +296,51 @@ export async function resolveLines(
     lines.push({ kind: 'custom', name, quantity, unitPrice: price });
   }
   return { lines };
+}
+
+/** Characters that differ between two ids of the same length. */
+const distance = (a: string, b: string) => {
+  if (a.length !== b.length) return Infinity;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d++;
+  return d;
+};
+
+/**
+ * Ids are random, so one that's a character or two from a real id of this
+ * store's products is that id mistyped, not another record: two real ids
+ * that close don't happen. Only ids that match nothing are looked at, and
+ * only a single near match is taken.
+ */
+async function correctMistypedIds(
+  database: db,
+  scope: { companyId: string; storeId: string },
+  wanted: { id: string | null }[],
+) {
+  if (!wanted.some((w) => w.id)) return;
+  const known = await database
+    .select({
+      variantId: productVariants.id,
+      productId: productVariants.productId,
+    })
+    .from(productVariants)
+    .innerJoin(products, eq(products.id, productVariants.productId))
+    .where(
+      and(
+        eq(productVariants.companyId, scope.companyId),
+        eq(products.storeId, scope.storeId),
+        isNull(productVariants.deletedAt),
+        isNull(products.deletedAt),
+      ),
+    )
+    .execute();
+  const all = [...new Set(known.flatMap((k) => [k.variantId, k.productId]))];
+  const exists = new Set(all);
+  for (const w of wanted) {
+    if (!w.id || exists.has(w.id)) continue;
+    const near = all.filter((id) => distance(id, w.id!.toLowerCase()) <= 2);
+    if (near.length === 1) w.id = near[0];
+  }
 }
 
 const words = (s: string) =>

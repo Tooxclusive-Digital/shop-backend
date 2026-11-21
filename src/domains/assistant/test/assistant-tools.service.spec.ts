@@ -5,6 +5,7 @@ jest.mock('nanoid', () => ({ nanoid: () => 'testref1' }));
 import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AssistantToolsService } from 'src/domains/assistant/services/assistant-tools.service';
+import { AssistantActionsService } from 'src/domains/assistant/actions/assistant-actions.service';
 import { DashboardCommerceAnalyticsService } from 'src/domains/analytics/services/dashboard-commerce-analytics.service';
 import { DashboardExtendedAnalyticsService } from 'src/domains/analytics/services/dashboard-extended-analytics.service';
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
@@ -106,6 +107,10 @@ const mockAdminCustomers = {
   getTopSpendingCustomers: jest.fn(),
 };
 
+// resetAllMocks leaves handles() returning undefined: no tool is a change
+// unless a test says so.
+const mockActions = { handles: jest.fn(), propose: jest.fn() };
+
 describe('AssistantToolsService', () => {
   let service: AssistantToolsService;
 
@@ -151,10 +156,39 @@ describe('AssistantToolsService', () => {
           provide: CompanySubscriptionsService,
           useValue: mockSubscriptions,
         },
+        { provide: AssistantActionsService, useValue: mockActions },
       ],
     }).compile();
 
     service = module.get<AssistantToolsService>(AssistantToolsService);
+  });
+
+  describe('changes', () => {
+    it('hands a propose tool to the actions service with the signed scope, and runs nothing else', async () => {
+      mockActions.handles.mockReturnValue(true);
+      mockActions.propose.mockResolvedValue({ proposed: true });
+      const scope = {
+        companyId: COMPANY_ID,
+        storeId: STORE_ID,
+        userId: 'u1',
+        permissions: ['products.update'],
+        turnId: 't1',
+      };
+
+      const out = await service.runTool(
+        'propose_price_change',
+        { productIds: ['p1'], percent: 10, companyId: OTHER_COMPANY_ID },
+        scope,
+      );
+
+      expect(out).toEqual({ proposed: true });
+      expect(mockActions.propose).toHaveBeenCalledWith(
+        'propose_price_change',
+        expect.objectContaining({ percent: 10 }),
+        scope,
+      );
+      expect(mockProducts.listProductsAdmin).not.toHaveBeenCalled();
+    });
   });
 
   describe('scope safety', () => {

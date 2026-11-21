@@ -39,6 +39,8 @@ import {
   CreateCustomerAction,
   UpdateCustomerAction,
 } from './kinds/customers.action';
+import { CreateOrderAction } from './kinds/create-order.action';
+import { ConvertQuoteAction, CreateQuoteAction } from './kinds/quotes.action';
 
 type ActionRow = typeof assistantActions.$inferSelect;
 
@@ -89,6 +91,9 @@ export class AssistantActionsService {
     cancelOrders: CancelOrdersAction,
     createCustomer: CreateCustomerAction,
     updateCustomer: UpdateCustomerAction,
+    createOrder: CreateOrderAction,
+    createQuote: CreateQuoteAction,
+    convertQuote: ConvertQuoteAction,
   ) {
     this.kinds = new Map(
       [
@@ -105,6 +110,9 @@ export class AssistantActionsService {
         cancelOrders,
         createCustomer,
         updateCustomer,
+        createOrder,
+        createQuote,
+        convertQuote,
       ].map((k) => [k.kind, k]),
     );
   }

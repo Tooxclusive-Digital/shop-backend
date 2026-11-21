@@ -21,6 +21,9 @@ export const ACTION_TOOL_PERMISSIONS: Record<string, readonly string[]> = {
   propose_cancel_orders: ['orders.update'],
   propose_create_customer: ['customers.create'],
   propose_update_customer: ['customers.update'],
+  propose_create_order: ['orders.manual.create'],
+  propose_create_quote: ['quotes.create'],
+  propose_convert_quote: ['quotes.update'],
 };
 
 /** Setting opening stock on a new product or variant also needs the
@@ -46,6 +49,9 @@ export const ACTION_KIND_BY_TOOL: Record<string, string> = {
   propose_cancel_orders: 'cancel_orders',
   propose_create_customer: 'create_customer',
   propose_update_customer: 'update_customer',
+  propose_create_order: 'create_order',
+  propose_create_quote: 'create_quote',
+  propose_convert_quote: 'convert_quote',
 };
 
 /** A pending card can be confirmed for this long. */

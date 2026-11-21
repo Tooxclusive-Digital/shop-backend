@@ -159,6 +159,14 @@ export interface ActionKind {
   ): Promise<Record<string, unknown>>;
 }
 
+/**
+ * The user agent the Assistant's location checks run as. Change cards are
+ * web admin only, so the admin's location rule always applies: without a
+ * browser agent, LocationAccessService.assertCanActAt waves the request
+ * through as an old app that can't show the refusal (isLegacyApp).
+ */
+export const ADMIN_WEB_AGENT = 'Mozilla/5.0 (SalesCenta AI Assistant)';
+
 /** A refusal the merchant should read as is, on the card. */
 export class ActionRefused extends Error {}
 

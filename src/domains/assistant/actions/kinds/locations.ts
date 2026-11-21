@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { inventoryLocations } from 'src/infrastructure/drizzle/schema';
 import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
-import { ActionScope, isUuid } from '../action.types';
+import { ActionScope, isUuid, ADMIN_WEB_AGENT } from '../action.types';
 
 export type PickedLocation = { id: string; name: string };
 
@@ -82,7 +82,7 @@ export async function pickLocation(
   try {
     await locationAccess.assertCanActAt(
       { id: scope.userId, permissions: scope.permissions },
-      undefined,
+      ADMIN_WEB_AGENT,
       picked.id,
     );
   } catch {

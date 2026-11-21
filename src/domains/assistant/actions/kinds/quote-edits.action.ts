@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -619,7 +619,25 @@ export class EditQuoteAction implements ActionKind {
         ip,
       );
     }
-    const removes = p.items.filter((c) => c.op === 'remove');
+    const removes = p.items.filter(
+      (c): c is Extract<ItemChange, { op: 'remove' }> => c.op === 'remove',
+    );
+    // Kept whole, so undo can put them back exactly (removeItems deletes).
+    const removedRows = removes.length
+      ? await this.db
+          .select()
+          .from(quoteRequestItems)
+          .where(
+            and(
+              eq(quoteRequestItems.quoteRequestId, p.quoteId),
+              inArray(
+                quoteRequestItems.id,
+                removes.map((c) => c.itemId),
+              ),
+            ),
+          )
+          .execute()
+      : [];
     if (removes.length) {
       await this.quotes.removeItems(
         companyId,
@@ -648,6 +666,7 @@ export class EditQuoteAction implements ActionKind {
     return {
       quoteId: p.quoteId,
       added,
+      removedRows,
       totalAfter: 'error' in after ? null : after.totalMinor,
     };
   }
@@ -739,43 +758,31 @@ export class EditQuoteAction implements ActionKind {
     if (back.length) {
       await this.quotes.updateItems(companyId, p.quoteId, back, actor.user, actor.ip);
     }
-    // Lines taken off come back as new lines with what they had.
-    const removed = p.items.filter(
-      (c): c is Extract<ItemChange, { op: 'remove' }> => c.op === 'remove',
-    );
-    for (const c of removed) {
-      if (c.variantId) {
-        const beforeIds = new Set(
-          (await quoteItems(this.db, p.quoteId)).map((i) => i.id),
-        );
-        await this.quotes.addItems(
-          companyId,
-          p.quoteId,
-          [{ variantId: c.variantId, quantity: c.beforeQty }],
-          actor.user,
-          actor.ip,
-        );
-        const fresh = (await quoteItems(this.db, p.quoteId)).find(
-          (i) => !beforeIds.has(i.id),
-        );
-        if (fresh && c.beforePrice !== null && fresh.unitPrice !== c.beforePrice) {
-          await this.quotes.updateItems(
-            companyId,
-            p.quoteId,
-            [{ itemId: fresh.id, unitPriceMinor: c.beforePrice }],
-            actor.user,
-            actor.ip,
-          );
-        }
-      } else if (c.beforePrice !== null) {
-        await this.quotes.addCustomItem(
-          companyId,
-          p.quoteId,
-          { name: c.name, unitPrice: c.beforePrice, quantity: c.beforeQty },
-          actor.user,
-          actor.ip,
-        );
+    // Lines taken off come back exactly as they were: same id, place,
+    // price (or none yet), tax and note. Then the quote's totals follow.
+    const removedRows = (
+      (result.removedRows as Record<string, unknown>[] | undefined) ?? []
+    ).map((r) => {
+      const row: Record<string, unknown> = { ...r };
+      for (const k of ['createdAt', 'updatedAt', 'deletedAt']) {
+        if (typeof row[k] === 'string') row[k] = new Date(row[k] as string);
       }
+      return row;
+    });
+    if (removedRows.length) {
+      await this.db
+        .insert(quoteRequestItems)
+        .values(removedRows as never)
+        .onConflictDoNothing()
+        .execute();
+      // No pricing change: saving it works the quote's totals out again.
+      await this.quotes.updateQuotePricing(
+        companyId,
+        p.quoteId,
+        {},
+        actor.user,
+        actor.ip,
+      );
     }
     if (p.pricing) {
       const b = p.pricing.before;

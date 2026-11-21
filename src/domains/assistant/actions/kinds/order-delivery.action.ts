@@ -182,7 +182,7 @@ export class OrderDeliveryAction implements ActionKind {
       return {
         error:
           order.status === 'paid'
-            ? `${order.orderNumber} is paid, so its delivery fee can't change here. Change it on the order page.`
+            ? `${order.orderNumber} is paid, so its delivery fee can't change any more.`
             : `${order.orderNumber} is ${statusLabel(order.status)}, so its delivery fee can't change.`,
       };
     }

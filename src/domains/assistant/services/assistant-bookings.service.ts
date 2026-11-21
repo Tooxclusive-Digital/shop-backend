@@ -425,10 +425,22 @@ export class AssistantBookingsService {
     presets: PresetRange,
   ) {
     const period = bookingPeriod(args, presets, 'this_month');
-    const [rows, profile] = await Promise.all([
+    const service = String(args.service ?? '')
+      .trim()
+      .toLowerCase();
+    const staff = String(args.staff ?? '')
+      .trim()
+      .toLowerCase();
+    const [all, profile] = await Promise.all([
       this.load(scope, period),
       this.profile.getStorefrontProfile(scope.companyId, scope.storeId),
     ]);
+    // One service or staff member's figures: "wig services", "Tolu".
+    const rows = all.filter(
+      (a) =>
+        (!service || contains(a.service, service)) &&
+        (!staff || contains(a.staff, staff)),
+    );
     const timezone = profile.timezone || 'UTC';
     const booked = rows.filter((a) => BOOKED.has(a.status));
     const cancelled = rows.filter((a) => a.status === 'cancelled').length;
@@ -502,6 +514,8 @@ export class AssistantBookingsService {
 
     return {
       period: period.label,
+      ...(service ? { service } : {}),
+      ...(staff ? { staff } : {}),
       from: period.from.toISOString().slice(0, 10),
       to: new Date(period.to.getTime() - 1).toISOString().slice(0, 10),
       currency: rows[0]?.currency ?? null,

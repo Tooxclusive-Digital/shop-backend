@@ -165,14 +165,16 @@ export class AssistantChatService {
   // never takes a card it made for a change that happened.
   private static withCardOutcomes(turns: ChatTurn[]) {
     const outcome: Record<string, string> = {
-      pending: 'not confirmed yet',
-      running: 'being made',
-      confirmed: 'confirmed by the merchant: done',
-      cancelled: 'cancelled by the merchant: nothing changed',
-      expired: 'expired unconfirmed: nothing changed',
-      failed: 'failed: nothing changed',
-      undoing: 'being undone',
-      undone: 'confirmed, then undone by the merchant',
+      pending:
+        'waiting for the merchant to press Confirm; nothing has changed yet',
+      running: 'being made right now',
+      confirmed: 'confirmed by the merchant, so the change was made',
+      cancelled: 'cancelled by the merchant; nothing changed',
+      expired: 'expired before the merchant confirmed it; nothing changed',
+      failed: 'failed when the merchant confirmed it; nothing changed',
+      undoing: 'being undone right now',
+      undone:
+        'confirmed and made, then undone by the merchant, so it is back as it was',
     };
     return turns.map((t) =>
       t.actions?.length

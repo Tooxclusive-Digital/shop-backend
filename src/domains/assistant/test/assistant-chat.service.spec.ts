@@ -50,6 +50,7 @@ function setup(
   {
     latest = CHAT as typeof CHAT | null,
     found = CHAT as typeof CHAT | null,
+    takesBookings = true,
   } = {},
 ) {
   const ai = {
@@ -80,14 +81,16 @@ function setup(
   const context = {
     forTurn: jest.fn(async () => STORE_CONTEXT),
   };
+  const bookings = { takesBookings: jest.fn(async () => takesBookings) };
   const service = new AssistantChatService(
     config as any,
     ai as any,
     sessions as any,
     log as any,
     context as any,
+    bookings as any,
   );
-  return { service, ai, sessions, log, context };
+  return { service, ai, sessions, log, context, bookings };
 }
 
 const done = (reply: string, toolCalls: unknown[] = []) => ({
@@ -118,6 +121,36 @@ describe('AssistantChatService (backend side)', () => {
     expect(body.reports).toEqual([]);
     // Web unless the app said otherwise: how-to guides differ.
     expect(body.channel).toBe('web');
+  });
+
+  it("leaves the Bookings tools out where the store doesn't take bookings", async () => {
+    const all = [
+      'bookings.appointments.read',
+      'bookings.services.read',
+      'bookings.resources.read',
+    ];
+    const { service, ai } = setup([done('ok')], { takesBookings: false });
+    await service.chat(COMPANY, STORE, USER, all, 'Hi');
+    const body = ai.stream.mock.calls[0][1] as any;
+    for (const tool of [
+      'get_appointments',
+      'get_booking_summary',
+      'get_services',
+      'get_booking_team',
+    ]) {
+      expect(body.allowedTools).not.toContain(tool);
+    }
+
+    const booking = setup([done('ok')]);
+    await booking.service.chat(COMPANY, STORE, USER, all, 'Hi');
+    const offered = (booking.ai.stream.mock.calls[0][1] as any).allowedTools;
+    expect(offered).toEqual(
+      expect.arrayContaining([
+        'get_booking_summary',
+        'get_services',
+        'get_booking_team',
+      ]),
+    );
   });
 
   it('sends the reports a role may run, as run_report lists them', async () => {

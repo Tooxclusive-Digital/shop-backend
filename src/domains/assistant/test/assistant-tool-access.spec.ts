@@ -34,6 +34,19 @@ describe('assistant tool access: changes', () => {
     expect(canUseTool('propose_add_variant', ['products.update'])).toBe(true);
   });
 
+  it("orders, customers and quotes need their pages' permissions", () => {
+    expect(canUseTool('propose_record_payment', ['orders.read'])).toBe(false);
+    expect(canUseTool('propose_record_payment', ['orders.update'])).toBe(true);
+    expect(canUseTool('propose_create_order', ['orders.update'])).toBe(false);
+    expect(canUseTool('propose_create_order', ['orders.manual.create'])).toBe(
+      true,
+    );
+    expect(canUseTool('propose_create_customer', ['customers.update'])).toBe(
+      false,
+    );
+    expect(canUseTool('propose_convert_quote', ['quotes.update'])).toBe(true);
+  });
+
   it('lists the changes after the reading tools, which "limited" is measured on', () => {
     const allowed = allowedToolsFor(['products.update', 'products.read']);
     expect(allowed).toContain('propose_price_change');

@@ -49,6 +49,10 @@ import { CreateProductAction } from './actions/kinds/create-product.action';
 import { RecordPaymentAction } from './actions/kinds/record-payment.action';
 import { FulfilOrdersAction } from './actions/kinds/fulfil-orders.action';
 import { CancelOrdersAction } from './actions/kinds/cancel-orders.action';
+import {
+  CreateCustomerAction,
+  UpdateCustomerAction,
+} from './actions/kinds/customers.action';
 
 @Module({
   imports: [
@@ -104,6 +108,8 @@ import { CancelOrdersAction } from './actions/kinds/cancel-orders.action';
     RecordPaymentAction,
     FulfilOrdersAction,
     CancelOrdersAction,
+    CreateCustomerAction,
+    UpdateCustomerAction,
   ],
   exports: [
     AssistantChatService,

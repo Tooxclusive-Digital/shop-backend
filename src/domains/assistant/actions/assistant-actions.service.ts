@@ -35,6 +35,10 @@ import { CreateProductAction } from './kinds/create-product.action';
 import { RecordPaymentAction } from './kinds/record-payment.action';
 import { FulfilOrdersAction } from './kinds/fulfil-orders.action';
 import { CancelOrdersAction } from './kinds/cancel-orders.action';
+import {
+  CreateCustomerAction,
+  UpdateCustomerAction,
+} from './kinds/customers.action';
 
 type ActionRow = typeof assistantActions.$inferSelect;
 
@@ -83,6 +87,8 @@ export class AssistantActionsService {
     recordPayment: RecordPaymentAction,
     fulfilOrders: FulfilOrdersAction,
     cancelOrders: CancelOrdersAction,
+    createCustomer: CreateCustomerAction,
+    updateCustomer: UpdateCustomerAction,
   ) {
     this.kinds = new Map(
       [
@@ -97,6 +103,8 @@ export class AssistantActionsService {
         recordPayment,
         fulfilOrders,
         cancelOrders,
+        createCustomer,
+        updateCustomer,
       ].map((k) => [k.kind, k]),
     );
   }

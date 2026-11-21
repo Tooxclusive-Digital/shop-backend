@@ -365,6 +365,8 @@ export class InventoryStockService {
     delta: number,
     user?: User,
     ip?: string,
+    /** The movement's note, e.g. the reason an AI Assistant change gave. */
+    opts?: { note?: string },
   ) {
     await this.locationsService.findLocationByIdOrThrow(companyId, locationId);
 
@@ -385,7 +387,8 @@ export class InventoryStockService {
         deltaAvailable: delta,
         ref: null,
         note:
-          delta > 0 ? `Stock added (+${delta})` : `Stock removed (${delta})`,
+          opts?.note ??
+          (delta > 0 ? `Stock added (+${delta})` : `Stock removed (${delta})`),
         actorUserId: user?.id ?? null,
         ipAddress: ip ?? null,
         meta: { delta },

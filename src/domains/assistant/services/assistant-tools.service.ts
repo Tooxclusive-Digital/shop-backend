@@ -118,6 +118,49 @@ export class AssistantToolsService {
   }
 
   /**
+   * Products with options get their variants listed (id, title, SKU, price),
+   * so an order, quote or price change can name "Queen" by its variantId.
+   * The product list has none of them.
+   */
+  private async withVariants(companyId: string, rows: unknown) {
+    type Item = { id?: string; variantCount?: number } & Record<
+      string,
+      unknown
+    >;
+    const items: Item[] | undefined = Array.isArray(rows)
+      ? (rows as Item[])
+      : ((rows as { items?: Item[] } | null)?.items ?? undefined);
+    if (!items?.length) return rows;
+    const ids = items
+      .filter((i) => i.id && Number(i.variantCount ?? 0) > 1)
+      .map((i) => String(i.id));
+    if (!ids.length) return rows;
+    const variants = (await this.business.variantsOf(companyId, ids)) ?? [];
+    const byProduct = new Map<string, unknown[]>();
+    for (const v of variants) {
+      const list = byProduct.get(v.productId) ?? [];
+      if (list.length < 30) {
+        list.push({
+          variantId: v.variantId,
+          title: v.title,
+          sku: v.sku,
+          price: v.price,
+          ...(v.salePrice ? { salePrice: v.salePrice } : {}),
+        });
+      }
+      byProduct.set(v.productId, list);
+    }
+    const withThem = items.map((i) =>
+      i.id && byProduct.has(String(i.id))
+        ? { ...i, variants: byProduct.get(String(i.id)) }
+        : i,
+    );
+    return Array.isArray(rows)
+      ? withThem
+      : { ...(rows as object), items: withThem };
+  }
+
+  /**
    * Stock per variant at each of the store's locations (or the one named),
    * as the Inventory page shows each location. The overview reads one
    * location at a time and defaults to the warehouse, so stock held only at
@@ -745,7 +788,7 @@ export class AssistantToolsService {
           limit,
         });
 
-        return rows;
+        return this.withVariants(scope.companyId, rows);
       }
 
       case 'get_product_status_counts': {

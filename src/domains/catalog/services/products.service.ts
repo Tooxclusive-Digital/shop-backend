@@ -2954,9 +2954,9 @@ export class ProductsService {
     companyId: string,
     productId: string,
     fields: {
-      description?: string;
-      seoTitle?: string;
-      seoDescription?: string;
+      description?: string | null;
+      seoTitle?: string | null;
+      seoDescription?: string | null;
       metadata?: Record<string, unknown>;
     },
     user?: User,

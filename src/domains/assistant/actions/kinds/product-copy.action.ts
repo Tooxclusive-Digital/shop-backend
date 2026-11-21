@@ -211,9 +211,9 @@ export class ProductCopyAction implements ActionKind {
     }
 
     const dto: {
-      description?: string;
-      seoTitle?: string;
-      seoDescription?: string;
+      description?: string | null;
+      seoTitle?: string | null;
+      seoDescription?: string | null;
       metadata?: Record<string, unknown>;
     } = {};
     const metadata = {
@@ -224,7 +224,8 @@ export class ProductCopyAction implements ActionKind {
       const spec = FIELDS[f];
       const text = to[f] ?? '';
       if ('column' in spec) {
-        dto[spec.column] = text;
+        // Empty goes back as null, as a field never filled in reads.
+        dto[spec.column] = text || null;
       } else {
         metaTouched = true;
         if (text) metadata[spec.meta] = text;

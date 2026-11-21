@@ -201,6 +201,11 @@ export class AssistantActionsService {
         .map((r) => `${r.label}: ${r.before} → ${r.after}`),
       ...(rows.length > 10 ? { moreRows: rows.length - 10 } : {}),
       warnings,
+      // The records' own pages, for links in the reply.
+      links: rows
+        .filter((r) => r.href)
+        .slice(0, 10)
+        .map((r) => ({ label: r.label, link: r.href })),
       note: PROPOSED_NOTE,
     };
   }

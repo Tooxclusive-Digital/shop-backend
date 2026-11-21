@@ -370,6 +370,7 @@ export class ConvertQuoteAction implements ActionKind {
       preview: {
         summary: `${quote.customerName ?? customer?.displayName ?? 'No customer'} · from ${location.name}${priced ? ` · ${money(total, currency)}` : ''}`,
         rows: items.map((i) => ({
+          href: `/sales/rfqs/${quote.id}`,
           label: i.name,
           before: '—',
           after: `${i.quantity}${i.unitPriceMinor !== null ? ` × ${money(i.unitPriceMinor, currency)}` : ''}`,

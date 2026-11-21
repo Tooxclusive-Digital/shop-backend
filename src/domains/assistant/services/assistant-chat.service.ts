@@ -8,6 +8,10 @@ import { ConfigService } from '@nestjs/config';
 import { AiServiceClient } from 'src/infrastructure/ai-service/ai-service.client';
 import { signTurnContext } from 'src/infrastructure/ai-service/turn-context';
 import { ASSISTANT_TOOL_NAMES, allowedToolsFor } from './assistant-tool-access';
+import {
+  AssistantBookingsService,
+  BOOKING_TOOLS,
+} from './assistant-bookings.service';
 import { runnableReportsFor } from './assistant-reports';
 import { AssistantLogService } from './assistant-log.service';
 import {
@@ -67,6 +71,7 @@ export class AssistantChatService {
     private readonly sessions: AssistantSessionService,
     private readonly log: AssistantLogService,
     private readonly context: AssistantContextService,
+    private readonly bookings: AssistantBookingsService,
   ) {}
 
   // The business, store, locations, date and person for this turn. A
@@ -182,8 +187,16 @@ export class AssistantChatService {
       throw new ServiceUnavailableException(UNAVAILABLE);
     }
 
-    const allowedTools = allowedToolsFor(permissions);
-    const limited = allowedTools.length < ASSISTANT_TOOL_NAMES.length;
+    // What this person's role may see; "limited" (no good examples, which
+    // hold real figures) goes by the role alone.
+    const permitted = allowedToolsFor(permissions);
+    const limited = permitted.length < ASSISTANT_TOOL_NAMES.length;
+    // The Bookings tools only where the store takes bookings, as its
+    // Bookings pages only show there.
+    const bookings = await this.bookings.takesBookings({ companyId, storeId });
+    const allowedTools = bookings
+      ? permitted
+      : permitted.filter((name) => !BOOKING_TOOLS.has(name));
 
     // Good examples are real past replies with real figures in them, so
     // they only go to someone who can see those figures anyway.

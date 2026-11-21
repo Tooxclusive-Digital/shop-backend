@@ -7,7 +7,7 @@ import {
   payments,
 } from 'src/infrastructure/drizzle/schema';
 import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
-import { ActionScope, isUuid, money } from '../action.types';
+import { ADMIN_WEB_AGENT, ActionScope, isUuid, money } from '../action.types';
 
 /** As the Orders page labels them (status-variants.ts in the admin). */
 export const ORDER_STATUS_LABEL: Record<string, string> = {
@@ -142,7 +142,7 @@ export async function canActOnOrder(
   try {
     await locationAccess.assertCanActAt(
       { id: scope.userId, permissions: scope.permissions },
-      undefined,
+      ADMIN_WEB_AGENT,
       order.originInventoryLocationId,
     );
     return true;

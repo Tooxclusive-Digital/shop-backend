@@ -195,6 +195,7 @@ export class EditOrderAction implements ActionKind {
       .select({
         subtotal: orders.subtotal,
         discountTotal: orders.discountTotal,
+        taxTotal: orders.taxTotal,
         total: orders.total,
         fulfillmentModel: orders.fulfillmentModel,
       })
@@ -493,7 +494,10 @@ export class EditOrderAction implements ActionKind {
       custom.filter((c) => c.op === 'add').length;
     if (leftLines <= 0) {
       return {
-        error: `That would leave ${order.orderNumber} with nothing on it. To drop the whole order, cancel it instead.`,
+        error:
+          order.status === 'draft'
+            ? `That would leave ${order.orderNumber} with nothing on it. To drop a draft, delete it on the order page.`
+            : `That would leave ${order.orderNumber} with nothing on it. To drop the whole order, cancel it instead.`,
       };
     }
 
@@ -537,6 +541,25 @@ export class EditOrderAction implements ActionKind {
     if (discountAfter > subtotalAfter) {
       return {
         error: `The ${money(discountAfter, currency)} discount would be more than the items come to (${money(subtotalAfter, currency)}). Lower or remove the discount too.`,
+      };
+    }
+
+    // Held to what's been paid, as the order page is: it can't drop below
+    // it here (that's store credit or a refund, on the order page).
+    const paid =
+      (await this.orderEdits.paidTowardOrderInTx(
+        this.db,
+        scope.companyId,
+        order.id,
+      )) / 100;
+    const totalBefore = Number(o?.total ?? 0);
+    const totalAfter =
+      Math.round(
+        (totalBefore + (subtotalAfter - subtotalBefore) - (discountAfter - discountBefore)) * 100,
+      ) / 100;
+    if (paid > 0 && totalAfter < paid - 0.005) {
+      return {
+        error: `${order.orderNumber} already has ${money(paid, currency)} paid, and this would take it to ${money(totalAfter, currency)}. Taking an order below what's been paid is done on the order page, where the difference goes to store credit or a refund.`,
       };
     }
 
@@ -587,11 +610,22 @@ export class EditOrderAction implements ActionKind {
       });
     }
 
+    if (totalAfter !== totalBefore && !Number(o?.taxTotal ?? 0)) {
+      rows.push({
+        label: 'Order total',
+        before: money(totalBefore, currency),
+        after: money(totalAfter, currency),
+      });
+    }
+
     const warnings: string[] = [];
-    if (order.status === 'lay_buy') {
+    if (paid > 0) {
       warnings.push(
-        `${order.orderNumber} is on lay-buy: if the new total is below what's been paid, it's refused.`,
+        `${money(paid, currency)} is already paid on ${order.orderNumber}; it will owe ${money(Math.max(totalAfter - paid, 0), currency)}.`,
       );
+    }
+    if (Number(o?.taxTotal ?? 0)) {
+      warnings.push('Tax is worked out again for the new items.');
     }
     if (!discount && discountBefore > 0 && subtotalAfter !== subtotalBefore) {
       warnings.push(

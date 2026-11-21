@@ -212,6 +212,7 @@ export * from './schema/loyalty/loyalty-balances.schema';
 // Assistant (Zuri)
 export * from './schema/assistant/assistant-logs.schema';
 export * from './schema/assistant/assistant-sessions.schema';
+export * from './schema/assistant/assistant-actions.schema';
 
 // Agent (Temi, the customer-facing sales agent)
 export * from './schema/agent/agent-settings.schema';

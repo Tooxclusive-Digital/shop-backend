@@ -19,23 +19,55 @@ import {
   uuidList,
 } from '../action.types';
 
+/** Which price a card changes. */
+type PriceField = 'regular' | 'sale' | 'cost';
+
 type PriceChange = {
   variantId: string;
   productId: string;
-  /** The regular price when the card was made, and what it becomes. */
-  before: string;
-  after: string;
+  /** The field's value when the card was made, and what it becomes.
+   * null: no sale or cost price. */
+  before: string | null;
+  after: string | null;
 };
 
-type PriceParams = { changes: PriceChange[] };
+type PriceParams = { field?: PriceField; changes: PriceChange[] };
 
 // A change bigger than this gets a warning on the card (plan §2, limits).
 const BIG_CHANGE = 0.5;
 
+const FIELD_LABEL: Record<PriceField, string> = {
+  regular: 'prices',
+  sale: 'sale prices',
+  cost: 'cost prices',
+};
+
+type VariantRow = {
+  variantId: string;
+  productId: string;
+  variantTitle: string | null;
+  regularPrice: string;
+  salePrice: string | null;
+  costPrice: string | null;
+  currency: string;
+  productName: string;
+};
+
+const valueOf = (r: VariantRow, field: PriceField) =>
+  field === 'regular'
+    ? r.regularPrice
+    : field === 'sale'
+      ? r.salePrice
+      : r.costPrice;
+
+const norm = (v: string | null | undefined) =>
+  v === null || v === undefined || v === '' ? null : toPriceString(Number(v));
+
 /**
- * Regular prices: one product's, or several by a percentage or an amount.
- * Runs through VariantsService.updateVariant, as the product page's price
- * cell does. Sale prices are left as they are, and the card says so.
+ * Prices on variants: the regular price (by a percentage, an amount, or one
+ * price), the sale price (a percentage off, one price, or ending the sale)
+ * and the cost price. Runs through VariantsService.updateVariant, as the
+ * product page's price cells do.
  */
 @Injectable()
 export class PriceChangeAction implements ActionKind {
@@ -53,6 +85,9 @@ export class PriceChangeAction implements ActionKind {
     args: Record<string, unknown>,
     scope: ActionScope,
   ): Promise<Prepared> {
+    const field: PriceField =
+      args.field === 'sale' || args.field === 'cost' ? args.field : 'regular';
+
     const notIds = [
       ...(Array.isArray(args.productIds) ? args.productIds : []),
       ...(Array.isArray(args.variantIds) ? args.variantIds : []),
@@ -67,7 +102,7 @@ export class PriceChangeAction implements ActionKind {
     // Ids are unique across tables, so each is matched as a product or a
     // variant, whichever list it came in: the model mixes them up.
     const ids = [...new Set([...productIds, ...variantIds])];
-    if (!productIds.length && !variantIds.length) {
+    if (!ids.length) {
       return {
         error:
           'Say which products: pass productIds (or variantIds) from get_products or the rows the merchant ticked.',
@@ -77,21 +112,54 @@ export class PriceChangeAction implements ActionKind {
     const percent = numberArg(args.percent);
     const amount = numberArg(args.amount);
     const price = numberArg(args.price);
-    const given = [percent, amount, price].filter((v) => v !== undefined);
-    if (given.length !== 1) {
+    const percentOff = numberArg(args.percentOff);
+    const clear = args.clear === true;
+
+    const how = (
+      [
+        ['percent', percent],
+        ['amount', amount],
+        ['price', price],
+        ['percentOff', percentOff],
+        ['clear', clear ? 1 : undefined],
+      ] as const
+    ).filter(([, v]) => v !== undefined);
+    if (how.length !== 1) {
       return {
         error:
-          'Give exactly one of percent (e.g. 10 or -15), amount (e.g. 500 or -500) or price (the new price).',
+          'Give exactly one of percent, amount, price, percentOff (sale price only) or clear (sale or cost price only).',
       };
     }
+    const mode = how[0][0];
+    if (field === 'regular' && (mode === 'percentOff' || mode === 'clear')) {
+      return {
+        error:
+          'For the regular price give percent, amount or price. A discount off the regular price is a sale price: field "sale" with percentOff.',
+      };
+    }
+    if (field === 'sale' && (mode === 'percent' || mode === 'amount')) {
+      return {
+        error:
+          'For a sale price give percentOff (off the regular price), price, or clear to end the sale.',
+      };
+    }
+    if (field === 'cost' && mode === 'percentOff') {
+      return {
+        error: 'For a cost price give percent, amount, price or clear.',
+      };
+    }
+    if (mode === 'percentOff' && !(percentOff! > 0 && percentOff! < 100)) {
+      return { error: 'percentOff must be between 0 and 100.' };
+    }
 
-    const picked = await this.db
+    const picked: VariantRow[] = await this.db
       .select({
         variantId: productVariants.id,
         productId: productVariants.productId,
         variantTitle: productVariants.title,
         regularPrice: productVariants.regularPrice,
         salePrice: productVariants.salePrice,
+        costPrice: productVariants.costPrice,
         currency: productVariants.currency,
         productName: products.name,
       })
@@ -136,56 +204,107 @@ export class PriceChangeAction implements ActionKind {
     const changes: (PriceChange & { label: string; currency: string })[] = [];
     let onSale = 0;
     let big = 0;
+    let costAbovePrice = 0;
+    let noCost = 0;
     for (const r of picked) {
-      const before = Number(r.regularPrice);
-      const next =
-        percent !== undefined
-          ? before * (1 + percent / 100)
-          : amount !== undefined
-            ? before + amount
-            : price!;
-      const after = Number(toPriceString(next));
       const label =
         (variantsPerProduct.get(r.productId) ?? 0) > 1 && r.variantTitle
           ? `${r.productName} · ${r.variantTitle}`
           : r.productName;
+      const regular = Number(r.regularPrice);
+      const before = norm(valueOf(r, field));
 
-      if (!(after > 0)) {
+      let after: string | null;
+      if (mode === 'clear') {
+        after = null;
+      } else if (mode === 'percentOff') {
+        after = toPriceString(regular * (1 - percentOff! / 100));
+      } else if (mode === 'price') {
+        after = toPriceString(price!);
+      } else {
+        // percent or amount, on the field's current value
+        if (before === null) {
+          // A cost price that was never set has nothing to move from.
+          noCost++;
+          continue;
+        }
+        const from = Number(before);
+        after = toPriceString(
+          mode === 'percent' ? from * (1 + percent! / 100) : from + amount!,
+        );
+      }
+
+      if (after !== null && !(Number(after) > 0)) {
         return {
-          error: `That would make ${label} ${money(after, r.currency)}. Prices must stay above zero.`,
+          error: `That would make ${label}'s ${field === 'regular' ? 'price' : `${field} price`} ${money(after, r.currency)}. Prices must stay above zero.`,
+        };
+      }
+      if (field === 'sale' && after !== null && Number(after) >= regular) {
+        return {
+          error: `A sale price must be below the regular price: ${label} is ${money(regular, r.currency)}.`,
         };
       }
       if (after === before) continue;
-      if (before > 0 && Math.abs(after - before) / before > BIG_CHANGE) big++;
-      if (r.salePrice !== null && r.salePrice !== undefined) onSale++;
+
+      if (field === 'regular') {
+        const from = Number(before);
+        if (from > 0 && Math.abs(Number(after) - from) / from > BIG_CHANGE) {
+          big++;
+        }
+        if (r.salePrice !== null && r.salePrice !== undefined) onSale++;
+      }
+      if (field === 'sale' && after !== null && Number(after) < regular / 2) {
+        big++;
+      }
+      if (field === 'cost' && after !== null && Number(after) >= regular) {
+        costAbovePrice++;
+      }
 
       changes.push({
         variantId: r.variantId,
         productId: r.productId,
-        before: toPriceString(before),
-        after: toPriceString(after),
+        before,
+        after,
         label,
         currency: r.currency,
       });
     }
 
     if (!changes.length) {
-      return { error: 'Those prices are already at that figure.' };
+      return {
+        error: noCost
+          ? "Those items have no cost price yet, so there's nothing to change by a percentage or amount: give the cost price instead."
+          : `Those ${FIELD_LABEL[field]} are already at that figure.`,
+      };
     }
 
     const currency = changes[0].currency;
     const title =
-      percent !== undefined
-        ? `${percent >= 0 ? 'Raise' : 'Lower'} prices by ${Math.abs(percent)}%`
-        : amount !== undefined
-          ? `${amount >= 0 ? 'Raise' : 'Lower'} prices by ${money(Math.abs(amount), currency)}`
-          : `Set the price to ${money(price!, currency)}`;
+      field === 'sale'
+        ? mode === 'clear'
+          ? 'End the sale'
+          : mode === 'percentOff'
+            ? `Put on sale: ${percentOff}% off`
+            : `Set the sale price to ${money(price!, currency)}`
+        : field === 'cost'
+          ? mode === 'clear'
+            ? 'Clear the cost price'
+            : mode === 'price'
+              ? `Set the cost price to ${money(price!, currency)}`
+              : `${(mode === 'percent' ? percent! : amount!) >= 0 ? 'Raise' : 'Lower'} cost prices by ${mode === 'percent' ? `${Math.abs(percent!)}%` : money(Math.abs(amount!), currency)}`
+          : mode === 'percent'
+            ? `${percent! >= 0 ? 'Raise' : 'Lower'} prices by ${Math.abs(percent!)}%`
+            : mode === 'amount'
+              ? `${amount! >= 0 ? 'Raise' : 'Lower'} prices by ${money(Math.abs(amount!), currency)}`
+              : `Set the price to ${money(price!, currency)}`;
     const productCount = new Set(changes.map((c) => c.productId)).size;
 
     const warnings: string[] = [];
     if (big) {
       warnings.push(
-        `${big === changes.length ? 'Every price' : `${big} of these prices`} would change by more than half.`,
+        field === 'sale'
+          ? `${big === changes.length ? 'Every item' : `${big} items`} would be more than half off.`
+          : `${big === changes.length ? 'Every price' : `${big} of these prices`} would change by more than half.`,
       );
     }
     if (onSale) {
@@ -193,10 +312,26 @@ export class PriceChangeAction implements ActionKind {
         `${onSale === 1 ? '1 item has' : `${onSale} items have`} a sale price, which stays as it is.`,
       );
     }
+    if (costAbovePrice) {
+      warnings.push(
+        `${costAbovePrice === 1 ? '1 item would cost' : `${costAbovePrice} items would cost`} as much as or more than it sells for.`,
+      );
+    }
+    if (noCost) {
+      warnings.push(
+        `${noCost === 1 ? '1 item has' : `${noCost} items have`} no cost price yet, so ${noCost === 1 ? "it's" : "they're"} left out.`,
+      );
+    }
+
+    const shown = (v: string | null, cur: string) =>
+      v === null ? (field === 'sale' ? 'No sale' : 'None') : money(v, cur);
+    const noun =
+      field === 'regular' ? 'price' : field === 'sale' ? 'sale price' : 'cost price';
 
     return {
       title,
       params: {
+        field,
         changes: changes.map(({ variantId, productId, before, after }) => ({
           variantId,
           productId,
@@ -205,11 +340,11 @@ export class PriceChangeAction implements ActionKind {
         })),
       } satisfies PriceParams,
       preview: {
-        summary: `${changes.length} ${changes.length === 1 ? 'price' : 'prices'} across ${productCount} ${productCount === 1 ? 'product' : 'products'}`,
+        summary: `${changes.length} ${changes.length === 1 ? noun : `${noun}s`} across ${productCount} ${productCount === 1 ? 'product' : 'products'}`,
         rows: changes.map((c) => ({
           label: c.label,
-          before: money(c.before, c.currency),
-          after: money(c.after, c.currency),
+          before: shown(c.before, c.currency),
+          after: shown(c.after, c.currency),
           href: `/products/${c.productId}`,
         })),
         warnings,
@@ -222,12 +357,16 @@ export class PriceChangeAction implements ActionKind {
     scope: { companyId: string; storeId: string },
     actor: ActionActor,
   ) {
-    const { changes } = params as PriceParams;
-    const current = await this.currentPrices(
+    const p = params as PriceParams;
+    const field = p.field ?? 'regular';
+    const current = await this.current(
       scope.companyId,
-      changes.map((c) => c.variantId),
+      p.changes.map((c) => c.variantId),
+      field,
     );
-    const moved = changes.filter((c) => current.get(c.variantId) !== c.before);
+    const moved = p.changes.filter(
+      (c) => !current.has(c.variantId) || current.get(c.variantId) !== c.before,
+    );
     if (moved.length) {
       throw new ActionRefused(
         `${moved.length === 1 ? 'A price' : `${moved.length} prices`} changed since this card was made, so nothing was changed. Ask again for a fresh card.`,
@@ -236,28 +375,20 @@ export class PriceChangeAction implements ActionKind {
 
     const applied: PriceChange[] = [];
     try {
-      for (const c of changes) {
-        await this.variants.updateVariant(
-          scope.companyId,
-          c.variantId,
-          { regularPrice: c.after, removeSalePrice: false },
-          actor.user,
-          actor.ip,
-        );
+      for (const c of p.changes) {
+        await this.write(scope.companyId, c.variantId, field, c.after, actor);
         applied.push(c);
       }
     } catch (err) {
       // Put back what already changed, so a half-done card changes nothing.
       for (const c of applied) {
-        await this.variants
-          .updateVariant(
-            scope.companyId,
-            c.variantId,
-            { regularPrice: c.before, removeSalePrice: false },
-            actor.user,
-            actor.ip,
-          )
-          .catch(() => undefined);
+        await this.write(
+          scope.companyId,
+          c.variantId,
+          field,
+          c.before,
+          actor,
+        ).catch(() => undefined);
       }
       throw err;
     }
@@ -271,36 +402,63 @@ export class PriceChangeAction implements ActionKind {
     scope: { companyId: string; storeId: string },
     actor: ActionActor,
   ) {
-    const { changes } = params as PriceParams;
-    const current = await this.currentPrices(
+    const p = params as PriceParams;
+    const field = p.field ?? 'regular';
+    const current = await this.current(
       scope.companyId,
-      changes.map((c) => c.variantId),
+      p.changes.map((c) => c.variantId),
+      field,
     );
     // A price someone has changed again since is theirs: left alone.
     let restored = 0;
     let skipped = 0;
-    for (const c of changes) {
-      if (current.get(c.variantId) !== c.after) {
+    for (const c of p.changes) {
+      if (!current.has(c.variantId) || current.get(c.variantId) !== c.after) {
         skipped++;
         continue;
       }
-      await this.variants.updateVariant(
-        scope.companyId,
-        c.variantId,
-        { regularPrice: c.before, removeSalePrice: false },
-        actor.user,
-        actor.ip,
-      );
+      await this.write(scope.companyId, c.variantId, field, c.before, actor);
       restored++;
     }
     return { restored, skipped };
   }
 
-  private async currentPrices(companyId: string, variantIds: string[]) {
+  // One field, through the product page's own update.
+  private write(
+    companyId: string,
+    variantId: string,
+    field: PriceField,
+    value: string | null,
+    actor: ActionActor,
+  ) {
+    const dto =
+      field === 'regular'
+        ? { regularPrice: value ?? undefined, removeSalePrice: false }
+        : field === 'sale'
+          ? value === null
+            ? { removeSalePrice: true }
+            : { salePrice: value, removeSalePrice: false }
+          : { costPrice: value, removeSalePrice: false };
+    return this.variants.updateVariant(
+      companyId,
+      variantId,
+      dto,
+      actor.user,
+      actor.ip,
+    );
+  }
+
+  private async current(
+    companyId: string,
+    variantIds: string[],
+    field: PriceField,
+  ) {
     const rows = await this.db
       .select({
         id: productVariants.id,
         regularPrice: productVariants.regularPrice,
+        salePrice: productVariants.salePrice,
+        costPrice: productVariants.costPrice,
       })
       .from(productVariants)
       .where(
@@ -312,7 +470,16 @@ export class PriceChangeAction implements ActionKind {
       )
       .execute();
     return new Map(
-      rows.map((r) => [r.id, toPriceString(Number(r.regularPrice))]),
+      rows.map((r) => [
+        r.id,
+        norm(
+          field === 'regular'
+            ? r.regularPrice
+            : field === 'sale'
+              ? r.salePrice
+              : r.costPrice,
+        ),
+      ]),
     );
   }
 }

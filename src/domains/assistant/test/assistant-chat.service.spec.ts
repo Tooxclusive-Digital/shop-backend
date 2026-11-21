@@ -487,7 +487,7 @@ describe('AssistantChatService (backend side)', () => {
       {
         role: 'assistant',
         content:
-          'Check the card.\n\n[Change card "Raise prices by 10%": cancelled by the merchant: nothing changed]',
+          'Check the card.\n\n[Change card "Raise prices by 10%": cancelled by the merchant; nothing changed]',
       },
     ]);
   });

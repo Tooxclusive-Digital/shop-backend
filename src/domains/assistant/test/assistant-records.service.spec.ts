@@ -53,7 +53,7 @@ function build(
       findAll: jest.fn().mockResolvedValue({ rows: [], count: 0 }),
       getStatusCounts: jest.fn().mockResolvedValue({}),
     },
-    appointments: { list: jest.fn().mockResolvedValue([]) },
+    bookings: { run: jest.fn().mockResolvedValue({ appointments: [] }) },
     reviews: {
       listReviews: jest.fn().mockResolvedValue({ items: [], total: 0 }),
       statusCounts: jest.fn().mockResolvedValue({}),
@@ -79,7 +79,7 @@ function build(
     deps.adminCustomers as never,
     deps.customerSummary as never,
     deps.quotes as never,
-    deps.appointments as never,
+    deps.bookings as never,
     deps.reviews as never,
     deps.paymentLinks as never,
     deps.mail as never,
@@ -282,7 +282,7 @@ describe('AssistantRecordsService', () => {
       expect(result.quotes[0].total).toBe(300_000);
     });
 
-    it('converts payment links and booking prices from kobo', async () => {
+    it('converts payment links from kobo, and leaves bookings to their service', async () => {
       const { service, deps } = build();
       deps.paymentLinks.list.mockResolvedValue([
         { title: 'Deposit', amountMinor: 500_000 },
@@ -295,16 +295,18 @@ describe('AssistantRecordsService', () => {
       )) as { paymentLinks: Record<string, unknown>[] };
       expect(links.paymentLinks[0].amount).toBe(5_000);
 
-      deps.appointments.list.mockResolvedValue([
-        { priceMinor: 2_500_000, status: 'confirmed' },
-      ]);
-      const bookings = (await service.run(
-        'get_appointments',
-        {},
+      await service.run(
+        'get_booking_summary',
+        { range: 'this_month' },
         { companyId: COMPANY, storeId: STORE },
         range,
-      )) as { appointments: Record<string, unknown>[] };
-      expect(bookings.appointments[0].price).toBe(25_000);
+      );
+      expect(deps.bookings.run).toHaveBeenCalledWith(
+        'get_booking_summary',
+        { range: 'this_month' },
+        { companyId: COMPANY, storeId: STORE },
+        range.range,
+      );
     });
 
     it('converts every wallet amount and drops the Minor names', async () => {

@@ -10,6 +10,7 @@ import { PipelineModule } from 'src/domains/pipeline/pipeline.module';
 import { CustomerSummaryModule } from 'src/domains/customers/summary/customer-summary.module';
 import { BookingModule } from 'src/domains/booking/booking.module';
 import { AssistantRecordsService } from './services/assistant-records.service';
+import { AssistantBookingsService } from './services/assistant-bookings.service';
 import { StoreCreditModule } from 'src/domains/customers/store-credit/store-credit.module';
 import { AnalyticsModule } from 'src/domains/analytics/analytics.module';
 import { InventoryModule } from 'src/domains/commerce/inventory/inventory.module';
@@ -74,6 +75,7 @@ import { CategoryContentGenerationService } from './services/category-content-ge
     AssistantContextService,
     AssistantBusinessService,
     AssistantRecordsService,
+    AssistantBookingsService,
     AssistantLogService,
     SeoGenerationService,
     ProductContentGenerationService,

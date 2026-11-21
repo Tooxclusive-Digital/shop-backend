@@ -1,14 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, gte, inArray, lt, sql } from 'drizzle-orm';
+import { and, eq, gte, lt, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
-  bookingResources,
   customers,
   inventoryLocations,
   orders as ordersTable,
   payments as paymentsTable,
-  services,
 } from 'src/infrastructure/drizzle/schema';
 import { DashboardAnalyticsService } from 'src/domains/analytics/services/dashboard-analytics.service';
 import type { PlanFeatureKey } from 'src/domains/subscriptions/plan-feature-key';
@@ -21,7 +19,11 @@ import { OrderDispatchService } from 'src/domains/commerce/orders/order-dispatch
 import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
 import { CustomerSummaryService } from 'src/domains/customers/summary/customer-summary.service';
 import { QuoteService } from 'src/domains/commerce/quote/quote.service';
-import { AppointmentsService } from 'src/domains/booking/services/appointments.service';
+import {
+  AssistantBookingsService,
+  BOOKING_TOOLS,
+  BOOKING_TOOL_PERMISSIONS,
+} from './assistant-bookings.service';
 import { ReviewsService } from 'src/domains/reviews/reviews.service';
 import { PaymentLinksService } from 'src/domains/billing/payment-links/payment-links.service';
 import { MailService } from 'src/domains/mail/mail.service';
@@ -70,7 +72,8 @@ export const RECORD_TOOL_PERMISSIONS: Record<string, string | null> = {
   get_order_status_counts: 'orders.read',
   find_customers: 'customers.read',
   get_customer: 'customers.read',
-  get_appointments: 'bookings.appointments.read',
+  // The Bookings pages' tools (assistant-bookings.service.ts).
+  ...BOOKING_TOOL_PERMISSIONS,
   get_quotes: 'quotes.read',
   get_dispatches: 'inventory.dispatches.read',
   get_reviews: 'reviews.read',
@@ -131,7 +134,7 @@ export class AssistantRecordsService {
     private readonly adminCustomers: AdminCustomersService,
     private readonly customerSummary: CustomerSummaryService,
     private readonly quotes: QuoteService,
-    private readonly appointments: AppointmentsService,
+    private readonly bookings: AssistantBookingsService,
     private readonly reviews: ReviewsService,
     private readonly paymentLinks: PaymentLinksService,
     private readonly mail: MailService,
@@ -153,6 +156,9 @@ export class AssistantRecordsService {
     helpers: RecordsHelpers,
   ): Promise<unknown> {
     const { range } = helpers;
+    if (BOOKING_TOOLS.has(name)) {
+      return this.bookings.run(name, args, scope, range);
+    }
     switch (name) {
       case 'find_orders': {
         // Same for a search that lands on one order.
@@ -191,8 +197,6 @@ export class AssistantRecordsService {
       }
       case 'get_customer':
         return this.getCustomer(args, scope);
-      case 'get_appointments':
-        return this.getAppointments(args, scope);
       case 'get_quotes':
         return this.getQuotes(args, scope);
       case 'get_dispatches':
@@ -558,99 +562,6 @@ export class AssistantRecordsService {
                 link: `/sales/pipeline/${String(s.deal.id)}`,
               }
             : null,
-    };
-  }
-
-  private async getAppointments(args: Row, scope: RecordsScope) {
-    const now = new Date();
-    const startOfDay = (d: Date) =>
-      new Date(d.getFullYear(), d.getMonth(), d.getDate());
-    const plusDays = (d: Date, n: number) =>
-      new Date(d.getTime() + n * 86_400_000);
-    const today = startOfDay(now);
-    const windows: Record<string, [Date, Date]> = {
-      today: [today, plusDays(today, 1)],
-      tomorrow: [plusDays(today, 1), plusDays(today, 2)],
-      next_7_days: [now, plusDays(today, 8)],
-      past_7_days: [plusDays(today, -7), now],
-      past_30_days: [plusDays(today, -30), now],
-    };
-    const key =
-      typeof args.range === 'string' && windows[args.range]
-        ? args.range
-        : 'next_7_days';
-    const [from, to] = windows[key];
-    const rows = (await this.appointments.list(scope.companyId, scope.storeId, {
-      from,
-      to,
-      status: typeof args.status === 'string' ? args.status : undefined,
-    })) as unknown as Row[];
-    const limited = rows.slice(0, limitOf(args.limit));
-    const serviceIds = [
-      ...new Set(limited.map((r) => r.serviceId).filter(Boolean)),
-    ] as string[];
-    const resourceIds = [
-      ...new Set(limited.map((r) => r.resourceId).filter(Boolean)),
-    ] as string[];
-    const customerIds = [
-      ...new Set(limited.map((r) => r.customerId).filter(Boolean)),
-    ] as string[];
-    const [svc, res, cus] = await Promise.all([
-      serviceIds.length
-        ? this.db
-            .select({ id: services.id, name: services.name })
-            .from(services)
-            .where(
-              and(
-                eq(services.companyId, scope.companyId),
-                inArray(services.id, serviceIds),
-              ),
-            )
-            .execute()
-        : [],
-      resourceIds.length
-        ? this.db
-            .select({ id: bookingResources.id, name: bookingResources.name })
-            .from(bookingResources)
-            .where(
-              and(
-                eq(bookingResources.companyId, scope.companyId),
-                inArray(bookingResources.id, resourceIds),
-              ),
-            )
-            .execute()
-        : [],
-      customerIds.length
-        ? this.db
-            .select({ id: customers.id, name: customers.displayName })
-            .from(customers)
-            .where(
-              and(
-                eq(customers.companyId, scope.companyId),
-                inArray(customers.id, customerIds),
-              ),
-            )
-            .execute()
-        : [],
-    ]);
-    const nameOf = (list: { id: string; name: string | null }[], id: unknown) =>
-      list.find((x) => x.id === id)?.name ?? null;
-    return {
-      period: key,
-      total: rows.length,
-      appointments: limited.map((a) => ({
-        service: nameOf(svc, a.serviceId),
-        staff: nameOf(res, a.resourceId),
-        startAt: a.startAt,
-        endAt: a.endAt,
-        customer: nameOf(cus, a.customerId) ?? a.guestName ?? null,
-        partySize: a.partySize,
-        status: a.status,
-        price: fromMinor(a.priceMinor),
-        currency: a.currency,
-        note: a.customerNote ?? null,
-      })),
-      link: '/bookings/schedule',
     };
   }
 

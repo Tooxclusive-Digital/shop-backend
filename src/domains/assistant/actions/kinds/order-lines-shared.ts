@@ -143,6 +143,12 @@ export async function resolveLines(
           ? String(i.productId)
           : null,
       raw: String(i.variantId ?? i.productId ?? ''),
+      // The variant as the merchant named it ("Queen", "S / Green"), for a
+      // product with options passed by its product id.
+      variant:
+        typeof i.variant === 'string' && i.variant.trim()
+          ? i.variant.trim()
+          : null,
       quantity: numberArg(i.quantity) ?? 1,
       price: numberArg(i.price ?? i.unitPrice),
     };
@@ -228,14 +234,20 @@ export async function resolveLines(
     let row = rows.find((r) => r.variantId === w.id);
     if (!row) {
       const ofProduct = rows.filter((r) => r.productId === w.id);
-      if (ofProduct.length > 1) {
+      const named = w.variant ? pickVariant(ofProduct, w.variant) : null;
+      if (named) {
+        row = named;
+      } else if (ofProduct.length > 1) {
         return {
-          error: `${ofProduct[0].productName} has ${ofProduct.length} variants; ask which, then pass its variantId: ${ofProduct
-            .map((v) => `${v.title ?? 'Default'} (${v.variantId})`)
-            .join(', ')}.`,
+          error: `${ofProduct[0].productName} has ${ofProduct.length} variants: ${ofProduct
+            .map((v) => `${v.title ?? 'Default'} (variantId ${v.variantId})`)
+            .join(
+              ', ',
+            )}. Call again with the variantId of the one the merchant named; ask which only if they didn't say.`,
         };
+      } else {
+        row = ofProduct[0];
       }
-      row = ofProduct[0];
     }
     if (!row) {
       return {
@@ -274,6 +286,34 @@ export async function resolveLines(
     lines.push({ kind: 'custom', name, quantity, unitPrice: price });
   }
   return { lines };
+}
+
+const words = (s: string) =>
+  s
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+
+/**
+ * The variant the merchant named among a product's: the same title, else
+ * the only one whose title holds every word they said ("green small" for
+ * "S / Green" doesn't match; "Queen" for "Queen" does).
+ */
+function pickVariant<T extends { title: string | null }>(
+  variants: T[],
+  name: string,
+): T | null {
+  const want = words(name);
+  if (!want.length) return null;
+  const exact = variants.filter(
+    (v) => words(v.title ?? '').join(' ') === want.join(' '),
+  );
+  if (exact.length === 1) return exact[0];
+  const holding = variants.filter((v) => {
+    const have = words(v.title ?? '');
+    return want.every((w) => have.includes(w));
+  });
+  return holding.length === 1 ? holding[0] : null;
 }
 
 export const lineLabel = (l: Line) =>

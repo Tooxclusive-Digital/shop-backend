@@ -9,7 +9,8 @@ import { isUuid, money } from '../action.types';
 import { AddressIn, addressLine } from './addresses';
 
 /** A delivery charge is the order's delivery fee, never a one-off line. */
-export const DELIVERY_WORDS = /\b(deliver(y|ies)?|shipping|dispatch|logistics|waybill)\b/i;
+export const DELIVERY_WORDS =
+  /\b(deliver(y|ies)?|shipping|dispatch|logistics|waybill)\b/i;
 
 /** How an order reaches the customer, as orders.delivery_method_type. */
 export type DeliveryType = 'shipping' | 'pickup' | 'in_store';

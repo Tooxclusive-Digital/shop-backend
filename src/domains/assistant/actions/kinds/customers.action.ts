@@ -2,7 +2,10 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, isNull, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { customerAddresses, customers } from 'src/infrastructure/drizzle/schema';
+import {
+  customerAddresses,
+  customers,
+} from 'src/infrastructure/drizzle/schema';
 import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
 import {
   ACTION_TOOL_PERMISSIONS,

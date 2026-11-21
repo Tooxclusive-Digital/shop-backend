@@ -624,8 +624,7 @@ export class AssistantRecordsService {
         const n = String(q.quoteNumber ?? '');
         return (
           n.toLowerCase() === ref.toLowerCase() ||
-          (digits !== '' &&
-            n.replace(/\D/g, '').replace(/^0+/, '') === digits)
+          (digits !== '' && n.replace(/\D/g, '').replace(/^0+/, '') === digits)
         );
       });
       id = String((exact ?? (rows.length === 1 ? rows[0] : null))?.id ?? '');

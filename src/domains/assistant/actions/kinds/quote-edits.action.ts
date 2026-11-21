@@ -54,7 +54,8 @@ export async function findQuote(
   const ref = String(refArg ?? '').trim();
   if (!ref) {
     return {
-      error: 'Which quote? Pass quote: its number or id (get_quotes lists them).',
+      error:
+        'Which quote? Pass quote: its number or id (get_quotes lists them).',
     };
   }
   const digits = ref.replace(/\D/g, '').replace(/^0+/, '');
@@ -179,7 +180,9 @@ function matchItem(
 }
 
 const each = (qty: number, price: number | null, currency: string) =>
-  price === null ? `${qty} × no price yet` : `${qty} × ${money(price, currency)}`;
+  price === null
+    ? `${qty} × no price yet`
+    : `${qty} × ${money(price, currency)}`;
 
 const quoteLabel = (q: QuoteRow) => q.quoteNumber ?? 'This quote';
 
@@ -267,8 +270,13 @@ export class EditQuoteAction implements ActionKind {
     const whole = (n: number) => Number.isInteger(n);
 
     const changes: ItemChange[] = [];
-    const toAdd: { variantId?: string; productId?: string; quantity: number; price?: number }[] =
-      [];
+    const toAdd: {
+      variantId?: string;
+      productId?: string;
+      variant?: string;
+      quantity: number;
+      price?: number;
+    }[] = [];
     const itemsArg = Array.isArray(args.items) ? args.items : [];
     for (const raw of itemsArg) {
       const i = (raw ?? {}) as Record<string, unknown>;
@@ -282,8 +290,13 @@ export class EditQuoteAction implements ActionKind {
             : null;
       const quantity = numberArg(i.quantity);
       const price = numberArg(i.price ?? i.unitPrice);
-      if (quantity !== undefined && (!Number.isInteger(quantity) || quantity < 0)) {
-        return { error: 'Quantities must be whole numbers (0 takes the line off).' };
+      if (
+        quantity !== undefined &&
+        (!Number.isInteger(quantity) || quantity < 0)
+      ) {
+        return {
+          error: 'Quantities must be whole numbers (0 takes the line off).',
+        };
       }
       if (price !== undefined && (!(price > 0) || !whole(price))) {
         return {
@@ -346,6 +359,7 @@ export class EditQuoteAction implements ActionKind {
       }
       toAdd.push({
         ...(variantId ? { variantId } : { productId: productId! }),
+        ...(typeof i.variant === 'string' ? { variant: i.variant } : {}),
         quantity: quantity ?? 1,
         ...(price !== undefined ? { price } : {}),
       });
@@ -375,19 +389,28 @@ export class EditQuoteAction implements ActionKind {
     const customArg = Array.isArray(args.customItems) ? args.customItems : [];
     for (const raw of customArg) {
       const c = (raw ?? {}) as Record<string, unknown>;
-      const name = typeof c.name === 'string' ? c.name.trim().slice(0, 200) : '';
+      const name =
+        typeof c.name === 'string' ? c.name.trim().slice(0, 200) : '';
       const quantity = numberArg(c.quantity);
       const price = numberArg(c.price ?? c.unitPrice);
       if (!name) return { error: 'Each one-off line needs its name.' };
-      if (quantity !== undefined && (!Number.isInteger(quantity) || quantity < 0)) {
-        return { error: 'Quantities must be whole numbers (0 takes the line off).' };
+      if (
+        quantity !== undefined &&
+        (!Number.isInteger(quantity) || quantity < 0)
+      ) {
+        return {
+          error: 'Quantities must be whole numbers (0 takes the line off).',
+        };
       }
       if (price !== undefined && (!(price > 0) || !whole(price))) {
-        return { error: 'Quote prices are whole amounts above 0 (no kobo/pence).' };
+        return {
+          error: 'Quote prices are whole amounts above 0 (no kobo/pence).',
+        };
       }
       if (quantity !== 0 && DELIVERY_WORDS.test(name)) {
         return {
-          error: "Delivery goes in as the quote's delivery fee, not a one-off line: pass deliveryFee.",
+          error:
+            "Delivery goes in as the quote's delivery fee, not a one-off line: pass deliveryFee.",
         };
       }
       const hit = matchItem(
@@ -427,10 +450,14 @@ export class EditQuoteAction implements ActionKind {
         continue;
       }
       if (quantity === 0) {
-        return { error: `No one-off line "${name}" on ${label} (it has: ${onQuote()}).` };
+        return {
+          error: `No one-off line "${name}" on ${label} (it has: ${onQuote()}).`,
+        };
       }
       if (price === undefined) {
-        return { error: `What's the price of "${name}"? Ask before adding it.` };
+        return {
+          error: `What's the price of "${name}"? Ask before adding it.`,
+        };
       }
       changes.push({
         op: 'add',
@@ -481,7 +508,8 @@ export class EditQuoteAction implements ActionKind {
         }
       } else {
         return {
-          error: 'Pass the discount as percent (e.g. 10) or amount, or remove: true.',
+          error:
+            'Pass the discount as percent (e.g. 10) or amount, or remove: true.',
         };
       }
     }
@@ -505,7 +533,9 @@ export class EditQuoteAction implements ActionKind {
       label: c.name,
       before: c.op === 'add' ? '—' : each(c.beforeQty, c.beforePrice, currency),
       after:
-        c.op === 'remove' ? 'Taken off' : each(c.quantity, c.unitPrice, currency),
+        c.op === 'remove'
+          ? 'Taken off'
+          : each(c.quantity, c.unitPrice, currency),
       href,
     }));
     const pct = (p: Pricing) =>
@@ -528,8 +558,12 @@ export class EditQuoteAction implements ActionKind {
     if ('shippingMinor' in after) {
       rows.push({
         label: 'Delivery',
-        before: before.shippingMinor ? money(before.shippingMinor, currency) : 'None',
-        after: after.shippingMinor ? money(after.shippingMinor, currency) : 'None',
+        before: before.shippingMinor
+          ? money(before.shippingMinor, currency)
+          : 'None',
+        after: after.shippingMinor
+          ? money(after.shippingMinor, currency)
+          : 'None',
       });
     }
 
@@ -543,7 +577,10 @@ export class EditQuoteAction implements ActionKind {
       (i) =>
         i.unitPrice === null &&
         !changes.some(
-          (c) => c.op !== 'add' && c.itemId === i.id && (c.op === 'remove' || c.unitPrice !== null),
+          (c) =>
+            c.op !== 'add' &&
+            c.itemId === i.id &&
+            (c.op === 'remove' || c.unitPrice !== null),
         ),
     );
     if (stillUnpriced.length) {
@@ -563,7 +600,10 @@ export class EditQuoteAction implements ActionKind {
         pricing: pricingChanged ? { before, after } : null,
       } satisfies EditQuoteParams,
       preview: {
-        summary: [quote.customerName, `${changes.length + (pricingChanged ? Object.keys(after).length : 0)} change${changes.length + Object.keys(after).length === 1 ? '' : 's'}`]
+        summary: [
+          quote.customerName,
+          `${changes.length + (pricingChanged ? Object.keys(after).length : 0)} change${changes.length + Object.keys(after).length === 1 ? '' : 's'}`,
+        ]
           .filter(Boolean)
           .join(' · '),
         rows,
@@ -705,7 +745,9 @@ export class EditQuoteAction implements ActionKind {
           itemId: fresh.find((i) => i.variantId === c.variantId)?.id,
           unitPriceMinor: c.priceGiven as number,
         }))
-        .filter((x): x is { itemId: string; unitPriceMinor: number } => !!x.itemId);
+        .filter(
+          (x): x is { itemId: string; unitPriceMinor: number } => !!x.itemId,
+        );
       if (priced.length) {
         await this.quotes.updateItems(
           companyId,
@@ -741,7 +783,13 @@ export class EditQuoteAction implements ActionKind {
     const companyId = scope.companyId;
     const added = (result.added as string[] | undefined) ?? [];
     if (added.length) {
-      await this.quotes.removeItems(companyId, p.quoteId, added, actor.user, actor.ip);
+      await this.quotes.removeItems(
+        companyId,
+        p.quoteId,
+        added,
+        actor.user,
+        actor.ip,
+      );
     }
     const sets = p.items.filter(
       (c): c is Extract<ItemChange, { op: 'set' }> => c.op === 'set',
@@ -756,7 +804,13 @@ export class EditQuoteAction implements ActionKind {
       }))
       .filter((x) => Object.keys(x).length > 1);
     if (back.length) {
-      await this.quotes.updateItems(companyId, p.quoteId, back, actor.user, actor.ip);
+      await this.quotes.updateItems(
+        companyId,
+        p.quoteId,
+        back,
+        actor.user,
+        actor.ip,
+      );
     }
     // Lines taken off come back exactly as they were: same id, place,
     // price (or none yet), tax and note. Then the quote's totals follow.
@@ -842,10 +896,14 @@ export class SendQuoteAction implements ActionKind {
     if ('error' in quote) return quote;
     const label = quoteLabel(quote);
     if (quote.convertedOrderId || quote.status === 'converted') {
-      return { error: `${label} is already an order, so there's no quote to send.` };
+      return {
+        error: `${label} is already an order, so there's no quote to send.`,
+      };
     }
     if (quote.status === 'archived') {
-      return { error: `${label} is archived. Restore it on its page before sending.` };
+      return {
+        error: `${label} is archived. Restore it on its page before sending.`,
+      };
     }
     const items = await quoteItems(this.db, quote.id);
     if (!items.length) {
@@ -880,7 +938,9 @@ export class SendQuoteAction implements ActionKind {
       };
     }
     if (!EMAIL.test(email)) {
-      return { error: `"${email.slice(0, 80)}" doesn't look like an email address.` };
+      return {
+        error: `"${email.slice(0, 80)}" doesn't look like an email address.`,
+      };
     }
     const message =
       typeof args.message === 'string' && args.message.trim()

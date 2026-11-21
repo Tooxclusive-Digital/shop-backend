@@ -86,6 +86,26 @@ export class AssistantBusinessService {
   }
 
   /** A location of this store by name (case-insensitive), for filters. */
+  /** The store's active locations that hold stock, default first. */
+  async stockLocations(
+    companyId: string,
+    storeId: string,
+  ): Promise<{ id: string; name: string }[]> {
+    return this.db
+      .select({ id: inventoryLocations.id, name: inventoryLocations.name })
+      .from(inventoryLocations)
+      .where(
+        and(
+          eq(inventoryLocations.companyId, companyId),
+          eq(inventoryLocations.storeId, storeId),
+          eq(inventoryLocations.isActive, true),
+          isNull(inventoryLocations.deletedAt),
+        ),
+      )
+      .orderBy(desc(inventoryLocations.isDefault), asc(inventoryLocations.name))
+      .execute();
+  }
+
   async locationIdByName(
     companyId: string,
     storeId: string,

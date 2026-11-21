@@ -26,7 +26,7 @@ import {
   deliveryTypeArg,
   describeDelivery,
 } from '../actions/kinds/delivery-shared';
-import { canActOnOrder } from '../actions/kinds/orders-shared';
+import { canActOnOrder, samePrefix } from '../actions/kinds/orders-shared';
 import { isBrowser } from 'src/infrastructure/app-version/app-version';
 import type { ActionScope } from '../actions/action.types';
 
@@ -276,5 +276,17 @@ describe('the location rule on order cards', () => {
         originInventoryLocationId: 'loc-2',
       } as any),
     ).toBe(false);
+  });
+});
+
+describe('order and quote numbers', () => {
+  it("never takes one kind's number for another's", () => {
+    const orders = ['order', 'orders', 'no'];
+    expect(samePrefix('ORD-000005', 'ORD-000005', orders)).toBe(true);
+    expect(samePrefix('5', 'ORD-000005', orders)).toBe(true);
+    expect(samePrefix('order 5', 'ORD-000005', orders)).toBe(true);
+    expect(samePrefix('#5', 'ORD-000005', orders)).toBe(true);
+    expect(samePrefix('QT-000005', 'ORD-000005', orders)).toBe(false);
+    expect(samePrefix('ORD-000017', 'QT-000017', ['quote'])).toBe(false);
   });
 });

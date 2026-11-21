@@ -259,6 +259,8 @@ export class EditOrderAction implements ActionKind {
     }[] = [];
     const increases = new Map<string, number>();
     const itemsArg = Array.isArray(args.items) ? args.items : [];
+    // A one-off line named among the items (Gift wrap) is handled as one.
+    const extraCustom: Record<string, unknown>[] = [];
     for (const raw of itemsArg) {
       const i = (raw ?? {}) as Record<string, unknown>;
       const variantId = isUuid(i.variantId) ? String(i.variantId) : null;
@@ -338,6 +340,11 @@ export class EditOrderAction implements ActionKind {
         continue;
       }
       if (!variantId && !productId) {
+        const oneOff = name ? matchLine(customRows, name) : null;
+        if (oneOff && 'row' in oneOff) {
+          extraCustom.push({ name: oneOff.row.name, quantity, price });
+          continue;
+        }
         return {
           error: `No line "${String(name ?? '').slice(0, 60)}" on ${order.orderNumber} (it has: ${onOrder()}). To add a product, look it up with get_products and pass its variantId.`,
         };
@@ -405,7 +412,10 @@ export class EditOrderAction implements ActionKind {
 
     // One-off lines, by name.
     const custom: CustomChange[] = [];
-    const customArg = Array.isArray(args.customItems) ? args.customItems : [];
+    const customArg = [
+      ...(Array.isArray(args.customItems) ? args.customItems : []),
+      ...extraCustom,
+    ];
     for (const raw of customArg) {
       const c = (raw ?? {}) as Record<string, unknown>;
       const name =
@@ -421,8 +431,14 @@ export class EditOrderAction implements ActionKind {
           error: 'Quantities must be whole numbers (0 takes the line off).',
         };
       }
-      if (price !== undefined && !(price > 0)) {
-        return { error: 'A one-off line needs a price above 0.' };
+      if (
+        /\bdiscount\b|\boff\b/i.test(name) ||
+        (price !== undefined && price < 0)
+      ) {
+        return {
+          error:
+            "A discount isn't a one-off line: pass discount, as amount (5000) or percent (10).",
+        };
       }
       const hit = matchLine(customRows, name);
       if (hit && 'ambiguous' in hit) {
@@ -430,11 +446,16 @@ export class EditOrderAction implements ActionKind {
           error: `More than one one-off line matches "${name}": ${hit.ambiguous.map((r) => r.name).join(', ')}.`,
         };
       }
-      if (quantity !== 0 && DELIVERY_WORDS.test(name)) {
+      if (!hit && DELIVERY_WORDS.test(name)) {
+        // "Free delivery" adds nothing; a charge is the delivery fee.
+        if (!price || quantity === 0) continue;
         return {
           error:
             "A delivery charge is the order's delivery fee, not a one-off line: use propose_order_delivery with the fee.",
         };
+      }
+      if (price !== undefined && !(price > 0)) {
+        return { error: 'A one-off line needs a price above 0.' };
       }
       if (hit) {
         const row = hit.row;

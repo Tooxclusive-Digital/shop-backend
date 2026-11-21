@@ -31,6 +31,7 @@ import { FollowUpsService } from 'src/domains/pipeline/follow-ups.service';
 import { MerchantWalletService } from 'src/domains/billing/wallet/merchant-wallet.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import type { User } from 'src/domains/iam/types/user.type';
+import { samePrefix } from '../actions/kinds/orders-shared';
 
 /** Who is asking, from the signed turn: tools read what they may read. */
 export type RecordsScope = {
@@ -332,11 +333,20 @@ export class AssistantRecordsService {
         return (
           n.toLowerCase() === text.toLowerCase() ||
           (digits !== '' &&
+            samePrefix(text, n, ['order', 'orders', 'no']) &&
             n.replace(/\D/g, '').replace(/^0+/, '') ===
               digits.replace(/^0+/, ''))
         );
       });
-      id = String((exact ?? rows[0])?.id ?? '');
+      // A quote's or invoice's number is never taken for an order's.
+      const fallback = samePrefix(text, String(rows[0]?.orderNumber ?? ''), [
+        'order',
+        'orders',
+        'no',
+      ])
+        ? rows[0]
+        : undefined;
+      id = String((exact ?? fallback)?.id ?? '');
       if (!id) return { found: false, note: `No order matches "${text}".` };
     }
     if (!id) return { error: 'Give an order number or id.' };
@@ -624,10 +634,12 @@ export class AssistantRecordsService {
         const n = String(q.quoteNumber ?? '');
         return (
           n.toLowerCase() === ref.toLowerCase() ||
-          (digits !== '' && n.replace(/\D/g, '').replace(/^0+/, '') === digits)
+          (digits !== '' &&
+            samePrefix(ref, n, ['quote', 'quotes', 'rfq', 'no']) &&
+            n.replace(/\D/g, '').replace(/^0+/, '') === digits)
         );
       });
-      id = String((exact ?? (rows.length === 1 ? rows[0] : null))?.id ?? '');
+      id = String(exact?.id ?? '');
       if (!id) return { found: false, note: `No quote matches "${ref}".` };
     }
     try {

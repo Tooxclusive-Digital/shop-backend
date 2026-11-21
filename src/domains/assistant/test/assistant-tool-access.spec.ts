@@ -24,6 +24,16 @@ describe('assistant tool access: changes', () => {
     ).toBe(true);
   });
 
+  it('creating a product needs products.create, as the Products page does', () => {
+    expect(canUseTool('propose_create_product', ['products.update'])).toBe(
+      false,
+    );
+    expect(canUseTool('propose_create_product', ['products.create'])).toBe(
+      true,
+    );
+    expect(canUseTool('propose_add_variant', ['products.update'])).toBe(true);
+  });
+
   it('lists the changes after the reading tools, which "limited" is measured on', () => {
     const allowed = allowedToolsFor(['products.update', 'products.read']);
     expect(allowed).toContain('propose_price_change');

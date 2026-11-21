@@ -157,8 +157,11 @@ export async function resolveLines(
     if (!Number.isInteger(w.quantity) || w.quantity < 1) {
       return { error: 'Quantities must be whole numbers, 1 or more.' };
     }
-    if (w.price !== undefined && !(w.price >= 0)) {
-      return { error: 'Prices must be 0 or more.' };
+    if (w.price !== undefined && !(w.price > 0)) {
+      return {
+        error:
+          'Prices must be above 0. For something given free, keep its price and give a discount instead.',
+      };
     }
   }
 

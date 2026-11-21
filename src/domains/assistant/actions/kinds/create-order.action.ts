@@ -4,6 +4,8 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { orders, payments } from 'src/infrastructure/drizzle/schema';
 import { ManualOrdersService } from 'src/domains/commerce/orders/manual-orders.service';
+import { OrdersService } from 'src/domains/commerce/orders/orders.service';
+import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
 import { ProductsService } from 'src/domains/catalog/services/products.service';
 import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
 import { SALES_CHANNELS } from 'src/domains/commerce/orders/input/sales-channel.type';
@@ -17,7 +19,17 @@ import {
   Prepared,
   isUuid,
   money,
+  numberArg,
 } from '../action.types';
+import { AddressIn, addressArg, addressLine } from './addresses';
+import {
+  DELIVERY_WORDS,
+  DeliveryType,
+  deliveryTypeArg,
+  describeDelivery,
+  pickPickup,
+  savedAddressFor,
+} from './delivery-shared';
 import {
   CustomLine,
   Line,
@@ -76,6 +88,15 @@ type OrderParams = {
   lines: Line[];
   shippingAddress: OrderCustomer['shippingAddress'];
   billingAddress: OrderCustomer['billingAddress'];
+  /** How it reaches the customer; null leaves the New order default. */
+  delivery?: {
+    type: DeliveryType;
+    fee: number;
+    pickupLocationId: string | null;
+  } | null;
+  /** A new address for the customer, saved on them and used here. */
+  address?: AddressIn | null;
+  discount?: { type: 'flat' | 'percent'; value: number } | null;
 };
 
 /**
@@ -100,6 +121,8 @@ export class CreateOrderAction implements ActionKind {
     private readonly manualOrders: ManualOrdersService,
     private readonly products: ProductsService,
     private readonly locationAccess: LocationAccessService,
+    private readonly orders: OrdersService,
+    private readonly customers: AdminCustomersService,
   ) {}
 
   async prepare(
@@ -174,11 +197,94 @@ export class CreateOrderAction implements ActionKind {
       };
     }
 
+    // A delivery charge is the order's delivery fee, never a one-off line.
+    const deliveryLine = lines.find(
+      (l) => l.kind === 'custom' && DELIVERY_WORDS.test(l.name),
+    );
+    if (deliveryLine) {
+      return {
+        error: `"${deliveryLine.name}" is a delivery charge: pass it as deliveryFee (with deliveryMethod "delivery"), not as a one-off line.`,
+      };
+    }
+
+    // How it reaches the customer, as the order page's Delivery card.
+    const typeArg = deliveryTypeArg(args.deliveryMethod);
+    if (typeArg && typeof typeArg === 'object') return typeArg;
+    const feeArg = numberArg(args.deliveryFee);
+    if (feeArg !== undefined && !(feeArg >= 0)) {
+      return { error: 'A delivery fee is 0 or more.' };
+    }
+    const deliveryType: DeliveryType | undefined =
+      typeArg ?? (feeArg ? 'shipping' : undefined);
+    if (deliveryType && deliveryType !== 'shipping' && feeArg) {
+      return {
+        error: 'Pickup and in-store orders carry no delivery fee. For a fee, make it delivery.',
+      };
+    }
+    let pickup: { id: string; name: string } | null = null;
+    if (deliveryType === 'pickup') {
+      const pick = await pickPickup(this.db, scope, args.pickupLocation);
+      if ('error' in pick) return pick;
+      pickup = pick;
+    }
+    const delivery = deliveryType
+      ? {
+          type: deliveryType,
+          fee: deliveryType === 'shipping' ? (feeArg ?? 0) : 0,
+          pickupLocationId: pickup?.id ?? null,
+        }
+      : null;
+
+    // A new address: saved on the customer and used for this order.
+    let address: AddressIn | null = null;
+    if (args.address) {
+      if (!customer) {
+        return {
+          error: 'An address is saved on the customer: pass customerId too (add the customer first if they are new).',
+        };
+      }
+      const parsed = await addressArg(this.db, scope.companyId, args.address);
+      if (parsed && 'error' in parsed) return parsed;
+      address = parsed;
+    }
+
+    const preSubtotal = lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
+    let discount: OrderParams['discount'] = null;
+    if (args.discount && typeof args.discount === 'object') {
+      const d = args.discount as Record<string, unknown>;
+      const percent = numberArg(d.percent);
+      const amount = numberArg(d.amount);
+      if (percent !== undefined) {
+        if (!(percent > 0 && percent <= 100)) {
+          return { error: 'A discount percentage is between 1 and 100.' };
+        }
+        discount = { type: 'percent', value: percent };
+      } else if (amount !== undefined) {
+        if (!(amount > 0)) return { error: 'A discount must be above 0.' };
+        if (amount > preSubtotal) {
+          return {
+            error: `A ${money(amount, currency)} discount is more than the items come to (${money(preSubtotal, currency)}).`,
+          };
+        }
+        discount = { type: 'flat', value: amount };
+      }
+    }
+    const discountAmount = discount
+      ? discount.type === 'percent'
+        ? Math.round(preSubtotal * discount.value) / 100
+        : discount.value
+      : 0;
+
     const { rows, subtotal } = lineRows(lines, currency);
     const warnings: string[] = [];
     if (!customer)
       warnings.push('No customer on it: add one on the order page if needed.');
-    else if (!customer.shippingAddress) {
+    else if (address) {
+      warnings.push('The new address is saved on the customer too.');
+    } else if (
+      !customer.shippingAddress &&
+      (!delivery || delivery.type === 'shipping')
+    ) {
       warnings.push(
         `${customer.displayName} has no saved address: add one on the order if it's for delivery.`,
       );
@@ -210,23 +316,56 @@ export class CreateOrderAction implements ActionKind {
         lines,
         shippingAddress: customer?.shippingAddress ?? null,
         billingAddress: customer?.billingAddress ?? null,
+        delivery,
+        address,
+        discount,
       } satisfies OrderParams,
       preview: {
-        summary: `${CHANNEL_LABEL[channel] ?? channel} · from ${location.name} · ${money(subtotal, currency)} before tax and delivery`,
+        summary: `${CHANNEL_LABEL[channel] ?? channel} · from ${location.name} · ${money(subtotal - discountAmount + (delivery?.fee ?? 0), currency)} before tax`,
         rows: [
           ...(customer
             ? [{ label: 'Customer', before: '—', after: customer.displayName }]
             : []),
-          ...(customer?.addressLine
+          ...(delivery
+            ? [
+                {
+                  label: 'Delivery',
+                  before: '—',
+                  after: describeDelivery(
+                    delivery.type,
+                    pickup ? `Pickup - ${pickup.name}` : null,
+                    delivery.fee,
+                    currency,
+                  ),
+                },
+              ]
+            : []),
+          ...((address || customer?.addressLine) &&
+          delivery?.type !== 'pickup' &&
+          delivery?.type !== 'in_store'
             ? [
                 {
                   label: 'Deliver to',
                   before: '—',
-                  after: customer.addressLine,
+                  after: address
+                    ? addressLine(address)
+                    : (customer?.addressLine ?? ''),
                 },
               ]
             : []),
           ...rows,
+          ...(discount
+            ? [
+                {
+                  label: 'Discount',
+                  before: '—',
+                  after:
+                    discount.type === 'percent'
+                      ? `${discount.value}% · ${money(discountAmount, currency)}`
+                      : money(discountAmount, currency),
+                },
+              ]
+            : []),
         ],
         warnings,
       },
@@ -273,8 +412,53 @@ export class CreateOrderAction implements ActionKind {
       actor.user,
       actor.ip,
     );
-    // As the create endpoint does once items are in: the invoice follows.
+    // As the order page does after: a new address on the customer, the
+    // delivery, the discount; then the invoice follows.
+    if (p.address && p.customerId) {
+      const addressId = await savedAddressFor(
+        this.db,
+        this.customers,
+        scope.companyId,
+        p.customerId,
+        p.address,
+        actor.user.id,
+      );
+      await this.orders.updateCustomerAndShipping(
+        scope.companyId,
+        order.id,
+        { customerId: p.customerId, shippingAddressId: addressId },
+        actor.user,
+        actor.ip,
+      );
+    }
+    if (p.delivery) {
+      await this.orders.setDelivery(
+        scope.companyId,
+        order.id,
+        {
+          type: p.delivery.type,
+          ...(p.delivery.type === 'pickup'
+            ? { pickupLocationId: p.delivery.pickupLocationId }
+            : {}),
+          ...(p.delivery.type === 'shipping' ? { fee: p.delivery.fee } : {}),
+        },
+        actor.user,
+        actor.ip,
+      );
+    }
+    if (p.discount) {
+      await this.manualOrders.applyDiscount(
+        scope.companyId,
+        order.id,
+        p.discount,
+        actor.user,
+        actor.ip,
+      );
+    }
     await this.manualOrders.syncInvoiceAfterItems(scope.companyId, order.id);
+    if (p.address) {
+      await this.manualOrders.syncInvoiceCustomer(scope.companyId, order.id);
+    }
     return {
       orderId: order.id,
       orderNumber: order.orderNumber,

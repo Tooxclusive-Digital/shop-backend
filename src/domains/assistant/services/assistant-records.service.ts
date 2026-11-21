@@ -75,6 +75,7 @@ export const RECORD_TOOL_PERMISSIONS: Record<string, string | null> = {
   // The Bookings pages' tools (assistant-bookings.service.ts).
   ...BOOKING_TOOL_PERMISSIONS,
   get_quotes: 'quotes.read',
+  get_quote: 'quotes.read',
   get_dispatches: 'inventory.dispatches.read',
   get_reviews: 'reviews.read',
   get_payment_links: 'orders.read',
@@ -199,6 +200,8 @@ export class AssistantRecordsService {
         return this.getCustomer(args, scope);
       case 'get_quotes':
         return this.getQuotes(args, scope);
+      case 'get_quote':
+        return this.getQuote(args, scope);
       case 'get_dispatches':
         return this.getDispatches(args, scope);
       case 'get_reviews':
@@ -594,6 +597,78 @@ export class AssistantRecordsService {
         convertedOrderId: q.convertedOrderId ?? null,
       })),
     };
+  }
+
+  /**
+   * One quote as its page shows it: the lines (name, quantity, price each,
+   * or none yet), the discount, delivery and total, who it's for and
+   * whether it has been sent. Every amount on a quote is in naira, despite
+   * the column names.
+   */
+  private async getQuote(args: Row, scope: RecordsScope) {
+    const ref = String(args.quote ?? args.quoteId ?? args.quoteNumber ?? '')
+      .trim()
+      .slice(0, 60);
+    if (!ref) return { error: 'Give a quote number or id.' };
+    let id = /^[0-9a-f-]{36}$/i.test(ref) ? ref : '';
+    if (!id) {
+      const list = await this.quotes.findAll(scope.companyId, {
+        storeId: scope.storeId,
+        search: ref,
+        limit: 5,
+        offset: 0,
+      });
+      const rows = list.rows as Row[];
+      const digits = ref.replace(/\D/g, '').replace(/^0+/, '');
+      const exact = rows.find((q) => {
+        const n = String(q.quoteNumber ?? '');
+        return (
+          n.toLowerCase() === ref.toLowerCase() ||
+          (digits !== '' &&
+            n.replace(/\D/g, '').replace(/^0+/, '') === digits)
+        );
+      });
+      id = String((exact ?? (rows.length === 1 ? rows[0] : null))?.id ?? '');
+      if (!id) return { found: false, note: `No quote matches "${ref}".` };
+    }
+    try {
+      const q = (await this.quotes.findOne(scope.companyId, id)) as Row;
+      if (q.storeId !== scope.storeId) {
+        return { found: false, note: 'That quote is not in this store.' };
+      }
+      const items = ((q.items as Row[]) ?? []).map((i) => ({
+        name: i.nameSnapshot,
+        ...(i.variantId ? {} : { oneOff: true }),
+        quantity: num(i.quantity),
+        unitPrice: num(i.unitPriceMinor),
+        lineTotal: i.unitPriceMinor === null ? null : num(i.lineTotalMinor),
+      }));
+      const percent = Number(q.discountPercent ?? 0);
+      return {
+        found: true,
+        quoteNumber: q.quoteNumber,
+        link: `/sales/rfqs/${String(q.id)}`,
+        status: q.status,
+        customer: q.customerName ?? null,
+        email: q.customerEmail ?? null,
+        currency: q.currency,
+        items,
+        unpriced: items.filter((i) => i.unitPrice === null).length,
+        subtotal: num(q.subtotalMinor),
+        discount: percent
+          ? { percent, amount: num(q.discountMinor) }
+          : num(q.discountMinor),
+        delivery: num(q.shippingMinor),
+        tax: num(q.taxMinor),
+        total: num(q.totalMinor),
+        createdAt: q.createdAt,
+        sentAt: q.sentAt ?? null,
+        expiresAt: q.expiresAt ?? null,
+        convertedOrderId: q.convertedOrderId ?? null,
+      };
+    } catch {
+      return { found: false, note: 'That quote is not in this store.' };
+    }
   }
 
   private async getDispatches(args: Row, scope: RecordsScope) {

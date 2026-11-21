@@ -53,6 +53,11 @@ import {
   CreateCustomerAction,
   UpdateCustomerAction,
 } from './actions/kinds/customers.action';
+import { CreateOrderAction } from './actions/kinds/create-order.action';
+import {
+  ConvertQuoteAction,
+  CreateQuoteAction,
+} from './actions/kinds/quotes.action';
 
 @Module({
   imports: [
@@ -110,6 +115,9 @@ import {
     CancelOrdersAction,
     CreateCustomerAction,
     UpdateCustomerAction,
+    CreateOrderAction,
+    CreateQuoteAction,
+    ConvertQuoteAction,
   ],
   exports: [
     AssistantChatService,

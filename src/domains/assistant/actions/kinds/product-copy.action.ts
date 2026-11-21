@@ -17,6 +17,7 @@ import {
 // The fields the product page's "Generate" fills, and where each is kept:
 // a product column, or a key in the product's metadata (edit-product.tsx).
 const FIELDS = {
+  name: { label: 'Name', column: 'name' },
   description: { label: 'Description', column: 'description' },
   details: { label: 'Details', meta: 'details' },
   howItFeelsAndLooks: {
@@ -142,8 +143,15 @@ export class ProductCopyAction implements ActionKind {
       );
     }
 
+    if (after.name !== undefined && after.name.length > 200) {
+      return { error: 'A product name can be 200 characters at most.' };
+    }
+    const onlyName = changed.length === 1 && changed[0] === 'name';
+
     return {
-      title: `Save new copy for ${product.name}`,
+      title: onlyName
+        ? `Rename ${product.name}`
+        : `Save new copy for ${product.name}`,
       params: {
         productId: product.id,
         productName: product.name,
@@ -211,6 +219,7 @@ export class ProductCopyAction implements ActionKind {
     }
 
     const dto: {
+      name?: string;
       description?: string | null;
       seoTitle?: string | null;
       seoDescription?: string | null;
@@ -223,7 +232,10 @@ export class ProductCopyAction implements ActionKind {
     for (const f of fields) {
       const spec = FIELDS[f];
       const text = to[f] ?? '';
-      if ('column' in spec) {
+      if ('column' in spec && spec.column === 'name') {
+        // A product always has a name.
+        if (text) dto.name = text;
+      } else if ('column' in spec) {
         // Empty goes back as null, as a field never filled in reads.
         dto[spec.column] = text || null;
       } else {

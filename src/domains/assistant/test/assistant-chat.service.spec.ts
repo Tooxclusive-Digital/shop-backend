@@ -348,7 +348,12 @@ describe('AssistantChatService (backend side)', () => {
     const { service, sessions, log } = setup([done('ok')], { latest: null });
     sessions.create.mockRejectedValueOnce(new Error('db down'));
     const out = await service.chat(COMPANY, STORE, USER, [], 'Hi');
-    expect(out).toEqual({ message: 'ok', logId: 'log-1', sessionId: null });
+    expect(out).toEqual({
+      message: 'ok',
+      logId: 'log-1',
+      sessionId: null,
+      actions: [],
+    });
     expect(log.log).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: null }),
     );

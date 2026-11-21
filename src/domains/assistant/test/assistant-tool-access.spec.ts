@@ -1,3 +1,6 @@
+// The records tools reach payment links, which use nanoid (ESM).
+jest.mock('nanoid', () => ({ nanoid: () => 'testref1' }));
+
 /// <reference types="jest" />
 import {
   ASSISTANT_TOOL_NAMES,

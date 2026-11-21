@@ -64,8 +64,8 @@ function valueOf(product: ProductRow, field: Field): string {
  * Saves copy onto a product: the description and the sections the product
  * page's "Generate" fills, and the SEO title and description. Today the
  * Assistant's copy tools only suggest text; this is how it gets saved, once
- * the merchant confirms. Runs through ProductsService.updateProduct, as the
- * product page's Save does.
+ * the merchant confirms. Runs through ProductsService.updateProductCopy,
+ * which writes the words alone.
  */
 @Injectable()
 export class ProductCopyAction implements ActionKind {
@@ -233,12 +233,12 @@ export class ProductCopyAction implements ActionKind {
     }
     if (metaTouched) dto.metadata = metadata;
 
-    await this.products.updateProduct(
+    // Only the words: updateProduct's variant handling can add a ₦0
+    // variant to some simple products (see updateProductCopy).
+    await this.products.updateProductCopy(
       scope.companyId,
       p.productId,
-      // updateProduct keeps any field left out; storeId and name are
-      // required by the type, so they go as they are.
-      { storeId: scope.storeId, name: product.name, ...dto },
+      dto,
       actor.user,
       actor.ip,
     );

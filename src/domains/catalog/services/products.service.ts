@@ -2941,6 +2941,80 @@ export class ProductsService {
     return updated;
   }
 
+  // ----------------- Copy only -----------------
+  /**
+   * Writes a product's words and nothing else: the description, the SEO
+   * title and description, and metadata (where the page's copy sections
+   * live). For the AI Assistant's confirmed copy changes. updateProduct
+   * can't be used for that: on a simple product whose variant has a title
+   * (a Shopify import's "Default Title"), its default-variant upsert finds
+   * no untitled variant and adds a ₦0 one.
+   */
+  async updateProductCopy(
+    companyId: string,
+    productId: string,
+    fields: {
+      description?: string;
+      seoTitle?: string;
+      seoDescription?: string;
+      metadata?: Record<string, unknown>;
+    },
+    user?: User,
+    ip?: string,
+  ) {
+    const existing = await this.findProductByIdOrThrow(companyId, productId);
+
+    const [updated] = await this.db
+      .update(products)
+      .set({
+        ...(fields.description !== undefined
+          ? { description: fields.description }
+          : {}),
+        ...(fields.seoTitle !== undefined ? { seoTitle: fields.seoTitle } : {}),
+        ...(fields.seoDescription !== undefined
+          ? { seoDescription: fields.seoDescription }
+          : {}),
+        ...(fields.metadata !== undefined ? { metadata: fields.metadata } : {}),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(products.companyId, companyId), eq(products.id, productId)))
+      .returning()
+      .execute();
+
+    if (!updated) throw new NotFoundException('Product not found');
+
+    await this.cache.bumpCompanyVersion(companyId);
+
+    if (user && ip) {
+      await this.auditService.logAction({
+        action: 'update',
+        entity: 'product',
+        entityId: updated.id,
+        userId: user.id,
+        ipAddress: ip,
+        details: 'Updated product copy',
+        changes: {
+          companyId,
+          productId: updated.id,
+          before: {
+            description: existing.description,
+            seoTitle: existing.seoTitle,
+            seoDescription: existing.seoDescription,
+            metadata: existing.metadata,
+          },
+          after: {
+            description: updated.description,
+            seoTitle: updated.seoTitle,
+            seoDescription: updated.seoDescription,
+            metadata: updated.metadata,
+          },
+        },
+      });
+    }
+
+    return updated;
+  }
+
   // ----------------- Delete (soft) -----------------
 
   async deleteProduct(

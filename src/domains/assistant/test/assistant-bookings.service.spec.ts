@@ -233,6 +233,32 @@ describe('AssistantBookingsService', () => {
     expect(res.busiestDays[0]).toEqual({ day: 'Saturday', bookings: 2 });
   });
 
+  it("gives one service's figures when asked", async () => {
+    const rows = [
+      appointment({ service: 'Basic wig installation', priceMinor: 5000 }),
+      appointment({ id: 'b', service: 'Wig Corn-row', priceMinor: 3500 }),
+      appointment({ id: 'c', service: 'Standard Glam' }),
+      appointment({
+        id: 'd',
+        service: 'Basic wig installation',
+        status: 'cancelled',
+      }),
+    ];
+    const { service } = build({ db: [rows] });
+    const res: any = await service.run(
+      'get_booking_summary',
+      { service: 'wig' },
+      scope,
+      presets,
+    );
+    expect(res).toMatchObject({
+      service: 'wig',
+      bookings: 2,
+      valueBooked: 85,
+      cancelled: 1,
+    });
+  });
+
   it('filters the Schedule by service, staff and status', async () => {
     const rows = [
       appointment({}),

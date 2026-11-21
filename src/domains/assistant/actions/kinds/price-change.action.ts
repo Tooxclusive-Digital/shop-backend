@@ -107,7 +107,7 @@ export class PriceChangeAction implements ActionKind {
     if (!picked.length) {
       return {
         error:
-          "None of those products are in this store. Look them up again with get_products.",
+          'None of those products are in this store. Look them up again with get_products.',
       };
     }
     if (picked.length > MAX_ACTION_ROWS) {
@@ -231,7 +231,7 @@ export class PriceChangeAction implements ActionKind {
         await this.variants.updateVariant(
           scope.companyId,
           c.variantId,
-          { regularPrice: c.after },
+          { regularPrice: c.after, removeSalePrice: false },
           actor.user,
           actor.ip,
         );
@@ -244,7 +244,7 @@ export class PriceChangeAction implements ActionKind {
           .updateVariant(
             scope.companyId,
             c.variantId,
-            { regularPrice: c.before },
+            { regularPrice: c.before, removeSalePrice: false },
             actor.user,
             actor.ip,
           )
@@ -278,7 +278,7 @@ export class PriceChangeAction implements ActionKind {
       await this.variants.updateVariant(
         scope.companyId,
         c.variantId,
-        { regularPrice: c.before },
+        { regularPrice: c.before, removeSalePrice: false },
         actor.user,
         actor.ip,
       );

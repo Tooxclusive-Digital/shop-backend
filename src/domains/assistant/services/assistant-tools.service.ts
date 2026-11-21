@@ -18,6 +18,7 @@ import { TaxService } from 'src/domains/billing/tax/tax.service';
 import { ProductContentGenerationService } from './product-content-generation.service';
 import { SeoGenerationService } from './seo-generation.service';
 import { AssistantBusinessService } from './assistant-business.service';
+import { AssistantActionsService } from '../actions/assistant-actions.service';
 import { AssistantRecordsService } from './assistant-records.service';
 import {
   REPORT_RANGES,
@@ -53,6 +54,9 @@ export type ToolScope = {
   /** The person asking, from the signed turn context: order tools see
    * only their locations' orders, like the Orders page. */
   userId?: string;
+  /** This turn, from the signed turn context: the changes it proposes
+   * are filed under it (AssistantActionsService). */
+  turnId?: string;
 };
 
 // The periods the tools accept. The tool definitions, as the model reads
@@ -95,6 +99,7 @@ export class AssistantToolsService {
     private readonly reportRunner: ReportRunnerService,
     private readonly subscriptions: CompanySubscriptionsService,
     private readonly records: AssistantRecordsService,
+    private readonly actions: AssistantActionsService,
   ) {}
 
   // Mobile app callers get app-specific steps where they exist; web-only
@@ -322,6 +327,10 @@ export class AssistantToolsService {
     args: Record<string, unknown>,
     scope: ToolScope,
   ): Promise<unknown> {
+    // A change: prepared and saved as a card, never made here.
+    if (this.actions.handles(name)) {
+      return this.actions.propose(name, args, scope);
+    }
     switch (name) {
       case 'get_store_overview': {
         const { from, to } = this.toRange(args.range as string);

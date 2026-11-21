@@ -125,10 +125,14 @@ export class ProductCopyAction implements ActionKind {
 
     const warnings: string[] = [];
     if ((after.seoTitle?.length ?? 0) > 60) {
-      warnings.push('The SEO title is over 60 characters; search results may cut it short.');
+      warnings.push(
+        'The SEO title is over 60 characters; search results may cut it short.',
+      );
     }
     if ((after.seoDescription?.length ?? 0) > 160) {
-      warnings.push('The SEO description is over 160 characters; search results may cut it short.');
+      warnings.push(
+        'The SEO description is over 160 characters; search results may cut it short.',
+      );
     }
     const replacing = changed.filter((f) => before[f]);
     if (replacing.length) {
@@ -188,11 +192,17 @@ export class ProductCopyAction implements ActionKind {
     scope: { companyId: string; storeId: string },
     actor: ActionActor,
   ) {
-    const product = await this.find(scope.companyId, scope.storeId, p.productId);
+    const product = await this.find(
+      scope.companyId,
+      scope.storeId,
+      p.productId,
+    );
     if (!product) throw new ActionRefused('That product no longer exists.');
 
     const fields = Object.keys(p.after) as Field[];
-    const edited = fields.filter((f) => valueOf(product, f) !== (from[f] ?? ''));
+    const edited = fields.filter(
+      (f) => valueOf(product, f) !== (from[f] ?? ''),
+    );
     if (edited.length) {
       throw new ActionRefused(
         `${p.productName}'s ${edited.map((f) => FIELDS[f].label.toLowerCase()).join(', ')} changed since this card was made, so nothing was changed.`,
@@ -205,7 +215,9 @@ export class ProductCopyAction implements ActionKind {
       seoDescription?: string;
       metadata?: Record<string, unknown>;
     } = {};
-    const metadata = { ...((product.metadata ?? {}) as Record<string, unknown>) };
+    const metadata = {
+      ...((product.metadata ?? {}) as Record<string, unknown>),
+    };
     let metaTouched = false;
     for (const f of fields) {
       const spec = FIELDS[f];
@@ -223,7 +235,9 @@ export class ProductCopyAction implements ActionKind {
     await this.products.updateProduct(
       scope.companyId,
       p.productId,
-      dto,
+      // updateProduct keeps any field left out; storeId and name are
+      // required by the type, so they go as they are.
+      { storeId: scope.storeId, name: product.name, ...dto },
       actor.user,
       actor.ip,
     );

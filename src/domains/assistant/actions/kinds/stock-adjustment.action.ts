@@ -60,7 +60,9 @@ export class StockAdjustmentAction implements ActionKind {
     args: Record<string, unknown>,
     scope: ActionScope,
   ): Promise<Prepared> {
-    const reason = String(args.reason ?? '').trim().slice(0, 200);
+    const reason = String(args.reason ?? '')
+      .trim()
+      .slice(0, 200);
     if (!reason) {
       return {
         error:
@@ -106,18 +108,23 @@ export class StockAdjustmentAction implements ActionKind {
       };
     });
 
-    const variantIds = wanted.flatMap((w) => (w.variantId ? [w.variantId] : []));
+    const variantIds = wanted.flatMap((w) =>
+      w.variantId ? [w.variantId] : [],
+    );
     const productIds = wanted.flatMap((w) =>
       !w.variantId && w.productId ? [w.productId] : [],
     );
 
     const lookUp = [
-      ...new Set([...productIds, ...(await this.productsOf(variantIds, scope))]),
+      ...new Set([
+        ...productIds,
+        ...(await this.productsOf(variantIds, scope)),
+      ]),
     ];
     if (!lookUp.length) {
       return {
         error:
-          "None of those items are in this store. Look them up again with get_products or get_stock_by_sku.",
+          'None of those items are in this store. Look them up again with get_products or get_stock_by_sku.',
       };
     }
 

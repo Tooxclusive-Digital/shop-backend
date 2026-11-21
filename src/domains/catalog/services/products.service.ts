@@ -34,6 +34,7 @@ import {
   bundleItems,
   productChannels,
   stores,
+  productStatusEnum,
 } from 'src/infrastructure/drizzle/schema';
 import { salesChannelEnum } from 'src/infrastructure/drizzle/schema/enum.schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -2941,19 +2942,24 @@ export class ProductsService {
     return updated;
   }
 
-  // ----------------- Copy only -----------------
+  // ----------------- Fields only -----------------
   /**
-   * Writes a product's words and nothing else: the description, the SEO
-   * title and description, and metadata (where the page's copy sections
-   * live). For the AI Assistant's confirmed copy changes. updateProduct
-   * can't be used for that: on a simple product whose variant has a title
-   * (a Shopify import's "Default Title"), its default-variant upsert finds
-   * no untitled variant and adds a ₦0 one.
+   * Writes the given product fields and nothing else: the name, status,
+   * main photo, description, SEO title and description, and metadata
+   * (where the page's copy sections live). For the AI Assistant's
+   * confirmed changes. updateProduct can't be used for them: on a simple
+   * product whose variant has a title (a Shopify import's "Default
+   * Title"), its default-variant upsert finds no untitled variant and adds
+   * a ₦0 one. The slug stays as it is when the name changes, as it does on
+   * the product page.
    */
-  async updateProductCopy(
+  async updateProductFields(
     companyId: string,
     productId: string,
     fields: {
+      name?: string;
+      status?: (typeof productStatusEnum.enumValues)[number];
+      defaultImageId?: string;
       description?: string | null;
       seoTitle?: string | null;
       seoDescription?: string | null;
@@ -2964,19 +2970,24 @@ export class ProductsService {
   ) {
     const existing = await this.findProductByIdOrThrow(companyId, productId);
 
+    const set: Partial<typeof products.$inferInsert> = {
+      updatedAt: new Date(),
+    };
+    if (fields.name !== undefined) set.name = fields.name;
+    if (fields.status !== undefined) set.status = fields.status;
+    if (fields.defaultImageId !== undefined) {
+      set.defaultImageId = fields.defaultImageId;
+    }
+    if (fields.description !== undefined) set.description = fields.description;
+    if (fields.seoTitle !== undefined) set.seoTitle = fields.seoTitle;
+    if (fields.seoDescription !== undefined) {
+      set.seoDescription = fields.seoDescription;
+    }
+    if (fields.metadata !== undefined) set.metadata = fields.metadata;
+
     const [updated] = await this.db
       .update(products)
-      .set({
-        ...(fields.description !== undefined
-          ? { description: fields.description }
-          : {}),
-        ...(fields.seoTitle !== undefined ? { seoTitle: fields.seoTitle } : {}),
-        ...(fields.seoDescription !== undefined
-          ? { seoDescription: fields.seoDescription }
-          : {}),
-        ...(fields.metadata !== undefined ? { metadata: fields.metadata } : {}),
-        updatedAt: new Date(),
-      })
+      .set(set)
       .where(and(eq(products.companyId, companyId), eq(products.id, productId)))
       .returning()
       .execute();
@@ -2986,28 +2997,28 @@ export class ProductsService {
     await this.cache.bumpCompanyVersion(companyId);
 
     if (user && ip) {
+      const pick = (row: typeof updated) => ({
+        name: row.name,
+        status: row.status,
+        defaultImageId: row.defaultImageId,
+        description: row.description,
+        seoTitle: row.seoTitle,
+        seoDescription: row.seoDescription,
+        metadata: row.metadata,
+      });
       await this.auditService.logAction({
         action: 'update',
         entity: 'product',
         entityId: updated.id,
         userId: user.id,
         ipAddress: ip,
-        details: 'Updated product copy',
+        details: 'Updated product',
         changes: {
           companyId,
           productId: updated.id,
-          before: {
-            description: existing.description,
-            seoTitle: existing.seoTitle,
-            seoDescription: existing.seoDescription,
-            metadata: existing.metadata,
-          },
-          after: {
-            description: updated.description,
-            seoTitle: updated.seoTitle,
-            seoDescription: updated.seoDescription,
-            metadata: updated.metadata,
-          },
+          fields: Object.keys(fields),
+          before: pick(existing),
+          after: pick(updated),
         },
       });
     }

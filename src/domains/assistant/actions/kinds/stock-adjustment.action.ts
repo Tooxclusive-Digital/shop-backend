@@ -4,7 +4,6 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   inventoryItems,
-  inventoryLocations,
   productVariants,
   products,
 } from 'src/infrastructure/drizzle/schema';

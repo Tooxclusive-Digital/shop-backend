@@ -54,12 +54,12 @@ export class ProductStatusAction implements ActionKind {
     if (status !== 'active' && status !== 'draft' && status !== 'archived') {
       return {
         error:
-          'status must be active (published), draft or archived. Ask which, if it isn\'t clear.',
+          "status must be active (published), draft or archived. Ask which, if it isn't clear.",
       };
     }
-    const notIds = (Array.isArray(args.productIds) ? args.productIds : []).filter(
-      (v) => !isUuid(v),
-    );
+    const notIds = (
+      Array.isArray(args.productIds) ? args.productIds : []
+    ).filter((v) => !isUuid(v));
     if (notIds.length) {
       return {
         error: `"${String(notIds[0]).slice(0, 60)}" isn't a product id. Look the products up with get_products; never make one up.`,
@@ -81,19 +81,27 @@ export class ProductStatusAction implements ActionKind {
     }
     const changes = rows.filter((r) => r.status !== status);
     if (!changes.length) {
-      return { error: `Those products are already ${LABEL[status].toLowerCase()}.` };
+      return {
+        error: `Those products are already ${LABEL[status].toLowerCase()}.`,
+      };
     }
 
     const warnings: string[] = [];
     if (status === 'archived') {
-      warnings.push('Archived products are hidden from your store; you can bring them back from the Archived tab.');
+      warnings.push(
+        'Archived products are hidden from your store; you can bring them back from the Archived tab.',
+      );
     }
     if (status === 'active') {
       warnings.push('Published products show in your store.');
     }
 
     const verb =
-      status === 'active' ? 'Publish' : status === 'draft' ? 'Move to draft' : 'Archive';
+      status === 'active'
+        ? 'Publish'
+        : status === 'draft'
+          ? 'Move to draft'
+          : 'Archive';
     return {
       title:
         changes.length === 1

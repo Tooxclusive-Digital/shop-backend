@@ -326,7 +326,11 @@ export class PriceChangeAction implements ActionKind {
     const shown = (v: string | null, cur: string) =>
       v === null ? (field === 'sale' ? 'No sale' : 'None') : money(v, cur);
     const noun =
-      field === 'regular' ? 'price' : field === 'sale' ? 'sale price' : 'cost price';
+      field === 'regular'
+        ? 'price'
+        : field === 'sale'
+          ? 'sale price'
+          : 'cost price';
 
     return {
       title,

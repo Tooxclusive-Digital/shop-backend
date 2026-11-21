@@ -174,8 +174,13 @@ export class CreateCustomerAction implements ActionKind {
       };
     }
 
+    const fullName = [firstName, lastName].filter(Boolean).join(' ');
     const rows = [
       { label: 'Name', before: '—', after: displayName },
+      // A display name that isn't their name: show what each says.
+      ...(fullName && fullName !== displayName
+        ? [{ label: 'First and last name', before: '—', after: fullName }]
+        : []),
       ...(companyName
         ? [{ label: 'Company', before: '—', after: companyName }]
         : []),

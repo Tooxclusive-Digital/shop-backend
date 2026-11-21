@@ -64,6 +64,9 @@ export class PriceChangeAction implements ActionKind {
     }
     const productIds = uuidList(args.productIds);
     const variantIds = uuidList(args.variantIds);
+    // Ids are unique across tables, so each is matched as a product or a
+    // variant, whichever list it came in: the model mixes them up.
+    const ids = [...new Set([...productIds, ...variantIds])];
     if (!productIds.length && !variantIds.length) {
       return {
         error:
@@ -103,12 +106,8 @@ export class PriceChangeAction implements ActionKind {
           isNull(productVariants.deletedAt),
           isNull(products.deletedAt),
           or(
-            productIds.length
-              ? inArray(productVariants.productId, productIds)
-              : undefined,
-            variantIds.length
-              ? inArray(productVariants.id, variantIds)
-              : undefined,
+            inArray(productVariants.productId, ids),
+            inArray(productVariants.id, ids),
           ),
         ),
       )
@@ -117,7 +116,7 @@ export class PriceChangeAction implements ActionKind {
     if (!picked.length) {
       return {
         error:
-          'None of those products are in this store. Look them up again with get_products.',
+          'None of those ids are products in this store. Look them up again with get_products.',
       };
     }
     if (picked.length > MAX_ACTION_ROWS) {

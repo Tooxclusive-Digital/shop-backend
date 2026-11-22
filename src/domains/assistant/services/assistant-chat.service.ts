@@ -7,7 +7,14 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { AiServiceClient } from 'src/infrastructure/ai-service/ai-service.client';
 import { signTurnContext } from 'src/infrastructure/ai-service/turn-context';
-import { ASSISTANT_TOOL_NAMES, allowedToolsFor } from './assistant-tool-access';
+import {
+  ACTION_TOOL_NAMES,
+  ASSISTANT_TOOL_NAMES,
+  allowedToolsFor,
+} from './assistant-tool-access';
+import { defaultId } from 'src/infrastructure/drizzle/id';
+import { AssistantActionsService } from '../actions/assistant-actions.service';
+import type { ActionCard } from '../actions/action.types';
 import {
   AssistantBookingsService,
   BOOKING_TOOLS,
@@ -72,6 +79,7 @@ export class AssistantChatService {
     private readonly log: AssistantLogService,
     private readonly context: AssistantContextService,
     private readonly bookings: AssistantBookingsService,
+    private readonly actions: AssistantActionsService,
   ) {}
 
   // The business, store, locations, date and person for this turn. A
@@ -137,8 +145,50 @@ export class AssistantChatService {
       id: chat.id,
       title: chat.title,
       updatedAt: chat.updatedAt,
-      turns: await this.sessions.turns(chat.id),
+      turns: await this.withCards(await this.sessions.turns(chat.id)),
     };
+  }
+
+  // The change cards under each reply, as they stand now.
+  private async withCards(turns: ChatTurn[]): Promise<ChatTurn[]> {
+    const logIds = turns.flatMap((t) =>
+      t.role === 'assistant' && t.logId ? [t.logId] : [],
+    );
+    const cards = await this.actions.cardsForLogs(logIds).catch(() => null);
+    if (!cards?.size) return turns;
+    return turns.map((t) =>
+      t.logId && cards.has(t.logId) ? { ...t, actions: cards.get(t.logId) } : t,
+    );
+  }
+
+  // For the model: what became of the cards it proposed earlier, so it
+  // never takes a card it made for a change that happened.
+  private static withCardOutcomes(turns: ChatTurn[]) {
+    const outcome: Record<string, string> = {
+      pending:
+        'waiting for the merchant to press Confirm; nothing has changed yet',
+      running: 'being made right now',
+      confirmed: 'confirmed by the merchant, so the change was made',
+      cancelled: 'cancelled by the merchant; nothing changed',
+      expired: 'expired before the merchant confirmed it; nothing changed',
+      failed: 'failed when the merchant confirmed it; nothing changed',
+      undoing: 'being undone right now',
+      undone:
+        'confirmed and made, then undone by the merchant, so it is back as it was',
+    };
+    return turns.map((t) =>
+      t.actions?.length
+        ? {
+            role: t.role,
+            content: `${t.content}\n\n${t.actions
+              .map(
+                (a) =>
+                  `[Change card "${a.title}": ${outcome[a.status] ?? a.status}]`,
+              )
+              .join('\n')}`,
+          }
+        : { role: t.role, content: t.content },
+    );
   }
 
   private async existingChat(
@@ -180,7 +230,10 @@ export class AssistantChatService {
     stream: boolean,
     existing: AssistantSession | null,
     choice: ChatChoice,
-  ): Promise<AsyncGenerator<Record<string, unknown>>> {
+  ): Promise<{
+    events: AsyncGenerator<Record<string, unknown>>;
+    turnId: string;
+  }> {
     const key = this.config.get<string>('AI_SERVICE_KEY');
     if (!key) {
       this.logger.error('AI_SERVICE_KEY is not set');
@@ -190,25 +243,36 @@ export class AssistantChatService {
     // What this person's role may see; "limited" (no good examples, which
     // hold real figures) goes by the role alone.
     const permitted = allowedToolsFor(permissions);
-    const limited = permitted.length < ASSISTANT_TOOL_NAMES.length;
+    const limited = ASSISTANT_TOOL_NAMES.some(
+      (name) => !permitted.includes(name),
+    );
     // The Bookings tools only where the store takes bookings, as its
     // Bookings pages only show there.
     const bookings = await this.bookings.takesBookings({ companyId, storeId });
-    const allowedTools = bookings
-      ? permitted
-      : permitted.filter((name) => !BOOKING_TOOLS.has(name));
+    // Changes come back as cards with Confirm, which only the web admin
+    // shows: the app gets the reading tools.
+    const allowedTools = permitted.filter(
+      (name) =>
+        (bookings || !BOOKING_TOOLS.has(name)) &&
+        (channel === 'web' || !ACTION_TOOL_NAMES.includes(name)),
+    );
 
     // Good examples are real past replies with real figures in them, so
     // they only go to someone who can see those figures anyway.
     const [priorTurns, goodExamples, storeContext] = await Promise.all([
-      existing ? this.sessions.turns(existing.id, HISTORY_PAIRS_FOR_MODEL) : [],
+      existing
+        ? this.sessions
+            .turns(existing.id, HISTORY_PAIRS_FOR_MODEL)
+            .then((turns) => this.withCards(turns))
+        : [],
       limited ? [] : this.log.getGoodExamples(companyId),
       this.contextFor(companyId, storeId, choice),
     ]);
 
-    return this.ai.stream('/assistant/chat', {
+    const turnId = defaultId();
+    const events = this.ai.stream('/assistant/chat', {
       message: userMessage,
-      history: priorTurns.map((t) => ({ role: t.role, content: t.content })),
+      history: AssistantChatService.withCardOutcomes(priorTurns),
       // Which tools this person may use; shop-ai has their definitions
       // (assistant.tools.ts there) and the how-to guides, and lists these
       // reports in run_report.
@@ -230,11 +294,12 @@ export class AssistantChatService {
       // companyId/storeId always come from the authenticated request, never
       // from the model: tools run with exactly these.
       turnContext: signTurnContext(
-        { companyId, storeId, userId, channel, permissions },
+        { companyId, storeId, userId, channel, permissions, turnId },
         key,
       ),
       stream,
     });
+    return { events, turnId };
   }
 
   /** The `done` event's payload, or null if this event isn't it. */
@@ -254,7 +319,12 @@ export class AssistantChatService {
     done: TurnDone,
     startedAt: number,
     existing: AssistantSession | null,
-  ): Promise<{ logId: string | null; sessionId: string | null }> {
+    turnId: string,
+  ): Promise<{
+    logId: string | null;
+    sessionId: string | null;
+    actions: ActionCard[];
+  }> {
     let sessionId = existing?.id ?? null;
     if (!sessionId) {
       try {
@@ -290,7 +360,18 @@ export class AssistantChatService {
         );
     }
 
-    return { logId, sessionId };
+    // The changes this turn proposed, filed under its log and shown as
+    // cards under the reply.
+    const actions = await this.actions
+      .attachToLog(turnId, companyId, userId, logId)
+      .catch((err) => {
+        this.logger.warn(
+          `Could not attach the turn's changes: ${err instanceof Error ? err.message : err}`,
+        );
+        return [] as ActionCard[];
+      });
+
+    return { logId, sessionId, actions };
   }
 
   async chat(
@@ -306,6 +387,7 @@ export class AssistantChatService {
     message: string;
     logId: string | null;
     sessionId: string | null;
+    actions: ActionCard[];
   }> {
     const startedAt = Date.now();
     const existing = await this.existingChat(
@@ -314,7 +396,7 @@ export class AssistantChatService {
       userId,
       choice,
     );
-    const events = await this.startTurn(
+    const { events, turnId } = await this.startTurn(
       companyId,
       storeId,
       userId,
@@ -345,6 +427,7 @@ export class AssistantChatService {
       done,
       startedAt,
       existing,
+      turnId,
     );
     return { message: done.reply, ...saved };
   }
@@ -367,6 +450,7 @@ export class AssistantChatService {
     correctedMessage?: string;
     logId?: string | null;
     sessionId?: string | null;
+    actions?: ActionCard[];
   }> {
     const startedAt = Date.now();
     const existing = await this.existingChat(
@@ -375,7 +459,7 @@ export class AssistantChatService {
       userId,
       choice,
     );
-    const events = await this.startTurn(
+    const { events, turnId } = await this.startTurn(
       companyId,
       storeId,
       userId,
@@ -412,6 +496,7 @@ export class AssistantChatService {
       done,
       startedAt,
       existing,
+      turnId,
     );
   }
 

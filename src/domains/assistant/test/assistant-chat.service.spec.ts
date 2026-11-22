@@ -82,6 +82,15 @@ function setup(
     forTurn: jest.fn(async () => STORE_CONTEXT),
   };
   const bookings = { takesBookings: jest.fn(async () => takesBookings) };
+  const actions = {
+    attachToLog: jest.fn(
+      async (_t: string, _c: string, _u: string, _l: string | null) =>
+        [] as unknown[],
+    ),
+    cardsForLogs: jest.fn(
+      async (_ids: string[]) => new Map<string, unknown[]>(),
+    ),
+  };
   const service = new AssistantChatService(
     config as any,
     ai as any,
@@ -89,8 +98,9 @@ function setup(
     log as any,
     context as any,
     bookings as any,
+    actions as any,
   );
-  return { service, ai, sessions, log, context, bookings };
+  return { service, ai, sessions, log, context, bookings, actions };
 }
 
 const done = (reply: string, toolCalls: unknown[] = []) => ({
@@ -243,6 +253,7 @@ describe('AssistantChatService (backend side)', () => {
       message: 'Two orders today.',
       logId: 'log-1',
       sessionId: 'chat-1',
+      actions: [],
     });
     expect(sessions.find).toHaveBeenCalledWith(COMPANY, STORE, USER, 'chat-1');
     expect(log.log).toHaveBeenCalledWith(
@@ -309,7 +320,7 @@ describe('AssistantChatService (backend side)', () => {
       { token: 'Latest is ' },
       { token: 'ORD-1' },
       { correctedMessage: 'Latest is [ORD-1](/sales/orders/o1)' },
-      { logId: 'log-1', sessionId: 'chat-1' },
+      { logId: 'log-1', sessionId: 'chat-1', actions: [] },
     ]);
     expect((ai.stream.mock.calls[0][1] as any).stream).toBe(true);
     expect(log.log).toHaveBeenCalledWith(
@@ -337,7 +348,12 @@ describe('AssistantChatService (backend side)', () => {
     const { service, sessions, log } = setup([done('ok')], { latest: null });
     sessions.create.mockRejectedValueOnce(new Error('db down'));
     const out = await service.chat(COMPANY, STORE, USER, [], 'Hi');
-    expect(out).toEqual({ message: 'ok', logId: 'log-1', sessionId: null });
+    expect(out).toEqual({
+      message: 'ok',
+      logId: 'log-1',
+      sessionId: null,
+      actions: [],
+    });
     expect(log.log).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: null }),
     );
@@ -402,6 +418,96 @@ describe('AssistantChatService (backend side)', () => {
     );
     expect(out.message).toBe('ok');
     expect((ai.stream.mock.calls[0][1] as any).storeContext).toBeUndefined();
+  });
+
+  it('files the changes a turn proposed under its log and returns them as cards', async () => {
+    const card = {
+      id: 'a1',
+      kind: 'price_change',
+      title: 'Raise prices by 10%',
+      status: 'pending',
+    };
+    const { service, ai, actions } = setup([done('Check the card.')]);
+    actions.attachToLog.mockResolvedValueOnce([card]);
+    const out = await service.chat(
+      COMPANY,
+      STORE,
+      USER,
+      ['products.update'],
+      'Put these up 10%',
+    );
+    const ctx = verifyTurnContext(
+      (ai.stream.mock.calls[0][1] as any).turnContext,
+      KEY,
+    );
+    // The tools file what they propose under the turn the backend signed.
+    expect(ctx?.turnId).toEqual(expect.any(String));
+    expect(actions.attachToLog).toHaveBeenCalledWith(
+      ctx!.turnId,
+      COMPANY,
+      USER,
+      'log-1',
+    );
+    expect(out.actions).toEqual([card]);
+  });
+
+  it('offers the change tools on the web only: the app has no cards', async () => {
+    const { service, ai } = setup([done('ok')]);
+    await service.chat(COMPANY, STORE, USER, ['products.update'], 'Hi', 'web');
+    expect((ai.stream.mock.calls[0][1] as any).allowedTools).toContain(
+      'propose_price_change',
+    );
+
+    const app = setup([done('ok')]);
+    await app.service.chat(
+      COMPANY,
+      STORE,
+      USER,
+      ['products.update'],
+      'Hi',
+      'mobile',
+    );
+    expect((app.ai.stream.mock.calls[0][1] as any).allowedTools).not.toContain(
+      'propose_price_change',
+    );
+  });
+
+  it('tells the model what became of the cards it proposed earlier', async () => {
+    const { service, ai, sessions, actions } = setup([done('ok')]);
+    sessions.turns.mockResolvedValueOnce([
+      { role: 'user', content: 'Put these up 10%' },
+      { role: 'assistant', content: 'Check the card.', logId: 'log-0' },
+    ] as any);
+    actions.cardsForLogs.mockResolvedValueOnce(
+      new Map([
+        [
+          'log-0',
+          [{ id: 'a1', title: 'Raise prices by 10%', status: 'cancelled' }],
+        ],
+      ]),
+    );
+    await service.chat(COMPANY, STORE, USER, [], 'Did it work?');
+    expect((ai.stream.mock.calls[0][1] as any).history).toEqual([
+      { role: 'user', content: 'Put these up 10%' },
+      {
+        role: 'assistant',
+        content:
+          'Check the card.\n\n[Change card "Raise prices by 10%": cancelled by the merchant; nothing changed]',
+      },
+    ]);
+  });
+
+  it('getChat() shows each reply with its cards as they stand', async () => {
+    const { service, sessions, actions } = setup();
+    sessions.turns.mockResolvedValueOnce([
+      { role: 'user', content: 'q' },
+      { role: 'assistant', content: 'a', logId: 'log-0' },
+    ] as any);
+    const card = { id: 'a1', title: 'T', status: 'confirmed' };
+    actions.cardsForLogs.mockResolvedValueOnce(new Map([['log-0', [card]]]));
+    const chat = await service.getChat(COMPANY, STORE, USER, 'chat-1');
+    expect(actions.cardsForLogs).toHaveBeenCalledWith(['log-0']);
+    expect(chat.turns[1]).toMatchObject({ logId: 'log-0', actions: [card] });
   });
 
   it('rates the turn on its log', async () => {

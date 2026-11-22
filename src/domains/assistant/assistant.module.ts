@@ -54,6 +54,12 @@ import {
   UpdateCustomerAction,
 } from './actions/kinds/customers.action';
 import { CreateOrderAction } from './actions/kinds/create-order.action';
+import { EditOrderAction } from './actions/kinds/edit-order.action';
+import { OrderDeliveryAction } from './actions/kinds/order-delivery.action';
+import {
+  EditQuoteAction,
+  SendQuoteAction,
+} from './actions/kinds/quote-edits.action';
 import {
   ConvertQuoteAction,
   CreateQuoteAction,
@@ -118,6 +124,10 @@ import {
     CreateOrderAction,
     CreateQuoteAction,
     ConvertQuoteAction,
+    EditOrderAction,
+    OrderDeliveryAction,
+    EditQuoteAction,
+    SendQuoteAction,
   ],
   exports: [
     AssistantChatService,

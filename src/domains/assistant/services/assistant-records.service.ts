@@ -31,6 +31,7 @@ import { FollowUpsService } from 'src/domains/pipeline/follow-ups.service';
 import { MerchantWalletService } from 'src/domains/billing/wallet/merchant-wallet.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import type { User } from 'src/domains/iam/types/user.type';
+import { samePrefix } from '../actions/kinds/orders-shared';
 
 /** Who is asking, from the signed turn: tools read what they may read. */
 export type RecordsScope = {
@@ -75,6 +76,7 @@ export const RECORD_TOOL_PERMISSIONS: Record<string, string | null> = {
   // The Bookings pages' tools (assistant-bookings.service.ts).
   ...BOOKING_TOOL_PERMISSIONS,
   get_quotes: 'quotes.read',
+  get_quote: 'quotes.read',
   get_dispatches: 'inventory.dispatches.read',
   get_reviews: 'reviews.read',
   get_payment_links: 'orders.read',
@@ -199,6 +201,8 @@ export class AssistantRecordsService {
         return this.getCustomer(args, scope);
       case 'get_quotes':
         return this.getQuotes(args, scope);
+      case 'get_quote':
+        return this.getQuote(args, scope);
       case 'get_dispatches':
         return this.getDispatches(args, scope);
       case 'get_reviews':
@@ -329,11 +333,20 @@ export class AssistantRecordsService {
         return (
           n.toLowerCase() === text.toLowerCase() ||
           (digits !== '' &&
+            samePrefix(text, n, ['order', 'orders', 'no']) &&
             n.replace(/\D/g, '').replace(/^0+/, '') ===
               digits.replace(/^0+/, ''))
         );
       });
-      id = String((exact ?? rows[0])?.id ?? '');
+      // A quote's or invoice's number is never taken for an order's.
+      const fallback = samePrefix(text, String(rows[0]?.orderNumber ?? ''), [
+        'order',
+        'orders',
+        'no',
+      ])
+        ? rows[0]
+        : undefined;
+      id = String((exact ?? fallback)?.id ?? '');
       if (!id) return { found: false, note: `No order matches "${text}".` };
     }
     if (!id) return { error: 'Give an order number or id.' };
@@ -594,6 +607,79 @@ export class AssistantRecordsService {
         convertedOrderId: q.convertedOrderId ?? null,
       })),
     };
+  }
+
+  /**
+   * One quote as its page shows it: the lines (name, quantity, price each,
+   * or none yet), the discount, delivery and total, who it's for and
+   * whether it has been sent. Every amount on a quote is in naira, despite
+   * the column names.
+   */
+  private async getQuote(args: Row, scope: RecordsScope) {
+    const ref = String(args.quote ?? args.quoteId ?? args.quoteNumber ?? '')
+      .trim()
+      .slice(0, 60);
+    if (!ref) return { error: 'Give a quote number or id.' };
+    let id = /^[0-9a-f-]{36}$/i.test(ref) ? ref : '';
+    if (!id) {
+      const list = await this.quotes.findAll(scope.companyId, {
+        storeId: scope.storeId,
+        search: ref,
+        limit: 5,
+        offset: 0,
+      });
+      const rows = list.rows as Row[];
+      const digits = ref.replace(/\D/g, '').replace(/^0+/, '');
+      const exact = rows.find((q) => {
+        const n = String(q.quoteNumber ?? '');
+        return (
+          n.toLowerCase() === ref.toLowerCase() ||
+          (digits !== '' &&
+            samePrefix(ref, n, ['quote', 'quotes', 'rfq', 'no']) &&
+            n.replace(/\D/g, '').replace(/^0+/, '') === digits)
+        );
+      });
+      id = String(exact?.id ?? '');
+      if (!id) return { found: false, note: `No quote matches "${ref}".` };
+    }
+    try {
+      const q = (await this.quotes.findOne(scope.companyId, id)) as Row;
+      if (q.storeId !== scope.storeId) {
+        return { found: false, note: 'That quote is not in this store.' };
+      }
+      const items = ((q.items as Row[]) ?? []).map((i) => ({
+        name: i.nameSnapshot,
+        ...(i.variantId ? {} : { oneOff: true }),
+        quantity: num(i.quantity),
+        unitPrice: num(i.unitPriceMinor),
+        lineTotal: i.unitPriceMinor === null ? null : num(i.lineTotalMinor),
+      }));
+      const percent = Number(q.discountPercent ?? 0);
+      return {
+        found: true,
+        quoteNumber: q.quoteNumber,
+        link: `/sales/rfqs/${String(q.id)}`,
+        status: q.status,
+        customer: q.customerName ?? null,
+        email: q.customerEmail ?? null,
+        currency: q.currency,
+        items,
+        unpriced: items.filter((i) => i.unitPrice === null).length,
+        subtotal: num(q.subtotalMinor),
+        discount: percent
+          ? { percent, amount: num(q.discountMinor) }
+          : num(q.discountMinor),
+        delivery: num(q.shippingMinor),
+        tax: num(q.taxMinor),
+        total: num(q.totalMinor),
+        createdAt: q.createdAt,
+        sentAt: q.sentAt ?? null,
+        expiresAt: q.expiresAt ?? null,
+        convertedOrderId: q.convertedOrderId ?? null,
+      };
+    } catch {
+      return { found: false, note: 'That quote is not in this store.' };
+    }
   }
 
   private async getDispatches(args: Row, scope: RecordsScope) {

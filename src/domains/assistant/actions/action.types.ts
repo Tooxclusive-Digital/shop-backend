@@ -24,6 +24,12 @@ export const ACTION_TOOL_PERMISSIONS: Record<string, readonly string[]> = {
   propose_create_order: ['orders.manual.create'],
   propose_create_quote: ['quotes.create'],
   propose_convert_quote: ['quotes.update'],
+  // The order page's item edits need both: changing a line is
+  // orders.update, adding one is orders.manual.edit.
+  propose_edit_order: ['orders.update', 'orders.manual.edit'],
+  propose_order_delivery: ['orders.update'],
+  propose_edit_quote: ['quotes.update'],
+  propose_send_quote: ['quotes.update'],
 };
 
 /** Setting opening stock on a new product or variant also needs the
@@ -52,6 +58,10 @@ export const ACTION_KIND_BY_TOOL: Record<string, string> = {
   propose_create_order: 'create_order',
   propose_create_quote: 'create_quote',
   propose_convert_quote: 'convert_quote',
+  propose_edit_order: 'edit_order',
+  propose_order_delivery: 'order_delivery',
+  propose_edit_quote: 'edit_quote',
+  propose_send_quote: 'send_quote',
 };
 
 /** A pending card can be confirmed for this long. */
@@ -148,6 +158,14 @@ export interface ActionKind {
     actor: ActionActor,
   ): Promise<Record<string, unknown>>;
 }
+
+/**
+ * The user agent the Assistant's location checks run as. Change cards are
+ * web admin only, so the admin's location rule always applies: without a
+ * browser agent, LocationAccessService.assertCanActAt waves the request
+ * through as an old app that can't show the refusal (isLegacyApp).
+ */
+export const ADMIN_WEB_AGENT = 'Mozilla/5.0 (SalesCenta AI Assistant)';
 
 /** A refusal the merchant should read as is, on the card. */
 export class ActionRefused extends Error {}

@@ -6,6 +6,7 @@ import {
   companies,
   companyRoles,
   inventoryLocations,
+  productVariants,
   stores,
   userLocations,
   userStoreAccess,
@@ -86,6 +87,54 @@ export class AssistantBusinessService {
   }
 
   /** A location of this store by name (case-insensitive), for filters. */
+  /**
+   * The variants of these products (in this company), so the assistant can
+   * pick "Queen" or "S / Green" by its id: the product list gives only the
+   * product.
+   */
+  async variantsOf(companyId: string, productIds: string[]) {
+    if (!productIds.length) return [];
+    return this.db
+      .select({
+        productId: productVariants.productId,
+        variantId: productVariants.id,
+        title: productVariants.title,
+        sku: productVariants.sku,
+        price: productVariants.regularPrice,
+        salePrice: productVariants.salePrice,
+      })
+      .from(productVariants)
+      .where(
+        and(
+          eq(productVariants.companyId, companyId),
+          inArray(productVariants.productId, productIds),
+          isNull(productVariants.deletedAt),
+        ),
+      )
+      .orderBy(asc(productVariants.createdAt))
+      .execute();
+  }
+
+  /** The store's active locations that hold stock, default first. */
+  async stockLocations(
+    companyId: string,
+    storeId: string,
+  ): Promise<{ id: string; name: string }[]> {
+    return this.db
+      .select({ id: inventoryLocations.id, name: inventoryLocations.name })
+      .from(inventoryLocations)
+      .where(
+        and(
+          eq(inventoryLocations.companyId, companyId),
+          eq(inventoryLocations.storeId, storeId),
+          eq(inventoryLocations.isActive, true),
+          isNull(inventoryLocations.deletedAt),
+        ),
+      )
+      .orderBy(desc(inventoryLocations.isDefault), asc(inventoryLocations.name))
+      .execute();
+  }
+
   async locationIdByName(
     companyId: string,
     storeId: string,

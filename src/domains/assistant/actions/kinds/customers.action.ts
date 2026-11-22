@@ -3,7 +3,6 @@ import { and, eq, isNull, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
-  companies,
   customerAddresses,
   customers,
 } from 'src/infrastructure/drizzle/schema';
@@ -17,6 +16,7 @@ import {
   Prepared,
   isUuid,
 } from '../action.types';
+import { AddressIn, addressArg, addressLine, text } from './addresses';
 
 // The fields the customer page's "Edit customer" sheet changes, by the
 // names the model uses, with the label the sheet shows.
@@ -32,73 +32,7 @@ const FIELDS = {
 type Field = keyof typeof FIELDS;
 const FIELD_NAMES = Object.keys(FIELDS) as Field[];
 
-type AddressIn = {
-  line1: string;
-  line2: string | null;
-  city: string;
-  state: string | null;
-  country: string;
-};
-
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-const text = (v: unknown, max = 255) =>
-  typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined;
-
-/** The address the model sent, with the business's country if none. */
-async function addressArg(
-  database: db,
-  companyId: string,
-  raw: unknown,
-): Promise<AddressIn | { error: string } | null> {
-  if (!raw || typeof raw !== 'object') return null;
-  const a = raw as Record<string, unknown>;
-  const line1 = text(a.line1 ?? a.street);
-  const city = text(a.city, 100);
-  if (!line1 || !city) {
-    return {
-      error:
-        'An address needs at least its street (line1) and city. Ask for whichever is missing.',
-    };
-  }
-  let country = text(a.country, 100);
-  if (!country) {
-    const [co] = await database
-      .select({ country: companies.country })
-      .from(companies)
-      .where(eq(companies.id, companyId))
-      .limit(1)
-      .execute();
-    country = countryName(co?.country) ?? undefined;
-  }
-  if (!country) return { error: 'Which country is the address in?' };
-  return {
-    line1,
-    line2: text(a.line2) ?? null,
-    city,
-    state: text(a.state, 100) ?? null,
-    country,
-  };
-}
-
-function countryName(code: string | null | undefined) {
-  if (!code) return null;
-  if (code.length !== 2) return code;
-  try {
-    return (
-      new Intl.DisplayNames(['en'], { type: 'region' }).of(
-        code.toUpperCase(),
-      ) ?? null
-    );
-  } catch {
-    return null;
-  }
-}
-
-const addressLine = (a: Partial<AddressIn> | null | undefined) =>
-  a
-    ? [a.line1, a.line2, a.city, a.state, a.country].filter(Boolean).join(', ')
-    : '—';
 
 /**
  * A new customer: name, phone, email, company and, if given, an address

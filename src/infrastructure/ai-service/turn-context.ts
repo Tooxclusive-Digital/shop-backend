@@ -12,6 +12,8 @@ export type TurnContext = {
   userId: string;
   channel: 'web' | 'mobile';
   permissions: string[];
+  /** This turn, for the changes it proposes (assistant_actions). */
+  turnId?: string;
   /** Expiry, epoch ms. */
   exp: number;
 };

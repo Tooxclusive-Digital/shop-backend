@@ -2,6 +2,9 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
+  HttpCode,
+  Ip,
   Param,
   ParseUUIDPipe,
   Post,
@@ -20,14 +23,61 @@ import { ChatMessageDto } from './dto/chat-message.dto';
 import { HistoryQueryDto } from './dto/history-query.dto';
 import { isAllowedOrigin } from 'src/infrastructure/cors/is-allowed-origin';
 import { RateMessageDto } from './dto/rate-message.dto';
+import { AssistantActionsService } from 'src/domains/assistant/actions/assistant-actions.service';
 
 // Open to every role. What Zuri can read depends on the person: see
 // assistant-tool-access.ts.
 @Controller('admin/assistant')
 @UseGuards(JwtAuthGuard)
 export class AssistantController extends BaseController {
-  constructor(private readonly assistantChat: AssistantChatService) {
+  constructor(
+    private readonly assistantChat: AssistantChatService,
+    private readonly actions: AssistantActionsService,
+  ) {
     super();
+  }
+
+  // A change the assistant proposed, as its card shows it. Only the person
+  // who asked can see or act on it; the change itself is checked against
+  // their role again when they confirm (AssistantActionsService).
+  @Get('actions/:id')
+  getAction(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.actions.get(id, user);
+  }
+
+  @Post('actions/:id/confirm')
+  @HttpCode(200)
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  confirmAction(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    return this.actions.confirm(id, { user, ip, userAgent });
+  }
+
+  @Post('actions/:id/cancel')
+  @HttpCode(200)
+  cancelAction(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.actions.cancel(id, user);
+  }
+
+  @Post('actions/:id/undo')
+  @HttpCode(200)
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  undoAction(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    return this.actions.undo(id, { user, ip, userAgent });
   }
 
   // For clients that don't know about chats (the app): the latest chat

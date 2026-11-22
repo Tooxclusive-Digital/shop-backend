@@ -58,6 +58,7 @@ export class InternalAssistantController {
       channel: ctx.channel,
       permissions: ctx.permissions,
       userId: ctx.userId,
+      turnId: ctx.turnId,
     });
   }
 }

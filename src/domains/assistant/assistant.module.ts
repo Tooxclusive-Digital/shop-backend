@@ -37,6 +37,15 @@ import { AssistantLogService } from './services/assistant-log.service';
 import { SeoGenerationService } from './services/seo-generation.service';
 import { ProductContentGenerationService } from './services/product-content-generation.service';
 import { CategoryContentGenerationService } from './services/category-content-generation.service';
+import { AssistantActionsService } from './actions/assistant-actions.service';
+import { PriceChangeAction } from './actions/kinds/price-change.action';
+import { StockAdjustmentAction } from './actions/kinds/stock-adjustment.action';
+import { ProductCopyAction } from './actions/kinds/product-copy.action';
+import { ProductStatusAction } from './actions/kinds/product-status.action';
+import { ProductCategoriesAction } from './actions/kinds/product-categories.action';
+import { MainPhotoAction } from './actions/kinds/main-photo.action';
+import { AddVariantAction } from './actions/kinds/add-variant.action';
+import { CreateProductAction } from './actions/kinds/create-product.action';
 
 @Module({
   imports: [
@@ -80,9 +89,19 @@ import { CategoryContentGenerationService } from './services/category-content-ge
     SeoGenerationService,
     ProductContentGenerationService,
     CategoryContentGenerationService,
+    AssistantActionsService,
+    PriceChangeAction,
+    StockAdjustmentAction,
+    ProductCopyAction,
+    ProductStatusAction,
+    ProductCategoriesAction,
+    MainPhotoAction,
+    AddVariantAction,
+    CreateProductAction,
   ],
   exports: [
     AssistantChatService,
+    AssistantActionsService,
     AssistantToolsService,
     SeoGenerationService,
     ProductContentGenerationService,

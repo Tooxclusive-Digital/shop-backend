@@ -44,6 +44,17 @@ describe('email templates', () => {
     expect(platform).not.toContain('Sent with SalesCenta');
   });
 
+  it('the AI Assistant review lists the cards and each flagged conversation', () => {
+    const { html, text } = extractPlainText(EMAIL_FIXTURES.assistantReview());
+    expect(html).toContain('3 conversations to look at');
+    expect(text).toContain('42 conversations with the AI Assistant');
+    expect(text).toContain('Order changes');
+    expect(text).toContain('4 confirmed · 1 undone · 1 cancelled');
+    expect(html).toContain('Ivory Lane · Funmi Adeyemi · Sat 21 Nov, 16:40');
+    expect(text).toContain('Flagged: Corrected next');
+    expect(text).toContain('And 1 more flagged conversation');
+  });
+
   it('the follow-ups email leads with the count and lists the rest as more', () => {
     const { html, text } = extractPlainText(EMAIL_FIXTURES.followUpsDigest());
     expect(html).toContain('16 follow-ups today, 2 of them overdue');

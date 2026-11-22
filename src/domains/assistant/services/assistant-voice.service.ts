@@ -67,12 +67,14 @@ export class AssistantVoiceService {
   }
 
   /**
-   * The store's own words: its name, locations, categories and products
-   * (the most recently changed first). Customers' names aren't sent.
+   * The store's own words: its name and currency, locations, categories
+   * and products (the most recently changed first). The currency keeps
+   * "fifty thousand" in the store's money, not naira by default.
+   * Customers' names aren't sent.
    */
   async hint(companyId: string, storeId: string): Promise<string> {
     const [store] = await this.db
-      .select({ name: stores.name })
+      .select({ name: stores.name, currency: stores.defaultCurrency })
       .from(stores)
       .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
       .limit(1)
@@ -124,7 +126,7 @@ export class AssistantVoiceService {
     const list = (label: string, names: { name: string }[]) =>
       names.length ? `${label}: ${names.map((n) => n.name).join(', ')}.` : '';
     return [
-      `${store.name}.`,
+      `${store.name}. Money is in ${store.currency || 'NGN'}.`,
       list('Locations', locations),
       list('Categories', cats),
       list('Products', items),

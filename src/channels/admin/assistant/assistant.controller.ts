@@ -9,10 +9,12 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  Req,
   Res,
   UseGuards,
+  BadRequestException,
 } from '@nestjs/common';
-import type { FastifyReply } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -24,6 +26,10 @@ import { HistoryQueryDto } from './dto/history-query.dto';
 import { isAllowedOrigin } from 'src/infrastructure/cors/is-allowed-origin';
 import { RateMessageDto } from './dto/rate-message.dto';
 import { AssistantActionsService } from 'src/domains/assistant/actions/assistant-actions.service';
+import {
+  AssistantVoiceService,
+  MAX_VOICE_BYTES,
+} from 'src/domains/assistant/services/assistant-voice.service';
 
 // Open to every role. What Zuri can read depends on the person: see
 // assistant-tool-access.ts.
@@ -33,8 +39,43 @@ export class AssistantController extends BaseController {
   constructor(
     private readonly assistantChat: AssistantChatService,
     private readonly actions: AssistantActionsService,
+    private readonly voice: AssistantVoiceService,
   ) {
     super();
+  }
+
+  /**
+   * A spoken command as text, for the merchant to check and send
+   * (workspace/docs/assistant-voice/plan.md). Multipart: the clip in
+   * `audio`; the store in the query. The audio isn't kept.
+   */
+  @Post('transcribe')
+  @HttpCode(200)
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async transcribe(
+    @CurrentUser() user: User,
+    @Query('storeId', new ParseUUIDPipe()) storeId: string,
+    @Req() req: FastifyRequest,
+  ) {
+    if (!req.isMultipart?.()) {
+      throw new BadRequestException(
+        'Send the recording as multipart/form-data.',
+      );
+    }
+    const file = await req.file({ limits: { fileSize: MAX_VOICE_BYTES } });
+    if (!file || file.fieldname !== 'audio') {
+      throw new BadRequestException('The recording goes in the "audio" field.');
+    }
+    let audio: Buffer;
+    try {
+      audio = await file.toBuffer();
+    } catch {
+      throw new BadRequestException(
+        'The recording is too long: keep it under a minute.',
+      );
+    }
+    return this.voice.transcribe(user.companyId, storeId, audio, file.mimetype);
   }
 
   // A change the assistant proposed, as its card shows it. Only the person

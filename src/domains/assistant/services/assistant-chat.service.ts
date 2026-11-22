@@ -172,6 +172,7 @@ export class AssistantChatService {
       cancelled: 'cancelled by the merchant; nothing changed',
       expired: 'expired before the merchant confirmed it; nothing changed',
       failed: 'failed when the merchant confirmed it; nothing changed',
+      // (A batch that stopped part-way is confirmed with a notice instead.)
       undoing: 'being undone right now',
       undone:
         'confirmed and made, then undone by the merchant, so it is back as it was',
@@ -181,10 +182,11 @@ export class AssistantChatService {
         ? {
             role: t.role,
             content: `${t.content}\n\n${t.actions
-              .map(
-                (a) =>
-                  `[Change card "${a.title}": ${outcome[a.status] ?? a.status}]`,
-              )
+              .map((a) => {
+                // The record's page, so a later "give me the link" has it.
+                const link = a.preview?.rows?.find((r) => r.href)?.href;
+                return `[Change card "${a.title}": ${outcome[a.status] ?? a.status}${a.error ? ` (${a.error})` : ''}${link ? ` · link: ${link}` : ''}]`;
+              })
               .join('\n')}`,
           }
         : { role: t.role, content: t.content },

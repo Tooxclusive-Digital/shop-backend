@@ -7,6 +7,14 @@ import { CreateProductAction } from '../actions/kinds/create-product.action';
 import { AddVariantAction } from '../actions/kinds/add-variant.action';
 import { ProductStatusAction } from '../actions/kinds/product-status.action';
 import { MainPhotoAction } from '../actions/kinds/main-photo.action';
+import { RecordPaymentAction } from '../actions/kinds/record-payment.action';
+import { FulfilOrdersAction } from '../actions/kinds/fulfil-orders.action';
+import {
+  CreateCustomerAction,
+  UpdateCustomerAction,
+} from '../actions/kinds/customers.action';
+import { CreateOrderAction } from '../actions/kinds/create-order.action';
+import { CreateQuoteAction } from '../actions/kinds/quotes.action';
 import type { ActionScope } from '../actions/action.types';
 
 const SCOPE: ActionScope = {
@@ -115,6 +123,62 @@ describe('assistant change kinds: refused from the arguments', () => {
     const photo = new MainPhotoAction(untouchable as any, {} as any);
     expect(errorOf(await photo.prepare({ photo: 2 }, SCOPE))).toContain(
       'productId',
+    );
+  });
+
+  it('a payment needs its order', async () => {
+    const pay = new RecordPaymentAction(
+      untouchable as any,
+      {} as any,
+      {} as any,
+    );
+    expect(errorOf(await pay.prepare({ method: 'cash' }, SCOPE))).toContain(
+      'Which order',
+    );
+  });
+
+  it('sending out needs the orders', async () => {
+    const send = new FulfilOrdersAction(
+      untouchable as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+    expect(errorOf(await send.prepare({ orders: [] }, SCOPE))).toContain(
+      'Which orders',
+    );
+  });
+
+  it('a new customer needs a name; an update needs a real customer id', async () => {
+    const create = new CreateCustomerAction(untouchable as any, {} as any);
+    expect(
+      errorOf(await create.prepare({ phone: '08030000000' }, SCOPE)),
+    ).toContain('name');
+    const update = new UpdateCustomerAction(untouchable as any, {} as any);
+    expect(
+      errorOf(
+        await update.prepare({ customerId: 'ada-id', phone: '1' }, SCOPE),
+      ),
+    ).toContain("isn't a customer id");
+  });
+
+  it('an order or quote for a made-up customer is refused', async () => {
+    const order = new CreateOrderAction(
+      untouchable as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+    expect(
+      errorOf(await order.prepare({ customerId: 'ada', items: [] }, SCOPE)),
+    ).toContain("isn't a customer id");
+    const quote = new CreateQuoteAction(
+      untouchable as any,
+      {} as any,
+      {} as any,
+    );
+    expect(errorOf(await quote.prepare({}, SCOPE))).toContain(
+      'Who is the quote for',
     );
   });
 });

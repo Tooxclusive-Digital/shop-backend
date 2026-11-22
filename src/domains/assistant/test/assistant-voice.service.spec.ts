@@ -40,9 +40,10 @@ describe('AssistantVoiceService', () => {
   });
 
   it('sends the clip with the store’s own words and returns the text', async () => {
-    jest
-      .spyOn(service, 'hint')
-      .mockResolvedValue('Ivory Lane. Products: Linea towel.');
+    jest.spyOn(service, 'hint').mockResolvedValue({
+      hint: 'Ivory Lane, Lekki showroom, Linea towel',
+      currency: 'NGN',
+    });
     post.mockResolvedValue({ text: 'Add 2 Linea towels to ORD-000031' });
 
     const out = await service.transcribe(
@@ -59,7 +60,8 @@ describe('AssistantVoiceService', () => {
     expect(body).toEqual({
       audio: clip.toString('base64'),
       mimeType: 'audio/webm',
-      hint: 'Ivory Lane. Products: Linea towel.',
+      hint: 'Ivory Lane, Lekki showroom, Linea towel',
+      currency: 'NGN',
     });
   });
 });

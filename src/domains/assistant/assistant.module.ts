@@ -140,6 +140,7 @@ import {
   exports: [
     AssistantChatService,
     AssistantActionsService,
+    AssistantVoiceService,
     AssistantToolsService,
     SeoGenerationService,
     ProductContentGenerationService,

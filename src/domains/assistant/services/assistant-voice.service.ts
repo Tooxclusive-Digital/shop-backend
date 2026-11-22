@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { and, asc, desc, eq, isNull, ne } from 'drizzle-orm';
@@ -37,6 +38,8 @@ const MAX_PRODUCTS = 150;
  */
 @Injectable()
 export class AssistantVoiceService {
+  private readonly logger = new Logger(AssistantVoiceService.name);
+
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly ai: AiServiceClient,
@@ -58,21 +61,30 @@ export class AssistantVoiceService {
         'The recording is too long: keep it under a minute.',
       );
     }
-    const hint = await this.hint(companyId, storeId);
-    return this.ai.post<{ text: string }>(
+    const { hint, currency } = await this.hint(companyId, storeId);
+    const out = await this.ai.post<{ text: string }>(
       '/assistant/transcribe',
-      { audio: audio.toString('base64'), mimeType: type, hint },
+      { audio: audio.toString('base64'), mimeType: type, hint, currency },
       'Couldn’t make out that recording. Try again.',
     );
+    // Sizes only, never words: enough to tell a silent clip from speech.
+    this.logger.log(
+      `Transcribed ${audio.length} bytes of ${type}: ${out.text ? `${out.text.length} characters` : 'nothing heard'}`,
+    );
+    return out;
   }
 
   /**
-   * The store's own words: its name and currency, locations, categories
-   * and products (the most recently changed first). The currency keeps
-   * "fifty thousand" in the store's money, not naira by default.
-   * Customers' names aren't sent.
+   * The store's own words, as a plain list: its name, locations, categories
+   * and products (the most recently changed first). Labels like "Products:"
+   * read to the model as text to repeat, and on a silent clip it did.
+   * The currency goes separately, so "fifty thousand" is in the store's
+   * money. Customers' names aren't sent.
    */
-  async hint(companyId: string, storeId: string): Promise<string> {
+  async hint(
+    companyId: string,
+    storeId: string,
+  ): Promise<{ hint: string; currency: string }> {
     const [store] = await this.db
       .select({ name: stores.name, currency: stores.defaultCurrency })
       .from(stores)
@@ -123,16 +135,21 @@ export class AssistantVoiceService {
         .execute(),
     ]);
 
-    const list = (label: string, names: { name: string }[]) =>
-      names.length ? `${label}: ${names.map((n) => n.name).join(', ')}.` : '';
-    return [
-      `${store.name}. Money is in ${store.currency || 'NGN'}.`,
-      list('Locations', locations),
-      list('Categories', cats),
-      list('Products', items),
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .slice(0, MAX_HINT);
+    const names = [
+      store.name,
+      ...locations.map((l) => l.name),
+      ...cats.map((c) => c.name),
+      ...items.map((p) => p.name),
+    ];
+    let hint = '';
+    for (const name of [...new Set(names)]) {
+      const next = hint ? `${hint}, ${name}` : name;
+      if (next.length > MAX_HINT) break;
+      hint = next;
+    }
+    return {
+      hint,
+      currency: (store.currency || 'NGN').toUpperCase().slice(0, 3),
+    };
   }
 }

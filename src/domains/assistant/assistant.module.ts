@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { NotificationModule } from 'src/domains/notification/notification.module';
+import { AssistantReviewService } from './review/assistant-review.service';
+import { AssistantReviewCronService } from './review/assistant-review.cron.service';
 import { OrdersModule } from 'src/domains/commerce/orders/orders.module';
 import { QuoteModule } from 'src/domains/commerce/quote/quote.module';
 import { PaymentLinksModule } from 'src/domains/billing/payment-links/payment-links.module';
@@ -93,6 +96,7 @@ import {
     PipelineModule,
     CustomerSummaryModule,
     BookingModule,
+    NotificationModule,
   ],
   providers: [
     AssistantToolsService,
@@ -108,6 +112,8 @@ import {
     ProductContentGenerationService,
     CategoryContentGenerationService,
     AssistantActionsService,
+    AssistantReviewService,
+    AssistantReviewCronService,
     PriceChangeAction,
     StockAdjustmentAction,
     ProductCopyAction,

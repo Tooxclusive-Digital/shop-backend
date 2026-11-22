@@ -27,6 +27,7 @@ import { invitationHtml } from '../templates/invitation.html';
 import { lowCreditHtml } from '../templates/low-credit.html';
 import { marketingOptInHtml } from '../templates/marketing-opt-in.html';
 import { newSignupAdminHtml } from '../templates/new-signup-notification.html';
+import { assistantReviewHtml } from '../templates/assistant-review.html';
 import {
   onboardingGettingStartedHtml,
   onboardingWelcomeHtml,
@@ -380,6 +381,61 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       companyName: 'Ivory Lane',
       confirmLink: 'https://ivorylane.example/opt-in/abc',
       brand: STORE,
+    }),
+
+  assistantReview: () =>
+    assistantReviewHtml({
+      day: 'Saturday 21 November',
+      turns: 42,
+      flaggedCount: 3,
+      flagged: [
+        {
+          at: 'Sat 21 Nov, 14:05',
+          storeName: 'Ivory Lane',
+          personName: 'Amaka Okoye',
+          question: 'make it free delivery and give her ₦5,000 off',
+          reply: 'Check the card and press Confirm.',
+          flags: ['Named a record nobody mentioned (propose_order_delivery)'],
+          tried: [
+            "propose_order_delivery → ORD-000024 wasn't named by the merchant or found by a tool in this chat",
+            'propose_edit_order → card “Change ORD-000031”',
+          ],
+          logId: '01a20055-1a2f-7346-b630-55b19d76db66',
+        },
+        {
+          at: 'Sat 21 Nov, 16:40',
+          storeName: 'Ivory Lane',
+          personName: 'Funmi Adeyemi',
+          question: 'Add an Oak king bed in Queen to ORD-000031',
+          reply: 'Which variant would you like: Queen or King?',
+          flags: ['Corrected next: “No, I said Queen”'],
+          tried: [
+            'get_products',
+            'propose_edit_order → Oak king bed has 2 variants',
+          ],
+          logId: '01a20055-1a2f-7346-b630-55b19d76db67',
+        },
+      ],
+      cards: [
+        {
+          label: 'Order changes',
+          made: 6,
+          confirmed: 4,
+          cancelled: 1,
+          expired: 0,
+          failed: 0,
+          undone: 1,
+        },
+        {
+          label: 'Payments',
+          made: 3,
+          confirmed: 3,
+          cancelled: 0,
+          expired: 0,
+          failed: 0,
+          undone: 0,
+        },
+      ],
     }),
 
   newSignupAdmin: () =>

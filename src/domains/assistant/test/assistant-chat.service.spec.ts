@@ -123,6 +123,30 @@ describe('AssistantChatService (backend side)', () => {
     expect(body.channel).toBe('web');
   });
 
+  it('passes the rows ticked on the page to shop-ai with the page', async () => {
+    const { service, ai } = setup([done('ok')]);
+    const selection = {
+      kind: 'orders' as const,
+      items: [
+        { id: '0190f3c2-0000-7000-8000-000000000001', label: 'ORD-001058' },
+      ],
+    };
+    await service.chat(
+      COMPANY,
+      STORE,
+      USER,
+      ['orders.read'],
+      'Chase these',
+      'web',
+      {
+        page: 'orders_list',
+        selection,
+      },
+    );
+    const body = ai.stream.mock.calls[0][1] as any;
+    expect(body.pageContext).toEqual({ page: 'orders_list', selection });
+  });
+
   it("leaves the Bookings tools out where the store doesn't take bookings", async () => {
     const all = [
       'bookings.appointments.read',

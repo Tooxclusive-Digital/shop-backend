@@ -143,6 +143,12 @@ export async function resolveLines(
           ? String(i.productId)
           : null,
       raw: String(i.variantId ?? i.productId ?? ''),
+      // The variant as the merchant named it ("Queen", "S / Green"), for a
+      // product with options passed by its product id.
+      variant:
+        typeof i.variant === 'string' && i.variant.trim()
+          ? i.variant.trim()
+          : null,
       quantity: numberArg(i.quantity) ?? 1,
       price: numberArg(i.price ?? i.unitPrice),
     };
@@ -157,39 +163,52 @@ export async function resolveLines(
     if (!Number.isInteger(w.quantity) || w.quantity < 1) {
       return { error: 'Quantities must be whole numbers, 1 or more.' };
     }
-    if (w.price !== undefined && !(w.price >= 0)) {
-      return { error: 'Prices must be 0 or more.' };
+    if (w.price !== undefined && !(w.price > 0)) {
+      return {
+        error:
+          'Prices must be above 0. For something given free, keep its price and give a discount instead.',
+      };
     }
   }
 
-  const ids = [...new Set(wanted.map((w) => w.id!))];
-  const rows = ids.length
-    ? await database
-        .select({
-          variantId: productVariants.id,
-          productId: productVariants.productId,
-          title: productVariants.title,
-          regularPrice: productVariants.regularPrice,
-          salePrice: productVariants.salePrice,
-          currency: productVariants.currency,
-          productName: products.name,
-        })
-        .from(productVariants)
-        .innerJoin(products, eq(products.id, productVariants.productId))
-        .where(
-          and(
-            eq(productVariants.companyId, scope.companyId),
-            eq(products.storeId, scope.storeId),
-            isNull(productVariants.deletedAt),
-            isNull(products.deletedAt),
-            or(
-              inArray(productVariants.id, ids),
-              inArray(productVariants.productId, ids),
+  const load = (ids: string[]) =>
+    ids.length
+      ? database
+          .select({
+            variantId: productVariants.id,
+            productId: productVariants.productId,
+            title: productVariants.title,
+            regularPrice: productVariants.regularPrice,
+            salePrice: productVariants.salePrice,
+            currency: productVariants.currency,
+            productName: products.name,
+          })
+          .from(productVariants)
+          .innerJoin(products, eq(products.id, productVariants.productId))
+          .where(
+            and(
+              eq(productVariants.companyId, scope.companyId),
+              eq(products.storeId, scope.storeId),
+              isNull(productVariants.deletedAt),
+              isNull(products.deletedAt),
+              or(
+                inArray(productVariants.id, ids),
+                inArray(productVariants.productId, ids),
+              ),
             ),
-          ),
-        )
-        .execute()
-    : [];
+          )
+          .execute()
+      : Promise.resolve([]);
+  let rows = await load([...new Set(wanted.map((w) => w.id!))]);
+  // An id copied with a character or two wrong (models do) is put right
+  // when exactly one of the store's products or variants is that close.
+  const unmatched = wanted.filter(
+    (w) => !rows.some((r) => r.variantId === w.id || r.productId === w.id),
+  );
+  if (unmatched.length) {
+    await correctMistypedIds(database, scope, unmatched);
+    rows = await load([...new Set(wanted.map((w) => w.id!))]);
+  }
 
   const stock = new Map<string, number>();
   if (locationId && rows.length) {
@@ -225,14 +244,20 @@ export async function resolveLines(
     let row = rows.find((r) => r.variantId === w.id);
     if (!row) {
       const ofProduct = rows.filter((r) => r.productId === w.id);
-      if (ofProduct.length > 1) {
+      const named = w.variant ? pickVariant(ofProduct, w.variant) : null;
+      if (named) {
+        row = named;
+      } else if (ofProduct.length > 1) {
         return {
-          error: `${ofProduct[0].productName} has ${ofProduct.length} variants; ask which, then pass its variantId: ${ofProduct
-            .map((v) => `${v.title ?? 'Default'} (${v.variantId})`)
-            .join(', ')}.`,
+          error: `${ofProduct[0].productName} has ${ofProduct.length} variants: ${ofProduct
+            .map((v) => `${v.title ?? 'Default'} (variantId ${v.variantId})`)
+            .join(
+              ', ',
+            )}. Call again with the variantId of the one the merchant named; ask which only if they didn't say.`,
         };
+      } else {
+        row = ofProduct[0];
       }
-      row = ofProduct[0];
     }
     if (!row) {
       return {
@@ -271,6 +296,79 @@ export async function resolveLines(
     lines.push({ kind: 'custom', name, quantity, unitPrice: price });
   }
   return { lines };
+}
+
+/** Characters that differ between two ids of the same length. */
+const distance = (a: string, b: string) => {
+  if (a.length !== b.length) return Infinity;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d++;
+  return d;
+};
+
+/**
+ * Ids are random, so one that's a character or two from a real id of this
+ * store's products is that id mistyped, not another record: two real ids
+ * that close don't happen. Only ids that match nothing are looked at, and
+ * only a single near match is taken.
+ */
+async function correctMistypedIds(
+  database: db,
+  scope: { companyId: string; storeId: string },
+  wanted: { id: string | null }[],
+) {
+  if (!wanted.some((w) => w.id)) return;
+  const known = await database
+    .select({
+      variantId: productVariants.id,
+      productId: productVariants.productId,
+    })
+    .from(productVariants)
+    .innerJoin(products, eq(products.id, productVariants.productId))
+    .where(
+      and(
+        eq(productVariants.companyId, scope.companyId),
+        eq(products.storeId, scope.storeId),
+        isNull(productVariants.deletedAt),
+        isNull(products.deletedAt),
+      ),
+    )
+    .execute();
+  const all = [...new Set(known.flatMap((k) => [k.variantId, k.productId]))];
+  const exists = new Set(all);
+  for (const w of wanted) {
+    if (!w.id || exists.has(w.id)) continue;
+    const near = all.filter((id) => distance(id, w.id!.toLowerCase()) <= 2);
+    if (near.length === 1) w.id = near[0];
+  }
+}
+
+const words = (s: string) =>
+  s
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+
+/**
+ * The variant the merchant named among a product's: the same title, else
+ * the only one whose title holds every word they said ("green small" for
+ * "S / Green" doesn't match; "Queen" for "Queen" does).
+ */
+function pickVariant<T extends { title: string | null }>(
+  variants: T[],
+  name: string,
+): T | null {
+  const want = words(name);
+  if (!want.length) return null;
+  const exact = variants.filter(
+    (v) => words(v.title ?? '').join(' ') === want.join(' '),
+  );
+  if (exact.length === 1) return exact[0];
+  const holding = variants.filter((v) => {
+    const have = words(v.title ?? '');
+    return want.every((w) => have.includes(w));
+  });
+  return holding.length === 1 ? holding[0] : null;
 }
 
 export const lineLabel = (l: Line) =>

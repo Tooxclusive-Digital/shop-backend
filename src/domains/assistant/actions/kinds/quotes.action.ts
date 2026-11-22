@@ -10,6 +10,7 @@ import { QuoteService } from 'src/domains/commerce/quote/quote.service';
 import { ProductsService } from 'src/domains/catalog/services/products.service';
 import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
 import { pickLocation } from './locations';
+import { samePrefix } from './orders-shared';
 import {
   ACTION_TOOL_PERMISSIONS,
   ActionActor,
@@ -270,8 +271,15 @@ export class ConvertQuoteAction implements ActionKind {
     const exact = found.filter(
       (q) => q.id === ref || q.quoteNumber?.toLowerCase() === ref.toLowerCase(),
     );
+    const byNumber = found.filter((q) =>
+      samePrefix(ref, q.quoteNumber ?? '', ['quote', 'quotes', 'rfq', 'no']),
+    );
     const quote =
-      exact.length === 1 ? exact[0] : found.length === 1 ? found[0] : null;
+      exact.length === 1
+        ? exact[0]
+        : !isUuid(ref) && byNumber.length === 1
+          ? byNumber[0]
+          : null;
     if (!quote) {
       return {
         error: `No quote "${ref}" in this store${found.length > 1 ? ' (that number matches more than one: use the full number)' : ''}. Look quotes up with get_quotes.`,

@@ -117,6 +117,143 @@ export class AssistantToolsService {
     return planHasFeature(sub.plan?.name, feature);
   }
 
+  /**
+   * Products with options get their variants listed (id, title, SKU, price),
+   * so an order, quote or price change can name "Queen" by its variantId.
+   * The product list has none of them.
+   */
+  private async withVariants(companyId: string, rows: unknown) {
+    type Item = { id?: string; variantCount?: number } & Record<
+      string,
+      unknown
+    >;
+    const items: Item[] | undefined = Array.isArray(rows)
+      ? (rows as Item[])
+      : ((rows as { items?: Item[] } | null)?.items ?? undefined);
+    if (!items?.length) return rows;
+    const ids = items
+      .filter((i) => i.id && Number(i.variantCount ?? 0) > 1)
+      .map((i) => String(i.id));
+    if (!ids.length) return rows;
+    const variants = (await this.business.variantsOf(companyId, ids)) ?? [];
+    const byProduct = new Map<string, unknown[]>();
+    for (const v of variants) {
+      const list = byProduct.get(v.productId) ?? [];
+      if (list.length < 30) {
+        list.push({
+          variantId: v.variantId,
+          title: v.title,
+          sku: v.sku,
+          price: v.price,
+          ...(v.salePrice ? { salePrice: v.salePrice } : {}),
+        });
+      }
+      byProduct.set(v.productId, list);
+    }
+    const withThem = items.map((i) =>
+      i.id && byProduct.has(String(i.id))
+        ? { ...i, variants: byProduct.get(String(i.id)) }
+        : i,
+    );
+    return Array.isArray(rows)
+      ? withThem
+      : { ...(rows as object), items: withThem };
+  }
+
+  /**
+   * Stock per variant at each of the store's locations (or the one named),
+   * as the Inventory page shows each location. The overview reads one
+   * location at a time and defaults to the warehouse, so stock held only at
+   * a shop was invisible before. A search with the size or colour in it
+   * ("Oak king bed in Queen") finds nothing as typed: it's tried again by
+   * the product's name and narrowed to the variant asked for, so an item is
+   * never reported missing because of how it was asked.
+   */
+  private async stockBySku(args: Record<string, unknown>, scope: ToolScope) {
+    const limit = Math.min(Number(args.limit) || 20, 50);
+    const all =
+      (await this.business.stockLocations(scope.companyId, scope.storeId)) ??
+      [];
+    const want =
+      typeof args.location === 'string'
+        ? args.location.trim().toLowerCase()
+        : '';
+    const locations = want
+      ? all.filter(
+          (l) =>
+            l.id === want ||
+            l.name.toLowerCase().includes(want) ||
+            want.includes(l.name.toLowerCase()),
+        )
+      : all;
+    if (want && !locations.length) {
+      return {
+        error: `No location "${String(args.location)}". This store's are: ${all.map((l) => l.name).join(', ')}.`,
+      };
+    }
+    type StockRow = { variantTitle?: string | null; sku?: string | null };
+    const lookup = async (search: string): Promise<StockRow[]> => {
+      // No locations known: the overview's own default, as before.
+      const targets = locations.length ? locations : [null];
+      const per = await Promise.all(
+        targets.map((l) =>
+          this.inventoryStock.getInventoryOverview(scope.companyId, {
+            storeId: scope.storeId,
+            ...(l ? { locationId: l.id } : {}),
+            search: search || undefined,
+            limit,
+          }),
+        ),
+      );
+      return per.flat() as StockRow[];
+    };
+
+    const search = typeof args.search === 'string' ? args.search.trim() : '';
+    let rows = await lookup(search);
+    let note: string | undefined;
+    if (!rows.length && search) {
+      const words = search.split(/\s+/);
+      const filler = new Set([
+        'in',
+        'the',
+        'size',
+        'colour',
+        'color',
+        'of',
+        'a',
+        '-',
+        '/',
+      ]);
+      for (let n = words.length - 1; n >= 1 && !rows.length; n--) {
+        const name = words.slice(0, n).join(' ');
+        const found = await lookup(name);
+        if (!found.length) continue;
+        const rest = words
+          .slice(n)
+          .map((w) => w.toLowerCase())
+          .filter((w) => !filler.has(w));
+        const narrowed = rest.length
+          ? found.filter((r) =>
+              rest.some((w) =>
+                `${r.variantTitle ?? ''} ${r.sku ?? ''}`
+                  .toLowerCase()
+                  .includes(w),
+              ),
+            )
+          : found;
+        rows = narrowed.length ? narrowed : found;
+        note = narrowed.length
+          ? `Nothing matched "${search}" as typed; found by the product's name "${name}"${rest.length ? `, narrowed to ${rest.join(' ')}` : ''}.`
+          : `Nothing matched "${search}" as typed; these are all of "${name}"'s variants.`;
+      }
+    }
+    return {
+      locations: locations.map((l) => l.name),
+      ...(note ? { note } : {}),
+      rows,
+    };
+  }
+
   private async runReport(args: Record<string, unknown>, scope: ToolScope) {
     const definition = findReport(String(args.report ?? ''));
     if (!definition || definition.available === false) {
@@ -651,7 +788,7 @@ export class AssistantToolsService {
           limit,
         });
 
-        return rows;
+        return this.withVariants(scope.companyId, rows);
       }
 
       case 'get_product_status_counts': {
@@ -660,14 +797,8 @@ export class AssistantToolsService {
         });
       }
 
-      case 'get_stock_by_sku': {
-        const limit = Math.min(Number(args.limit) || 20, 50);
-        return this.inventoryStock.getInventoryOverview(scope.companyId, {
-          storeId: scope.storeId,
-          search: args.search ? String(args.search) : undefined,
-          limit,
-        });
-      }
+      case 'get_stock_by_sku':
+        return this.stockBySku(args, scope);
 
       case 'run_report':
         return this.runReport(args, scope);

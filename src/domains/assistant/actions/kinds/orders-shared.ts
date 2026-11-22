@@ -7,7 +7,7 @@ import {
   payments,
 } from 'src/infrastructure/drizzle/schema';
 import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
-import { ActionScope, isUuid, money } from '../action.types';
+import { ADMIN_WEB_AGENT, ActionScope, isUuid, money } from '../action.types';
 
 /** As the Orders page labels them (status-variants.ts in the admin). */
 export const ORDER_STATUS_LABEL: Record<string, string> = {
@@ -35,6 +35,19 @@ export type OrderRow = {
   originInventoryLocationId: string | null;
   customerName: string | null;
 };
+
+const letters = (s: string) => s.replace(/[^a-z]/gi, '').toLowerCase();
+const ORDER_WORDS = ['order', 'orders', 'no'];
+
+/**
+ * Whether a number as given can be this record's: "208", "#208", "order
+ * 208" or its own prefix ("ORD-208"), never another kind's ("QT-000208"
+ * is a quote, not ORD-000208).
+ */
+export function samePrefix(ref: string, number: string, words: string[]) {
+  const given = letters(ref);
+  return !given || given === letters(number) || words.includes(given);
+}
 
 /**
  * Orders by id or by number ("ORD-000208", "000208" or "208"), in this
@@ -106,6 +119,7 @@ export async function findOrders(
         r.orderNumber.toLowerCase() === lower ||
         (!isUuid(ref) &&
           d &&
+          samePrefix(ref, r.orderNumber, ORDER_WORDS) &&
           r.orderNumber.replace(/\D/g, '').replace(/^0+/, '') === d),
     );
     // A bare number can match two prefixes (ORD-000208, SC-000208): take
@@ -142,7 +156,7 @@ export async function canActOnOrder(
   try {
     await locationAccess.assertCanActAt(
       { id: scope.userId, permissions: scope.permissions },
-      undefined,
+      ADMIN_WEB_AGENT,
       order.originInventoryLocationId,
     );
     return true;

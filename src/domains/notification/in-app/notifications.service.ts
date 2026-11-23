@@ -201,15 +201,29 @@ export class NotificationsService {
     );
   }
 
+  /**
+   * The store the person is working in: its notifications and those that
+   * belong to no store (a wallet payout, a message to them alone). Without
+   * a store, every store they can see, as the app still asks. Tyler,
+   * 2026-11-23: in Greysteed the bell kept showing what was going on in
+   * Serene.
+   */
+  private inStore(storeId: string | undefined) {
+    return storeId
+      ? or(isNull(notifications.storeId), eq(notifications.storeId, storeId))
+      : undefined;
+  }
+
   // ── List ─────────────────────────────────────────────────────────────────
 
   async list(params: {
     companyId: string;
     userId: string;
+    storeId?: string;
     limit?: number;
     offset?: number;
   }) {
-    const { companyId, userId, limit = 20, offset = 0 } = params;
+    const { companyId, userId, storeId, limit = 20, offset = 0 } = params;
     const audience = await this.audienceOf(userId);
 
     return this.cache.getOrSetVersioned(
@@ -219,6 +233,7 @@ export class NotificationsService {
         'list',
         `user:${userId}`,
         `audience:${audience.key}`,
+        `store:${storeId ?? 'all'}`,
         `limit:${limit}`,
         `offset:${offset}`,
       ],
@@ -230,6 +245,7 @@ export class NotificationsService {
             and(
               eq(notifications.companyId, companyId),
               this.visibleTo(userId, audience),
+              this.inStore(storeId),
             ),
           )
           .orderBy(desc(notifications.createdAt))
@@ -242,8 +258,12 @@ export class NotificationsService {
 
   // ── Unread count ─────────────────────────────────────────────────────────
 
-  async unreadCount(params: { companyId: string; userId: string }) {
-    const { companyId, userId } = params;
+  async unreadCount(params: {
+    companyId: string;
+    userId: string;
+    storeId?: string;
+  }) {
+    const { companyId, userId, storeId } = params;
     const audience = await this.audienceOf(userId);
 
     return this.cache.getOrSetVersioned(
@@ -253,6 +273,7 @@ export class NotificationsService {
         'unread-count',
         `user:${userId}`,
         `audience:${audience.key}`,
+        `store:${storeId ?? 'all'}`,
       ],
       async () => {
         const [result] = await this.db
@@ -262,6 +283,7 @@ export class NotificationsService {
             and(
               eq(notifications.companyId, companyId),
               this.visibleTo(userId, audience),
+              this.inStore(storeId),
               isNull(notifications.readAt),
             ),
           )
@@ -294,8 +316,12 @@ export class NotificationsService {
 
   // ── Mark all as read ──────────────────────────────────────────────────────
 
-  async markAllAsRead(params: { companyId: string; userId: string }) {
-    const { companyId, userId } = params;
+  async markAllAsRead(params: {
+    companyId: string;
+    userId: string;
+    storeId?: string;
+  }) {
+    const { companyId, userId, storeId } = params;
     // Only what this person can see: read state is shared, so marking
     // another store's notifications would clear them for its own staff.
     const audience = await this.audienceOf(userId);
@@ -307,6 +333,8 @@ export class NotificationsService {
         and(
           eq(notifications.companyId, companyId),
           this.visibleTo(userId, audience),
+          // "Mark all as read" in one store leaves the others' unread.
+          this.inStore(storeId),
           isNull(notifications.readAt),
         ),
       )

@@ -287,6 +287,28 @@ describe('who a company-wide notification reaches', () => {
       ).resolves.toEqual({ count: 2 });
     });
 
+    // In Greysteed, the bell showed what was going on in Serene (Tyler,
+    // 2026-11-23): in one store it holds that store's and the storeless.
+    it('in one store, shows that store and what belongs to no store', async () => {
+      const inStore = async (storeId: string) =>
+        (await notifications.list({ companyId, userId: ids.owner, storeId }))
+          .map((n) => n.title)
+          .sort();
+      expect(await inStore(abuja)).toEqual(['paymentAbuja', 'payout']);
+      expect(await inStore(lagos)).toEqual([
+        'dispatchLagos',
+        'payout',
+        'quoteLagos',
+      ]);
+      await expect(
+        notifications.unreadCount({
+          companyId,
+          userId: ids.owner,
+          storeId: abuja,
+        }),
+      ).resolves.toEqual({ count: 2 });
+    });
+
     it("mark all as read leaves other stores' notifications unread", async () => {
       await notifications.markAllAsRead({ companyId, userId: ids.salesLagos });
       await expect(
@@ -296,6 +318,26 @@ describe('who a company-wide notification reaches', () => {
       await expect(
         notifications.unreadCount({ companyId, userId: ids.owner }),
       ).resolves.toEqual({ count: 2 });
+    });
+
+    it('mark all as read in one store leaves the other store unread', async () => {
+      // After Amaka's: the owner still has the Abuja payment and the Lagos
+      // dispatch unread.
+      await notifications.markAllAsRead({
+        companyId,
+        userId: ids.owner,
+        storeId: abuja,
+      });
+      await expect(
+        notifications.unreadCount({
+          companyId,
+          userId: ids.owner,
+          storeId: lagos,
+        }),
+      ).resolves.toEqual({ count: 1 });
+      await expect(
+        notifications.unreadCount({ companyId, userId: ids.owner }),
+      ).resolves.toEqual({ count: 1 });
     });
 
     it('tells the live toast who it is for', () => {

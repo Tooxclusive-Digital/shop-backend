@@ -23,6 +23,15 @@ import { AnnouncementsService } from 'src/domains/platform/services/announcement
 import { RealtimeNotificationsService } from 'src/domains/notification/realtime/realtime-notifications.service';
 import { PusherAuthDto } from './dto/pusher-auth.dto';
 
+/**
+ * The bell's store (the admin sends the one selected). Anything that isn't
+ * a store id means every store, as before: it only ever narrows what the
+ * person can already see.
+ */
+function storeIdOrNone(storeId: string | undefined): string | undefined {
+  return storeId && /^[0-9a-f-]{36}$/i.test(storeId) ? storeId : undefined;
+}
+
 @Controller('notifications')
 @UseGuards(JwtAuthGuard)
 export class NotificationsController extends BaseController {
@@ -64,20 +73,26 @@ export class NotificationsController extends BaseController {
     @CurrentUser() user: User,
     @Query('limit') limit?: string,
     @Query('offset') offset?: string,
+    @Query('storeId') storeId?: string,
   ) {
     return this.notifications.list({
       companyId: user.companyId,
       userId: user.id,
+      storeId: storeIdOrNone(storeId),
       limit: Number(limit ?? 20),
       offset: Number(offset ?? 0),
     });
   }
 
   @Get('unread-count')
-  async unreadCount(@CurrentUser() user: User) {
+  async unreadCount(
+    @CurrentUser() user: User,
+    @Query('storeId') storeId?: string,
+  ) {
     return this.notifications.unreadCount({
       companyId: user.companyId,
       userId: user.id,
+      storeId: storeIdOrNone(storeId),
     });
   }
 
@@ -90,10 +105,14 @@ export class NotificationsController extends BaseController {
   }
 
   @Patch('read-all')
-  async markAllAsRead(@CurrentUser() user: User) {
+  async markAllAsRead(
+    @CurrentUser() user: User,
+    @Query('storeId') storeId?: string,
+  ) {
     return this.notifications.markAllAsRead({
       companyId: user.companyId,
       userId: user.id,
+      storeId: storeIdOrNone(storeId),
     });
   }
 

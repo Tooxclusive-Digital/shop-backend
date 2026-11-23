@@ -8,6 +8,7 @@ import { StorefrontOverrideService } from './services/storefront-override.servic
 import { BaseThemeAdminService } from './services/base-theme-admin.service';
 import { StorefrontRevalidateService } from './services/storefront-revalidate.service';
 import { StorefrontPreviewTokenService } from './services/storefront-preview-token.service';
+import { AnnouncementResultsService } from './services/announcement-results.service';
 
 @Module({
   imports: [
@@ -26,8 +27,10 @@ import { StorefrontPreviewTokenService } from './services/storefront-preview-tok
     BaseThemeAdminService,
     StorefrontRevalidateService,
     StorefrontPreviewTokenService,
+    AnnouncementResultsService,
   ],
   exports: [
+    AnnouncementResultsService,
     StorefrontConfigService,
     StorefrontOverrideService,
     BaseThemeAdminService,

@@ -22,6 +22,7 @@ import { StorefrontConfigService } from 'src/domains/storefront-config/services/
 import { BaseThemeAdminService } from 'src/domains/storefront-config/services/base-theme-admin.service';
 import { StorefrontOverrideService } from 'src/domains/storefront-config/services/storefront-override.service';
 import { StorefrontPreviewTokenService } from 'src/domains/storefront-config/services/storefront-preview-token.service';
+import { AnnouncementResultsService } from 'src/domains/storefront-config/services/announcement-results.service';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 
@@ -33,6 +34,7 @@ export class StorefrontConfigController extends BaseController {
     private readonly overrides: StorefrontOverrideService,
     private readonly admin: BaseThemeAdminService,
     private readonly previewTokens: StorefrontPreviewTokenService,
+    private readonly announcementResults: AnnouncementResultsService,
   ) {
     super();
   }
@@ -200,5 +202,15 @@ export class StorefrontConfigController extends BaseController {
     @Param('storeId') storeId: string,
   ) {
     return this.overrides.getStorefrontOverrideStatus(user.companyId, storeId);
+  }
+
+  /** Views, clicks, code copies and code uses for each announcement. */
+  @Get('admin/stores/:storeId/announcements/results')
+  @SetMetadata('permissions', ['stores.read'])
+  async getAnnouncementResults(
+    @CurrentUser() user: User,
+    @Param('storeId') storeId: string,
+  ) {
+    return this.announcementResults.results(user.companyId, storeId);
   }
 }

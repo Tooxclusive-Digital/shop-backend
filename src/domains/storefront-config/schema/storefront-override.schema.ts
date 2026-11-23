@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AnnouncementsSchema } from './announcements.schema';
 
 export const PaymentMethods = [
   'visa',
@@ -108,6 +109,11 @@ export const StorefrontOverridesV1Schema = z
         pricing: z.record(z.unknown()).optional(),
         product: z.record(z.unknown()).optional(),
         account: z.record(z.unknown()).optional(),
+
+        // Offer and email popups and top bar messages, with dates
+        // (announcements.schema.ts). The customiser always sends the
+        // whole list, and arrays replace on merge.
+        announcements: AnnouncementsSchema.optional(),
       })
       .strict()
       .optional(),

@@ -34,7 +34,7 @@ import {
 type QuoteParams = {
   customerId: string;
   customerName: string;
-  customerEmail: string;
+  customerEmail: string | null;
   lines: Line[];
   currency: string;
 };
@@ -43,8 +43,9 @@ type QuoteParams = {
  * A quote for a customer: the items and quantities, and one-off lines.
  * Made as the New quote page makes it (QuoteService.create with the
  * admin's meta): status New, prices from the catalogue, to be priced,
- * sent or converted from its page. The customer needs an email: quotes go
- * by email. Undo removes the quote again while it's still New.
+ * sent or converted from its page. The customer doesn't need an email;
+ * one is asked for only when the quote is emailed. Undo removes the quote
+ * again while it's still New.
  */
 @Injectable()
 export class CreateQuoteAction implements ActionKind {
@@ -76,12 +77,7 @@ export class CreateQuoteAction implements ActionKind {
       String(args.customerId),
     );
     if (!customer) return { error: "That customer isn't in this store." };
-    const email = customer.billingEmail;
-    if (!email) {
-      return {
-        error: `${customer.displayName} has no email, and quotes are sent by email. Ask for it and add it to them first.`,
-      };
-    }
+    const email = customer.billingEmail?.trim() || null;
 
     const resolved = await resolveLines(
       this.db,
@@ -113,7 +109,7 @@ export class CreateQuoteAction implements ActionKind {
         currency,
       } satisfies QuoteParams,
       preview: {
-        summary: `${money(subtotal, currency)} at list prices · to ${email}`,
+        summary: `${money(subtotal, currency)} at list prices${email ? ` · to ${email}` : ''}`,
         rows: [
           { label: 'Customer', before: '—', after: customer.displayName },
           ...rows,

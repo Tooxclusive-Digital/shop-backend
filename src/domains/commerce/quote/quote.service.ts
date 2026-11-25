@@ -380,8 +380,17 @@ export class QuoteService {
       throw new BadRequestException('At least one quote item is required.');
     }
 
-    if (customerId) {
-      await this.findLinkableCustomer(companyId, storeId, customerId);
+    const linked = customerId
+      ? await this.findLinkableCustomer(companyId, storeId, customerId)
+      : null;
+
+    // No email is fine: a customer doesn't need one. A linked customer's
+    // own email fills the gap. The quote still has to be for someone.
+    const email = customerEmail?.trim() || linked?.billingEmail?.trim() || null;
+    if (!customerId && !customerName?.trim() && !email) {
+      throw new BadRequestException(
+        'Who is the quote for? Pick a customer or add their name.',
+      );
     }
 
     // A custom line (no product or variant) made by staff keeps the price
@@ -432,7 +441,7 @@ export class QuoteService {
           storeId,
           quoteNumber,
           customerId,
-          customerEmail,
+          customerEmail: email,
           customerNote,
           customerName,
           paymentTerms,
@@ -597,7 +606,8 @@ export class QuoteService {
         fromName: store?.name || 'Quote Request',
         storeName: store?.name,
         quoteId: created.id,
-        customerEmail: created.customerEmail,
+        // A storefront request always has one; its form requires it.
+        customerEmail: created.customerEmail ?? '',
         customerNote: created.customerNote ?? null,
         items: items.map((it, index) => ({
           name: lineNames[index] ?? it.name,

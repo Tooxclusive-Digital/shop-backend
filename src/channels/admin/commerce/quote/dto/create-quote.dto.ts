@@ -10,7 +10,7 @@ import {
   ValidateNested,
   IsObject,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 
 class CreateQuoteItemDto {
   @IsOptional()
@@ -56,13 +56,19 @@ export class CreateQuoteDto {
   storeId: string;
 
   // Optional link to an existing customer record — independent of the
-  // free-text fields below, which stay required/authoritative regardless.
+  // free-text fields below, which stay authoritative regardless.
   @IsOptional()
   @IsUUID()
   customerId?: string;
 
+  // Optional: a customer doesn't need an email. A blank field counts as
+  // none rather than an invalid address.
+  @Transform(({ value }) =>
+    typeof value === 'string' && !value.trim() ? undefined : value,
+  )
+  @IsOptional()
   @IsEmail()
-  customerEmail: string;
+  customerEmail?: string;
 
   @IsOptional()
   @IsString()

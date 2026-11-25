@@ -64,6 +64,7 @@ import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.servic
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { RecordOrderPaymentInput } from './input/record-order-payment.type';
 import { SetOrderDeliveryInput } from './input/set-order-delivery.type';
 import {
@@ -124,6 +125,7 @@ export class OrdersService {
     private readonly audit: AuditLogService,
     private readonly invoiceService: InvoiceService,
     private readonly events: DomainEvents,
+    private readonly companySettings: CompanySettingsService,
   ) {}
 
   // -----------------------
@@ -1083,9 +1085,12 @@ export class OrdersService {
       );
     }
 
-    // Free-Pro: record directly against the order, no invoice
     const [order] = await this.db
-      .select({ currency: orders.currency })
+      .select({
+        currency: orders.currency,
+        status: orders.status,
+        storeId: orders.storeId,
+      })
       .from(orders)
       .where(and(eq(orders.id, orderId), eq(orders.companyId, companyId)))
       .limit(1)
@@ -1093,11 +1098,53 @@ export class OrdersService {
 
     if (!order) throw new NotFoundException('Order not found');
 
-    // TODO: for pending_whatsapp orders, this is where an automated
-    // payment-link generation flow would plug in instead of (or ahead of)
-    // manual recording — e.g. generating a Paystack payment link and
-    // sending it back to the merchant/customer. For now merchants confirm
-    // payment manually via this same endpoint, same as any other order.
+    // A WhatsApp checkout order has no invoice: checkout makes none while
+    // nothing is paid. Where invoicing is on (always on Enterprise) the
+    // invoice is the record of payment, so it's made and issued now, then
+    // paid, as card checkout does at payment time. Enterprise's order page
+    // only takes payment against an invoice, so without this its WhatsApp
+    // orders could never be marked paid.
+    if (
+      !inv &&
+      order.status === 'pending_whatsapp' &&
+      (await this.companySettings.isPluginEnabled(companyId, 'invoicing'))
+    ) {
+      const issued = await this.db.transaction(async (tx) => {
+        const draft = await this.invoiceService.createDraftFromOrder(
+          {
+            orderId,
+            storeId: order.storeId ?? null,
+            currency: order.currency,
+            type: 'invoice',
+          } as any,
+          companyId,
+          { tx },
+        );
+        return this.invoiceService.issueInvoice(
+          draft.id,
+          {},
+          companyId,
+          userId,
+          { tx },
+          { autoSyncZoho: false },
+        );
+      });
+
+      return this.paymentService.recordInvoicePayment(
+        {
+          invoiceId: issued.id,
+          amount: dto.amount,
+          currency: issued.currency ?? order.currency,
+          method: dto.method,
+          reference: dto.reference,
+          creditExtra: dto.creditExtra,
+        },
+        companyId,
+        userId,
+      );
+    }
+
+    // Free-Pro: record directly against the order, no invoice.
     return this.paymentService.recordOrderPayment(
       {
         orderId,

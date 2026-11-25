@@ -17,7 +17,8 @@ export type CreateQuoteItemInput = {
 export type CreateQuoteInput = {
   storeId: string;
   customerId?: string;
-  customerEmail: string;
+  /** Optional: a customer doesn't need an email. */
+  customerEmail?: string | null;
   customerNote?: string;
   customerName?: string;
   paymentTerms?: string;

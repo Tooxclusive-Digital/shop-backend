@@ -33,7 +33,7 @@ import { lineName } from './deal-line-name';
 import { addDays, lagosToday } from './follow-up-rules';
 
 export type DealQuoteInput = {
-  /** Needed when the customer has no email on file: quotes go by email. */
+  /** Used over the customer's own email when given; neither is needed. */
   customerEmail?: string | null;
   customerName?: string | null;
   paymentTerms?: string | null;
@@ -64,7 +64,7 @@ type QuoteRow = {
   quoteNumber: string | null;
   storeId: string;
   customerId: string | null;
-  customerEmail: string;
+  customerEmail: string | null;
   customerName: string | null;
   meta: Record<string, unknown> | null;
   dealId: string | null;
@@ -120,12 +120,9 @@ export class DealQuotesService {
       .where(eq(customers.id, deal.customerId))
       .limit(1)
       .execute();
-    const email = input.customerEmail?.trim() || customer?.email?.trim();
-    if (!email) {
-      throw new BadRequestException(
-        "Add the customer's email: quotes are sent by email",
-      );
-    }
+    // Optional: a customer doesn't need an email.
+    const email =
+      input.customerEmail?.trim() || customer?.email?.trim() || null;
 
     const lines = (await this.db
       .select()
@@ -551,7 +548,10 @@ export class DealQuotesService {
           ? { customerId: quote.customerId }
           : {
               customer: {
-                name: quote.customerName?.trim() || quote.customerEmail,
+                name:
+                  quote.customerName?.trim() ||
+                  quote.customerEmail ||
+                  'Customer',
                 email: quote.customerEmail,
               },
             }),
@@ -598,13 +598,15 @@ export class DealQuotesService {
   /** The quote's customer, or with none linked, whoever has its email. */
   private async quoteCustomerIds(quote: QuoteRow): Promise<string[]> {
     if (quote.customerId) return [quote.customerId];
+    const email = quote.customerEmail?.trim().toLowerCase();
+    if (!email) return [];
     const rows = (await this.db
       .select({ id: customers.id })
       .from(customers)
       .where(
         and(
           eq(customers.storeId, quote.storeId),
-          sql`lower(${customers.billingEmail}) = ${quote.customerEmail.trim().toLowerCase()}`,
+          sql`lower(${customers.billingEmail}) = ${email}`,
         ),
       )
       .execute()) as { id: string }[];

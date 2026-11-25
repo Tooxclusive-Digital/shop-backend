@@ -37,16 +37,19 @@ export const quoteRequests = pgTable(
     status: text('status').notNull().default('new'),
 
     // Optional link to a real customer record — independent of the
-    // free-text fields below, which stay required/authoritative for the
-    // quote PDF/notification regardless of whether a customer is linked.
+    // free-text fields below, which stay authoritative for the quote
+    // PDF/notification regardless of whether a customer is linked.
     // Quotes are often a first touchpoint before any customer record
     // exists, so this is deliberately optional, not a replacement.
     customerId: uuid('customer_id').references(() => customers.id, {
       onDelete: 'set null',
     }),
 
-    // Customer input
-    customerEmail: text('customer_email').notNull(),
+    // Customer input. The email is optional: a customer doesn't need one
+    // (a walk-in, a WhatsApp or phone customer), so a quote staff make can
+    // go without. A storefront request still asks for it, since that's
+    // the only way back to the shopper.
+    customerEmail: text('customer_email'),
     customerNote: text('customer_note'),
     customerName: text('customer_name'),
 

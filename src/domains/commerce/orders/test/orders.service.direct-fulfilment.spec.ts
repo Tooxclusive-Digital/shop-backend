@@ -69,6 +69,7 @@ describe('OrdersService direct fulfilment', () => {
       {} as never, // audit
       {} as never, // invoices
       { emit: jest.fn() } as never, // events
+      {} as never, // companySettings
     );
     const reserve = jest.fn().mockResolvedValue(undefined);
     (svc as any).reserveForDirectFulfilmentInTx = reserve;

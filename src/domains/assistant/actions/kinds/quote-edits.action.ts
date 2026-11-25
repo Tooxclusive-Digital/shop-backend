@@ -36,7 +36,7 @@ type QuoteRow = {
   status: string;
   customerId: string | null;
   customerName: string | null;
-  customerEmail: string;
+  customerEmail: string | null;
   currency: string;
   totalMinor: number;
   subtotalMinor: number;

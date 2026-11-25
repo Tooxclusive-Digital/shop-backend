@@ -95,6 +95,7 @@ describe('OrdersService delivery', () => {
       {} as never, // audit
       {} as never, // invoices
       { emit: jest.fn() } as never, // events
+      {} as never, // companySettings
     );
 
     return { svc, updates, events };

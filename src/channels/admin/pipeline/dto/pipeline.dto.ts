@@ -777,7 +777,7 @@ export class AttachDealQuoteDto {
 }
 
 export class CreateDealQuoteDto {
-  /** Needed when the customer has no email on file. */
+  /** Used over the customer's own email when given; neither is needed. */
   @IsOptional()
   @IsEmail()
   customerEmail?: string;

@@ -37,8 +37,7 @@ import {
 
 const OWNER = 'owner';
 const LIVE_STAGES = ['open', 'on_hold'] as const;
-const UUID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export type StaffInput = {
@@ -136,7 +135,10 @@ export class CentahrStaffService {
       })
       .from(companyRoles)
       .where(
-        and(eq(companyRoles.companyId, companyId), ne(companyRoles.name, OWNER)),
+        and(
+          eq(companyRoles.companyId, companyId),
+          ne(companyRoles.name, OWNER),
+        ),
       )
       .orderBy(asc(companyRoles.createdAt))
       .execute();
@@ -365,7 +367,11 @@ export class CentahrStaffService {
 
     const next: Partial<typeof users.$inferInsert> = {};
     if (change.role !== undefined) {
-      next.companyRoleId = await this.roleId(this.db, conn.companyId, change.role);
+      next.companyRoleId = await this.roleId(
+        this.db,
+        conn.companyId,
+        change.role,
+      );
     }
     if (change.firstName !== undefined) {
       next.firstName = change.firstName.trim() || null;
@@ -464,7 +470,11 @@ export class CentahrStaffService {
   async offboard(
     conn: CentahrConnection,
     userId: string,
-    input: { handoverToUserId?: string | null; reason?: string; effectiveAt?: string },
+    input: {
+      handoverToUserId?: string | null;
+      reason?: string;
+      effectiveAt?: string;
+    },
   ) {
     const leaver = await this.member(this.db, conn.companyId, userId);
     if (leaver.roleName === OWNER) throw ownerProtected();
@@ -576,7 +586,9 @@ export class CentahrStaffService {
         openDeals: to ? open.length : 0,
         openFollowUps: movedFollowUps.length,
         handedTo:
-          to && moved ? { userId: to.id, name: names.get(to.id) ?? to.email } : null,
+          to && moved
+            ? { userId: to.id, name: names.get(to.id) ?? to.email }
+            : null,
       };
     });
 
@@ -605,7 +617,10 @@ export class CentahrStaffService {
         (result.handedTo
           ? `; ${result.openDeals} deals and ${result.openFollowUps} follow-ups handed to ${result.handedTo.name}`
           : ''),
-      { reason: input.reason ?? 'left', effectiveAt: input.effectiveAt ?? null },
+      {
+        reason: input.reason ?? 'left',
+        effectiveAt: input.effectiveAt ?? null,
+      },
     );
 
     return {
@@ -732,7 +747,9 @@ export class CentahrStaffService {
       .limit(1)
       .execute();
     if (!role) {
-      throw invalidValue(`"${wanted}" isn't a role in this company on SalesCenta.`);
+      throw invalidValue(
+        `"${wanted}" isn't a role in this company on SalesCenta.`,
+      );
     }
     return role.id as string;
   }
@@ -742,13 +759,17 @@ export class CentahrStaffService {
     const wanted = [...new Set(ids ?? [])];
     if (!wanted.length) return [];
     if (wanted.some((id) => !UUID.test(id))) {
-      throw invalidValue("One of the stores isn't in this company on SalesCenta.");
+      throw invalidValue(
+        "One of the stores isn't in this company on SalesCenta.",
+      );
     }
     const live = new Set(
       (await this.liveStores(tx, companyId)).map((s) => s.id as string),
     );
     if (wanted.some((id) => !live.has(id))) {
-      throw invalidValue("One of the stores isn't in this company on SalesCenta.");
+      throw invalidValue(
+        "One of the stores isn't in this company on SalesCenta.",
+      );
     }
     return wanted;
   }
@@ -795,7 +816,10 @@ export class CentahrStaffService {
     const map = new Map<string, string[]>();
     if (!userIds.length) return map;
     const rows = (await tx
-      .select({ userId: userStoreAccess.userId, storeId: userStoreAccess.storeId })
+      .select({
+        userId: userStoreAccess.userId,
+        storeId: userStoreAccess.storeId,
+      })
       .from(userStoreAccess)
       .innerJoin(stores, eq(stores.id, userStoreAccess.storeId))
       .where(
@@ -846,7 +870,12 @@ export class CentahrStaffService {
 
   private async invite(
     conn: CentahrConnection,
-    p: { email: string; name: string; companyRoleId: string; storeIds: string[] },
+    p: {
+      email: string;
+      name: string;
+      companyRoleId: string;
+      storeIds: string[];
+    },
   ) {
     const [company] = await this.db
       .select({ name: companies.name })

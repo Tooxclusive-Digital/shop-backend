@@ -3,7 +3,11 @@ import { Injectable, Inject } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { stores, userStoreAccess } from 'src/infrastructure/drizzle/schema';
+import {
+  stores,
+  userStoreAccess,
+  users,
+} from 'src/infrastructure/drizzle/schema';
 
 @Injectable()
 export class UserStoreAccessService {
@@ -46,6 +50,12 @@ export class UserStoreAccessService {
       .where(eq(userStoreAccess.userId, userId));
 
     await this.grantAccess(userId, storeIds, grantedBy);
+
+    // Set by hand in SalesCenta: CentaHR asks before changing it.
+    await this.db
+      .update(users)
+      .set({ roleSetByHandAt: new Date() })
+      .where(eq(users.id, userId));
   }
 
   // ----------------------------

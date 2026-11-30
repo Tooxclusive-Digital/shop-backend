@@ -11,7 +11,12 @@ describe('DealQuotesService.connectNewQuote', () => {
   const sales = {
     id: 'amaka',
     companyId: 'co',
-    permissions: ['quotes.create', 'deals.read', 'deals.create', 'deals.update'],
+    permissions: [
+      'quotes.create',
+      'deals.read',
+      'deals.create',
+      'deals.update',
+    ],
   };
   const quote = {
     id: 'q1',

@@ -62,6 +62,17 @@ export const users = pgTable(
       () => inventoryLocations.id,
       { onDelete: 'set null' },
     ),
+
+    // Who this person is in CentaHR (their employee ID), once the company
+    // has connected it (workspace/docs/unification/phase-2-api.md).
+    externalId: varchar('external_id', { length: 100 }),
+
+    // When an admin last changed this person's role or stores in
+    // SalesCenta's own screens. CentaHR asks before changing access set
+    // by hand; its own changes don't set this.
+    roleSetByHandAt: timestamp('role_set_by_hand_at', {
+      withTimezone: true,
+    }),
   },
   (table) => [
     uniqueIndex('uq_users_email').on(table.email),

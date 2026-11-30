@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
@@ -21,6 +22,7 @@ import { User } from 'src/domains/iam/types/user.type';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { QuoteService } from 'src/domains/commerce/quote/quote.service';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { DealAccessService, DealActor, TxOrDb } from './deal-access.service';
 import { DealMovesService } from './deal-moves.service';
 import { syncDealWithQuote } from './deal-value';
@@ -86,6 +88,8 @@ type QuoteRow = {
  */
 @Injectable()
 export class DealQuotesService {
+  private readonly logger = new Logger(DealQuotesService.name);
+
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly access: DealAccessService,
@@ -95,6 +99,7 @@ export class DealQuotesService {
     private readonly deals: DealsService,
     private readonly pipeline: PipelineService,
     private readonly cache: CacheService,
+    private readonly companySettings: CompanySettingsService,
   ) {}
 
   async create(
@@ -573,6 +578,69 @@ export class DealQuotesService {
     const dealId = created.deal.id as string;
     const { movedTo } = await this.attach(actor, dealId, quote.id, user, ip);
     return { dealId, movedTo };
+  }
+
+  /**
+   * A quote staff have just made (the Quotes page, the AI Assistant), put
+   * on a deal so every quote shows in the pipeline (Tyler, 2026-11-30).
+   * It joins the customer's open deal that has no quote yet, the most
+   * recently touched one this person can see; otherwise it opens a new
+   * deal at the first stage of the store's pipeline, owned by them. The
+   * quote page's "Add to deal" and "New deal", done for them.
+   *
+   * Only with Follow-ups on, a pipeline set up, and someone who may add
+   * and change deals. A quote with neither a customer nor an email is
+   * left alone: a deal needs a customer, and a typed name alone would
+   * make a new one every time. Anything that stops it leaves the quote
+   * as it was, with no deal and still addable by hand, so the quote
+   * itself never fails over it.
+   */
+  async connectNewQuote(
+    actor: DealActor,
+    quoteId: string,
+    user?: User,
+    ip?: string,
+  ): Promise<{ dealId: string; opened: boolean } | null> {
+    try {
+      if (
+        !actor.permissions.includes('deals.create') ||
+        !actor.permissions.includes('deals.update')
+      ) {
+        return null;
+      }
+      if (
+        !(await this.companySettings.isPluginEnabled(
+          actor.companyId,
+          'follow_ups',
+        ))
+      ) {
+        return null;
+      }
+      const quote = await this.quoteFor(actor, quoteId);
+      if (quote.dealId) return null;
+      if (!quote.customerId && !quote.customerEmail?.trim()) return null;
+
+      const options = await this.dealOptions(actor, quote.id);
+      const open = options.deals[0];
+      if (open) {
+        await this.attach(actor, open.id, quote.id, user, ip);
+        return { dealId: open.id, opened: false };
+      }
+      if (!options.pipelines.length) return null;
+      const { dealId } = await this.newDealFromQuote(
+        actor,
+        quote.id,
+        {},
+        user,
+        ip,
+      );
+      return { dealId, opened: true };
+    } catch (err: any) {
+      this.logger.warn(
+        `[DealQuotes] quote ${quoteId} was not put on a deal: ${err?.message}`,
+      );
+      return null;
+    }
   }
 
   /** A quote in a store this person works in, or 404. */

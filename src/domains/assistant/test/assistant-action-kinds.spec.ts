@@ -191,6 +191,8 @@ describe('assistant change kinds: refused from the arguments', () => {
       untouchable as any,
       {} as any,
       {} as any,
+      {} as any,
+      {} as any,
     );
     expect(errorOf(await quote.prepare({}, SCOPE))).toContain(
       'Who is the quote for',

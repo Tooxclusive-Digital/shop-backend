@@ -56,10 +56,12 @@ export function errorBody(err: HttpException): {
 } {
   const res = err.getResponse() as any;
   if (res?.error?.code) return res;
+  const raw = typeof res === 'string' ? res : (res?.message ?? err.message);
   return {
     error: {
       code: 'error',
-      message: typeof res === 'string' ? res : (res?.message ?? err.message),
+      // Validation errors come as a list of messages.
+      message: Array.isArray(raw) ? raw.join('; ') : String(raw),
     },
   };
 }

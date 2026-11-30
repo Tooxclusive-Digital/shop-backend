@@ -83,6 +83,41 @@ export class DealNotifier {
     });
   }
 
+  /**
+   * Someone left (CentaHR offboarded them) and their open deals and
+   * follow-ups are now this person's. One message for the lot.
+   */
+  async leaverHandedOver(p: {
+    companyId: string;
+    leaverName: string;
+    dealIds: string[];
+    followUps: number;
+    userId: string;
+  }) {
+    if (!p.dealIds.length && !p.followUps) return;
+    await this.safely(async () => {
+      const list = p.dealIds.length ? await this.deals(p.dealIds) : [];
+      const parts = [
+        list.length
+          ? `${list.length} open deal${list.length === 1 ? '' : 's'}`
+          : null,
+        p.followUps
+          ? `${p.followUps} follow-up${p.followUps === 1 ? '' : 's'}`
+          : null,
+      ].filter(Boolean);
+      await this.notifications.create({
+        companyId: p.companyId,
+        storeId: list[0]?.storeId,
+        userId: p.userId,
+        type: 'added_to_deal',
+        title: `${p.leaverName}'s deals are yours now`,
+        body: `${p.leaverName} has left. Their ${parts.join(' and ')} now belong to you.`,
+        data: list.length === 1 ? { dealId: list[0].id } : {},
+        channel: 'both',
+      });
+    });
+  }
+
   /** A follow-up given to someone else. */
   async followUpAssigned(
     actor: DealActor,

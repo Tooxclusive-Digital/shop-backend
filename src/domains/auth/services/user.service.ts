@@ -139,7 +139,8 @@ export class UserService {
 
     await this.db
       .update(users)
-      .set({ companyRoleId: dto.companyRoleId })
+      // Set by hand in SalesCenta: CentaHR asks before changing it.
+      .set({ companyRoleId: dto.companyRoleId, roleSetByHandAt: new Date() })
       .where(eq(users.id, userId))
       .execute();
 

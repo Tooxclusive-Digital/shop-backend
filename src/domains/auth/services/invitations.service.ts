@@ -132,39 +132,17 @@ export class InvitationsService {
       );
     }
 
-    // -----------------------------
-    // Create invite token (includes name)
-    // -----------------------------
-    const token = this.jwtService.sign({
-      // Only an invitation is accepted by the invite steps (invite-token.ts).
-      purpose: INVITE_PURPOSE,
-      email: dto.email.toLowerCase(),
-      name: dto.name,
+    const { inviteLink, roleLabel } = await this.sendInvite({
       companyId,
+      companyName: company.name,
+      email: dto.email,
+      name: dto.name,
       companyRoleId: roleId,
       storeIds: [...new Set([...(dto.storeIds ?? []), ...locationStoreIds])],
       locationIds: dto.locationIds ?? [],
       homeLocationId: dto.homeLocationId ?? null,
-      invitedBy: user.id, // 👈 add (pass this into inviteUser from the controller's @CurrentUser())
+      invitedBy: user.id,
     });
-
-    const clientUrl = this.configService.get<string>('CLIENT_URL');
-    if (!clientUrl) {
-      throw new Error('CLIENT_URL is not configured');
-    }
-
-    const inviteLink = `${clientUrl}/invite/${token}`;
-
-    const role = await this.permissionsService.getRoleById(roleId);
-    const roleLabel = role.displayName ?? role.name;
-
-    await this.invitationService.sendInvitationEmail(
-      dto.email.toLowerCase(),
-      dto.name,
-      company.name,
-      roleLabel,
-      inviteLink,
-    );
 
     // Inviting someone is granting access to the company's data under a
     // named role — the point at which a new person can act, logged with what
@@ -183,6 +161,57 @@ export class InvitationsService {
     });
 
     return { inviteLink };
+  }
+
+  /**
+   * The invitation email and its link: the token says who they are, the
+   * role, and the stores and locations they get. Also sent when CentaHR
+   * gives someone access (CentahrStaffService), where the account exists
+   * already: accepting it then lets them choose their password.
+   */
+  async sendInvite(p: {
+    companyId: string;
+    companyName: string;
+    email: string;
+    name: string;
+    companyRoleId: string;
+    storeIds: string[];
+    locationIds?: string[];
+    homeLocationId?: string | null;
+    invitedBy: string | null;
+  }) {
+    const email = p.email.trim().toLowerCase();
+    const token = this.jwtService.sign({
+      // Only an invitation is accepted by the invite steps (invite-token.ts).
+      purpose: INVITE_PURPOSE,
+      email,
+      name: p.name,
+      companyId: p.companyId,
+      companyRoleId: p.companyRoleId,
+      storeIds: p.storeIds,
+      locationIds: p.locationIds ?? [],
+      homeLocationId: p.homeLocationId ?? null,
+      ...(p.invitedBy ? { invitedBy: p.invitedBy } : {}),
+    });
+
+    const clientUrl = this.configService.get<string>('CLIENT_URL');
+    if (!clientUrl) {
+      throw new Error('CLIENT_URL is not configured');
+    }
+
+    const inviteLink = `${clientUrl}/invite/${token}`;
+
+    const role = await this.permissionsService.getRoleById(p.companyRoleId);
+    const roleLabel = role.displayName ?? role.name;
+
+    await this.invitationService.sendInvitationEmail(
+      email,
+      p.name,
+      p.companyName,
+      roleLabel,
+      inviteLink,
+    );
+    return { inviteLink, roleLabel };
   }
 
   /**

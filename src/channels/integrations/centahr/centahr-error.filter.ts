@@ -52,9 +52,13 @@ export class CentahrErrorFilter implements ExceptionFilter {
           error: { code: 'connection_revoked', message },
         });
       case 404:
-        return reply.status(404).send({ error: { code: 'not_found', message } });
+        return reply
+          .status(404)
+          .send({ error: { code: 'not_found', message } });
       case 429:
-        return reply.status(429).send({ error: { code: 'rate_limited', message } });
+        return reply
+          .status(429)
+          .send({ error: { code: 'rate_limited', message } });
       default:
         if (status >= 500) {
           this.logger.error(`[CentaHR] ${message}`);

@@ -147,12 +147,8 @@ export class CentahrApiController {
     @Body() dto: CentahrOffboardDto,
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
-    return this.write(
-      conn,
-      key,
-      `POST /staff/${userId}/offboard`,
-      reply,
-      () => this.staffService.offboard(conn, userId, dto),
+    return this.write(conn, key, `POST /staff/${userId}/offboard`, reply, () =>
+      this.staffService.offboard(conn, userId, dto),
     );
   }
 

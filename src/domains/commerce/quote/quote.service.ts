@@ -58,6 +58,32 @@ import { SalesChannel } from './input/sales-channel.type';
 import { DomainEvents } from 'src/infrastructure/events/domain-events';
 import { withDimensions } from './quote-line-dimensions';
 
+/** Long enough for a set's contents; short enough to stay on a page. */
+export const QUOTE_LINE_NOTE_MAX = 2000;
+
+/** A cleared description is no description. */
+export function normaliseLineNote(note: string | null): string | null {
+  if (note === null) return null;
+  const text = note.replace(/\r\n?/g, '\n').trim();
+  return text || null;
+}
+
+/**
+ * "Valid until" is a day, not a moment. Whatever time arrives, keep the
+ * calendar day it names in UTC and store midday, so the date reads the same
+ * in Lagos, London and on the server. Null clears it.
+ */
+export function quoteExpiryDay(value: Date | string | null): Date | null {
+  if (value === null || value === '') return null;
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    throw new BadRequestException('Pick a valid date for "Valid until".');
+  }
+  return new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 12),
+  );
+}
+
 @Injectable()
 export class QuoteService {
   constructor(
@@ -1040,6 +1066,8 @@ export class QuoteService {
       unitPriceMinor?: number;
       taxId?: string | null;
       taxExempt?: boolean;
+      /** The line's description, printed under it on the quote PDF. */
+      note?: string | null;
     }[],
     user?: User,
     ip?: string,
@@ -1098,7 +1126,8 @@ export class QuoteService {
           item.quantity === undefined &&
           item.unitPriceMinor === undefined &&
           item.taxId === undefined &&
-          item.taxExempt === undefined
+          item.taxExempt === undefined &&
+          item.note === undefined
         ) {
           throw new BadRequestException(
             `Nothing to update for item: ${item.itemId}`,
@@ -1110,6 +1139,19 @@ export class QuoteService {
           if (!Number.isFinite(quantity) || quantity <= 0) {
             throw new BadRequestException(
               `Invalid quantity for item: ${item.itemId}`,
+            );
+          }
+        }
+
+        if (item.note !== undefined && item.note !== null) {
+          if (typeof item.note !== 'string') {
+            throw new BadRequestException(
+              `Invalid description for item: ${item.itemId}`,
+            );
+          }
+          if (item.note.length > QUOTE_LINE_NOTE_MAX) {
+            throw new BadRequestException(
+              `Keep a line's description under ${QUOTE_LINE_NOTE_MAX} characters.`,
             );
           }
         }
@@ -1145,6 +1187,9 @@ export class QuoteService {
         }
         if (item.taxExempt !== undefined) {
           patch.taxExempt = Boolean(item.taxExempt);
+        }
+        if (item.note !== undefined) {
+          patch.lineNote = normaliseLineNote(item.note);
         }
 
         await tx
@@ -1586,6 +1631,10 @@ export class QuoteService {
           dto.paymentTerms === undefined
             ? existing.paymentTerms
             : dto.paymentTerms,
+        expiresAt:
+          dto.expiresAt === undefined
+            ? existing.expiresAt
+            : quoteExpiryDay(dto.expiresAt),
         meta: dto.meta ?? existing.meta,
         archivedAt:
           nextStatus === 'archived'

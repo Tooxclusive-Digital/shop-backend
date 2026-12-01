@@ -29,6 +29,7 @@ export type UpdateQuoteInput = {
     | 'konga'
     | 'amazon';
   meta?: Record<string, unknown>;
-  expiresAt?: Date;
+  /** Null clears it. */
+  expiresAt?: Date | null;
   items?: UpdateQuoteItemInput[];
 };

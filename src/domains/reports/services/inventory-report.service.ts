@@ -47,8 +47,10 @@ function sheetNames<T extends { sheetName: string }>(sheets: T[]): T[] {
   const used = new Set<string>();
   return sheets.map((sheet) => {
     const base =
-      sheet.sheetName.replace(/[:\\/?*[\]]/g, ' ').trim().slice(0, 31) ||
-      'Sheet';
+      sheet.sheetName
+        .replace(/[:\\/?*[\]]/g, ' ')
+        .trim()
+        .slice(0, 31) || 'Sheet';
     let name = base;
     for (let n = 2; used.has(name.toLowerCase()); n++) {
       const suffix = ` (${n})`;
@@ -833,8 +835,7 @@ export class InventoryReportService {
       .orderBy(inventoryLocations.name, products.name, productVariants.title)
       .execute();
 
-    if (!raw.length)
-      throw new BadRequestException('No stock on hand to value');
+    if (!raw.length) throw new BadRequestException('No stock on hand to value');
 
     const currency = raw.find((r) => r.currency)?.currency || 'NGN';
     const money = (n: number) =>
@@ -856,7 +857,14 @@ export class InventoryReportService {
     };
     const groups = new Map<
       string,
-      { name: string; lines: Line[]; units: number; value: number; costValue: number; missingCost: number }
+      {
+        name: string;
+        lines: Line[];
+        units: number;
+        value: number;
+        costValue: number;
+        missingCost: number;
+      }
     >();
     for (const r of raw) {
       const name = (r.location ?? '').trim() || 'Unnamed location';
@@ -936,7 +944,12 @@ export class InventoryReportService {
     });
     const totalRow = (
       label: string,
-      t: { units: number; value: number; costValue: number; missingCost: number },
+      t: {
+        units: number;
+        value: number;
+        costValue: number;
+        missingCost: number;
+      },
       asNumber = false,
     ) => ({
       product: label,
@@ -973,7 +986,9 @@ export class InventoryReportService {
           heading: `All locations: ${all.units.toLocaleString('en-NG')} units, ${money(all.value)}`,
           rows: [
             ...sections.map((g) => toCells(totalRow(g.name, g))),
-            toCells(totalRow(totalLabel('All locations', all.missingCost), all)),
+            toCells(
+              totalRow(totalLabel('All locations', all.missingCost), all),
+            ),
           ],
         });
       }
@@ -1001,7 +1016,12 @@ export class InventoryReportService {
       const summaryRow = (
         name: string,
         lines: number,
-        t: { units: number; value: number; costValue: number; missingCost: number },
+        t: {
+          units: number;
+          value: number;
+          costValue: number;
+          missingCost: number;
+        },
       ) => ({
         location: name,
         lines,
@@ -1017,9 +1037,7 @@ export class InventoryReportService {
                 sheetName: 'Summary',
                 columns: summaryCols,
                 rows: [
-                  ...sections.map((g) =>
-                    summaryRow(g.name, g.lines.length, g),
-                  ),
+                  ...sections.map((g) => summaryRow(g.name, g.lines.length, g)),
                   summaryRow('All locations', raw.length, all),
                 ],
               },
@@ -1038,7 +1056,12 @@ export class InventoryReportService {
         sheetNames(sheets),
         filename,
       );
-      return this.aws.uploadFilePath(filePath, companyId, 'report', 'inventory');
+      return this.aws.uploadFilePath(
+        filePath,
+        companyId,
+        'report',
+        'inventory',
+      );
     }
 
     // CSV: one table, the locations one after another, a total under

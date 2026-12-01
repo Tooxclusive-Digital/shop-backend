@@ -3,6 +3,7 @@ import {
   and,
   desc,
   eq,
+  gt,
   gte,
   inArray,
   isNull,
@@ -37,6 +38,28 @@ import * as Handlebars from 'handlebars';
 
 type Col = { field: string; title: string };
 type Format = 'csv' | 'excel' | 'pdf';
+
+/**
+ * Sheet names Excel accepts: at most 31 characters, none of : \ / ? * [ ],
+ * and no two the same (a second "Warehouse" becomes "Warehouse (2)").
+ */
+function sheetNames<T extends { sheetName: string }>(sheets: T[]): T[] {
+  const used = new Set<string>();
+  return sheets.map((sheet) => {
+    const base =
+      sheet.sheetName
+        .replace(/[:\\/?*[\]]/g, ' ')
+        .trim()
+        .slice(0, 31) || 'Sheet';
+    let name = base;
+    for (let n = 2; used.has(name.toLowerCase()); n++) {
+      const suffix = ` (${n})`;
+      name = base.slice(0, 31 - suffix.length) + suffix;
+    }
+    used.add(name.toLowerCase());
+    return { ...sheet, sheetName: name };
+  });
+}
 
 // ─── shared date helpers ────────────────────────────────────────────────────
 
@@ -739,15 +762,37 @@ export class InventoryReportService {
   // 5. INVENTORY VALUATION
   // ═══════════════════════════════════════════════════════════════════════════
 
+  /**
+   * What the stock on hand is worth, split by location: each location's
+   * lines, then its total, then a total for all of them. Excel has a
+   * Summary sheet and a sheet per location; CSV and PDF run the
+   * locations one after another with a total under each. Filtered to one
+   * location, it's that location and its total.
+   *
+   * Valued at the selling price (regular price). Cost columns appear
+   * once any line has a cost price; lines without one leave cost blank
+   * rather than counting as free. Lines with nothing on hand are left
+   * out unless asked for, and so is stock of deleted products and
+   * variants (the admin deletes those softly and leaves their stock
+   * rows behind).
+   */
   async exportValuation(
     companyId: string,
-    opts?: { locationId?: string; storeId?: string; format?: Format },
+    opts?: {
+      locationId?: string;
+      storeId?: string;
+      format?: Format;
+      includeEmpty?: boolean;
+    },
   ) {
     const format = opts?.format ?? 'csv';
     const where: any[] = [
       eq(inventoryItems.companyId, companyId),
       not(neverStockedHere),
+      isNull(products.deletedAt),
+      isNull(productVariants.deletedAt),
     ];
+    if (!opts?.includeEmpty) where.push(gt(inventoryItems.available, 0));
     if (opts?.locationId)
       where.push(eq(inventoryItems.locationId, opts.locationId));
     if (opts?.storeId) where.push(eq(inventoryItems.storeId, opts.storeId));
@@ -757,10 +802,12 @@ export class InventoryReportService {
         product: products.name,
         variant: productVariants.title,
         sku: productVariants.sku,
+        locationId: inventoryLocations.id,
         location: inventoryLocations.name,
         available: inventoryItems.available,
-        reserved: inventoryItems.reserved,
         unitPrice: productVariants.regularPrice,
+        unitCost: productVariants.costPrice,
+        currency: productVariants.currency,
       })
       .from(inventoryItems)
       .innerJoin(
@@ -785,11 +832,83 @@ export class InventoryReportService {
         ),
       )
       .where(and(...where))
-      .orderBy(products.name, productVariants.title)
+      .orderBy(inventoryLocations.name, products.name, productVariants.title)
       .execute();
 
-    if (!raw.length)
-      throw new BadRequestException('No inventory data available');
+    if (!raw.length) throw new BadRequestException('No stock on hand to value');
+
+    const currency = raw.find((r) => r.currency)?.currency || 'NGN';
+    const money = (n: number) =>
+      n.toLocaleString('en-NG', { style: 'currency', currency });
+    const withCost = raw.some((r) => r.unitCost != null);
+
+    // One group per location, in name order. Names are trimmed: a stray
+    // space shouldn't make a location sort on its own or look different.
+    type Line = {
+      product: string;
+      variant: string;
+      sku: string;
+      location: string;
+      onHand: number;
+      price: number;
+      value: number;
+      cost: number | null;
+      costValue: number | null;
+    };
+    const groups = new Map<
+      string,
+      {
+        name: string;
+        lines: Line[];
+        units: number;
+        value: number;
+        costValue: number;
+        missingCost: number;
+      }
+    >();
+    for (const r of raw) {
+      const name = (r.location ?? '').trim() || 'Unnamed location';
+      const onHand = Number(r.available ?? 0);
+      const price = Number(r.unitPrice ?? 0);
+      const cost = r.unitCost == null ? null : Number(r.unitCost);
+      const line: Line = {
+        product: (r.product ?? '').trim(),
+        variant: (r.variant ?? '').trim(),
+        sku: r.sku ?? '',
+        location: name,
+        onHand,
+        price,
+        value: onHand * price,
+        cost,
+        costValue: cost == null ? null : onHand * cost,
+      };
+      const g = groups.get(r.locationId) ?? {
+        name,
+        lines: [],
+        units: 0,
+        value: 0,
+        costValue: 0,
+        missingCost: 0,
+      };
+      g.lines.push(line);
+      g.units += onHand;
+      g.value += line.value;
+      if (line.costValue == null) g.missingCost += 1;
+      else g.costValue += line.costValue;
+      groups.set(r.locationId, g);
+    }
+    const sections = [...groups.values()].sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    const all = sections.reduce(
+      (t, g) => ({
+        units: t.units + g.units,
+        value: t.value + g.value,
+        costValue: t.costValue + g.costValue,
+        missingCost: t.missingCost + g.missingCost,
+      }),
+      { units: 0, value: 0, costValue: 0, missingCost: 0 },
+    );
 
     const cols: Col[] = [
       { field: 'product', title: 'Product' },
@@ -797,47 +916,167 @@ export class InventoryReportService {
       { field: 'sku', title: 'SKU' },
       { field: 'location', title: 'Location' },
       { field: 'on_hand', title: 'On Hand' },
-      { field: 'unit_price', title: 'Unit Price' },
-      { field: 'total_value', title: 'Total Value' },
+      { field: 'unit_price', title: 'Selling Price' },
+      { field: 'total_value', title: 'Value at Selling Price' },
+      ...(withCost
+        ? [
+            { field: 'unit_cost', title: 'Cost Price' },
+            { field: 'cost_value', title: 'Value at Cost' },
+          ]
+        : []),
     ];
-
-    const rows = raw.map((r) => {
-      // `available` is already the gross/total physical count — `reserved`
-      // is a subset of it (see reserveInTx), not additional stock, so
-      // adding it here double-counted reserved units into on-hand/valuation.
-      const onHand = Number(r.available ?? 0);
-      const price = Number(r.unitPrice ?? 0);
-      return {
-        product: r.product,
-        variant: r.variant ?? '',
-        sku: r.sku ?? '',
-        location: r.location,
-        on_hand: String(onHand),
-        unit_price: price.toLocaleString('en-NG', {
-          style: 'currency',
-          currency: 'NGN',
-        }),
-        total_value: (onHand * price).toLocaleString('en-NG', {
-          style: 'currency',
-          currency: 'NGN',
-        }),
-      };
-    });
-
     const filename = this.name('inventory-valuation');
 
+    // Shown as money in CSV and PDF, and as plain numbers in Excel so
+    // the columns can be added up there.
+    const show = (n: number | null, asNumber: boolean) =>
+      n == null ? '' : asNumber ? n : money(n);
+    const lineRow = (l: Line, asNumber = false) => ({
+      product: l.product,
+      variant: l.variant,
+      sku: l.sku,
+      location: l.location,
+      on_hand: asNumber ? l.onHand : String(l.onHand),
+      unit_price: show(l.price, asNumber),
+      total_value: show(l.value, asNumber),
+      unit_cost: show(l.cost, asNumber),
+      cost_value: show(l.costValue, asNumber),
+    });
+    const totalRow = (
+      label: string,
+      t: {
+        units: number;
+        value: number;
+        costValue: number;
+        missingCost: number;
+      },
+      asNumber = false,
+    ) => ({
+      product: label,
+      variant: '',
+      sku: '',
+      location: '',
+      on_hand: asNumber ? t.units : String(t.units),
+      unit_price: '',
+      total_value: show(t.value, asNumber),
+      unit_cost: '',
+      // Only lines with a cost price add to it; the label says so when
+      // some don't have one.
+      cost_value: show(t.costValue, asNumber),
+    });
+    const totalLabel = (name: string, missingCost: number) =>
+      `Total: ${name}` +
+      (withCost && missingCost
+        ? ` (${missingCost} line${missingCost === 1 ? '' : 's'} with no cost price)`
+        : '');
+    const several = sections.length > 1;
+
     if (format === 'pdf') {
-      const pdfRows = rows.map((r) =>
-        cols.map((c) => (r as any)[c.field] ?? ''),
-      );
+      const toCells = (r: Record<string, unknown>) =>
+        cols.map((c) => String(r[c.field] ?? ''));
+      const pdfSections = sections.map((g) => ({
+        heading: `${g.name}: ${g.units.toLocaleString('en-NG')} units, ${money(g.value)}`,
+        rows: [
+          ...g.lines.map((l) => toCells(lineRow(l))),
+          toCells(totalRow(totalLabel(g.name, g.missingCost), g)),
+        ],
+      }));
+      if (several) {
+        pdfSections.push({
+          heading: `All locations: ${all.units.toLocaleString('en-NG')} units, ${money(all.value)}`,
+          rows: [
+            ...sections.map((g) => toCells(totalRow(g.name, g))),
+            toCells(
+              totalRow(totalLabel('All locations', all.missingCost), all),
+            ),
+          ],
+        });
+      }
       const buf = await this.renderPdf(companyId, {
         reportTitle: 'Inventory Valuation',
         columns: cols.map((c) => c.title),
-        rows: pdfRows,
+        sections: pdfSections,
       });
       return this.uploadPdf(buf, filename, companyId);
     }
-    return this.uploadCsvExcel(rows, cols, filename, companyId, format);
+
+    if (format === 'excel') {
+      const summaryCols: Col[] = [
+        { field: 'location', title: 'Location' },
+        { field: 'lines', title: 'Lines' },
+        { field: 'units', title: 'On Hand' },
+        { field: 'value', title: 'Value at Selling Price' },
+        ...(withCost
+          ? [
+              { field: 'cost_value', title: 'Value at Cost' },
+              { field: 'missing_cost', title: 'Lines With No Cost Price' },
+            ]
+          : []),
+      ];
+      const summaryRow = (
+        name: string,
+        lines: number,
+        t: {
+          units: number;
+          value: number;
+          costValue: number;
+          missingCost: number;
+        },
+      ) => ({
+        location: name,
+        lines,
+        units: t.units,
+        value: t.value,
+        cost_value: t.costValue,
+        missing_cost: t.missingCost,
+      });
+      const sheets = [
+        ...(several
+          ? [
+              {
+                sheetName: 'Summary',
+                columns: summaryCols,
+                rows: [
+                  ...sections.map((g) => summaryRow(g.name, g.lines.length, g)),
+                  summaryRow('All locations', raw.length, all),
+                ],
+              },
+            ]
+          : []),
+        ...sections.map((g) => ({
+          sheetName: g.name,
+          columns: cols,
+          rows: [
+            ...g.lines.map((l) => lineRow(l, true)),
+            totalRow(totalLabel(g.name, g.missingCost), g, true),
+          ],
+        })),
+      ];
+      const filePath = await ExportUtil.exportToExcelMultipleSheets(
+        sheetNames(sheets),
+        filename,
+      );
+      return this.aws.uploadFilePath(
+        filePath,
+        companyId,
+        'report',
+        'inventory',
+      );
+    }
+
+    // CSV: one table, the locations one after another, a total under
+    // each, and a total for all of them at the end.
+    const csvRows: Record<string, unknown>[] = [];
+    sections.forEach((g, i) => {
+      if (i > 0) csvRows.push({});
+      csvRows.push(...g.lines.map((l) => lineRow(l)));
+      csvRows.push(totalRow(totalLabel(g.name, g.missingCost), g));
+    });
+    if (several) {
+      csvRows.push({});
+      csvRows.push(totalRow(totalLabel('All locations', all.missingCost), all));
+    }
+    return this.uploadCsvExcel(csvRows, cols, filename, companyId, 'csv');
   }
 
   // ═══════════════════════════════════════════════════════════════════════════

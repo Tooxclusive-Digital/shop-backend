@@ -7,6 +7,8 @@ import {
   quoteRequests,
 } from 'src/infrastructure/drizzle/schema';
 import { QuoteService } from 'src/domains/commerce/quote/quote.service';
+import { DealQuotesService } from 'src/domains/pipeline/deal-quotes.service';
+import { DealsService } from 'src/domains/pipeline/deals.service';
 import { ProductsService } from 'src/domains/catalog/services/products.service';
 import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
 import { pickLocation } from './locations';
@@ -58,6 +60,8 @@ export class CreateQuoteAction implements ActionKind {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly quotes: QuoteService,
     private readonly products: ProductsService,
+    private readonly dealQuotes: DealQuotesService,
+    private readonly deals: DealsService,
   ) {}
 
   async prepare(
@@ -151,10 +155,23 @@ export class CreateQuoteAction implements ActionKind {
       actor.ip,
     );
     const q = quote as { id: string; quoteNumber?: string | null };
+    // Onto a deal, as a quote made on the Quotes page is.
+    const linked = await this.dealQuotes.connectNewQuote(
+      actor.user,
+      q.id,
+      actor.user,
+      actor.ip,
+    );
+    const made = q.quoteNumber ?? 'the quote';
     return {
       quoteId: q.id,
       quoteNumber: q.quoteNumber ?? null,
-      notice: `Made ${q.quoteNumber ?? 'the quote'}: open it to price and send it.`,
+      dealId: linked?.dealId ?? null,
+      // Undo takes a deal opened for this quote off the board with it.
+      openedDealId: linked?.opened ? linked.dealId : null,
+      notice: linked
+        ? `Made ${made} and ${linked.opened ? 'opened a deal for it' : "added it to the customer's open deal"}: open it to price and send it.`
+        : `Made ${made}: open it to price and send it.`,
     };
   }
 
@@ -188,6 +205,23 @@ export class CreateQuoteAction implements ActionKind {
       );
     }
     await this.quotes.remove(scope.companyId, quoteId, actor.user, actor.ip);
+    // The deal opened for it goes too, archived (restorable), so the
+    // board isn't left with an empty one. A deal it only joined stays.
+    const openedDealId =
+      typeof result.openedDealId === 'string' ? result.openedDealId : null;
+    if (openedDealId) {
+      try {
+        await this.deals.applyArchive(
+          actor.user,
+          openedDealId,
+          undefined,
+          actor.user,
+          actor.ip,
+        );
+      } catch {
+        // Gone or out of reach since: the quote is undone all the same.
+      }
+    }
     return { restored: 1, skipped: 0 };
   }
 }

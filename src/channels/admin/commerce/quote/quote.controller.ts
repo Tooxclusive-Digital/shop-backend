@@ -28,6 +28,7 @@ import { QuotePdfService } from 'src/domains/commerce/quote/quote-pdf.service';
 import { QuoteBrandingService } from 'src/domains/commerce/quote/quote-branding.service';
 import { UpdateQuoteBrandingDto } from './dto/update-quote-branding.dto';
 import { QuoteSendService } from 'src/domains/commerce/quote/quote-send.service';
+import { DealQuotesService } from 'src/domains/pipeline/deal-quotes.service';
 import { SendQuoteDto } from './dto/send-quote.dto';
 
 @Controller('quotes')
@@ -39,6 +40,7 @@ export class QuoteController extends BaseController {
     private readonly quoteBrandingService: QuoteBrandingService,
     private readonly quoteSendService: QuoteSendService,
     private readonly locationAccess: LocationAccessService,
+    private readonly dealQuotes: DealQuotesService,
   ) {
     super();
   }
@@ -94,12 +96,23 @@ export class QuoteController extends BaseController {
 
   @Post()
   @SetMetadata('permissions', ['quotes.create'])
-  createQuote(
+  async createQuote(
     @CurrentUser() user: User,
     @Body() dto: CreateQuoteDto,
     @Ip() ip: string,
   ) {
-    return this.quoteService.create(user.companyId, dto, user, ip);
+    const created = await this.quoteService.create(
+      user.companyId,
+      dto,
+      user,
+      ip,
+    );
+    // Straight onto a deal, before the quote's page opens on it. One made
+    // from a deal's page has its deal already.
+    const linked = created.dealId
+      ? null
+      : await this.dealQuotes.connectNewQuote(user, created.id, user, ip);
+    return linked ? { ...created, dealId: linked.dealId } : created;
   }
 
   @Post(':quoteId/items')

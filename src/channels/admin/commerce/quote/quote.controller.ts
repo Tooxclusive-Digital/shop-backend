@@ -184,6 +184,7 @@ export class QuoteController extends BaseController {
         unitPriceMinor?: number;
         taxId?: string | null;
         taxExempt?: boolean;
+        note?: string | null;
       }[];
     },
     @Ip() ip: string,

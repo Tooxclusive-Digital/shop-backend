@@ -18,19 +18,14 @@ import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { loadCustomerBillTo } from 'src/domains/billing/invoice/load-customer-bill-to';
 import { InvoiceCustomerSnapshot } from 'src/domains/billing/invoice/invoice-customer-snapshot';
 import { withDimensions } from './quote-line-dimensions';
+import {
+  escapeHtml,
+  QUOTE_PDF_CSS,
+  QuotePdfData,
+  renderQuoteHtml,
+} from './quote-pdf-template';
 
-// Locale follows the currency so the symbol resolves — Intl with no
-// locale prints the bare ISO code for many currencies.
-// Shopper-typed text (a storefront quote's name and note) goes into HTML that
-// a headless browser renders on our server, so it is escaped first.
-export function escapeHtml(value: unknown): string {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+export { escapeHtml };
 
 /**
  * Who a quote is addressed to: a quote linked to a customer prints that
@@ -54,6 +49,8 @@ export function quoteBillTo(
   return { ...customer, email: customer.email || typed.email };
 }
 
+// Locale follows the currency so the symbol resolves — Intl with no
+// locale prints the bare ISO code for many currencies.
 const CURRENCY_LOCALES: Record<string, string> = {
   NGN: 'en-NG',
   GHS: 'en-GH',
@@ -90,9 +87,6 @@ export function formatQuoteAmount(
 
 @Injectable()
 export class QuotePdfService {
-  private readonly DEFAULT_LOGO_URL =
-    'https://your-public-cdn.com/assets/invoice-default-logo.png';
-
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly awsService: AwsService,
@@ -169,8 +163,10 @@ export class QuotePdfService {
       const quantity = Number(it.quantity ?? 1);
 
       return {
-        description: it.nameSnapshot ?? 'Item',
+        name: it.nameSnapshot ?? 'Item',
         dimensions: it.dimensions,
+        // Typed per line in the quote editor (quote_request_items.line_note).
+        description: it.lineNote ?? null,
         quantity,
         unitPrice: hasUnitPrice ? fmt(it.unitPriceMinor as any) : null,
         lineTotal: hasUnitPrice
@@ -204,15 +200,31 @@ export class QuotePdfService {
     const taxLabel =
       distinctTaxLabels.size === 1 ? [...distinctTaxLabels][0] : 'Tax';
 
-    const data = {
-      quote: {
-        number: (quote as any).quoteNumber ?? quoteId.slice(0, 8),
-        createdAt: new Date(quote.createdAt).toLocaleDateString('en-GB', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-        }),
-      },
+    const customer = quoteBillTo(
+      quote,
+      quote.customerId
+        ? await loadCustomerBillTo(this.db, companyId, quote.customerId)
+        : null,
+    );
+    const number = (quote as any).quoteNumber ?? quoteId.slice(0, 8);
+    const altPayment = quoteOnlyBranding?.altPaymentMethod ?? null;
+
+    const data: QuotePdfData = {
+      number,
+      date: new Date(quote.createdAt).toLocaleDateString('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      }),
+      // Saved as midday UTC on the chosen day, so read it back in UTC.
+      validUntil: quote.expiresAt
+        ? new Date(quote.expiresAt).toLocaleDateString('en-GB', {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+            timeZone: 'UTC',
+          })
+        : null,
       subTotal: fmt(Number(quote.subtotalMinor ?? 0)),
       discount:
         Number(quote.discountMinor ?? 0) > 0
@@ -233,38 +245,48 @@ export class QuotePdfService {
           : null,
       taxLabel,
       total: fmt(Number(quote.totalMinor ?? 0)),
+      taxInclusive: Boolean(quote.taxInclusive),
       supplier: {
-        name: normalizedBranding.supplierName ?? 'Your Company',
+        name: normalizedBranding.supplierName || 'Your Company',
         address: normalizedBranding.supplierAddress ?? '',
         email: normalizedBranding.supplierEmail ?? '',
         phone: normalizedBranding.supplierPhone ?? '',
         taxId: normalizedBranding.supplierTaxId ?? '',
       },
-      customer: quoteBillTo(
-        quote,
-        quote.customerId
-          ? await loadCustomerBillTo(this.db, companyId, quote.customerId)
-          : null,
-      ),
-      branding: {
-        // Wide hero banner takes priority over the small corner logo.
-        bannerUrl: quoteOnlyBranding?.bannerUrl ?? null,
-        logoUrl: normalizedBranding.logoUrl,
-        primaryColor: normalizedBranding.primaryColor,
-        bankDetails: normalizedBranding.bankDetails,
-        altPaymentMethod: quoteOnlyBranding?.altPaymentMethod ?? null,
-        footerNote:
-          quoteOnlyBranding?.footerNote ?? normalizedBranding.footerNote,
+      customer: {
+        name: customer.name ?? '',
+        companyName: customer.companyName ?? '',
+        attention: customer.attention ?? '',
+        address: customer.address ?? '',
+        email: customer.email ?? '',
+        phone: customer.phone ?? '',
+        taxId: customer.taxId ?? '',
       },
+      // A wide banner, when uploaded, takes the logo's place.
+      bannerUrl: quoteOnlyBranding?.bannerUrl ?? null,
+      logoUrl: normalizedBranding.logoUrl,
+      colour: normalizedBranding.primaryColor ?? null,
       lines: lineItems,
+      paymentTerms: quote.paymentTerms ?? null,
+      bank: normalizedBranding.bankDetails,
+      altPayment: altPayment
+        ? { label: altPayment.label ?? '', value: altPayment.value ?? '' }
+        : null,
       note: quote.customerNote ?? null,
-      taxInclusive: Boolean(quote.taxInclusive),
+      footerNote:
+        quoteOnlyBranding?.footerNote ?? normalizedBranding.footerNote ?? null,
     };
 
-    const html = wrapInHtml(this.renderQuoteTemplate(data));
-    const pdfBuffer = await this.htmlToPdf(html);
+    const html = wrapInHtml(renderQuoteHtml(data), QUOTE_PDF_CSS);
+    // Every page names the quote and its page, so a loose page 2 is never
+    // a mystery.
+    const pdfBuffer = await this.htmlToPdf(html, {
+      leftHtml: escapeHtml(`${data.supplier.name} · Quote ${number}`),
+      rightHtml:
+        'Page <span class="pageNumber"></span> of <span class="totalPages"></span>',
+    });
 
-    const safeQuoteNo = (data.quote.number as string).replace(/[^\w-]+/g, '-');
+    const safeQuoteNo = String(number).replace(/[^\w-]+/g, '-');
     const key = `company-${companyId}/quotes/${quoteId}/quote__${safeQuoteNo}.pdf`;
 
     const uploaded = await this.awsService.uploadPublicPdf({ key, pdfBuffer });
@@ -287,147 +309,6 @@ export class QuotePdfService {
       pdfUrl: uploaded.url,
       fileName: `${safeQuoteNo}.pdf`,
     };
-  }
-
-  private renderQuoteTemplate(data: any): string {
-    return `
-<div style="padding: 0 10px; font-size: 13px; color: #222;">
-
-${
-  data.branding.bannerUrl
-    ? `<div style="margin-bottom:28px;"><img src="${data.branding.bannerUrl}" style="display:block; width:100%; max-height:180px; object-fit:cover;" /></div>`
-    : ''
-}
-
-<div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:36px;">
-  <div>
-    ${!data.branding.bannerUrl && data.branding.logoUrl ? `<img src="${data.branding.logoUrl}" style="height:48px; margin-bottom:12px;" />` : ''}
-    <div style="font-weight:700; font-size:14px; margin-bottom:4px;">${data.supplier.name}</div>
-    <div style="color:#666; line-height:1.6;">${data.supplier.address}</div>
-    ${data.supplier.email ? `<div style="color:#666;">${data.supplier.email}</div>` : ''}
-    ${data.supplier.phone ? `<div style="color:#666;">${data.supplier.phone}</div>` : ''}
-    ${data.supplier.taxId ? `<div style="color:#666; margin-top:4px;">Tax ID: ${data.supplier.taxId}</div>` : ''}
-  </div>
-  <div style="text-align:right;">
-    <div style="font-size:26px; font-weight:700; letter-spacing:2px; color:#111; margin-bottom:12px;">QUOTE</div>
-    <div style="margin-bottom:4px;"><strong># ${data.quote.number}</strong></div>
-  </div>
-</div>
-
-<div style="display:flex; justify-content:space-between; gap:24px; margin-bottom:32px;">
-  <div style="flex:1;">
-    <div style="font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; margin-bottom:8px;">Bill To</div>
-    <div style="font-weight:600; font-size:12px; margin-bottom:4px;">${escapeHtml(data.customer.name)}</div>
-    ${data.customer.companyName ? `<div style="color:#444;">${escapeHtml(data.customer.companyName)}</div>` : ''}
-    ${data.customer.attention ? `<div style="color:#444;">Attn: ${escapeHtml(data.customer.attention)}</div>` : ''}
-    ${data.customer.address ? `<div style="color:#666;">${escapeHtml(data.customer.address)}</div>` : ''}
-    ${data.customer.email ? `<div style="color:#666;">${escapeHtml(data.customer.email)}</div>` : ''}
-    ${data.customer.taxId ? `<div style="color:#666;">Tax ID: ${escapeHtml(data.customer.taxId)}</div>` : ''}
-  </div>
-
-  <div style="flex:1; text-align:right;">
-    <div style="margin-bottom:6px;"><span style="color:#666;">Quote Date :</span> ${data.quote.createdAt}</div>
-  </div>
-</div>
-
-<table style="width:100%; border-collapse:collapse; margin-bottom:0;">
-  <thead>
-    <tr style="background:#1e293b;">
-      <th style="text-align:left; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">#</th>
-      <th style="text-align:left; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Item &amp; Description</th>
-      <th style="text-align:right; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Qty</th>
-      <th style="text-align:right; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Rate</th>
-      <th style="text-align:right; padding:10px 16px; font-size:11px; color:#fff; font-weight:600;">Amount</th>
-    </tr>
-  </thead>
-  <tbody>
-    ${data.lines
-      .map(
-        (l: any, i: number) => `
-    <tr style="border-bottom:1px solid #f5f5f5;">
-      <td style="padding:12px 16px; color:#333;">${i + 1}</td>
-      <td style="padding:12px 16px; color:#333;">
-        ${escapeHtml(l.description)}
-        ${l.dimensions ? `<div style="margin-top:2px; font-size:9px; color:#888;">${escapeHtml(l.dimensions)}</div>` : ''}
-      </td>
-      <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice === null ? '' : l.quantity}</td>
-      <td style="padding:12px 16px; text-align:right; color:#555;">${l.unitPrice ?? ''}</td>
-      <td style="padding:12px 16px; text-align:right; font-weight:600; color:#222;">${l.lineTotal ?? ''}</td>
-    </tr>`,
-      )
-      .join('')}
-  </tbody>
-</table>
-
-<div style="display:flex; justify-content:flex-end; margin-bottom:32px;">
-  <table style="border-collapse:collapse; min-width:280px;">
-    <tr>
-      <td style="padding:10px 16px; color:#555;">Sub Total</td>
-      <td style="padding:10px 16px; text-align:right; color:#222;">${data.subTotal}</td>
-    </tr>
-    ${
-      data.discount
-        ? `<tr>
-      <td style="padding:10px 16px; color:#555;">${data.discountLabel}</td>
-      <td style="padding:10px 16px; text-align:right; color:#222;">-${data.discount}</td>
-    </tr>`
-        : ''
-    }
-    ${
-      data.shipping
-        ? `<tr>
-      <td style="padding:10px 16px; color:#555;">Shipping</td>
-      <td style="padding:10px 16px; text-align:right; color:#222;">${data.shipping}</td>
-    </tr>`
-        : ''
-    }
-    ${
-      data.adjustment
-        ? `<tr>
-      <td style="padding:10px 16px; color:#555;">Adjustment</td>
-      <td style="padding:10px 16px; text-align:right; color:#222;">${data.adjustment}</td>
-    </tr>`
-        : ''
-    }
-    ${
-      data.tax
-        ? `<tr>
-      <td style="padding:10px 16px; color:#555;">${data.taxLabel}</td>
-      <td style="padding:10px 16px; text-align:right; color:#222;">${data.tax}</td>
-    </tr>`
-        : ''
-    }
-    <tr style="background:#f1f5f9;">
-      <td style="padding:10px 16px; font-weight:700; color:#111;">Total</td>
-      <td style="padding:10px 16px; text-align:right; font-weight:700; color:#111;">${data.total}</td>
-    </tr>
-  </table>
-</div>
-
-${
-  data.taxInclusive
-    ? `<div style="margin-bottom:32px; text-align:right; font-size:10px; color:#999;">Prices inclusive of tax</div>`
-    : ''
-}
-
-${
-  data.note
-    ? `<div style="margin-bottom:32px;">
-        <div style="font-size:10px; text-transform:uppercase; color:#999; letter-spacing:0.5px; margin-bottom:8px;">Notes</div>
-        <div style="color:#555; line-height:1.6;">${escapeHtml(data.note)}</div>
-       </div>`
-    : ''
-}
-
-${
-  data.branding.footerNote
-    ? `<hr style="border:none; border-top:1px solid #eee; margin-top:32px; margin-bottom:16px;" />
-       <div style="font-size:11px; font-weight:700; color:#000; line-height:1.6;">${data.branding.footerNote}</div>`
-    : ''
-}
-
-</div>
-  `.trim();
   }
 
   private async getBranding(companyId: string, storeId?: string | null) {
@@ -521,9 +402,8 @@ ${
   private normalizeBranding(branding: any, account?: any) {
     return {
       ...branding,
-      logoUrl: branding?.logoUrl?.trim()
-        ? branding.logoUrl
-        : this.DEFAULT_LOGO_URL,
+      // No logo prints the business name instead, not a broken image.
+      logoUrl: branding?.logoUrl?.trim() ? branding.logoUrl : null,
       bankDetails: {
         bankName: account?.bankName ?? '',
         accountName: account?.accountName ?? '',
@@ -534,7 +414,10 @@ ${
     };
   }
 
-  private async htmlToPdf(html: string): Promise<Buffer> {
+  private async htmlToPdf(
+    html: string,
+    footer: { leftHtml: string; rightHtml: string },
+  ): Promise<Buffer> {
     const browser = await chromium.launch({
       headless: true,
       args: ['--no-sandbox', '--disable-setuid-sandbox'],
@@ -560,11 +443,14 @@ ${
 
     const pdfBuffer = await page.pdf({
       format: 'A4',
-      margin: { top: '14mm', bottom: '20mm', left: '12mm', right: '12mm' },
+      margin: { top: '14mm', bottom: '20mm', left: '14mm', right: '14mm' },
       printBackground: true,
       displayHeaderFooter: true,
       headerTemplate: '<div></div>',
-      footerTemplate: await buildSalesCentaPoweredByFooter(),
+      footerTemplate: await buildSalesCentaPoweredByFooter({
+        ...footer,
+        sidePadding: '14mm',
+      }),
     });
 
     await browser.close();

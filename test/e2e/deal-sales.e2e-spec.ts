@@ -154,6 +154,12 @@ describe('deals connected to sales', () => {
       deals,
       pipeline,
       cache,
+      // Automatic quote-to-deal linking checks the Follow-ups plugin.
+      {
+        isPluginEnabled: jest.fn(
+          async (id: string) => pluginOn && id === companyId,
+        ),
+      } as any,
     );
     // The real quote maths (lines, VAT, totals); everything around it is
     // stubbed.

@@ -1,8 +1,9 @@
 name: CI
 
+# Pull requests only: CI is waited on before merging. A second run on
+# main after the merge repeated the same checks and never held back a
+# deploy (Railway doesn't wait for it), so it only cost Actions minutes.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
 

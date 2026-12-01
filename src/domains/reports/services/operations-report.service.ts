@@ -415,9 +415,14 @@ export class OperationsReportService {
    * left out — the same rule the profit report uses.
    */
   async stockValuationData(q: ReportQuery): Promise<ReportData> {
+    // As the export: stock on hand only, and none of deleted products or
+    // variants, whose stock rows the admin leaves behind.
     const clauses = [
       eq(inventoryItems.companyId, q.companyId),
       not(neverStockedHere),
+      sql`${inventoryItems.available} > 0`,
+      sql`${products.deletedAt} IS NULL`,
+      sql`${productVariants.deletedAt} IS NULL`,
     ];
     if (q.storeId) clauses.push(eq(inventoryItems.storeId, q.storeId));
     if (q.locationId) clauses.push(eq(inventoryItems.locationId, q.locationId));
@@ -507,7 +512,7 @@ export class OperationsReportService {
       },
       period: null,
       asOf: new Date().toISOString().slice(0, 10),
-      emptyMessage: 'No stock is being tracked yet.',
+      emptyMessage: 'No stock on hand here.',
       note: missingCost
         ? `${missingCost} item${missingCost === 1 ? '' : 's'} in stock have no cost price, so they are not counted in the cost value.`
         : undefined,

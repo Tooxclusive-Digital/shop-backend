@@ -264,7 +264,8 @@ export class BundleComponentsService {
       );
     }
 
-    const priceMode = pricing.priceMode === 'fixed' ? 'fixed' : 'discount';
+    const priceMode: 'discount' | 'fixed' =
+      pricing.priceMode === 'fixed' ? 'fixed' : 'discount';
     const fixedPrice =
       priceMode === 'fixed' && pricing.fixedPrice != null
         ? Number(pricing.fixedPrice)

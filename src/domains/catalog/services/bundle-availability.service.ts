@@ -220,6 +220,8 @@ export class BundleAvailabilityService {
   async getListingSummaries(
     companyId: string,
     productIds: string[],
+    /** Count stock at these locations (a till's shop) instead of online. */
+    opts: { locationIds?: string[] } = {},
   ): Promise<Map<string, BundleListingSummary>> {
     const summaries = new Map<string, BundleListingSummary>();
     const ids = Array.from(new Set(productIds.filter(Boolean)));
@@ -314,9 +316,11 @@ export class BundleAvailabilityService {
     );
     const stockByStore = new Map<string | null, Map<string, number>>();
     for (const storeId of storeIds) {
-      const locationIds = storeId
-        ? await this.resolveOnlineLocationIds(companyId, storeId)
-        : [];
+      const locationIds = opts.locationIds?.length
+        ? opts.locationIds
+        : storeId
+          ? await this.resolveOnlineLocationIds(companyId, storeId)
+          : [];
       stockByStore.set(
         storeId,
         await this.sellableStockByVariant(

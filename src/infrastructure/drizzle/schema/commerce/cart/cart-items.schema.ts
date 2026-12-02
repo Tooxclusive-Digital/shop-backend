@@ -13,7 +13,7 @@ import {
 import { carts } from './carts.schema';
 import { products } from '../../catalogs/products.schema';
 import { productVariants } from '../../catalogs/variants.schema';
-import { isNull } from 'drizzle-orm';
+import { isNull, sql } from 'drizzle-orm';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { companies } from '../../companies/companies.schema';
 
@@ -79,8 +79,13 @@ export const cartItems = pgTable(
     index('cart_items_product_idx').on(t.productId),
     index('cart_items_variant_idx').on(t.variantId),
 
-    // prevents duplicate variant rows per cart (adjust if you allow multiple rows per same variant)
-    uniqueIndex('cart_items_cart_variant_uniq').on(t.cartId, t.variantId),
+    // One row per variant per cart — except bundle rows: a bundle's own
+    // placeholder variant can sit on several rows, one per different set of
+    // picks (white sheet in one, grey in another), told apart by
+    // metadata.bundleKey.
+    uniqueIndex('cart_items_cart_variant_uniq')
+      .on(t.cartId, t.variantId)
+      .where(sql`(${t.metadata} -> 'bundleSelections') IS NULL`),
     uniqueIndex('cart_items_cart_product_no_variant_uniq')
       .on(t.cartId, t.productId)
       .where(isNull(t.variantId)),

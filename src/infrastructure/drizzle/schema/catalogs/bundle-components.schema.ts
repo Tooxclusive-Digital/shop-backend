@@ -35,6 +35,12 @@ export const bundleComponents = pgTable(
       .references(() => products.id, { onDelete: 'restrict' }),
 
     quantity: integer('quantity').notNull().default(1),
+
+    // The variants a shopper may pick for this item. Null offers every
+    // active variant (variants added later included); a list offers only
+    // those, like Shopify's per-component variant selection.
+    allowedVariantIds: uuid('allowed_variant_ids').array(),
+
     sortOrder: integer('sort_order').notNull().default(0),
 
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),

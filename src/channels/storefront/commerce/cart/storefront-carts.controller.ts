@@ -145,7 +145,12 @@ export class StorefrontCartController extends BaseController {
     dto: {
       bundleProductId: string;
       quantity: number;
-      selections: { componentProductId: string; variantId: string }[];
+      // `quantity`: units of that variant per bundle (one pick per unit).
+      selections: {
+        componentProductId: string;
+        variantId: string;
+        quantity?: number;
+      }[];
     },
     @Ip() ip: string,
   ) {

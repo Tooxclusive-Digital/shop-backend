@@ -29,6 +29,40 @@ export class POSItemDto {
   unitPrice?: number | null;
 }
 
+export class POSBundleSelectionDto {
+  @IsUUID('all')
+  componentProductId!: string;
+
+  @IsUUID('all')
+  variantId!: string;
+
+  // Units of this variant per bundle; left out, a lone pick covers the
+  // item's whole quantity.
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  quantity?: number | null;
+}
+
+export class POSBundleItemDto {
+  @IsUUID('all')
+  bundleProductId!: string;
+
+  @IsInt()
+  @Min(1)
+  quantity!: number;
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => POSBundleSelectionDto)
+  selections!: POSBundleSelectionDto[];
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  unitPrice?: number | null;
+}
+
 export class POSCustomItemDto {
   @IsString()
   @IsNotEmpty()
@@ -97,6 +131,12 @@ export class POSCheckoutDto {
   @ValidateNested({ each: true })
   @Type(() => POSItemDto)
   items!: POSItemDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => POSBundleItemDto)
+  bundleItems?: POSBundleItemDto[];
 
   @IsArray()
   @ValidateNested({ each: true })

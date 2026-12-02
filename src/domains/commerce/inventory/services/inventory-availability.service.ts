@@ -7,7 +7,6 @@ import {
   inventoryLocations,
   products,
   productVariants,
-  bundleItems,
 } from 'src/infrastructure/drizzle/schema';
 import {
   OnlineOriginCandidate,
@@ -63,14 +62,13 @@ export class InventoryAvailabilityService {
       )
       .execute();
 
+    // A bundle's own variant is a placeholder: what a bundle takes is the
+    // variants picked for it, checked by BundleAvailabilityService
+    // .assertSelectionAvailable. Sold without picks, it can't be filled.
     if (row?.productType === 'bundle') {
-      await this.assertBundleAvailable(
-        companyId,
-        locationId,
-        row.productId,
-        requiredQty,
+      throw new BadRequestException(
+        'Choose the items in this bundle before adding it',
       );
-      return;
     }
 
     const sellable =
@@ -80,69 +78,6 @@ export class InventoryAvailabilityService {
 
     if (sellable < requiredQty) {
       throw new BadRequestException('Insufficient stock for selected item');
-    }
-  }
-
-  /**
-   * Bundle stock is derived from its components — checked at the same
-   * location a regular variant would be. Two queries regardless of how
-   * many components the bundle has (no N+1).
-   */
-  private async assertBundleAvailable(
-    companyId: string,
-    locationId: string,
-    bundleProductId: string,
-    requiredQty: number,
-  ) {
-    const components = await this.db
-      .select({
-        componentVariantId: bundleItems.componentVariantId,
-        quantity: bundleItems.quantity,
-      })
-      .from(bundleItems)
-      .where(
-        and(
-          eq(bundleItems.companyId, companyId),
-          eq(bundleItems.bundleProductId, bundleProductId),
-        ),
-      )
-      .execute();
-
-    if (!components.length) {
-      throw new BadRequestException('This bundle has no components configured');
-    }
-
-    const componentVariantIds = components.map((c) => c.componentVariantId);
-
-    const stockRows = await this.db
-      .select({
-        productVariantId: inventoryItems.productVariantId,
-        available: inventoryItems.available,
-        reserved: inventoryItems.reserved,
-        safetyStock: inventoryItems.safetyStock,
-      })
-      .from(inventoryItems)
-      .where(
-        and(
-          eq(inventoryItems.companyId, companyId),
-          eq(inventoryItems.locationId, locationId),
-          inArray(inventoryItems.productVariantId, componentVariantIds),
-        ),
-      )
-      .execute();
-
-    const byVariant = new Map(stockRows.map((r) => [r.productVariantId, r]));
-
-    for (const c of components) {
-      const row = byVariant.get(c.componentVariantId);
-      const sellable =
-        Number(row?.available ?? 0) -
-        Number(row?.reserved ?? 0) -
-        Number(row?.safetyStock ?? 0);
-
-      if (sellable < requiredQty * c.quantity) {
-        throw new BadRequestException('Insufficient stock for selected item');
-      }
     }
   }
 
@@ -398,40 +333,12 @@ export class InventoryAvailabilityService {
       )
       .execute();
 
-    const variantsByBundle = new Map<string, string[]>();
     for (const r of typeRows) {
       if (r.productType !== 'bundle') continue;
       components.set(r.variantId, []);
-      variantsByBundle.set(r.productId, [
-        ...(variantsByBundle.get(r.productId) ?? []),
-        r.variantId,
-      ]);
     }
-    if (variantsByBundle.size === 0) return components;
-
-    const componentRows = await this.db
-      .select({
-        bundleProductId: bundleItems.bundleProductId,
-        componentVariantId: bundleItems.componentVariantId,
-        quantity: bundleItems.quantity,
-      })
-      .from(bundleItems)
-      .where(
-        and(
-          eq(bundleItems.companyId, companyId),
-          inArray(bundleItems.bundleProductId, [...variantsByBundle.keys()]),
-        ),
-      )
-      .execute();
-
-    for (const c of componentRows) {
-      for (const variantId of variantsByBundle.get(c.bundleProductId) ?? []) {
-        components.get(variantId)!.push({
-          variantId: c.componentVariantId,
-          quantity: c.quantity,
-        });
-      }
-    }
+    // Bundles carry their picks on the order or cart line (metadata
+    // .bundleSelections); their own variant has no parts of its own.
     return components;
   }
 }

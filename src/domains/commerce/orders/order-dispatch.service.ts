@@ -28,6 +28,10 @@ import {
 } from '../inventory/services/inventory-stock.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { statusAfterDispatchCancelled } from './order-status-rules';
+import {
+  bundleSelectionsOf,
+  stockLinesOf,
+} from 'src/domains/catalog/utils/bundle-selections';
 import { DispatchNotificationService } from 'src/domains/notification/email/services/dispatch-notification.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 
@@ -824,17 +828,40 @@ export class OrderDispatchService {
       quantity: number | string | null;
       name?: string | null;
       sku?: string | null;
+      metadata?: unknown;
     }>,
     orderId: string,
   ) {
-    const lines = items
-      .filter((i) => i.variantId && Number(i.quantity ?? 0) > 0)
-      .map((i) => ({
-        productVariantId: i.variantId as string,
-        quantity: Number(i.quantity),
-        name: i.name ?? null,
-        sku: i.sku ?? null,
-      }));
+    // A bundle line needs the variants picked for it, not its placeholder.
+    const lines = items.flatMap((i) => {
+      const picks = bundleSelectionsOf(i);
+      if (picks) {
+        return stockLinesOf([i]).map((l) => {
+          const pick = (i.metadata as any)?.bundleSelections?.find(
+            (p: any) => p?.variantId === l.variantId,
+          );
+          return {
+            productVariantId: l.variantId,
+            quantity: l.quantity,
+            name: pick?.componentName
+              ? [pick.componentName, pick.variantTitle]
+                  .filter(Boolean)
+                  .join(' - ')
+              : (i.name ?? null),
+            sku: pick?.sku ?? null,
+          };
+        });
+      }
+      if (!i.variantId || !(Number(i.quantity ?? 0) > 0)) return [];
+      return [
+        {
+          productVariantId: i.variantId,
+          quantity: Number(i.quantity),
+          name: i.name ?? null,
+          sku: i.sku ?? null,
+        },
+      ];
+    });
 
     if (!lines.length) {
       throw new BadRequestException('Order has no items to dispatch');

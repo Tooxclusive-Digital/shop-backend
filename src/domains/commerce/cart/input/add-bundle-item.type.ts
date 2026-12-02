@@ -3,6 +3,8 @@
 export type BundleComponentSelectionInput = {
   componentProductId: string;
   variantId: string;
+  /** Units of this variant per bundle (per-unit picks). */
+  quantity?: number | null;
 };
 
 export type AddBundleItemInput = {

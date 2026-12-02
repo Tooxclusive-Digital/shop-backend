@@ -24,6 +24,7 @@ import { ManualOrdersService } from './manual-orders.service';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
 import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
+import { stockLinesOf } from 'src/domains/catalog/utils/bundle-selections';
 
 // Local convention, matching manual-orders.service.ts and
 // refunds.service.ts — Drizzle's transaction callback type isn't
@@ -471,33 +472,41 @@ export class ReturnsService {
         const line = byId.get(item.returnItemId)!;
         if (!line.orderItemId) continue;
         const [orderItem] = await tx
-          .select({ variantId: orderItems.variantId })
+          .select({
+            variantId: orderItems.variantId,
+            metadata: orderItems.metadata,
+          })
           .from(orderItems)
           .where(eq(orderItems.id, line.orderItemId))
           .execute();
-        if (!orderItem?.variantId) continue;
-        await this.stock.adjustInventoryInTx(
-          tx,
-          companyId,
-          orderItem.variantId,
-          item.restockLocationId,
-          line.quantity,
-          0,
-        );
-        // adjustInventoryInTx only writes inventoryItems — every ledger
-        // caller elsewhere logs the movement itself right after, which
-        // this was skipping (same gap fixed in RefundsService).
-        await this.ledger.logInTx(tx, {
-          companyId,
-          locationId: item.restockLocationId,
-          productVariantId: orderItem.variantId,
-          type: 'return_restock',
-          deltaAvailable: line.quantity,
-          ref: { refType: 'order', refId: ret.orderId },
-          note: `Restocked from exchange (return ${ret.id})`,
-          actorUserId: user?.id ?? null,
-          ipAddress: ip ?? null,
-        });
+        if (!orderItem) continue;
+        // A bundle line puts back the variants picked for it.
+        for (const l of stockLinesOf([
+          { ...orderItem, quantity: line.quantity },
+        ])) {
+          await this.stock.adjustInventoryInTx(
+            tx,
+            companyId,
+            l.variantId,
+            item.restockLocationId,
+            l.quantity,
+            0,
+          );
+          // adjustInventoryInTx only writes inventoryItems — every ledger
+          // caller elsewhere logs the movement itself right after, which
+          // this was skipping (same gap fixed in RefundsService).
+          await this.ledger.logInTx(tx, {
+            companyId,
+            locationId: item.restockLocationId,
+            productVariantId: l.variantId,
+            type: 'return_restock',
+            deltaAvailable: l.quantity,
+            ref: { refType: 'order', refId: ret.orderId },
+            note: `Restocked from exchange (return ${ret.id})`,
+            actorUserId: user?.id ?? null,
+            ipAddress: ip ?? null,
+          });
+        }
       }
 
       let exchangeOrder: typeof orders.$inferSelect | null = null;

@@ -483,7 +483,12 @@ export class BundleAvailabilityService {
    * items comes back with no components, which clients show as not
    * available.
    */
-  async getBundleDetail(companyId: string, bundleProductId: string) {
+  async getBundleDetail(
+    companyId: string,
+    bundleProductId: string,
+    /** Count stock at these locations (a till's shop) instead of online. */
+    opts: { locationIds?: string[] } = {},
+  ) {
     const bundle = await this.db.query.products.findFirst({
       where: and(
         eq(products.companyId, companyId),
@@ -544,13 +549,12 @@ export class BundleAvailabilityService {
       },
     })) as unknown as (ProductWithRelations & { variants?: any[] })[];
 
-    const onlineLocationIds = await this.resolveOnlineLocationIds(
-      companyId,
-      bundle.storeId as string,
-    );
+    const stockLocationIds = opts.locationIds?.length
+      ? opts.locationIds
+      : await this.resolveOnlineLocationIds(companyId, bundle.storeId as string);
     await this.attachVariantStock(
       companyId,
-      onlineLocationIds,
+      stockLocationIds,
       componentProducts,
     );
 
@@ -739,6 +743,76 @@ export class BundleAvailabilityService {
         }
       }
     }
+  }
+
+  /**
+   * What a bundle line records about its picks, so orders, invoices and
+   * packing can say what's inside without a live lookup: each item's name,
+   * the variant's title, options and SKU, and units per bundle. Also the
+   * bundle's unit cost when every pick has a cost price.
+   */
+  async describePicks(companyId: string, picks: NormalisedBundleSelection[]) {
+    const variantIds = Array.from(new Set(picks.map((p) => p.variantId)));
+    const productIds = Array.from(new Set(picks.map((p) => p.componentProductId)));
+    const [variants, items, optionRows] = await Promise.all([
+      this.db.query.productVariants.findMany({
+        where: (f, { and: qAnd, eq: qEq, inArray: qInArray }) =>
+          qAnd(qEq(f.companyId, companyId), qInArray(f.id, variantIds)),
+      }),
+      this.db.query.products.findMany({
+        where: (f, { and: qAnd, eq: qEq, inArray: qInArray }) =>
+          qAnd(qEq(f.companyId, companyId), qInArray(f.id, productIds)),
+        columns: { id: true, name: true, slug: true },
+        with: { defaultImage: true },
+      }),
+      this.db
+        .select({
+          productId: productOptions.productId,
+          name: productOptions.name,
+          position: productOptions.position,
+        })
+        .from(productOptions)
+        .where(
+          and(
+            inArray(productOptions.productId, productIds),
+            isNull(productOptions.deletedAt),
+          ),
+        )
+        .execute(),
+    ]);
+    const variantById = new Map(variants.map((v) => [v.id, v]));
+    const itemById = new Map(items.map((p) => [p.id, p]));
+
+    let unitCost: number | null = 0;
+    const selections = picks.map((sel) => {
+      const variant: any = variantById.get(sel.variantId);
+      const item: any = itemById.get(sel.componentProductId);
+      const opts = optionRows
+        .filter((o) => o.productId === sel.componentProductId)
+        .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+      const attributes: Record<string, string> = {};
+      ['option1', 'option2', 'option3'].forEach((key, idx) => {
+        if (variant?.[key]) attributes[opts[idx]?.name ?? `Option ${idx + 1}`] = variant[key];
+      });
+      const cost =
+        variant?.costPrice != null && variant.costPrice !== ''
+          ? Number(variant.costPrice)
+          : null;
+      unitCost = unitCost != null && cost != null ? unitCost + cost * sel.quantity : null;
+      return {
+        componentProductId: sel.componentProductId,
+        variantId: sel.variantId,
+        quantity: sel.quantity,
+        sku: variant?.sku ?? null,
+        componentName: item?.name ?? null,
+        componentSlug: item?.slug ?? null,
+        componentImage: item?.defaultImage?.url ?? null,
+        variantTitle: variant?.title ?? null,
+        attributes,
+      };
+    });
+
+    return { selections, unitCost: unitCost != null ? round2(unitCost) : null };
   }
 
   /**

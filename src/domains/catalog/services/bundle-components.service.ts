@@ -115,6 +115,50 @@ export class BundleComponentsService {
     return out;
   }
 
+  /**
+   * Products' options and live variants, for choosing which variants a
+   * bundle item offers and which options are shared — including products
+   * not yet saved into the bundle.
+   */
+  async describeItems(companyId: string, productIds: string[]) {
+    const ids = Array.from(new Set(productIds.filter(Boolean))).slice(0, 50);
+    if (!ids.length) return [];
+    const variantRows = await this.db
+      .select({
+        id: productVariants.id,
+        productId: productVariants.productId,
+        title: productVariants.title,
+        sku: productVariants.sku,
+        option1: productVariants.option1,
+        option2: productVariants.option2,
+        option3: productVariants.option3,
+        isActive: productVariants.isActive,
+        regularPrice: productVariants.regularPrice,
+        salePrice: productVariants.salePrice,
+      })
+      .from(productVariants)
+      .where(
+        and(
+          eq(productVariants.companyId, companyId),
+          inArray(productVariants.productId, ids),
+          isNull(productVariants.deletedAt),
+        ),
+      )
+      .execute();
+    const optionsByProduct = await this.optionsFor(ids);
+    const variantsByProduct = new Map<string, typeof variantRows>();
+    for (const v of variantRows) {
+      const list = variantsByProduct.get(v.productId) ?? [];
+      list.push(v);
+      variantsByProduct.set(v.productId, list);
+    }
+    return ids.map((productId) => ({
+      productId,
+      options: optionsByProduct.get(productId) ?? [],
+      variants: variantsByProduct.get(productId) ?? [],
+    }));
+  }
+
   async getBundleComponents(companyId: string, bundleProductId: string) {
     await this.assertIsBundleProduct(companyId, bundleProductId);
 
@@ -158,46 +202,22 @@ export class BundleComponentsService {
 
     // Each item's variants and options, so the admin can tick which
     // variants are offered and which options are shared.
-    const productIds = components.map((c) => c.componentProductId);
-    const variantRows = productIds.length
-      ? await this.db
-          .select({
-            id: productVariants.id,
-            productId: productVariants.productId,
-            title: productVariants.title,
-            sku: productVariants.sku,
-            option1: productVariants.option1,
-            option2: productVariants.option2,
-            option3: productVariants.option3,
-            isActive: productVariants.isActive,
-            regularPrice: productVariants.regularPrice,
-            salePrice: productVariants.salePrice,
-          })
-          .from(productVariants)
-          .where(
-            and(
-              eq(productVariants.companyId, companyId),
-              inArray(productVariants.productId, productIds),
-              isNull(productVariants.deletedAt),
-            ),
-          )
-          .execute()
-      : [];
-    const optionsByProduct = await this.optionsFor(productIds);
-    const variantsByProduct = new Map<string, (typeof variantRows)[number][]>();
-    for (const v of variantRows) {
-      const list = variantsByProduct.get(v.productId) ?? [];
-      list.push(v);
-      variantsByProduct.set(v.productId, list);
-    }
+    const described = new Map(
+      (
+        await this.describeItems(
+          companyId,
+          components.map((c) => c.componentProductId),
+        )
+      ).map((d) => [d.productId, d]),
+    );
 
     const rules = bundleSettingsOf(settings);
     return {
       components: components.map((c) => ({
         ...c,
         allowedVariantIds: c.allowedVariantIds?.length ? c.allowedVariantIds : null,
-        options: optionsByProduct.get(c.componentProductId) ?? [],
-        variants: variantsByProduct.get(c.componentProductId) ?? [],
+        options: described.get(c.componentProductId)?.options ?? [],
+        variants: described.get(c.componentProductId)?.variants ?? [],
       })),
       discountPercent: rules.discountPercent,
       priceMode: rules.priceMode,

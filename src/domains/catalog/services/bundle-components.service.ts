@@ -62,7 +62,8 @@ export class BundleComponentsService {
 
   /** Each product's options in position order, with their values. */
   private async optionsFor(productIds: string[]) {
-    if (!productIds.length) return new Map<string, { name: string; values: string[] }[]>();
+    if (!productIds.length)
+      return new Map<string, { name: string; values: string[] }[]>();
     const rows = await this.db
       .select({
         productId: productOptions.productId,
@@ -90,7 +91,12 @@ export class BundleComponentsService {
 
     const byOption = new Map<
       string,
-      { productId: string; name: string; position: number; values: { v: string; p: number }[] }
+      {
+        productId: string;
+        name: string;
+        position: number;
+        values: { v: string; p: number }[];
+      }
     >();
     for (const r of rows) {
       const o = byOption.get(r.optionId) ?? {
@@ -104,7 +110,9 @@ export class BundleComponentsService {
     }
 
     const out = new Map<string, { name: string; values: string[] }[]>();
-    for (const o of [...byOption.values()].sort((a, b) => a.position - b.position)) {
+    for (const o of [...byOption.values()].sort(
+      (a, b) => a.position - b.position,
+    )) {
       const list = out.get(o.productId) ?? [];
       list.push({
         name: o.name,
@@ -215,7 +223,9 @@ export class BundleComponentsService {
     return {
       components: components.map((c) => ({
         ...c,
-        allowedVariantIds: c.allowedVariantIds?.length ? c.allowedVariantIds : null,
+        allowedVariantIds: c.allowedVariantIds?.length
+          ? c.allowedVariantIds
+          : null,
         options: described.get(c.componentProductId)?.options ?? [],
         variants: described.get(c.componentProductId)?.variants ?? [],
       })),
@@ -312,7 +322,10 @@ export class BundleComponentsService {
     const allAllowed = items.flatMap((i) => i.allowedVariantIds ?? []);
     const allowedRows = allAllowed.length
       ? await this.db
-          .select({ id: productVariants.id, productId: productVariants.productId })
+          .select({
+            id: productVariants.id,
+            productId: productVariants.productId,
+          })
           .from(productVariants)
           .where(
             and(
@@ -323,14 +336,18 @@ export class BundleComponentsService {
           )
           .execute()
       : [];
-    const productOfVariant = new Map(allowedRows.map((r) => [r.id, r.productId]));
+    const productOfVariant = new Map(
+      allowedRows.map((r) => [r.id, r.productId]),
+    );
     for (const item of items) {
       const ids = Array.from(new Set(item.allowedVariantIds ?? []));
       if (!ids.length) {
         allowedByItem.set(item.componentProductId, null);
         continue;
       }
-      if (ids.some((id) => productOfVariant.get(id) !== item.componentProductId)) {
+      if (
+        ids.some((id) => productOfVariant.get(id) !== item.componentProductId)
+      ) {
         throw new BadRequestException(
           'An offered variant does not belong to its item, or was deleted.',
         );
@@ -340,10 +357,14 @@ export class BundleComponentsService {
 
     // A shared option has to be an option on at least two of the items.
     const sharedOptions = Array.from(
-      new Set((pricing.sharedOptions ?? []).map(normaliseOptionName).filter(Boolean)),
+      new Set(
+        (pricing.sharedOptions ?? []).map(normaliseOptionName).filter(Boolean),
+      ),
     );
     if (sharedOptions.length) {
-      const optionsByProduct = await this.optionsFor(Array.from(uniqueComponentIds));
+      const optionsByProduct = await this.optionsFor(
+        Array.from(uniqueComponentIds),
+      );
       for (const key of sharedOptions) {
         const holders = [...optionsByProduct.values()].filter((opts) =>
           opts.some((o) => normaliseOptionName(o.name) === key),
@@ -370,7 +391,8 @@ export class BundleComponentsService {
             bundleProductId,
             componentProductId: item.componentProductId,
             quantity: item.quantity,
-            allowedVariantIds: allowedByItem.get(item.componentProductId) ?? null,
+            allowedVariantIds:
+              allowedByItem.get(item.componentProductId) ?? null,
             sortOrder: index,
           })),
         )

@@ -844,7 +844,9 @@ export class OrderDispatchService {
             productVariantId: l.variantId,
             quantity: l.quantity,
             name: pick?.componentName
-              ? [pick.componentName, pick.variantTitle].filter(Boolean).join(' - ')
+              ? [pick.componentName, pick.variantTitle]
+                  .filter(Boolean)
+                  .join(' - ')
               : (i.name ?? null),
             sku: pick?.sku ?? null,
           };

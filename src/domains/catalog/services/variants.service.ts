@@ -791,7 +791,12 @@ export class VariantsService {
       // picks and counted in whole bundles at this shop.
       if (includeBundles && offset === 0) {
         variants.unshift(
-          ...(await this.bundleRowsForPOS(companyId, storeId, locationId, normalizedSearch)),
+          ...(await this.bundleRowsForPOS(
+            companyId,
+            storeId,
+            locationId,
+            normalizedSearch,
+          )),
         );
       }
       return variants;
@@ -827,7 +832,9 @@ export class VariantsService {
         name: products.name,
         variantId: productVariants.id,
         imageUrl: defaultImages.url,
-        categoryIds: sql<string[]>`COALESCE(array_agg(DISTINCT ${productCategories.categoryId}) FILTER (WHERE ${productCategories.categoryId} IS NOT NULL), '{}')`,
+        categoryIds: sql<
+          string[]
+        >`COALESCE(array_agg(DISTINCT ${productCategories.categoryId}) FILTER (WHERE ${productCategories.categoryId} IS NOT NULL), '{}')`,
       })
       .from(products)
       .innerJoin(
@@ -852,7 +859,12 @@ export class VariantsService {
         ),
       )
       .where(and(...where))
-      .groupBy(products.id, products.name, productVariants.id, defaultImages.url)
+      .groupBy(
+        products.id,
+        products.name,
+        productVariants.id,
+        defaultImages.url,
+      )
       .orderBy(asc(products.name))
       .limit(100)
       .execute();

@@ -87,10 +87,13 @@ export function bundleSettingsOf(
     s?.fixedPrice != null && s.fixedPrice !== '' ? Number(s.fixedPrice) : null;
   return {
     discountPercent: Number(s?.discountPercent ?? 0),
-    priceMode: s?.priceMode === 'fixed' && fixedPrice != null ? 'fixed' : 'discount',
+    priceMode:
+      s?.priceMode === 'fixed' && fixedPrice != null ? 'fixed' : 'discount',
     fixedPrice,
     sharedOptions: Array.from(
-      new Set((s?.sharedOptions ?? []).map(normaliseOptionName).filter(Boolean)),
+      new Set(
+        (s?.sharedOptions ?? []).map(normaliseOptionName).filter(Boolean),
+      ),
     ),
   };
 }
@@ -282,7 +285,9 @@ export class BundleAvailabilityService {
 
     const componentProductIds = Array.from(
       new Set(
-        [...componentsByBundle.values()].flat().map((r) => r.componentProductId),
+        [...componentsByBundle.values()]
+          .flat()
+          .map((r) => r.componentProductId),
       ),
     );
     const variants = await this.db
@@ -311,7 +316,9 @@ export class BundleAvailabilityService {
     const storeByBundle = new Map(bundleRows.map((r) => [r.id, r.storeId]));
     const storeIds = Array.from(
       new Set(
-        [...componentsByBundle.keys()].map((id) => storeByBundle.get(id) ?? null),
+        [...componentsByBundle.keys()].map(
+          (id) => storeByBundle.get(id) ?? null,
+        ),
       ),
     );
     const stockByStore = new Map<string | null, Map<string, number>>();
@@ -351,9 +358,9 @@ export class BundleAvailabilityService {
 
       for (const c of components) {
         const quantity = Number(c.quantity) || 1;
-        const options = (variantsByProduct.get(c.componentProductId) ?? []).filter(
-          offeredBy(c.allowedVariantIds),
-        );
+        const options = (
+          variantsByProduct.get(c.componentProductId) ?? []
+        ).filter(offeredBy(c.allowedVariantIds));
         if (!options.length) {
           // An item with nothing to sell makes the bundle unsellable.
           bundles = 0;
@@ -532,7 +539,9 @@ export class BundleAvailabilityService {
       };
     }
 
-    const componentProductIds = rules.components.map((r) => r.componentProductId);
+    const componentProductIds = rules.components.map(
+      (r) => r.componentProductId,
+    );
 
     const componentProducts = (await this.db.query.products.findMany({
       where: (f, { and: qAnd, eq: qEq, inArray: qInArray }) =>
@@ -555,7 +564,10 @@ export class BundleAvailabilityService {
 
     const stockLocationIds = opts.locationIds?.length
       ? opts.locationIds
-      : await this.resolveOnlineLocationIds(companyId, bundle.storeId as string);
+      : await this.resolveOnlineLocationIds(
+          companyId,
+          bundle.storeId as string,
+        );
     await this.attachVariantStock(
       companyId,
       stockLocationIds,
@@ -584,13 +596,19 @@ export class BundleAvailabilityService {
           const key = `option${idx + 1}`;
           const present = new Set(
             activeVariants
-              .map((v: any) => String(v[key] ?? '').trim().toLowerCase())
+              .map((v: any) =>
+                String(v[key] ?? '')
+                  .trim()
+                  .toLowerCase(),
+              )
               .filter(Boolean),
           );
           const keep = (value: string) =>
             present.has(String(value).trim().toLowerCase());
           if (!attr.options.some(keep)) return attr;
-          const shared = rules.sharedOptions.includes(normaliseOptionName(attr.name));
+          const shared = rules.sharedOptions.includes(
+            normaliseOptionName(attr.name),
+          );
           if (shared && !sharedNames.has(normaliseOptionName(attr.name))) {
             sharedNames.set(normaliseOptionName(attr.name), attr.name);
           }
@@ -681,7 +699,11 @@ export class BundleAvailabilityService {
           'One of the options picked is no longer sold',
         );
       }
-      if (!offeredBy(ruleByItem.get(sel.componentProductId)?.allowedVariantIds)(variant)) {
+      if (
+        !offeredBy(ruleByItem.get(sel.componentProductId)?.allowedVariantIds)(
+          variant,
+        )
+      ) {
         throw new BadRequestException(
           'One of the options picked is not offered in this bundle',
         );
@@ -701,7 +723,9 @@ export class BundleAvailabilityService {
     picks: NormalisedBundleSelection[],
     variantById: Map<string, any>,
   ) {
-    const productIds = Array.from(new Set(picks.map((p) => p.componentProductId)));
+    const productIds = Array.from(
+      new Set(picks.map((p) => p.componentProductId)),
+    );
     const optionRows = await this.db
       .select({
         productId: productOptions.productId,
@@ -717,7 +741,10 @@ export class BundleAvailabilityService {
       )
       .execute();
 
-    const optionsByProduct = new Map<string, { name: string; position: number }[]>();
+    const optionsByProduct = new Map<
+      string,
+      { name: string; position: number }[]
+    >();
     for (const o of optionRows) {
       const list = optionsByProduct.get(o.productId) ?? [];
       list.push({ name: o.name, position: o.position ?? 0 });
@@ -757,7 +784,9 @@ export class BundleAvailabilityService {
    */
   async describePicks(companyId: string, picks: NormalisedBundleSelection[]) {
     const variantIds = Array.from(new Set(picks.map((p) => p.variantId)));
-    const productIds = Array.from(new Set(picks.map((p) => p.componentProductId)));
+    const productIds = Array.from(
+      new Set(picks.map((p) => p.componentProductId)),
+    );
     const [variants, items, optionRows] = await Promise.all([
       this.db.query.productVariants.findMany({
         where: (f, { and: qAnd, eq: qEq, inArray: qInArray }) =>
@@ -796,13 +825,17 @@ export class BundleAvailabilityService {
         .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
       const attributes: Record<string, string> = {};
       ['option1', 'option2', 'option3'].forEach((key, idx) => {
-        if (variant?.[key]) attributes[opts[idx]?.name ?? `Option ${idx + 1}`] = variant[key];
+        if (variant?.[key])
+          attributes[opts[idx]?.name ?? `Option ${idx + 1}`] = variant[key];
       });
       const cost =
         variant?.costPrice != null && variant.costPrice !== ''
           ? Number(variant.costPrice)
           : null;
-      unitCost = unitCost != null && cost != null ? unitCost + cost * sel.quantity : null;
+      unitCost =
+        unitCost != null && cost != null
+          ? unitCost + cost * sel.quantity
+          : null;
       return {
         componentProductId: sel.componentProductId,
         variantId: sel.variantId,
@@ -828,12 +861,16 @@ export class BundleAvailabilityService {
     bundleProductId: string,
     selections: BundleComponentSelection[],
   ): Promise<number> {
-    const { rules, selections: picks, variantById } =
-      await this.resolveSelections(companyId, bundleProductId, selections);
+    const {
+      rules,
+      selections: picks,
+      variantById,
+    } = await this.resolveSelections(companyId, bundleProductId, selections);
 
     let separately = 0;
     for (const sel of picks) {
-      separately += effectivePriceOf(variantById.get(sel.variantId)!) * sel.quantity;
+      separately +=
+        effectivePriceOf(variantById.get(sel.variantId)!) * sel.quantity;
     }
     return bundleUnitPrice(rules, separately);
   }

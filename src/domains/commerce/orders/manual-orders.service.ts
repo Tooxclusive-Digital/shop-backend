@@ -1158,11 +1158,17 @@ export class ManualOrdersService {
 
       const origin = (ord as any).originInventoryLocationId;
       if (!origin) {
-        throw new BadRequestException('Order missing originInventoryLocationId');
+        throw new BadRequestException(
+          'Order missing originInventoryLocationId',
+        );
       }
 
       const [bundle] = await tx
-        .select({ id: products.id, name: products.name, productType: products.productType })
+        .select({
+          id: products.id,
+          name: products.name,
+          productType: products.productType,
+        })
         .from(products)
         .where(
           and(
@@ -1191,22 +1197,21 @@ export class ManualOrdersService {
 
       const reserveNow =
         ord.fulfillmentModel === 'stock_first' && !opts.skipStockCheck;
-      const picks =
-        reserveNow
-          ? await this.bundles.assertSelectionAvailable(
+      const picks = reserveNow
+        ? await this.bundles.assertSelectionAvailable(
+            companyId,
+            origin,
+            bundle.id,
+            input.selections,
+            qty,
+          )
+        : (
+            await this.bundles.resolveSelections(
               companyId,
-              origin,
               bundle.id,
               input.selections,
-              qty,
             )
-          : (
-              await this.bundles.resolveSelections(
-                companyId,
-                bundle.id,
-                input.selections,
-              )
-            ).selections;
+          ).selections;
 
       const override =
         input.unitPrice != null && Number(input.unitPrice) > 0
@@ -1267,7 +1272,11 @@ export class ManualOrdersService {
 
       if (
         ord.fulfillmentModel === 'payment_first' &&
-        (await this.stock.hasActiveReservationsInTx(tx, companyId, input.orderId))
+        (await this.stock.hasActiveReservationsInTx(
+          tx,
+          companyId,
+          input.orderId,
+        ))
       ) {
         await this.stock.syncOrderHoldToLinesInTx(
           tx,
@@ -1494,7 +1503,8 @@ export class ManualOrdersService {
       if (
         bundleSelectionsOf(it) &&
         input.quantity != null &&
-        Math.trunc(Number(input.quantity)) !== Math.trunc(Number(it.quantity ?? 0))
+        Math.trunc(Number(input.quantity)) !==
+          Math.trunc(Number(it.quantity ?? 0))
       ) {
         throw new BadRequestException(
           'To change a bundle, remove it and add it again',

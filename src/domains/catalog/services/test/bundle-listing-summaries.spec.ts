@@ -129,7 +129,12 @@ describe('BundleAvailabilityService.getListingSummaries', () => {
       ],
       [],
       [
-        { id: 'queen', productId: 'A', regularPrice: '100000', salePrice: null },
+        {
+          id: 'queen',
+          productId: 'A',
+          regularPrice: '100000',
+          salePrice: null,
+        },
         { id: 'king', productId: 'A', regularPrice: '150000', salePrice: null },
         { id: 'b', productId: 'B', regularPrice: '20000', salePrice: null },
       ],

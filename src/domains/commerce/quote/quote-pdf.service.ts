@@ -7,7 +7,6 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import {
   invoiceBranding,
-  bankAccounts,
   quoteBranding,
   quoteRequestItems,
   quoteRequests,
@@ -132,12 +131,11 @@ export class QuotePdfService {
 
     const resolvedStoreId = storeId ?? quote.storeId ?? null;
     const branding = await this.getBranding(companyId, resolvedStoreId);
-    // Bank details come from bank_accounts, not from branding — branding
-    // still supplies the logo, colours and footer, but its bankDetails blob
-    // was a third copy of the merchant's account that drifted from the ones
-    // on invoices and at checkout.
-    const bankAccount = await this.getBankAccount(companyId, resolvedStoreId);
-    const normalizedBranding = this.normalizeBranding(branding, bankAccount);
+    // A quote doesn't print the bank account: a customer pays the invoice,
+    // which carries it. A merchant who wants it on a quote writes it in the
+    // quote's note, so it appears once (Tyler, 2026-12-02). The quote
+    // branding's alternative payment method still prints.
+    const normalizedBranding = this.normalizeBranding(branding);
     const quoteOnlyBranding = await this.getQuoteBranding(
       companyId,
       resolvedStoreId,
@@ -268,7 +266,7 @@ export class QuotePdfService {
       colour: normalizedBranding.primaryColor ?? null,
       lines: lineItems,
       paymentTerms: quote.paymentTerms ?? null,
-      bank: normalizedBranding.bankDetails,
+      bank: null,
       altPayment: altPayment
         ? { label: altPayment.label ?? '', value: altPayment.value ?? '' }
         : null,
@@ -374,43 +372,11 @@ export class QuotePdfService {
     return rows[0] ?? null;
   }
 
-  /** The account a customer should pay a quote into. Invoice-usable, since a
-   * quote becomes an invoice — store-specific wins over company-wide. */
-  private async getBankAccount(companyId: string, storeId?: string | null) {
-    const [account] = await this.db
-      .select()
-      .from(bankAccounts)
-      .where(
-        and(
-          eq(bankAccounts.companyId, companyId),
-          eq(bankAccounts.usableForInvoice, true),
-          storeId
-            ? or(
-                eq(bankAccounts.storeId, storeId),
-                isNull(bankAccounts.storeId),
-              )
-            : isNull(bankAccounts.storeId),
-        ),
-      )
-      .orderBy(asc(bankAccounts.storeId), asc(bankAccounts.sortOrder))
-      .limit(1)
-      .execute();
-
-    return account ?? null;
-  }
-
-  private normalizeBranding(branding: any, account?: any) {
+  private normalizeBranding(branding: any) {
     return {
       ...branding,
       // No logo prints the business name instead, not a broken image.
       logoUrl: branding?.logoUrl?.trim() ? branding.logoUrl : null,
-      bankDetails: {
-        bankName: account?.bankName ?? '',
-        accountName: account?.accountName ?? '',
-        accountNumber: account?.accountNumber ?? '',
-        // A UK customer can't pay from an account number alone.
-        sortCode: account?.sortCode ?? '',
-      },
     };
   }
 

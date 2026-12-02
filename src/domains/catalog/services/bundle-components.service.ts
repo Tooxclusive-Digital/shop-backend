@@ -159,34 +159,32 @@ export class BundleComponentsService {
     // Each item's variants and options, so the admin can tick which
     // variants are offered and which options are shared.
     const productIds = components.map((c) => c.componentProductId);
-    const [variantRows, optionsByProduct] = await Promise.all([
-      productIds.length
-        ? this.db
-            .select({
-              id: productVariants.id,
-              productId: productVariants.productId,
-              title: productVariants.title,
-              sku: productVariants.sku,
-              option1: productVariants.option1,
-              option2: productVariants.option2,
-              option3: productVariants.option3,
-              isActive: productVariants.isActive,
-              regularPrice: productVariants.regularPrice,
-              salePrice: productVariants.salePrice,
-            })
-            .from(productVariants)
-            .where(
-              and(
-                eq(productVariants.companyId, companyId),
-                inArray(productVariants.productId, productIds),
-                isNull(productVariants.deletedAt),
-              ),
-            )
-            .execute()
-        : Promise.resolve([]),
-      this.optionsFor(productIds),
-    ]);
-    const variantsByProduct = new Map<string, typeof variantRows>();
+    const variantRows = productIds.length
+      ? await this.db
+          .select({
+            id: productVariants.id,
+            productId: productVariants.productId,
+            title: productVariants.title,
+            sku: productVariants.sku,
+            option1: productVariants.option1,
+            option2: productVariants.option2,
+            option3: productVariants.option3,
+            isActive: productVariants.isActive,
+            regularPrice: productVariants.regularPrice,
+            salePrice: productVariants.salePrice,
+          })
+          .from(productVariants)
+          .where(
+            and(
+              eq(productVariants.companyId, companyId),
+              inArray(productVariants.productId, productIds),
+              isNull(productVariants.deletedAt),
+            ),
+          )
+          .execute()
+      : [];
+    const optionsByProduct = await this.optionsFor(productIds);
+    const variantsByProduct = new Map<string, (typeof variantRows)[number][]>();
     for (const v of variantRows) {
       const list = variantsByProduct.get(v.productId) ?? [];
       list.push(v);

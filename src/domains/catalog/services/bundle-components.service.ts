@@ -4,26 +4,31 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   products,
   productImages,
+  productOptions,
+  productOptionValues,
   productVariants,
   bundleComponents,
   bundleSettings,
 } from 'src/infrastructure/drizzle/schema';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
-import { BundleComponentInput } from '../input/bundle-component.type';
+import {
+  BundleComponentInput,
+  BundlePricingInput,
+} from '../input/bundle-component.type';
+import { normaliseOptionName } from '../utils/bundle-selections';
+import { bundleSettingsOf } from './bundle-availability.service';
 
-// Admin-facing CRUD for a "premium" bundle's components + discount setting.
-// Deliberately separate from the legacy `bundle_items`/`BundleAvailabilityService`
-// fixed-variant model — a component here is a whole PRODUCT, so the customer
-// picks its variant on the storefront, matching a Boll & Branch-style
-// mix-and-match bundle. Old bundles built under the legacy model are left
-// untouched; they simply have no rows here until reconfigured.
+// Admin-facing CRUD for a bundle's items and its price rule. An item here
+// is a whole PRODUCT: the shopper picks its variant (one per unit when the
+// item is ×2 or more), from every active variant or only the ones the
+// merchant ticks, with shared options picked once for the whole bundle.
 @Injectable()
 export class BundleComponentsService {
   constructor(
@@ -55,6 +60,61 @@ export class BundleComponentsService {
     return product;
   }
 
+  /** Each product's options in position order, with their values. */
+  private async optionsFor(productIds: string[]) {
+    if (!productIds.length) return new Map<string, { name: string; values: string[] }[]>();
+    const rows = await this.db
+      .select({
+        productId: productOptions.productId,
+        optionId: productOptions.id,
+        name: productOptions.name,
+        position: productOptions.position,
+        value: productOptionValues.value,
+        valuePosition: productOptionValues.position,
+      })
+      .from(productOptions)
+      .leftJoin(
+        productOptionValues,
+        and(
+          eq(productOptionValues.productOptionId, productOptions.id),
+          isNull(productOptionValues.deletedAt),
+        ),
+      )
+      .where(
+        and(
+          inArray(productOptions.productId, productIds),
+          isNull(productOptions.deletedAt),
+        ),
+      )
+      .execute();
+
+    const byOption = new Map<
+      string,
+      { productId: string; name: string; position: number; values: { v: string; p: number }[] }
+    >();
+    for (const r of rows) {
+      const o = byOption.get(r.optionId) ?? {
+        productId: r.productId,
+        name: r.name,
+        position: r.position ?? 0,
+        values: [],
+      };
+      if (r.value) o.values.push({ v: r.value, p: r.valuePosition ?? 0 });
+      byOption.set(r.optionId, o);
+    }
+
+    const out = new Map<string, { name: string; values: string[] }[]>();
+    for (const o of [...byOption.values()].sort((a, b) => a.position - b.position)) {
+      const list = out.get(o.productId) ?? [];
+      list.push({
+        name: o.name,
+        values: o.values.sort((a, b) => a.p - b.p).map((x) => x.v),
+      });
+      out.set(o.productId, list);
+    }
+    return out;
+  }
+
   async getBundleComponents(companyId: string, bundleProductId: string) {
     await this.assertIsBundleProduct(companyId, bundleProductId);
 
@@ -64,6 +124,7 @@ export class BundleComponentsService {
           id: bundleComponents.id,
           componentProductId: bundleComponents.componentProductId,
           quantity: bundleComponents.quantity,
+          allowedVariantIds: bundleComponents.allowedVariantIds,
           sortOrder: bundleComponents.sortOrder,
           productName: products.name,
           productSlug: products.slug,
@@ -95,9 +156,55 @@ export class BundleComponentsService {
       }),
     ]);
 
+    // Each item's variants and options, so the admin can tick which
+    // variants are offered and which options are shared.
+    const productIds = components.map((c) => c.componentProductId);
+    const [variantRows, optionsByProduct] = await Promise.all([
+      productIds.length
+        ? this.db
+            .select({
+              id: productVariants.id,
+              productId: productVariants.productId,
+              title: productVariants.title,
+              sku: productVariants.sku,
+              option1: productVariants.option1,
+              option2: productVariants.option2,
+              option3: productVariants.option3,
+              isActive: productVariants.isActive,
+              regularPrice: productVariants.regularPrice,
+              salePrice: productVariants.salePrice,
+            })
+            .from(productVariants)
+            .where(
+              and(
+                eq(productVariants.companyId, companyId),
+                inArray(productVariants.productId, productIds),
+                isNull(productVariants.deletedAt),
+              ),
+            )
+            .execute()
+        : Promise.resolve([]),
+      this.optionsFor(productIds),
+    ]);
+    const variantsByProduct = new Map<string, typeof variantRows>();
+    for (const v of variantRows) {
+      const list = variantsByProduct.get(v.productId) ?? [];
+      list.push(v);
+      variantsByProduct.set(v.productId, list);
+    }
+
+    const rules = bundleSettingsOf(settings);
     return {
-      components,
-      discountPercent: Number(settings?.discountPercent ?? 0),
+      components: components.map((c) => ({
+        ...c,
+        allowedVariantIds: c.allowedVariantIds?.length ? c.allowedVariantIds : null,
+        options: optionsByProduct.get(c.componentProductId) ?? [],
+        variants: variantsByProduct.get(c.componentProductId) ?? [],
+      })),
+      discountPercent: rules.discountPercent,
+      priceMode: rules.priceMode,
+      fixedPrice: rules.fixedPrice,
+      sharedOptions: rules.sharedOptions,
     };
   }
 
@@ -105,7 +212,7 @@ export class BundleComponentsService {
     companyId: string,
     bundleProductId: string,
     items: BundleComponentInput[],
-    discountPercent: number,
+    pricing: BundlePricingInput,
     user?: User,
     ip?: string,
   ) {
@@ -118,6 +225,7 @@ export class BundleComponentsService {
       throw new BadRequestException('A bundle needs at least 2 components');
     }
 
+    const discountPercent = Number(pricing.discountPercent ?? 0);
     if (
       !Number.isFinite(discountPercent) ||
       discountPercent < 0 ||
@@ -126,6 +234,15 @@ export class BundleComponentsService {
       throw new BadRequestException(
         'Discount percent must be between 0 and 100',
       );
+    }
+
+    const priceMode = pricing.priceMode === 'fixed' ? 'fixed' : 'discount';
+    const fixedPrice =
+      priceMode === 'fixed' && pricing.fixedPrice != null
+        ? Number(pricing.fixedPrice)
+        : null;
+    if (priceMode === 'fixed' && !(fixedPrice != null && fixedPrice > 0)) {
+      throw new BadRequestException("Enter the bundle's fixed price");
     }
 
     const uniqueComponentIds = new Set(items.map((i) => i.componentProductId));
@@ -172,6 +289,55 @@ export class BundleComponentsService {
       );
     }
 
+    // Allowed variants must be live variants of their own item.
+    const allowedByItem = new Map<string, string[] | null>();
+    const allAllowed = items.flatMap((i) => i.allowedVariantIds ?? []);
+    const allowedRows = allAllowed.length
+      ? await this.db
+          .select({ id: productVariants.id, productId: productVariants.productId })
+          .from(productVariants)
+          .where(
+            and(
+              eq(productVariants.companyId, companyId),
+              inArray(productVariants.id, Array.from(new Set(allAllowed))),
+              isNull(productVariants.deletedAt),
+            ),
+          )
+          .execute()
+      : [];
+    const productOfVariant = new Map(allowedRows.map((r) => [r.id, r.productId]));
+    for (const item of items) {
+      const ids = Array.from(new Set(item.allowedVariantIds ?? []));
+      if (!ids.length) {
+        allowedByItem.set(item.componentProductId, null);
+        continue;
+      }
+      if (ids.some((id) => productOfVariant.get(id) !== item.componentProductId)) {
+        throw new BadRequestException(
+          'An offered variant does not belong to its item, or was deleted.',
+        );
+      }
+      allowedByItem.set(item.componentProductId, ids);
+    }
+
+    // A shared option has to be an option on at least two of the items.
+    const sharedOptions = Array.from(
+      new Set((pricing.sharedOptions ?? []).map(normaliseOptionName).filter(Boolean)),
+    );
+    if (sharedOptions.length) {
+      const optionsByProduct = await this.optionsFor(Array.from(uniqueComponentIds));
+      for (const key of sharedOptions) {
+        const holders = [...optionsByProduct.values()].filter((opts) =>
+          opts.some((o) => normaliseOptionName(o.name) === key),
+        ).length;
+        if (holders < 2) {
+          throw new BadRequestException(
+            `"${key}" can only be shared when two or more items have it.`,
+          );
+        }
+      }
+    }
+
     await this.db.transaction(async (tx) => {
       await tx
         .delete(bundleComponents)
@@ -186,23 +352,24 @@ export class BundleComponentsService {
             bundleProductId,
             componentProductId: item.componentProductId,
             quantity: item.quantity,
+            allowedVariantIds: allowedByItem.get(item.componentProductId) ?? null,
             sortOrder: index,
           })),
         )
         .execute();
 
+      const settingsValues = {
+        discountPercent: String(discountPercent),
+        priceMode,
+        fixedPrice: fixedPrice != null ? fixedPrice.toFixed(2) : null,
+        sharedOptions,
+      };
       await tx
         .insert(bundleSettings)
-        .values({
-          bundleProductId,
-          discountPercent: String(discountPercent),
-        })
+        .values({ bundleProductId, ...settingsValues })
         .onConflictDoUpdate({
           target: bundleSettings.bundleProductId,
-          set: {
-            discountPercent: String(discountPercent),
-            updatedAt: new Date(),
-          },
+          set: { ...settingsValues, updatedAt: new Date() },
         })
         .execute();
 
@@ -244,7 +411,15 @@ export class BundleComponentsService {
         userId: user.id,
         ipAddress: ip,
         details: 'Updated bundle components',
-        changes: { companyId, bundleProductId, items, discountPercent },
+        changes: {
+          companyId,
+          bundleProductId,
+          items,
+          discountPercent,
+          priceMode,
+          fixedPrice,
+          sharedOptions,
+        },
       });
     }
 

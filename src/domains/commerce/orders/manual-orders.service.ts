@@ -587,6 +587,7 @@ export class ManualOrdersService {
           .select({
             variantId: orderItems.variantId,
             quantity: orderItems.quantity,
+            metadata: orderItems.metadata,
           })
           .from(orderItems)
           .where(

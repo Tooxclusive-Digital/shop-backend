@@ -31,7 +31,7 @@ import {
   productOptions,
   productOptionValues,
   media,
-  bundleItems,
+  bundleComponents as bundleComponentsTable,
   productChannels,
   stores,
   productStatusEnum,
@@ -1847,27 +1847,26 @@ export class ProductsService {
 
       const componentRows = await this.db
         .select({
-          quantity: bundleItems.quantity,
-          sortOrder: bundleItems.sortOrder,
+          quantity: bundleComponentsTable.quantity,
+          sortOrder: bundleComponentsTable.sortOrder,
           productId: products.id,
           productName: products.name,
           productSlug: products.slug,
-          variantImageId: productVariants.imageId,
+          variantImageId: sql<string | null>`null`,
           productDefaultImageId: products.defaultImageId,
         })
-        .from(bundleItems)
+        .from(bundleComponentsTable)
         .innerJoin(
-          productVariants,
-          eq(productVariants.id, bundleItems.componentVariantId),
+          products,
+          eq(products.id, bundleComponentsTable.componentProductId),
         )
-        .innerJoin(products, eq(products.id, productVariants.productId))
         .where(
           and(
-            eq(bundleItems.companyId, companyId),
-            eq(bundleItems.bundleProductId, product.id),
+            eq(bundleComponentsTable.companyId, companyId),
+            eq(bundleComponentsTable.bundleProductId, product.id),
           ),
         )
-        .orderBy(bundleItems.sortOrder)
+        .orderBy(bundleComponentsTable.sortOrder)
         .execute();
 
       const imageIds = Array.from(
@@ -2091,41 +2090,35 @@ export class ProductsService {
           .limit(1)
           .execute();
 
-        // ✅ bundle components (with enough component info for the edit UI)
-        let bundleComponents: {
-          componentVariantId: string;
+        // ✅ bundle items (whole products — the shopper picks their
+        // variants; see BundleComponentsService for the full detail)
+        let bundleComponentRows: {
+          componentProductId: string;
           quantity: number;
           sortOrder: number;
           productName: string;
-          variantTitle: string | null;
-          sku: string | null;
-          regularPrice: string;
         }[] = [];
 
         if (product.productType === 'bundle') {
-          bundleComponents = await this.db
+          bundleComponentRows = await this.db
             .select({
-              componentVariantId: bundleItems.componentVariantId,
-              quantity: bundleItems.quantity,
-              sortOrder: bundleItems.sortOrder,
+              componentProductId: bundleComponentsTable.componentProductId,
+              quantity: bundleComponentsTable.quantity,
+              sortOrder: bundleComponentsTable.sortOrder,
               productName: products.name,
-              variantTitle: productVariants.title,
-              sku: productVariants.sku,
-              regularPrice: productVariants.regularPrice,
             })
-            .from(bundleItems)
+            .from(bundleComponentsTable)
             .innerJoin(
-              productVariants,
-              eq(productVariants.id, bundleItems.componentVariantId),
+              products,
+              eq(products.id, bundleComponentsTable.componentProductId),
             )
-            .innerJoin(products, eq(products.id, productVariants.productId))
             .where(
               and(
-                eq(bundleItems.companyId, companyId),
-                eq(bundleItems.bundleProductId, productId),
+                eq(bundleComponentsTable.companyId, companyId),
+                eq(bundleComponentsTable.bundleProductId, productId),
               ),
             )
-            .orderBy(bundleItems.sortOrder)
+            .orderBy(bundleComponentsTable.sortOrder)
             .execute();
         }
 
@@ -2137,7 +2130,7 @@ export class ProductsService {
           status: product.status,
           productType: product.productType,
           moq: product.moq,
-          bundleItems: bundleComponents,
+          bundleItems: bundleComponentRows,
           // The type tells the form the video from the photos; the name
           // and size label it.
           images: images.map((img) => ({

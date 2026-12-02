@@ -36,6 +36,7 @@ import { User } from 'src/domains/iam/types/user.type';
 import { InventoryLocationsService } from './inventory-locations.service';
 import { InventoryLedgerService } from './inventory-ledger.service';
 import { neverStockedHere } from '../stock-rows';
+import { stockLinesOf } from 'src/domains/catalog/utils/bundle-selections';
 
 /**
  * The fewest rows the inventory list returns. Admin and the app read a
@@ -79,19 +80,21 @@ const UNPAID_HOLD_STATUSES = new Set(['pending_payment', 'pending_whatsapp']);
  * order's TARGET quantity for a variant, so two lines of the same variant
  * (e.g. the same item twice with different monograms) must be summed
  * first — passed one line at a time, only the larger line was reserved.
+ *
+ * A bundle line counts as the variants picked for it (metadata
+ * .bundleSelections), never its own placeholder variant, so callers must
+ * select `metadata` along with variantId and quantity.
  */
 export function sumQtyByVariant(
   items: Array<{
     variantId?: string | null;
     quantity?: number | string | null;
+    metadata?: unknown;
   }>,
 ): Map<string, number> {
   const totals = new Map<string, number>();
-  for (const it of items) {
-    if (!it.variantId) continue;
-    const qty = Number(it.quantity ?? 0);
-    if (!Number.isFinite(qty) || qty <= 0) continue;
-    totals.set(it.variantId, (totals.get(it.variantId) ?? 0) + qty);
+  for (const it of stockLinesOf(items)) {
+    totals.set(it.variantId, (totals.get(it.variantId) ?? 0) + it.quantity);
   }
   return totals;
 }
@@ -1163,6 +1166,7 @@ export class InventoryStockService {
       .select({
         variantId: orderItems.variantId,
         quantity: orderItems.quantity,
+        metadata: orderItems.metadata,
       })
       .from(orderItems)
       .where(

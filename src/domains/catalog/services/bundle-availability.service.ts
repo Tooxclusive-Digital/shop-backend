@@ -700,9 +700,9 @@ export class BundleAvailabilityService {
         );
       }
       if (
-        !offeredBy(ruleByItem.get(sel.componentProductId)?.allowedVariantIds)(
-          variant,
-        )
+        !offeredBy(ruleByItem.get(sel.componentProductId)?.allowedVariantIds)({
+          id: String(variant.id),
+        })
       ) {
         throw new BadRequestException(
           'One of the options picked is not offered in this bundle',
@@ -870,7 +870,7 @@ export class BundleAvailabilityService {
     let separately = 0;
     for (const sel of picks) {
       separately +=
-        effectivePriceOf(variantById.get(sel.variantId)!) * sel.quantity;
+        effectivePriceOf(variantById.get(sel.variantId) as any) * sel.quantity;
     }
     return bundleUnitPrice(rules, separately);
   }

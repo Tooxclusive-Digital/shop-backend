@@ -57,6 +57,7 @@ describe('creating a manual order with its items', () => {
       {} as any,
       {} as any,
       new InvoiceTotalsService(),
+      {} as any,
     );
 
     const name = `${E2E_MARKER}-create-items-${randomUUID().slice(0, 8)}`;

@@ -310,8 +310,6 @@ export class VariantsService {
       String(limit),
       'offset',
       String(offset),
-      'bundles',
-      includeBundles ? 'yes' : 'no',
     ];
 
     return this.cache.getOrSetVersioned(companyId, cacheKey, async () => {
@@ -619,6 +617,8 @@ export class VariantsService {
       String(limit),
       'offset',
       String(offset),
+      'bundles',
+      includeBundles ? 'yes' : 'no',
     ];
 
     return this.cache.getOrSetVersioned(companyId, cacheKey, async () => {

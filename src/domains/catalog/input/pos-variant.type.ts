@@ -14,6 +14,9 @@ export type POSVariant = {
    * filters by this rather than a separate per-category endpoint;
    * GET /catalog/categories still supplies the tab list itself. */
   categoryIds: string[];
+  /** A bundle: `id` is its placeholder variant; the till asks for picks. */
+  isBundle?: boolean;
+  bundleProductId?: string;
 };
 
 export type POSVariantQuery = {
@@ -22,4 +25,6 @@ export type POSVariantQuery = {
   search?: string;
   limit?: number;
   offset?: number;
+  /** Add the store's bundles on the first page (tills that can sell them). */
+  includeBundles?: boolean;
 };

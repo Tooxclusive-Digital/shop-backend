@@ -219,6 +219,23 @@ export class ProductsController extends BaseController {
   }
 
   // ----------------- Bundles -----------------
+  // Options and variants of products being put in a bundle (?ids=a,b).
+  @Get('bundle-item-options')
+  @UseGuards(JwtAuthGuard)
+  @SetMetadata('permissions', ['products.read'])
+  async getBundleItemOptions(
+    @CurrentUser() user: User,
+    @Query('ids') ids?: string,
+  ) {
+    return this.bundleComponentsService.describeItems(
+      user.companyId,
+      String(ids ?? '')
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean),
+    );
+  }
+
   @Get(':productId/bundle-components')
   @UseGuards(JwtAuthGuard)
   @SetMetadata('permissions', ['products.read'])
@@ -247,7 +264,12 @@ export class ProductsController extends BaseController {
       user.companyId,
       productId,
       dto.items,
-      dto.discountPercent,
+      {
+        discountPercent: dto.discountPercent,
+        priceMode: dto.priceMode,
+        fixedPrice: dto.fixedPrice,
+        sharedOptions: dto.sharedOptions,
+      },
       user,
       ip,
     );

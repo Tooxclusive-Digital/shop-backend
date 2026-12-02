@@ -37,6 +37,7 @@ import { UpdateInvoiceLineInput } from './inputs/update-invoice-line.input';
 import { User } from 'src/domains/iam/types/user.type';
 import { ZohoInvoicesService } from 'src/domains/integration/zoho/zoho-invoices.service';
 import { ZohoService } from 'src/domains/integration/zoho/zoho.service';
+import { describeBundlePicks } from 'src/domains/catalog/utils/bundle-selections';
 
 type TxOrDb = DbType | any;
 
@@ -205,7 +206,10 @@ export class InvoiceService {
         position: idx,
         productId: it.productId ?? null,
         variantId: it.variantId ?? null,
-        description: it.name ?? 'Item',
+        // A bundle line names what was picked inside it.
+        description: [it.name ?? 'Item', describeBundlePicks(it)]
+          .filter(Boolean)
+          .join(': '),
         quantity,
         unitPriceMinor,
         discountMinor,
@@ -570,7 +574,10 @@ export class InvoiceService {
         position: idx, // ✅ 0-based, clean sequence
         productId: safeProductId,
         variantId: safeVariantId,
-        description: item.name ?? 'Item',
+        // A bundle line names what was picked inside it.
+        description: [item.name ?? 'Item', describeBundlePicks(item)]
+          .filter(Boolean)
+          .join(': '),
         quantity,
         unitPriceMinor,
         discountMinor: 0,

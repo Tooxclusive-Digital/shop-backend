@@ -11,6 +11,18 @@ export type POSCheckoutInput = {
     unitPrice?: number | null;
   }[];
 
+  /** Bundles sold at the till, each with the variants picked for it. */
+  bundleItems?: {
+    bundleProductId: string;
+    quantity: number;
+    selections: {
+      componentProductId: string;
+      variantId: string;
+      quantity?: number | null;
+    }[];
+    unitPrice?: number | null;
+  }[];
+
   customItems: {
     name: string;
     quantity: number;

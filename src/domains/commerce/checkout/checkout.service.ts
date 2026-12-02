@@ -26,7 +26,6 @@ import {
   taxes,
   products,
   productVariants,
-  bundleItems,
   stores,
   discountCodes,
   inventoryItems,
@@ -59,6 +58,10 @@ import {
   buildWhatsAppCheckoutUrl,
   buildWhatsAppOrderMessage,
 } from './helpers/whatsapp-message.helper';
+import {
+  bundleSelectionsOf,
+  stockLinesOf,
+} from 'src/domains/catalog/utils/bundle-selections';
 
 // How long an unpaid order holds its stock before the reservation sweep
 // releases it and cancels the order (see stockHoldExpiresAt). Card
@@ -1635,25 +1638,22 @@ export class CheckoutService {
       }
     }
 
-    // Expand any bundle line items into their component {variantId, qty}
-    // pairs for the stock effect only — order_items below still records
-    // the original bundle line, not its exploded components. Two extra
-    // queries total when a bundle is present, regardless of cart size or
-    // component count (no N+1).
+    // A bundle line moves the variants picked for it (metadata
+    // .bundleSelections, each carrying its per-bundle-unit quantity,
+    // captured at add-to-cart time); its own variant is a placeholder with
+    // no stock. order_items below still records the bundle line itself.
     const rawItems = items
       .map((it) => ({
         variantId: it.variantId as string,
         quantity: Number(it.quantity ?? 0),
+        metadata: (it as any).metadata,
       }))
       .filter((it) => it.quantity > 0);
 
-    const variantIds = rawItems.map((it) => it.variantId);
-
-    const typeRows = variantIds.length
+    const typeRows = rawItems.length
       ? await tx
           .select({
             variantId: productVariants.id,
-            productId: productVariants.productId,
             productType: products.productType,
           })
           .from(productVariants)
@@ -1661,101 +1661,29 @@ export class CheckoutService {
           .where(
             and(
               eq(productVariants.companyId, companyId),
-              inArray(productVariants.id, variantIds),
+              inArray(
+                productVariants.id,
+                rawItems.map((it) => it.variantId),
+              ),
             ),
           )
           .execute()
       : [];
-
-    const bundleProductIdByVariant = new Map<string, string>();
-    for (const r of typeRows) {
-      if (r.productType === 'bundle') {
-        bundleProductIdByVariant.set(r.variantId, r.productId);
-      }
-    }
-
-    const componentsByBundle = new Map<
-      string,
-      { componentVariantId: string; quantity: number }[]
-    >();
-
-    if (bundleProductIdByVariant.size > 0) {
-      const bundleProductIds = Array.from(
-        new Set(bundleProductIdByVariant.values()),
-      );
-
-      const componentRows = await tx
-        .select({
-          bundleProductId: bundleItems.bundleProductId,
-          componentVariantId: bundleItems.componentVariantId,
-          quantity: bundleItems.quantity,
-        })
-        .from(bundleItems)
-        .where(
-          and(
-            eq(bundleItems.companyId, companyId),
-            inArray(bundleItems.bundleProductId, bundleProductIds),
-          ),
-        )
-        .execute();
-
-      for (const c of componentRows) {
-        const list = componentsByBundle.get(c.bundleProductId);
-        if (list) list.push(c);
-        else componentsByBundle.set(c.bundleProductId, [c]);
-      }
-    }
-
-    // A row carrying live metadata.bundleSelections is a premium bundle —
-    // handled entirely by the dedicated loop below. Skip it here even if
-    // stale legacy bundle_items rows also happen to exist for the same
-    // bundle product, so it can't be expanded (and reserved) twice.
-    const variantIdsWithLiveSelections = new Set(
-      (items as any[])
-        .filter(
-          (it) =>
-            Array.isArray(it.metadata?.bundleSelections) &&
-            it.metadata.bundleSelections.length,
-        )
-        .map((it) => it.variantId),
+    const bundleVariantIds = new Set(
+      typeRows
+        .filter((r) => r.productType === 'bundle')
+        .map((r) => r.variantId),
     );
 
-    const stockEffectItems: { variantId: string; quantity: number }[] = [];
     for (const it of rawItems) {
-      if (variantIdsWithLiveSelections.has(it.variantId)) continue;
-
-      const bundleProductId = bundleProductIdByVariant.get(it.variantId);
-      if (!bundleProductId) {
-        stockEffectItems.push(it);
-        continue;
-      }
-
-      for (const c of componentsByBundle.get(bundleProductId) ?? []) {
-        stockEffectItems.push({
-          variantId: c.componentVariantId,
-          quantity: c.quantity * it.quantity,
-        });
+      if (bundleVariantIds.has(it.variantId) && !bundleSelectionsOf(it)) {
+        throw new BadRequestException(
+          'A bundle in this order has no items picked. Remove it and add it again.',
+        );
       }
     }
 
-    // Premium (mix-and-match) bundle rows: the real component variants
-    // the customer picked live in metadata.bundleSelections (each already
-    // carrying its per-bundle-unit quantity, captured at add-to-cart
-    // time) — not the legacy bundle_items table, so they need their own
-    // expansion alongside the one above.
-    for (const it of items as any[]) {
-      const bundleSelections = it.metadata?.bundleSelections;
-      if (!Array.isArray(bundleSelections)) continue;
-
-      for (const sel of bundleSelections) {
-        if (!sel?.variantId) continue;
-        stockEffectItems.push({
-          variantId: sel.variantId,
-          quantity: Number(sel.quantity ?? 1) * Number(it.quantity ?? 0),
-        });
-      }
-    }
-
+    const stockEffectItems = stockLinesOf(rawItems);
     return stockEffectItems;
   }
 

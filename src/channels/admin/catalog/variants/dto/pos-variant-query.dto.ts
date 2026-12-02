@@ -6,8 +6,9 @@ import {
   IsInt,
   Min,
   Max,
+  IsBoolean,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 
 export class POSVariantQueryDto {
   @IsString()
@@ -34,4 +35,11 @@ export class POSVariantQueryDto {
   @IsInt()
   @Min(0)
   offset?: number;
+
+  // Tills that can sell bundles ask for them; older POS builds don't, so
+  // they never see a tile they can't sell.
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  includeBundles?: boolean;
 }

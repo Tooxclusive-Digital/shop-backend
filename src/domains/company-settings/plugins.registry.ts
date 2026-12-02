@@ -144,7 +144,7 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     key: 'bundles',
     label: 'Bundles',
     description:
-      'Combine two or more of your products into a single listing with its own price and its own stock count, separate from the items inside it. A gift set, a starter kit, a "buy the pair" offer — the customer checks out once, and each component\'s stock still tracks correctly behind the scenes.',
+      'Sell two or more of your products together as one listing — a gift set, a bedding set, a "buy the pair" offer. Shoppers pick a colour or size for each item (only the ones you offer), the price is a discount off what they pick or one fixed price for the set, and each item\'s stock moves when the bundle sells.',
     default: false,
     inUseReason: (n) =>
       `${n} ${n === 1 ? 'bundle is' : 'bundles are'} set up. They would stop being sellable.`,
@@ -153,8 +153,14 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
         db,
         db
           .select({ count: sql<number>`count(*)` })
-          .from(schema.bundleItems)
-          .where(eq(schema.bundleItems.companyId, companyId)),
+          .from(schema.products)
+          .where(
+            and(
+              eq(schema.products.companyId, companyId),
+              eq(schema.products.productType, 'bundle'),
+              isNull(schema.products.deletedAt),
+            ),
+          ),
       ),
   },
 

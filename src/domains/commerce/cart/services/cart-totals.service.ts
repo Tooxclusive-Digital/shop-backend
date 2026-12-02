@@ -57,11 +57,9 @@ export class CartTotalsService {
     if (cart.channel === 'pos' && cart.originInventoryLocationId) {
       resolvedOriginLocationId = cart.originInventoryLocationId;
     } else {
-      // Premium (mix-and-match) bundle rows carry their real, already-
-      // resolved component variants in metadata.bundleSelections — flatten
-      // those directly instead of routing through expandBundleItems, which
-      // only knows the legacy fixed-variant `bundle_items` table and would
-      // otherwise silently drop these rows (0 components found there).
+      // Bundle rows carry the variants picked for them in
+      // metadata.bundleSelections — flatten those directly; their own
+      // variant is a placeholder with no stock anywhere.
       const locationInputItems = items.flatMap((it) => {
         const bundleSelections = (it as any).metadata?.bundleSelections;
         if (Array.isArray(bundleSelections) && bundleSelections.length) {

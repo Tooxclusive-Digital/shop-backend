@@ -48,6 +48,13 @@ import {
 } from 'src/domains/billing/invoice/invoicing-enabled';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { normalizeOrderAddress } from './order-address';
+import { BundleAvailabilityService } from 'src/domains/catalog/services/bundle-availability.service';
+import { BundleComponentSelection } from 'src/domains/catalog/input/bundle-component-selection.type';
+import {
+  bundleSelectionKey,
+  bundleSelectionsOf,
+  stockLinesOf,
+} from 'src/domains/catalog/utils/bundle-selections';
 
 type TxOrDb = DbType | any;
 
@@ -61,6 +68,7 @@ export class ManualOrdersService {
     private readonly invoiceService: InvoiceService,
     private readonly companySettings: CompanySettingsService,
     private readonly invoiceTotals: InvoiceTotalsService,
+    private readonly bundles: BundleAvailabilityService,
   ) {}
 
   /** Whether new orders get an invoice — the Invoicing plugin, which
@@ -587,6 +595,7 @@ export class ManualOrdersService {
           .select({
             variantId: orderItems.variantId,
             quantity: orderItems.quantity,
+            metadata: orderItems.metadata,
           })
           .from(orderItems)
           .where(
@@ -1106,6 +1115,217 @@ export class ManualOrdersService {
   }
 
   /**
+   * Adds a bundle to a manual or till order as one line: the bundle's own
+   * (placeholder) variant, priced from the picks (or `unitPrice`), with the
+   * picks in metadata.bundleSelections. Stock moves on the picked variants:
+   * a Stock First order reserves them here, like addItem does for a plain
+   * line. A different set of picks is a separate line.
+   */
+  async addBundleItem(
+    companyId: string,
+    input: {
+      orderId: string;
+      bundleProductId: string;
+      quantity: number;
+      selections: BundleComponentSelection[];
+      unitPrice?: number | null;
+    },
+    actor?: User,
+    ip?: string,
+    /** An offline till sale already happened: don't check or reserve stock. */
+    opts: { skipStockCheck?: boolean } = {},
+  ) {
+    const qty = Math.trunc(Number(input.quantity));
+    if (!(qty > 0)) throw new BadRequestException('Quantity must be > 0');
+
+    const result = await this.db.transaction(async (tx) => {
+      const [ord] = await tx
+        .select()
+        .from(orders)
+        .where(
+          and(eq(orders.companyId, companyId), eq(orders.id, input.orderId)),
+        )
+        .for('update')
+        .execute();
+
+      if (!ord) throw new NotFoundException('Order not found');
+      if (this.isLockedStatus(ord.status)) {
+        throw new BadRequestException(
+          `Cannot modify items on a ${ord.status} order`,
+        );
+      }
+      assertOrderTotalsEditable(ord.status);
+
+      const origin = (ord as any).originInventoryLocationId;
+      if (!origin) {
+        throw new BadRequestException(
+          'Order missing originInventoryLocationId',
+        );
+      }
+
+      const [bundle] = await tx
+        .select({
+          id: products.id,
+          name: products.name,
+          productType: products.productType,
+        })
+        .from(products)
+        .where(
+          and(
+            eq(products.companyId, companyId),
+            eq(products.id, input.bundleProductId),
+          ),
+        )
+        .execute();
+      if (!bundle || bundle.productType !== 'bundle') {
+        throw new BadRequestException('This product is not a bundle');
+      }
+      const [bundleVariant] = await tx
+        .select({ id: productVariants.id, sku: productVariants.sku })
+        .from(productVariants)
+        .where(
+          and(
+            eq(productVariants.companyId, companyId),
+            eq(productVariants.productId, bundle.id),
+          ),
+        )
+        .limit(1)
+        .execute();
+      if (!bundleVariant) {
+        throw new BadRequestException('Bundle has no variant configured');
+      }
+
+      const reserveNow =
+        ord.fulfillmentModel === 'stock_first' && !opts.skipStockCheck;
+      const picks = reserveNow
+        ? await this.bundles.assertSelectionAvailable(
+            companyId,
+            origin,
+            bundle.id,
+            input.selections,
+            qty,
+          )
+        : (
+            await this.bundles.resolveSelections(
+              companyId,
+              bundle.id,
+              input.selections,
+            )
+          ).selections;
+
+      const override =
+        input.unitPrice != null && Number(input.unitPrice) > 0
+          ? Number(input.unitPrice)
+          : null;
+      const unitPrice =
+        override ??
+        (await this.bundles.computeSelectionPrice(
+          companyId,
+          bundle.id,
+          input.selections,
+        ));
+      const described = await this.bundles.describePicks(companyId, picks);
+
+      if (reserveNow) {
+        for (const pick of picks) {
+          const held = await this.stock.reservedQtyForOrderInTx(
+            tx,
+            companyId,
+            input.orderId,
+            origin,
+            pick.variantId,
+          );
+          await this.stock.reserveForOrderInTx(
+            tx,
+            companyId,
+            input.orderId,
+            origin,
+            pick.variantId,
+            held + pick.quantity * qty,
+          );
+        }
+      }
+
+      const [createdItem] = await tx
+        .insert(orderItems)
+        .values({
+          companyId,
+          orderId: input.orderId,
+          variantId: bundleVariant.id,
+          productId: bundle.id,
+          sku: bundleVariant.sku ?? null,
+          name: bundle.name,
+          quantity: qty,
+          unitPrice: unitPrice.toFixed(2),
+          lineTotal: (unitPrice * qty).toFixed(2),
+          unitCost:
+            described.unitCost != null ? described.unitCost.toFixed(2) : null,
+          metadata: {
+            bundleName: bundle.name,
+            bundleKey: bundleSelectionKey(picks),
+            bundleSelections: described.selections,
+          },
+          createdAt: new Date(),
+        } as any)
+        .returning()
+        .execute();
+
+      if (
+        ord.fulfillmentModel === 'payment_first' &&
+        (await this.stock.hasActiveReservationsInTx(
+          tx,
+          companyId,
+          input.orderId,
+        ))
+      ) {
+        await this.stock.syncOrderHoldToLinesInTx(
+          tx,
+          companyId,
+          input.orderId,
+          origin,
+          `Held stock for order ${ord.orderNumber}`,
+        );
+      }
+
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId: input.orderId,
+        type: 'item_added',
+        fromStatus: ord.status,
+        toStatus: ord.status,
+        actorUserId: actor?.id ?? null,
+        ipAddress: ip ?? null,
+        message: `Added bundle ${createdItem.name} x${qty}`,
+      });
+
+      await this.recalculateTotalsInTx(tx, companyId, input.orderId);
+      return createdItem;
+    });
+
+    await this.cache.bumpCompanyVersion(companyId);
+
+    if (actor?.id) {
+      await this.audit.logAction({
+        action: 'create',
+        entity: 'order_item',
+        entityId: result.id,
+        userId: actor.id,
+        details: 'Added bundle to order',
+        ipAddress: ip,
+        changes: {
+          companyId,
+          orderId: input.orderId,
+          bundleProductId: input.bundleProductId,
+          quantity: qty,
+          selections: (result.metadata as any)?.bundleSelections,
+        },
+      });
+    }
+
+    return result;
+  }
+
+  /**
    * Add a service line item — the booking equivalent of addItem. No
    * variant/stock concerns (services never reserve inventory); the
    * appointment itself is the "thing" being sold, referenced via
@@ -1278,6 +1498,18 @@ export class ManualOrdersService {
         .execute();
 
       if (!it) throw new NotFoundException('Order item not found');
+      // A bundle line's stock is its picks; change it by removing the
+      // bundle and adding it again with the new quantity or picks.
+      if (
+        bundleSelectionsOf(it) &&
+        input.quantity != null &&
+        Math.trunc(Number(input.quantity)) !==
+          Math.trunc(Number(it.quantity ?? 0))
+      ) {
+        throw new BadRequestException(
+          'To change a bundle, remove it and add it again',
+        );
+      }
 
       const patch: any = {};
 
@@ -1482,21 +1714,20 @@ export class ManualOrdersService {
       if (it.orderId !== orderId)
         throw new BadRequestException('Item does not belong to order');
 
-      if (it.variantId && ord.fulfillmentModel === 'stock_first') {
-        const qty = Math.trunc(Number(it.quantity ?? 0));
-        if (qty > 0) {
+      // A bundle line releases the variants picked for it.
+      if (ord.fulfillmentModel === 'stock_first') {
+        for (const line of stockLinesOf([it])) {
           try {
             await this.stock.releaseReservationInTx(
               tx,
               companyId,
               orderId,
               origin,
-              it.variantId,
-              qty,
+              line.variantId,
+              line.quantity,
             );
           } catch {
-            // Reserved counter is already 0 or below qty (data inconsistency).
-            // Don't block the item removal — the reservation simply wasn't held.
+            // Nothing held to release (e.g. stock was never reserved).
           }
         }
       }

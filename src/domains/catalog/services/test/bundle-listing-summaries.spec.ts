@@ -89,25 +89,113 @@ describe('BundleAvailabilityService.getListingSummaries', () => {
     expect(summaries.has('other')).toBe(false);
   });
 
-  it('adds up bundles across an item’s variants, since each bundle takes one variant', async () => {
+  it('adds up an item’s units across its variants, since each unit is picked on its own', async () => {
     const { svc } = make([
       [{ id: 'bundle', storeId: 'store' }],
-      [{ bundleProductId: 'bundle', componentProductId: 'A', quantity: 2 }],
+      [
+        { bundleProductId: 'bundle', componentProductId: 'A', quantity: 2 },
+        { bundleProductId: 'bundle', componentProductId: 'B', quantity: 1 },
+      ],
       [],
       [
         { id: 's', productId: 'A', regularPrice: '1000', salePrice: null },
         { id: 'm', productId: 'A', regularPrice: '1000', salePrice: null },
+        { id: 'b', productId: 'B', regularPrice: '1000', salePrice: null },
       ],
       [
         { variantId: 's', stock: 3 },
         { variantId: 'm', stock: 2 },
+        { variantId: 'b', stock: 9 },
       ],
     ]);
 
     const summaries = await svc.getListingSummaries('co', ['bundle']);
 
-    // One pair from S (3 → 1), one from M (2 → 1).
+    // Five units of A between S and M make two pairs.
     expect(summaries.get('bundle')?.stock).toBe(2);
+  });
+
+  it('counts only the variants an item offers', async () => {
+    const { svc } = make([
+      [{ id: 'bundle', storeId: 'store' }],
+      [
+        {
+          bundleProductId: 'bundle',
+          componentProductId: 'A',
+          quantity: 1,
+          allowedVariantIds: ['queen'],
+        },
+        { bundleProductId: 'bundle', componentProductId: 'B', quantity: 1 },
+      ],
+      [],
+      [
+        {
+          id: 'queen',
+          productId: 'A',
+          regularPrice: '100000',
+          salePrice: null,
+        },
+        { id: 'king', productId: 'A', regularPrice: '150000', salePrice: null },
+        { id: 'b', productId: 'B', regularPrice: '20000', salePrice: null },
+      ],
+      [
+        { variantId: 'queen', stock: 1 },
+        { variantId: 'king', stock: 8 },
+        { variantId: 'b', stock: 9 },
+      ],
+    ]);
+
+    const summaries = await svc.getListingSummaries('co', ['bundle']);
+
+    // King isn't offered: its price and its stock don't count.
+    expect(summaries.get('bundle')).toEqual({
+      price: {
+        regularMin: 120000,
+        regularMax: 120000,
+        min: 120000,
+        max: 120000,
+        discountPercent: 0,
+      },
+      stock: 1,
+    });
+  });
+
+  it('sells at one price for the set when the bundle has a fixed price', async () => {
+    const { svc } = make([
+      [{ id: 'bundle', storeId: 'store' }],
+      [
+        { bundleProductId: 'bundle', componentProductId: 'A', quantity: 1 },
+        { bundleProductId: 'bundle', componentProductId: 'B', quantity: 1 },
+      ],
+      [
+        {
+          bundleProductId: 'bundle',
+          discountPercent: '0',
+          priceMode: 'fixed',
+          fixedPrice: '250000.00',
+        },
+      ],
+      [
+        { id: 'a1', productId: 'A', regularPrice: '150000', salePrice: null },
+        { id: 'a2', productId: 'A', regularPrice: '200000', salePrice: null },
+        { id: 'b1', productId: 'B', regularPrice: '100000', salePrice: null },
+      ],
+      [
+        { variantId: 'a1', stock: 2 },
+        { variantId: 'a2', stock: 2 },
+        { variantId: 'b1', stock: 2 },
+      ],
+    ]);
+
+    const summaries = await svc.getListingSummaries('co', ['bundle']);
+
+    expect(summaries.get('bundle')?.price).toEqual({
+      regularMin: 250000,
+      regularMax: 300000,
+      min: 250000,
+      max: 250000,
+      discountPercent: 0,
+    });
   });
 
   it('is out of stock when an item has nothing to sell', async () => {
@@ -127,15 +215,16 @@ describe('BundleAvailabilityService.getListingSummaries', () => {
     expect(summaries.get('bundle')?.stock).toBe(0);
   });
 
-  it('keeps a fixed bundle’s own price and only works out its stock', async () => {
-    const getAvailability = jest.fn().mockResolvedValue({ fixed: 4 });
-    const { svc } = make([[{ id: 'fixed', storeId: 'store' }], [], []], {
-      getAvailability,
-    });
+  it('can’t sell a bundle with fewer than two items', async () => {
+    const { svc, select } = make([
+      [{ id: 'empty', storeId: 'store' }],
+      [{ bundleProductId: 'empty', componentProductId: 'A', quantity: 1 }],
+      [],
+    ]);
 
-    const summaries = await svc.getListingSummaries('co', ['fixed']);
+    const summaries = await svc.getListingSummaries('co', ['empty']);
 
-    expect(getAvailability).toHaveBeenCalledWith('co', ['fixed']);
-    expect(summaries.get('fixed')).toEqual({ price: null, stock: 4 });
+    expect(summaries.get('empty')).toEqual({ price: null, stock: 0 });
+    expect(select).toHaveBeenCalledTimes(3);
   });
 });

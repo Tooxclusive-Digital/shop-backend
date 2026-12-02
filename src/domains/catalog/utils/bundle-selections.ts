@@ -64,7 +64,9 @@ export function normaliseBundleSelections(
         p.quantity == null && picks.length === 1 ? need : (p.quantity ?? 1);
       const qty = Number(raw);
       if (!Number.isInteger(qty) || qty < 1) {
-        throw new BadRequestException('Each pick needs a whole quantity of 1 or more');
+        throw new BadRequestException(
+          'Each pick needs a whole quantity of 1 or more',
+        );
       }
       byVariant.set(p.variantId, (byVariant.get(p.variantId) ?? 0) + qty);
     }
@@ -75,7 +77,11 @@ export function normaliseBundleSelections(
       );
     }
     for (const [variantId, quantity] of byVariant) {
-      out.push({ componentProductId: c.componentProductId, variantId, quantity });
+      out.push({
+        componentProductId: c.componentProductId,
+        variantId,
+        quantity,
+      });
     }
   }
   return out;
@@ -83,10 +89,17 @@ export function normaliseBundleSelections(
 
 /** The same picks always give the same key, whatever order they came in. */
 export function bundleSelectionKey(
-  selections: { componentProductId: string; variantId: string; quantity?: number | null }[],
+  selections: {
+    componentProductId: string;
+    variantId: string;
+    quantity?: number | null;
+  }[],
 ): string {
   return selections
-    .map((s) => `${s.componentProductId}:${s.variantId}:${Number(s.quantity ?? 1)}`)
+    .map(
+      (s) =>
+        `${s.componentProductId}:${s.variantId}:${Number(s.quantity ?? 1)}`,
+    )
     .sort()
     .join('|');
 }
@@ -107,9 +120,11 @@ type LineWithPicks = {
 };
 
 /** A line's bundle picks, when it is a bundle line that has them. */
-export function bundleSelectionsOf(
-  line: { metadata?: unknown },
-): { variantId: string; quantity: number; componentProductId?: string }[] | null {
+export function bundleSelectionsOf(line: {
+  metadata?: unknown;
+}):
+  | { variantId: string; quantity: number; componentProductId?: string }[]
+  | null {
   const picks = (line.metadata as any)?.bundleSelections;
   if (!Array.isArray(picks) || !picks.length) return null;
   return picks

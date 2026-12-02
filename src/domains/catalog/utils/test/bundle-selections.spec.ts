@@ -45,7 +45,11 @@ describe('normaliseBundleSelections', () => {
         { componentProductId: 'pillow', variantId: 'grey', quantity: 1 },
         { componentProductId: 'pillow', variantId: 'grey', quantity: 1 },
       ]),
-    ).toContainEqual({ componentProductId: 'pillow', variantId: 'grey', quantity: 2 });
+    ).toContainEqual({
+      componentProductId: 'pillow',
+      variantId: 'grey',
+      quantity: 2,
+    });
   });
 
   it('refuses picks that miss an item, overshoot it, or name an item not in the bundle', () => {
@@ -99,8 +103,20 @@ describe('stock from bundle lines', () => {
     quantity: 2,
     metadata: {
       bundleSelections: [
-        { componentProductId: 'sheet', variantId: 'white', quantity: 1, componentName: 'Luxe Sheet', variantTitle: 'Queen / White' },
-        { componentProductId: 'pillow', variantId: 'grey', quantity: 2, componentName: 'Pillow', variantTitle: 'Grey' },
+        {
+          componentProductId: 'sheet',
+          variantId: 'white',
+          quantity: 1,
+          componentName: 'Luxe Sheet',
+          variantTitle: 'Queen / White',
+        },
+        {
+          componentProductId: 'pillow',
+          variantId: 'grey',
+          quantity: 2,
+          componentName: 'Pillow',
+          variantTitle: 'Grey',
+        },
       ],
     },
   };

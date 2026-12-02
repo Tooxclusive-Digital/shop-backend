@@ -262,6 +262,37 @@ export class POSService {
       );
     }
 
+    // ── 2b. Add bundles, each with the variants picked for it ──────────────────
+    // An offline-queued sale already happened at the counter, so its stock
+    // isn't re-checked here; step 10's forced path takes it below zero.
+    const bundleLines: {
+      variantId: string | null;
+      quantity: number;
+      metadata: unknown;
+    }[] = [];
+    for (const bundle of dto.bundleItems ?? []) {
+      const line = await this.manualOrders.addBundleItem(
+        companyId,
+        {
+          orderId,
+          bundleProductId: bundle.bundleProductId,
+          quantity: bundle.quantity,
+          selections: bundle.selections,
+          unitPrice: bundle.unitPrice ?? undefined,
+        },
+        actor,
+        undefined,
+        { skipStockCheck: !!dto.idempotencyKey },
+      );
+      bundleLines.push({
+        variantId: line.variantId,
+        quantity: Number(line.quantity),
+        metadata: line.metadata,
+      });
+    }
+    // What the sale takes from stock: plain lines plus every bundle's picks.
+    const stockLines = [...dto.items, ...bundleLines];
+
     // ── 3. Add custom items ────────────────────────────────────────────────────
     for (const item of dto.customItems) {
       await this.manualOrders.addCustomItem(
@@ -658,7 +689,7 @@ export class POSService {
 
         // Summed per variant: reserveForOrderInTx takes the sale's total for
         // a variant, so the same item rung up twice must be added first.
-        for (const [variantId, qty] of sumQtyByVariant(dto.items)) {
+        for (const [variantId, qty] of sumQtyByVariant(stockLines)) {
           await this.stock.reserveForOrderInTx(
             tx,
             companyId,
@@ -686,7 +717,10 @@ export class POSService {
         orderId,
         order.orderNumber,
         dto.originInventoryLocationId,
-        dto.items,
+        [...sumQtyByVariant(stockLines)].map(([variantId, quantity]) => ({
+          variantId,
+          quantity,
+        })),
         actor.id,
       );
     }

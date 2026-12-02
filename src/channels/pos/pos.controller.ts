@@ -16,6 +16,7 @@ import { CurrentUser } from '../admin/common/decorator/current-user.decorator';
 import { POSService } from 'src/domains/commerce/orders/pos.service';
 import { POSCheckoutDto } from './dto/pos-checkout.dto';
 import { LocationAccessService } from 'src/domains/iam/location-access/location-access.service';
+import { BundleAvailabilityService } from 'src/domains/catalog/services/bundle-availability.service';
 
 /**
  * POS channel — the mobile till and the admin web till's own POS surface
@@ -41,6 +42,7 @@ export class POSController extends BaseController {
   constructor(
     private readonly posService: POSService,
     private readonly locationAccess: LocationAccessService,
+    private readonly bundles: BundleAvailabilityService,
   ) {
     super();
   }
@@ -58,6 +60,19 @@ export class POSController extends BaseController {
       dto.originInventoryLocationId,
     );
     return this.posService.checkout(user.companyId, dto, user);
+  }
+
+  // A bundle's items and the options each offers, with stock counted at
+  // the till's shop, for the till's bundle picker.
+  @Get('pos-bundle')
+  async getPosBundle(
+    @CurrentUser() user: User,
+    @Query('bundleProductId') bundleProductId: string,
+    @Query('locationId') locationId?: string,
+  ) {
+    return this.bundles.getBundleDetail(user.companyId, bundleProductId, {
+      locationIds: locationId ? [locationId] : undefined,
+    });
   }
 
   // The real tax the till will actually apply for this store (store-

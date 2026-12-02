@@ -144,3 +144,20 @@ export function stockLinesOf(
   }
   return out;
 }
+
+/**
+ * A bundle line's picks in words, for invoices, emails and packing:
+ * "Luxe Sheet – Queen / White, Pillow – Grey ×2". Empty for other lines.
+ */
+export function describeBundlePicks(line: { metadata?: unknown }): string {
+  const picks = (line.metadata as any)?.bundleSelections;
+  if (!Array.isArray(picks) || !picks.length) return '';
+  return picks
+    .map((p: any) => {
+      const name = String(p?.componentName ?? '').trim() || 'Item';
+      const variant = String(p?.variantTitle ?? '').trim();
+      const qty = Number(p?.quantity ?? 1);
+      return `${name}${variant && !/^default/i.test(variant) ? ` – ${variant}` : ''}${qty > 1 ? ` ×${qty}` : ''}`;
+    })
+    .join(', ');
+}

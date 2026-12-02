@@ -13,6 +13,7 @@ import {
 import { SendOrderPaymentConfirmedEmailInput } from '../../input/order-payment-confirmed.type';
 import { EmailSenderService, sendAsStore } from './email-sender.service';
 import { EmailBrandingService } from './email-branding.service';
+import { describeBundlePicks } from 'src/domains/catalog/utils/bundle-selections';
 
 /**
  * Whether the customer already has the goods. The goods have gone on a
@@ -135,11 +136,21 @@ export class OrderPaymentConfirmedNotificationService {
           name: orderItems.name,
           quantity: orderItems.quantity,
           total: orderItems.lineTotal,
+          metadata: orderItems.metadata,
         })
         .from(orderItems)
         .where(eq(orderItems.orderId, orderId))
         .orderBy(asc(orderItems.createdAt))
-        .execute();
+        .execute()
+        // A bundle line names what was picked inside it.
+        .then((rows) =>
+          rows.map(({ metadata, ...line }) => ({
+            ...line,
+            name: [line.name, describeBundlePicks({ metadata })]
+              .filter(Boolean)
+              .join(': '),
+          })),
+        );
       if (!lines.length) return { handedOver };
 
       // A Delivery row only when there was a delivery: "Free" on a till

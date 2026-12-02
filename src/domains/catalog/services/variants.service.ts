@@ -47,6 +47,7 @@ import { CategoriesService } from './categories.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { BarcodeService } from './barcode.service';
 import { POSVariant, POSVariantQuery } from '../input/pos-variant.type';
+import { BundleAvailabilityService } from './bundle-availability.service';
 
 @Injectable()
 export class VariantsService {
@@ -59,6 +60,7 @@ export class VariantsService {
     private readonly categoriesService: CategoriesService,
     private readonly companySettings: CompanySettingsService,
     private readonly barcodeService: BarcodeService,
+    private readonly bundles: BundleAvailabilityService,
   ) {}
 
   // ----------------- Helpers -----------------
@@ -308,6 +310,8 @@ export class VariantsService {
       String(limit),
       'offset',
       String(offset),
+      'bundles',
+      includeBundles ? 'yes' : 'no',
     ];
 
     return this.cache.getOrSetVersioned(companyId, cacheKey, async () => {
@@ -588,7 +592,14 @@ export class VariantsService {
     companyId: string,
     query: POSVariantQuery,
   ): Promise<POSVariant[]> {
-    const { storeId, locationId, search, limit = 50, offset = 0 } = query;
+    const {
+      storeId,
+      locationId,
+      search,
+      limit = 50,
+      offset = 0,
+      includeBundles = false,
+    } = query;
 
     const normalizedSearch = (search ?? '').trim();
 
@@ -762,7 +773,7 @@ export class VariantsService {
         .offset(offset)
         .execute();
 
-      return rows.map((r) => ({
+      const variants: POSVariant[] = rows.map((r) => ({
         id: r.id,
         title: r.title,
         sku: r.sku ?? null,
@@ -774,7 +785,110 @@ export class VariantsService {
         categoryIds: r.categoryIds ?? [],
         label: `${r.productName ?? 'Product'} • ${r.title}${r.sku ? ` • ${r.sku}` : ''} • ${Number(r.available ?? 0)} in stock`,
       }));
+
+      // Bundles hold no stock of their own, so the join above skips them.
+      // They come once, on the first page, priced from their cheapest
+      // picks and counted in whole bundles at this shop.
+      if (includeBundles && offset === 0) {
+        variants.unshift(
+          ...(await this.bundleRowsForPOS(companyId, storeId, locationId, normalizedSearch)),
+        );
+      }
+      return variants;
     });
+  }
+
+  private async bundleRowsForPOS(
+    companyId: string,
+    storeId: string,
+    locationId: string,
+    search: string,
+  ): Promise<POSVariant[]> {
+    const where: any[] = [
+      eq(products.companyId, companyId),
+      eq(products.storeId, storeId),
+      eq(products.productType, 'bundle'),
+      eq(products.status, 'active'),
+      isNull(products.deletedAt),
+      sql`EXISTS (
+        SELECT 1 FROM ${productChannels} pc
+        WHERE pc.product_id = ${products.id}
+          AND pc.channel = 'pos'
+      )`,
+    ];
+    for (const token of search.split(/\s+/).filter(Boolean)) {
+      where.push(ilike(products.name, `%${token}%`));
+    }
+
+    const defaultImages = aliasedTable(productImages, 'bundle_default_images');
+    const bundleRows = await this.db
+      .select({
+        productId: products.id,
+        name: products.name,
+        variantId: productVariants.id,
+        imageUrl: defaultImages.url,
+        categoryIds: sql<string[]>`COALESCE(array_agg(DISTINCT ${productCategories.categoryId}) FILTER (WHERE ${productCategories.categoryId} IS NOT NULL), '{}')`,
+      })
+      .from(products)
+      .innerJoin(
+        productVariants,
+        and(
+          eq(productVariants.companyId, products.companyId),
+          eq(productVariants.productId, products.id),
+        ),
+      )
+      .leftJoin(
+        defaultImages,
+        and(
+          eq(defaultImages.companyId, products.companyId),
+          eq(defaultImages.id, products.defaultImageId),
+        ),
+      )
+      .leftJoin(
+        productCategories,
+        and(
+          eq(productCategories.companyId, products.companyId),
+          eq(productCategories.productId, products.id),
+        ),
+      )
+      .where(and(...where))
+      .groupBy(products.id, products.name, productVariants.id, defaultImages.url)
+      .orderBy(asc(products.name))
+      .limit(100)
+      .execute();
+    if (!bundleRows.length) return [];
+
+    // One row per bundle (its single placeholder variant).
+    const seen = new Set<string>();
+    const unique = bundleRows.filter((r) =>
+      seen.has(r.productId) ? false : (seen.add(r.productId), true),
+    );
+    const summaries = await this.bundles.getListingSummaries(
+      companyId,
+      unique.map((r) => r.productId),
+      { locationIds: [locationId] },
+    );
+
+    return unique
+      .filter((r) => summaries.get(r.productId)?.price)
+      .map((r) => {
+        const summary = summaries.get(r.productId)!;
+        const available = summary.stock;
+        return {
+          id: r.variantId,
+          title: null,
+          sku: null,
+          barcode: null,
+          productName: r.name,
+          imageUrl: r.imageUrl ?? null,
+          suggestedUnitPrice: summary.price!.min,
+          available,
+          categoryIds: r.categoryIds ?? [],
+          label: `${r.name} • Bundle • ${available} in stock`,
+          isBundle: true,
+          bundleProductId: r.productId,
+        };
+      });
   }
 
   async getVariantById(companyId: string, variantId: string) {

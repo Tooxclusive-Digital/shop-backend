@@ -247,7 +247,12 @@ export class ProductsController extends BaseController {
       user.companyId,
       productId,
       dto.items,
-      dto.discountPercent,
+      {
+        discountPercent: dto.discountPercent,
+        priceMode: dto.priceMode,
+        fixedPrice: dto.fixedPrice,
+        sharedOptions: dto.sharedOptions,
+      },
       user,
       ip,
     );

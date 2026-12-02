@@ -20,6 +20,7 @@ import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
+import { stockLinesOf } from 'src/domains/catalog/utils/bundle-selections';
 
 // Local convention, matching manual-orders.service.ts and
 // discount-validation.service.ts — Drizzle's transaction callback type
@@ -212,12 +213,16 @@ export class RefundsService {
         .where(eq(orderItems.id, line.id))
         .execute();
 
+      // A bundle line puts back the variants picked for it; its own
+      // variant is a placeholder that holds no stock.
       const restock = item.restock ?? true;
-      if (restock && line.variantId) {
-        restockByVariant.set(
-          line.variantId,
-          (restockByVariant.get(line.variantId) ?? 0) + item.quantity,
-        );
+      if (restock) {
+        for (const l of stockLinesOf([{ ...line, quantity: item.quantity }])) {
+          restockByVariant.set(
+            l.variantId,
+            (restockByVariant.get(l.variantId) ?? 0) + l.quantity,
+          );
+        }
       }
     }
 

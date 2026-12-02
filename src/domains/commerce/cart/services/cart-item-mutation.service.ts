@@ -29,6 +29,7 @@ import { BundleAvailabilityService } from 'src/domains/catalog/services/bundle-a
 import { BundleComponentsService } from 'src/domains/catalog/services/bundle-components.service';
 import { DiscountValidationService } from '../../discounts/services/discount-validation.service';
 import { AddBundleItemInput } from '../input/add-bundle-item.type';
+import { bundleSelectionKey } from 'src/domains/catalog/utils/bundle-selections';
 
 type Money = string;
 
@@ -227,6 +228,13 @@ export class CartItemMutationService {
     if (product.productType === 'variable' && !dto.variantId) {
       throw new BadRequestException(
         'Variant is required for variable products',
+      );
+    }
+
+    // A bundle is added with its picks (addBundleItem), never on its own.
+    if (product.productType === 'bundle') {
+      throw new BadRequestException(
+        'Choose the items in this bundle before adding it',
       );
     }
 
@@ -504,14 +512,29 @@ export class CartItemMutationService {
       throw new BadRequestException('Bundle has no variant configured');
     }
 
-    const mergeWhere = and(
-      eq(cartItems.companyId, companyId),
-      eq(cartItems.cartId, cartId),
-      eq(cartItems.variantId, bundleVariant.id),
-    );
-    const existingRow = await this.db.query.cartItems.findFirst({
-      where: mergeWhere,
+    // The same bundle with the same picks adds to its row; different picks
+    // (a grey sheet after a white one) get a row of their own, told apart
+    // by metadata.bundleKey.
+    const picksKey = await this.bundleAvailability
+      .resolveSelections(companyId, dto.bundleProductId, dto.selections)
+      .then((r) => bundleSelectionKey(r.selections));
+    const sameBundleRows = await this.db.query.cartItems.findMany({
+      where: and(
+        eq(cartItems.companyId, companyId),
+        eq(cartItems.cartId, cartId),
+        eq(cartItems.variantId, bundleVariant.id),
+      ),
     });
+    const existingRow =
+      sameBundleRows.find((row) => {
+        const meta = (row.metadata ?? {}) as Record<string, any>;
+        const key =
+          meta.bundleKey ??
+          (Array.isArray(meta.bundleSelections)
+            ? bundleSelectionKey(meta.bundleSelections)
+            : null);
+        return key === picksKey;
+      }) ?? null;
     const existingQty = Number(existingRow?.quantity ?? 0);
     const desiredQty = existingQty + incomingQty;
 
@@ -541,7 +564,7 @@ export class CartItemMutationService {
       throw new BadRequestException('Cart has no origin location configured');
     }
 
-    await this.bundleAvailability.assertSelectionAvailable(
+    const picks = await this.bundleAvailability.assertSelectionAvailable(
       companyId,
       originLocationId,
       dto.bundleProductId,
@@ -574,7 +597,7 @@ export class CartItemMutationService {
       bundleComponentRows.map((c) => [c.componentProductId, c]),
     );
 
-    const selectedVariantIds = dto.selections.map((s) => s.variantId);
+    const selectedVariantIds = picks.map((s) => s.variantId);
     const selectedVariants = selectedVariantIds.length
       ? await this.db.query.productVariants.findMany({
           where: and(
@@ -585,7 +608,7 @@ export class CartItemMutationService {
       : [];
     const variantById = new Map(selectedVariants.map((v) => [v.id, v]));
 
-    const componentProductIds = dto.selections.map((s) => s.componentProductId);
+    const componentProductIds = picks.map((s) => s.componentProductId);
     const optionRows = componentProductIds.length
       ? await this.db
           .select({
@@ -606,7 +629,8 @@ export class CartItemMutationService {
 
     const now = new Date();
     const metadata = {
-      bundleSelections: dto.selections.map((sel) => {
+      bundleKey: picksKey,
+      bundleSelections: picks.map((sel) => {
         const info = componentInfoById.get(sel.componentProductId);
         const variant = variantById.get(sel.variantId);
         const opts = (optionsByProduct.get(sel.componentProductId) ?? [])
@@ -625,9 +649,12 @@ export class CartItemMutationService {
         }
 
         return {
-          ...sel,
-          quantity:
-            componentInfoById.get(sel.componentProductId)?.quantity ?? 1,
+          componentProductId: sel.componentProductId,
+          variantId: sel.variantId,
+          // Units of this variant per bundle: the item's whole quantity
+          // when one variant was picked, part of it with per-unit picks.
+          quantity: sel.quantity,
+          sku: variant?.sku ?? null,
           componentName: info?.productName ?? null,
           componentSlug: info?.productSlug ?? null,
           componentImage: info?.imageUrl ?? null,
@@ -645,22 +672,29 @@ export class CartItemMutationService {
       (this as any).db = tx;
 
       try {
-        const updatedRows = await this.db
-          .update(cartItems)
-          .set({
-            name: bundle.name,
-            unitPrice,
-            quantity: sql<number>`${cartItems.quantity} + ${incomingQty}`,
-            lineSubtotal: sql`(${unitPrice}::numeric) * (${cartItems.quantity} + ${incomingQty})::numeric`,
-            lineTotal: sql`(${unitPrice}::numeric) * (${cartItems.quantity} + ${incomingQty})::numeric`,
-            metadata,
-            updatedAt: now,
-          })
-          .where(mergeWhere)
-          .returning({ id: cartItems.id })
-          .execute();
+        if (existingRow) {
+          const updatedRows = await this.db
+            .update(cartItems)
+            .set({
+              name: bundle.name,
+              unitPrice,
+              quantity: sql<number>`${cartItems.quantity} + ${incomingQty}`,
+              lineSubtotal: sql`(${unitPrice}::numeric) * (${cartItems.quantity} + ${incomingQty})::numeric`,
+              lineTotal: sql`(${unitPrice}::numeric) * (${cartItems.quantity} + ${incomingQty})::numeric`,
+              metadata,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(cartItems.companyId, companyId),
+                eq(cartItems.id, existingRow.id),
+              ),
+            )
+            .returning({ id: cartItems.id })
+            .execute();
 
-        cartItemId = updatedRows?.[0]?.id ?? null;
+          cartItemId = updatedRows?.[0]?.id ?? null;
+        }
 
         if (!cartItemId) {
           const lineSubtotal = this.mulMoney(unitPrice, incomingQty);
@@ -722,7 +756,7 @@ export class CartItemMutationService {
           cartId,
           cartItemId,
           bundleProductId: dto.bundleProductId,
-          selections: dto.selections,
+          selections: picks,
           quantityAdded: incomingQty,
           unitPrice,
         },

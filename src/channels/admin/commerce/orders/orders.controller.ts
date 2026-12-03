@@ -572,14 +572,25 @@ export class OrdersController extends BaseController {
     );
   }
 
+  // Confirming says the goods have left, so only someone at the location
+  // they leave from (the warehouse's own staff) can. A shop sends an online
+  // order for dispatch; the warehouse confirms it.
   @Post(':id/confirm-dispatch')
   @SetMetadata('permissions', ['orders.read'])
-  confirmDispatch(
+  async confirmDispatch(
     @CurrentUser() user: User,
     @Param('id') id: string,
     @Ip() ip: string,
     @Body() dto: ConfirmDispatchDto,
+    @Headers('user-agent') userAgent?: string,
   ) {
+    const origin = await this.manualOrdersService.originLocationOf(
+      user.companyId,
+      id,
+    );
+    if (origin) {
+      await this.locationAccess.assertCanActAt(user, userAgent, origin);
+    }
     return this.dispatch.confirmDispatch(
       user.companyId,
       dto.storeId,

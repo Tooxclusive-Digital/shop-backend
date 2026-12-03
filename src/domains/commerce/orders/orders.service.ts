@@ -84,10 +84,20 @@ import { toStorefrontOrderView } from './storefront-order-view';
 class DryRunRollback extends Error {}
 
 /**
+ * An order a shopper placed online: through the store's checkout (card or
+ * WhatsApp) or imported as an online order. It belongs to the brand, not
+ * to a shop: whichever location it ships from, the warehouse included,
+ * every shop of the store sees it and can handle it. Orders staff make by
+ * hand, quotes and till sales stay with their own location.
+ */
+const isOnlineOrder = sql`(${orders.channel} = 'online' or ${orders.cartId} is not null)`;
+
+/**
  * Whose orders a request may see (docs/location-access/plan.md): with a
- * userId, only orders going out from one of that person's locations, plus
- * orders with no location yet. Null: no limit (locations.all, or an app
- * that doesn't send its version, see isLegacyApp).
+ * userId, orders going out from one of that person's locations, orders
+ * with no location yet, and the online orders of every store they have
+ * access to. Null: no limit (locations.all, or an app that doesn't send
+ * its version, see isLegacyApp).
  */
 export type OrderLocationScope = { userId: string } | null;
 
@@ -99,16 +109,25 @@ function visibleTo(scope: OrderLocationScope | undefined) {
       select ul.location_id from user_locations ul
        where ul.user_id = ${scope.userId}
     )`,
+    and(
+      isOnlineOrder,
+      sql`${orders.storeId} in (
+        select usa.store_id from user_store_access usa
+         where usa.user_id = ${scope.userId} and usa.is_active = true
+      )`,
+    ),
   );
 }
 
 /**
- * The location dropdown on the Orders list: only orders going out from
- * that location. Orders with no location show under All locations.
+ * The location dropdown on the Orders list: orders going out from that
+ * location, plus the store's online orders, which every shop handles
+ * whichever location they ship from. Orders with no location show under
+ * All locations.
  */
 function atLocation(locationId: string | undefined) {
   if (!locationId) return undefined;
-  return eq(orders.originInventoryLocationId, locationId);
+  return or(eq(orders.originInventoryLocationId, locationId), isOnlineOrder);
 }
 
 @Injectable()

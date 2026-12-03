@@ -31,6 +31,9 @@ export type PersonLocation = {
   storeId: string;
   storeName: string;
   isHome: boolean;
+  /** Can be "Working at": false for a warehouse in a store where the
+   * person has a shop. It stays theirs for stock work. */
+  workHere?: boolean;
 };
 
 export type MyLocations = {
@@ -91,6 +94,16 @@ export class UserLocationsService {
       ? inMyStores
       : inMyStores.filter((l) => assignedIds.has(l.id));
 
+    // Where a store has shops, people work at the shops: its warehouse
+    // holds stock, ships online orders and sends transfers, but nobody
+    // sells or takes orders "at the warehouse". Someone whose only place in
+    // a store is its warehouse (warehouse staff) still works there.
+    const storesWithShops = new Set(
+      visible.filter((l) => l.type === 'retail').map((l) => l.storeId),
+    );
+    const canWorkAt = (l: (typeof visible)[number]) =>
+      l.type === 'retail' || !storesWithShops.has(l.storeId);
+
     const locations = visible.map((l) => ({
       id: l.id,
       name: l.name,
@@ -98,13 +111,15 @@ export class UserLocationsService {
       storeId: l.storeId,
       storeName: l.storeName,
       isHome: l.id === homeId,
+      workHere: canWorkAt(l),
     }));
 
+    const workable = visible.filter(canWorkAt);
     const current =
-      visible.find((l) => l.id === me?.currentLocationId) ??
-      visible.find((l) => l.id === homeId) ??
-      visible.find((l) => l.isDefault) ??
-      visible[0] ??
+      workable.find((l) => l.id === me?.currentLocationId) ??
+      workable.find((l) => l.id === homeId) ??
+      workable.find((l) => l.isDefault) ??
+      workable[0] ??
       null;
 
     return {
@@ -119,8 +134,14 @@ export class UserLocationsService {
     locationId: string,
   ): Promise<MyLocations> {
     const mine = await this.getMyLocations(person);
-    if (!mine.locations.some((l) => l.id === locationId)) {
+    const target = mine.locations.find((l) => l.id === locationId);
+    if (!target) {
       throw new ForbiddenException("That isn't one of your locations.");
+    }
+    if (!target.workHere) {
+      throw new ForbiddenException(
+        'This store sells from its shops. Choose one of them.',
+      );
     }
 
     await this.db

@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
@@ -17,7 +17,6 @@ import {
   cartItems,
   products,
   productVariants,
-  productOptions,
 } from 'src/infrastructure/drizzle/schema';
 
 import { CartQueryService } from './cart-query.service';
@@ -26,7 +25,6 @@ import { UpdateCartItemInput } from '../input/update-cart-item.type';
 import { CartTotalsService } from './cart-totals.service';
 import { InventoryAvailabilityService } from '../../inventory/services/inventory-availability.service';
 import { BundleAvailabilityService } from 'src/domains/catalog/services/bundle-availability.service';
-import { BundleComponentsService } from 'src/domains/catalog/services/bundle-components.service';
 import { DiscountValidationService } from '../../discounts/services/discount-validation.service';
 import { AddBundleItemInput } from '../input/add-bundle-item.type';
 import { bundleSelectionKey } from 'src/domains/catalog/utils/bundle-selections';
@@ -43,7 +41,6 @@ export class CartItemMutationService {
     private readonly cartTotals: CartTotalsService,
     private readonly availability: InventoryAvailabilityService,
     private readonly bundleAvailability: BundleAvailabilityService,
-    private readonly bundleComponentsService: BundleComponentsService,
     private readonly discountValidation: DiscountValidationService,
   ) {}
 
@@ -580,88 +577,20 @@ export class CartItemMutationService {
       ),
     );
 
-    // Enrich each selection with its per-bundle-unit component quantity so
-    // checkout completion can compute real reservation quantities later
-    // without a live re-lookup (and without drifting if bundle_components
-    // changes after this was added to the cart), plus enough display
-    // snapshot (name/image/variant title/attributes) for the cart/checkout
-    // UI to show what's actually inside the bundle without a re-fetch —
-    // same "snapshot at time of action" convention already used for
+    // A snapshot of each pick (the item chosen, its variant title, options,
+    // SKU and units per bundle), so checkout can reserve the right stock
+    // and the cart, order and invoice can say what's inside without a
+    // re-fetch — the same "snapshot at time of action" convention used for
     // variantTitle/weightKg/image on normal cart items.
-    const { components: bundleComponentRows } =
-      await this.bundleComponentsService.getBundleComponents(
-        companyId,
-        dto.bundleProductId,
-      );
-    const componentInfoById = new Map(
-      bundleComponentRows.map((c) => [c.componentProductId, c]),
+    const described = await this.bundleAvailability.describePicks(
+      companyId,
+      picks,
     );
-
-    const selectedVariantIds = picks.map((s) => s.variantId);
-    const selectedVariants = selectedVariantIds.length
-      ? await this.db.query.productVariants.findMany({
-          where: and(
-            eq(productVariants.companyId, companyId),
-            inArray(productVariants.id, selectedVariantIds),
-          ),
-        })
-      : [];
-    const variantById = new Map(selectedVariants.map((v) => [v.id, v]));
-
-    const componentProductIds = picks.map((s) => s.componentProductId);
-    const optionRows = componentProductIds.length
-      ? await this.db
-          .select({
-            productId: productOptions.productId,
-            name: productOptions.name,
-            position: productOptions.position,
-          })
-          .from(productOptions)
-          .where(inArray(productOptions.productId, componentProductIds))
-          .execute()
-      : [];
-    const optionsByProduct = new Map<string, typeof optionRows>();
-    for (const o of optionRows) {
-      const list = optionsByProduct.get(o.productId);
-      if (list) list.push(o);
-      else optionsByProduct.set(o.productId, [o]);
-    }
 
     const now = new Date();
     const metadata = {
       bundleKey: picksKey,
-      bundleSelections: picks.map((sel) => {
-        const info = componentInfoById.get(sel.componentProductId);
-        const variant = variantById.get(sel.variantId);
-        const opts = (optionsByProduct.get(sel.componentProductId) ?? [])
-          .slice()
-          .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-
-        const attributes: Record<string, string> = {};
-        if (variant?.option1) {
-          attributes[opts[0]?.name ?? 'Option 1'] = variant.option1;
-        }
-        if (variant?.option2) {
-          attributes[opts[1]?.name ?? 'Option 2'] = variant.option2;
-        }
-        if (variant?.option3) {
-          attributes[opts[2]?.name ?? 'Option 3'] = variant.option3;
-        }
-
-        return {
-          componentProductId: sel.componentProductId,
-          variantId: sel.variantId,
-          // Units of this variant per bundle: the item's whole quantity
-          // when one variant was picked, part of it with per-unit picks.
-          quantity: sel.quantity,
-          sku: variant?.sku ?? null,
-          componentName: info?.productName ?? null,
-          componentSlug: info?.productSlug ?? null,
-          componentImage: info?.imageUrl ?? null,
-          variantTitle: variant?.title ?? null,
-          attributes,
-        };
-      }),
+      bundleSelections: described.selections,
       bundleName: bundle.name,
     };
 

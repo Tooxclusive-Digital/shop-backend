@@ -15,7 +15,10 @@ import {
 import { Type } from 'class-transformer';
 
 export class BundleComponentDto {
-  @IsUUID('7')
+  // Any version, like the ids below: products imported by SQL before ids
+  // moved to UUIDv7 (LSA Home's 41 bedding sets) have v4 ids, and a bundle
+  // holding one could never be saved.
+  @IsUUID('all')
   componentProductId!: string;
 
   @Type(() => Number)

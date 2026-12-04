@@ -26,9 +26,10 @@ import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/ser
 import { BundleComponentSelection } from '../input/bundle-component-selection.type';
 import { applyBundleListingSummaries } from '../mappers/bundle-listing.mapper';
 import {
+  choiceNames,
   normaliseBundleSelections,
   normaliseOptionName,
-  type NormalisedBundleSelection,
+  type BundlePick,
 } from '../utils/bundle-selections';
 
 /** What a listing card needs to show a bundle: price and stock. */
@@ -54,10 +55,17 @@ export type BundlePriceMode = 'discount' | 'fixed';
 /** How a bundle is put together and priced, from bundle_components/_settings. */
 export type BundleRules = {
   components: {
+    /** The bundle_components row: picks name the item by this. */
+    slotId: string;
+    /** The item's product, or its choice's first product. */
     componentProductId: string;
+    /** The products a shopper may pick from: one, or the choice's. */
+    productIds: string[];
     quantity: number;
     /** Null offers every active variant. */
     allowedVariantIds: string[] | null;
+    label: string | null;
+    choiceLabel: string | null;
   }[];
   discountPercent: number;
   priceMode: BundlePriceMode;
@@ -65,6 +73,15 @@ export type BundleRules = {
   /** Normalised option names picked once for the whole bundle. */
   sharedOptions: string[];
 };
+
+/** A choice item's products, or its one product. */
+const productsOf = (row: {
+  componentProductId: string;
+  choiceProductIds?: string[] | null;
+}) =>
+  row.choiceProductIds?.length
+    ? row.choiceProductIds
+    : [row.componentProductId];
 
 /** A bundle needs at least two items before it can be sold. */
 export const MIN_BUNDLE_ITEMS = 2;
@@ -131,9 +148,10 @@ const effectivePriceOf = (v: {
 
 /**
  * Bundles: a bundle is its own product whose items (bundle_components) are
- * whole products. The shopper picks a variant of each item — one per unit
- * when an item is ×2 or more — from the variants the merchant offers, with
- * shared options (Size) picked once for every item. The price is the picks'
+ * whole products, or a choice of products ("any Archipelago jar candle").
+ * The shopper picks a variant of each item — one per unit when an item is
+ * ×2 or more — from the variants the merchant offers, with shared options
+ * (Size) picked once for every item. The price is the picks'
  * prices less the bundle discount, or one fixed price for the set. Stock is
  * never stored: it comes from the picked variants' own stock.
  */
@@ -164,7 +182,11 @@ export class BundleAvailabilityService {
     const [rows, settings] = await Promise.all([
       this.db
         .select({
+          id: bundleComponents.id,
           componentProductId: bundleComponents.componentProductId,
+          choiceProductIds: bundleComponents.choiceProductIds,
+          label: bundleComponents.label,
+          choiceLabel: bundleComponents.choiceLabel,
           quantity: bundleComponents.quantity,
           allowedVariantIds: bundleComponents.allowedVariantIds,
         })
@@ -184,11 +206,15 @@ export class BundleAvailabilityService {
 
     return {
       components: rows.map((r) => ({
+        slotId: r.id,
         componentProductId: r.componentProductId,
+        productIds: productsOf(r),
         quantity: Number(r.quantity) || 1,
         allowedVariantIds: r.allowedVariantIds?.length
           ? r.allowedVariantIds
           : null,
+        label: r.label?.trim() || null,
+        choiceLabel: r.choiceLabel?.trim() || null,
       })),
       ...bundleSettingsOf(settings),
     };
@@ -249,6 +275,7 @@ export class BundleAvailabilityService {
         .select({
           bundleProductId: bundleComponents.bundleProductId,
           componentProductId: bundleComponents.componentProductId,
+          choiceProductIds: bundleComponents.choiceProductIds,
           quantity: bundleComponents.quantity,
           allowedVariantIds: bundleComponents.allowedVariantIds,
         })
@@ -284,11 +311,7 @@ export class BundleAvailabilityService {
     if (!componentsByBundle.size) return summaries;
 
     const componentProductIds = Array.from(
-      new Set(
-        [...componentsByBundle.values()]
-          .flat()
-          .map((r) => r.componentProductId),
-      ),
+      new Set([...componentsByBundle.values()].flat().flatMap(productsOf)),
     );
     const variants = await this.db
       .select({
@@ -358,9 +381,10 @@ export class BundleAvailabilityService {
 
       for (const c of components) {
         const quantity = Number(c.quantity) || 1;
-        const options = (
-          variantsByProduct.get(c.componentProductId) ?? []
-        ).filter(offeredBy(c.allowedVariantIds));
+        // Every variant of every product the item offers.
+        const options = productsOf(c)
+          .flatMap((id) => variantsByProduct.get(id) ?? [])
+          .filter(offeredBy(c.allowedVariantIds));
         if (!options.length) {
           // An item with nothing to sell makes the bundle unsellable.
           bundles = 0;
@@ -493,6 +517,12 @@ export class BundleAvailabilityService {
    * since pricing is additive across items. A bundle with fewer than two
    * items comes back with no components, which clients show as not
    * available.
+   *
+   * Each component's `componentProductId` is the item's own id (its
+   * bundle_components row), so the same product can be two items. A choice
+   * item ("any Archipelago jar candle") reads like one product whose first
+   * option is the choice ("Scent: Jasmine, Positano…"), so clients show it
+   * with the same option buttons as a colour.
    */
   async getBundleDetail(
     companyId: string,
@@ -539,8 +569,8 @@ export class BundleAvailabilityService {
       };
     }
 
-    const componentProductIds = rules.components.map(
-      (r) => r.componentProductId,
+    const componentProductIds = Array.from(
+      new Set(rules.components.flatMap((r) => r.productIds)),
     );
 
     const componentProducts = (await this.db.query.products.findMany({
@@ -577,65 +607,181 @@ export class BundleAvailabilityService {
     const productById = new Map(componentProducts.map((p) => [p.id, p]));
     const sharedNames = new Map<string, string>();
 
+    /** A product's offered variants and its options narrowed to them. */
+    const offeredOf = (
+      product: any,
+      offered: (v: { id: string }) => boolean,
+    ) => {
+      const activeVariants = (product.variants ?? []).filter(
+        (v: any) => v.isActive !== false && !v.deletedAt && offered(v),
+      );
+      // Only the option values some offered variant has: a bundle that
+      // offers Queen only shouldn't show King.
+      const attributes = mapProductAttributes(product).map((attr, idx) => {
+        const key = `option${idx + 1}`;
+        const present = new Set(
+          activeVariants
+            .map((v: any) =>
+              String(v[key] ?? '')
+                .trim()
+                .toLowerCase(),
+            )
+            .filter(Boolean),
+        );
+        const keep = (value: string) =>
+          present.has(String(value).trim().toLowerCase());
+        if (!attr.options.some(keep)) return attr;
+        const norm = normaliseOptionName(attr.name);
+        if (rules.sharedOptions.includes(norm) && !sharedNames.has(norm)) {
+          sharedNames.set(norm, attr.name);
+        }
+        return {
+          ...attr,
+          options: attr.options.filter(keep),
+          optionSwatches: attr.optionSwatches.filter((o) => keep(o.value)),
+          optionImages: attr.optionImages.filter((o) => keep(o.value)),
+        };
+      });
+      return { activeVariants, attributes };
+    };
+
     let minTotal = 0;
     let maxTotal = 0;
 
     const components = rules.components
       .map((row) => {
-        const product = productById.get(row.componentProductId);
-        if (!product) return null;
-
+        const slotProducts = row.productIds
+          .map((id) => productById.get(id))
+          .filter((p): p is NonNullable<typeof p> => !!p);
+        if (!slotProducts.length) return null;
         const offered = offeredBy(row.allowedVariantIds);
-        const activeVariants = (product.variants ?? []).filter(
-          (v: any) => v.isActive !== false && !v.deletedAt && offered(v),
-        );
+        const first = slotProducts[0];
+        const img = first.defaultImage;
 
-        // Only the option values some offered variant has: a bundle that
-        // offers Queen only shouldn't show King.
-        const attributes = mapProductAttributes(product).map((attr, idx) => {
-          const key = `option${idx + 1}`;
-          const present = new Set(
-            activeVariants
-              .map((v: any) =>
-                String(v[key] ?? '')
-                  .trim()
-                  .toLowerCase(),
+        let attributes: any[];
+        let variations: any[];
+        let prices: number[];
+        let name: string;
+
+        if (slotProducts.length === 1) {
+          const { activeVariants, attributes: attrs } = offeredOf(
+            first,
+            offered,
+          );
+          attributes = attrs;
+          variations = activeVariants.map((v: any) =>
+            mapVariantToWooLike(v, first),
+          );
+          prices = activeVariants.map((v: any) => effectivePriceOf(v));
+          name = row.label ?? first.name;
+        } else {
+          // A choice: the products become the values of one more option,
+          // first in line, and their own options are merged by name.
+          const names = choiceNames(slotProducts.map((p) => p.name));
+          const choiceName = row.choiceLabel ?? 'Choose';
+          const merged = new Map<string, any>();
+          variations = [];
+          prices = [];
+          slotProducts.forEach((product, i) => {
+            const value = names.short[i];
+            const { activeVariants, attributes: attrs } = offeredOf(
+              product,
+              offered,
+            );
+            const canonical = new Map<string, string>();
+            for (const attr of attrs) {
+              const key = normaliseOptionName(attr.name);
+              const into = merged.get(key);
+              if (!into) {
+                merged.set(key, {
+                  ...attr,
+                  options: [...attr.options],
+                  optionSwatches: [...attr.optionSwatches],
+                  optionImages: [...attr.optionImages],
+                });
+              } else {
+                for (const o of attr.options) {
+                  if (
+                    !into.options.some(
+                      (x: string) => x.toLowerCase() === o.toLowerCase(),
+                    )
+                  ) {
+                    into.options.push(o);
+                  }
+                }
+                into.optionSwatches.push(...attr.optionSwatches);
+                into.optionImages.push(...attr.optionImages);
+              }
+              canonical.set(attr.name, merged.get(key).name);
+            }
+            for (const v of activeVariants) {
+              const mapped: any = mapVariantToWooLike(v, product);
+              mapped.attributes = [
+                { id: 0, name: choiceName, option: value },
+                ...(mapped.attributes ?? []).map((a: any) => ({
+                  ...a,
+                  name: canonical.get(a.name) ?? a.name,
+                })),
+              ];
+              variations.push(mapped);
+              prices.push(effectivePriceOf(v));
+            }
+          });
+          const choiceAttr = {
+            id: 0,
+            name: choiceName,
+            slug: choiceName,
+            position: 0,
+            visible: true,
+            variation: true,
+            options: slotProducts
+              .map((p, i) => ({ p, value: names.short[i] }))
+              .filter(({ p }) =>
+                variations.some((v: any) =>
+                  v.attributes.some(
+                    (a: any) =>
+                      a.name === choiceName &&
+                      a.option === names.short[slotProducts.indexOf(p)],
+                  ),
+                ),
               )
-              .filter(Boolean),
-          );
-          const keep = (value: string) =>
-            present.has(String(value).trim().toLowerCase());
-          if (!attr.options.some(keep)) return attr;
-          const shared = rules.sharedOptions.includes(
-            normaliseOptionName(attr.name),
-          );
-          if (shared && !sharedNames.has(normaliseOptionName(attr.name))) {
-            sharedNames.set(normaliseOptionName(attr.name), attr.name);
-          }
-          return {
-            ...attr,
-            options: attr.options.filter(keep),
-            optionSwatches: attr.optionSwatches.filter((o) => keep(o.value)),
-            optionImages: attr.optionImages.filter((o) => keep(o.value)),
+              .map(({ value }) => value),
+            optionSwatches: [] as { value: string; hex: string }[],
+            // Picking a candle shows that candle's photo.
+            optionImages: slotProducts
+              .map((p, i) => ({
+                value: names.short[i],
+                images: p.defaultImage?.url
+                  ? [
+                      {
+                        id: p.defaultImage.id,
+                        src: p.defaultImage.url,
+                        alt: p.defaultImage.altText ?? null,
+                      },
+                    ]
+                  : [],
+              }))
+              .filter((o) => o.images.length),
           };
-        });
-        const variations = activeVariants.map((v: any) =>
-          mapVariantToWooLike(v, product),
-        );
+          attributes = [
+            choiceAttr,
+            ...[...merged.values()].map((a, idx) => ({
+              ...a,
+              position: idx + 1,
+            })),
+          ];
+          name = row.label ?? names.label;
+        }
 
-        const prices = activeVariants.map((v: any) => effectivePriceOf(v));
         const minPrice = prices.length ? Math.min(...prices) : 0;
         const maxPrice = prices.length ? Math.max(...prices) : 0;
-
         minTotal += minPrice * row.quantity;
         maxTotal += maxPrice * row.quantity;
 
-        const img = product.defaultImage;
-
         return {
-          componentProductId: product.id,
-          name: product.name,
-          slug: product.slug,
+          componentProductId: row.slotId,
+          name,
+          slug: first.slug,
           image: img
             ? { id: img.id, src: img.url ?? '', alt: img.altText ?? null }
             : null,
@@ -662,9 +808,12 @@ export class BundleAvailabilityService {
 
   /**
    * Checks a shopper's picks against the bundle: every item picked for
-   * exactly its quantity, each pick an active variant of that item that
-   * the bundle offers, and shared options (Size) the same on every item.
-   * Returns the picks normalised to one entry per item and variant.
+   * exactly its quantity, each pick an active variant of a product that
+   * item offers (its own, or one of its choices) and that the bundle
+   * allows, and shared options (Size) the same on every item. A pick names
+   * its item by the item's id; an older pick that names a product is
+   * matched to the one item with that product. Returns one pick per item
+   * and variant.
    */
   async resolveSelections(
     companyId: string,
@@ -676,20 +825,42 @@ export class BundleAvailabilityService {
       throw new BadRequestException('This bundle has no items to sell yet');
     }
 
-    const picks = normaliseBundleSelections(rules.components, selections);
-    const variantIds = Array.from(new Set(picks.map((s) => s.variantId)));
+    const slotKeyOf = (key: string) => {
+      if (rules.components.some((c) => c.slotId === key)) return key;
+      const holders = rules.components.filter((c) =>
+        c.productIds.includes(key),
+      );
+      if (holders.length > 1) {
+        throw new BadRequestException('Pick each item in this bundle again');
+      }
+      return holders[0]?.slotId ?? key;
+    };
+    const keyed = (selections ?? []).map((sel) => ({
+      ...sel,
+      componentProductId: slotKeyOf(
+        String(sel?.slotId ?? sel?.componentProductId ?? ''),
+      ),
+    }));
+    const normalised = normaliseBundleSelections(
+      rules.components.map((c) => ({
+        componentProductId: c.slotId,
+        quantity: c.quantity,
+      })),
+      keyed,
+    );
+
+    const variantIds = Array.from(new Set(normalised.map((s) => s.variantId)));
     const variants = await this.db.query.productVariants.findMany({
       where: (f, { and: qAnd, eq: qEq, inArray: qInArray }) =>
         qAnd(qEq(f.companyId, companyId), qInArray(f.id, variantIds)),
     });
     const variantById = new Map(variants.map((v) => [v.id, v]));
-    const ruleByItem = new Map(
-      rules.components.map((c) => [c.componentProductId, c]),
-    );
+    const ruleBySlot = new Map(rules.components.map((c) => [c.slotId, c]));
 
-    for (const sel of picks) {
+    const picks: BundlePick[] = normalised.map((sel) => {
+      const rule = ruleBySlot.get(sel.componentProductId)!;
       const variant = variantById.get(sel.variantId);
-      if (!variant || variant.productId !== sel.componentProductId) {
+      if (!variant || !rule.productIds.includes(variant.productId)) {
         throw new BadRequestException(
           'A selected variant does not belong to its stated component product',
         );
@@ -699,16 +870,18 @@ export class BundleAvailabilityService {
           'One of the options picked is no longer sold',
         );
       }
-      if (
-        !offeredBy(ruleByItem.get(sel.componentProductId)?.allowedVariantIds)({
-          id: String(variant.id),
-        })
-      ) {
+      if (!offeredBy(rule.allowedVariantIds)({ id: String(variant.id) })) {
         throw new BadRequestException(
           'One of the options picked is not offered in this bundle',
         );
       }
-    }
+      return {
+        slotId: rule.slotId,
+        productId: variant.productId,
+        variantId: sel.variantId,
+        quantity: sel.quantity,
+      };
+    });
 
     if (rules.sharedOptions.length) {
       await this.assertSharedOptions(rules.sharedOptions, picks, variantById);
@@ -720,12 +893,10 @@ export class BundleAvailabilityService {
   /** Every item with a shared option (Size) must be picked with the same value. */
   private async assertSharedOptions(
     shared: string[],
-    picks: NormalisedBundleSelection[],
+    picks: BundlePick[],
     variantById: Map<string, any>,
   ) {
-    const productIds = Array.from(
-      new Set(picks.map((p) => p.componentProductId)),
-    );
+    const productIds = Array.from(new Set(picks.map((p) => p.productId)));
     const optionRows = await this.db
       .select({
         productId: productOptions.productId,
@@ -755,7 +926,7 @@ export class BundleAvailabilityService {
       let seen: string | null = null;
       let label = key;
       for (const pick of picks) {
-        const opts = (optionsByProduct.get(pick.componentProductId) ?? [])
+        const opts = (optionsByProduct.get(pick.productId) ?? [])
           .slice()
           .sort((a, b) => a.position - b.position);
         const idx = opts.findIndex((o) => normaliseOptionName(o.name) === key);
@@ -778,15 +949,14 @@ export class BundleAvailabilityService {
 
   /**
    * What a bundle line records about its picks, so orders, invoices and
-   * packing can say what's inside without a live lookup: each item's name,
-   * the variant's title, options and SKU, and units per bundle. Also the
-   * bundle's unit cost when every pick has a cost price.
+   * packing can say what's inside without a live lookup: the item picked
+   * (for a choice, the product the shopper chose), the variant's title,
+   * options and SKU, and units per bundle. Also the bundle's unit cost
+   * when every pick has a cost price.
    */
-  async describePicks(companyId: string, picks: NormalisedBundleSelection[]) {
+  async describePicks(companyId: string, picks: BundlePick[]) {
     const variantIds = Array.from(new Set(picks.map((p) => p.variantId)));
-    const productIds = Array.from(
-      new Set(picks.map((p) => p.componentProductId)),
-    );
+    const productIds = Array.from(new Set(picks.map((p) => p.productId)));
     const [variants, items, optionRows] = await Promise.all([
       this.db.query.productVariants.findMany({
         where: (f, { and: qAnd, eq: qEq, inArray: qInArray }) =>
@@ -819,14 +989,15 @@ export class BundleAvailabilityService {
     let unitCost: number | null = 0;
     const selections = picks.map((sel) => {
       const variant: any = variantById.get(sel.variantId);
-      const item: any = itemById.get(sel.componentProductId);
+      const item: any = itemById.get(sel.productId);
       const opts = optionRows
-        .filter((o) => o.productId === sel.componentProductId)
+        .filter((o) => o.productId === sel.productId)
         .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
       const attributes: Record<string, string> = {};
       ['option1', 'option2', 'option3'].forEach((key, idx) => {
-        if (variant?.[key])
+        if (variant?.[key]) {
           attributes[opts[idx]?.name ?? `Option ${idx + 1}`] = variant[key];
+        }
       });
       const cost =
         variant?.costPrice != null && variant.costPrice !== ''
@@ -837,7 +1008,8 @@ export class BundleAvailabilityService {
           ? unitCost + cost * sel.quantity
           : null;
       return {
-        componentProductId: sel.componentProductId,
+        slotId: sel.slotId,
+        componentProductId: sel.productId,
         variantId: sel.variantId,
         quantity: sel.quantity,
         sku: variant?.sku ?? null,
@@ -849,7 +1021,10 @@ export class BundleAvailabilityService {
       };
     });
 
-    return { selections, unitCost: unitCost != null ? round2(unitCost) : null };
+    return {
+      selections,
+      unitCost: unitCost != null ? round2(unitCost) : null,
+    };
   }
 
   /**
@@ -880,7 +1055,7 @@ export class BundleAvailabilityService {
    * at the location for `bundleQty` bundles — summed per variant, since two
    * units of an item can be the same variant — using the same available −
    * reserved − safetyStock formula used everywhere else. Returns the
-   * normalised picks.
+   * checked picks.
    */
   async assertSelectionAvailable(
     companyId: string,
@@ -888,7 +1063,7 @@ export class BundleAvailabilityService {
     bundleProductId: string,
     selections: BundleComponentSelection[],
     bundleQty: number,
-  ): Promise<NormalisedBundleSelection[]> {
+  ): Promise<BundlePick[]> {
     const { selections: picks } = await this.resolveSelections(
       companyId,
       bundleProductId,

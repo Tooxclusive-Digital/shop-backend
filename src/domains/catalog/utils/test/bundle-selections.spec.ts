@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import {
   bundleSelectionKey,
+  choiceNames,
   describeBundlePicks,
   normaliseBundleSelections,
   normaliseOptionName,
@@ -143,5 +144,40 @@ describe('stock from bundle lines', () => {
       'Luxe Sheet – Queen / White, Pillow – Grey ×2',
     );
     expect(describeBundlePicks({ metadata: null })).toBe('');
+  });
+});
+
+describe('choiceNames', () => {
+  it('names a choice by the words the products share, and each option by the rest', () => {
+    expect(
+      choiceNames([
+        'Archipelago Jasmine Jar Candle',
+        'Archipelago Bergamot Tobacco Jar Candle',
+        'Archipelago Soho Jar Candle',
+      ]),
+    ).toEqual({
+      label: 'Archipelago Jar Candle',
+      short: ['Jasmine', 'Bergamot Tobacco', 'Soho'],
+    });
+    expect(
+      choiceNames([
+        'Broderie Cotton Towel Set',
+        'Flove Cotton Towel Set',
+        'Elegante Towel Set',
+      ]),
+    ).toEqual({
+      label: 'Towel Set',
+      short: ['Broderie Cotton', 'Flove Cotton', 'Elegante'],
+    });
+  });
+
+  it('ignores case, and falls back to full names when the rest would clash', () => {
+    expect(
+      choiceNames(['Lana Throw blanket', 'Ava Throw Blanket']).short,
+    ).toEqual(['Lana', 'Ava']);
+    expect(choiceNames(['Deluxe Towel', 'Deluxe Towel']).short).toEqual([
+      'Deluxe Towel',
+      'Deluxe Towel',
+    ]);
   });
 });

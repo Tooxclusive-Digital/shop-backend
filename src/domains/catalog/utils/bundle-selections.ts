@@ -87,10 +87,23 @@ export function normaliseBundleSelections(
   return out;
 }
 
+/**
+ * A checked pick: which bundle item (slotId, a bundle_components row) it
+ * fills, the product picked for it (the item's own, or one of its choices),
+ * the variant, and how many of it each bundle takes.
+ */
+export type BundlePick = {
+  slotId: string;
+  productId: string;
+  variantId: string;
+  quantity: number;
+};
+
 /** The same picks always give the same key, whatever order they came in. */
 export function bundleSelectionKey(
   selections: {
-    componentProductId: string;
+    slotId?: string | null;
+    componentProductId?: string | null;
     variantId: string;
     quantity?: number | null;
   }[],
@@ -98,7 +111,7 @@ export function bundleSelectionKey(
   return selections
     .map(
       (s) =>
-        `${s.componentProductId}:${s.variantId}:${Number(s.quantity ?? 1)}`,
+        `${s.slotId ?? s.componentProductId}:${s.variantId}:${Number(s.quantity ?? 1)}`,
     )
     .sort()
     .join('|');
@@ -175,4 +188,42 @@ export function describeBundlePicks(line: { metadata?: unknown }): string {
       return `${name}${variant && !/^default/i.test(variant) ? ` – ${variant}` : ''}${qty > 1 ? ` ×${qty}` : ''}`;
     })
     .join(', ');
+}
+
+/**
+ * Names for a choice between products, from the products' own names: the
+ * words they share make the item's name, the words that differ name each
+ * choice. "Archipelago Jasmine Jar Candle" and "Archipelago Soho Jar
+ * Candle" give "Archipelago Jar Candle" with "Jasmine" and "Soho". Falls
+ * back to the full names when that leaves a choice empty or two the same.
+ */
+export function choiceNames(names: string[]): {
+  label: string;
+  short: string[];
+} {
+  const words = names.map((n) => n.trim().split(/\s+/).filter(Boolean));
+  const same = (i: number, pick: (w: string[]) => string | undefined) => {
+    const first = pick(words[0])?.toLowerCase();
+    return !!first && words.every((w) => pick(w)?.toLowerCase() === first);
+  };
+  const shortest = Math.min(...words.map((w) => w.length));
+  let head = 0;
+  while (head < shortest && same(head, (w) => w[head])) head++;
+  let tail = 0;
+  while (tail < shortest - head && same(tail, (w) => w[w.length - 1 - tail])) {
+    tail++;
+  }
+  const short = words.map((w) => w.slice(head, w.length - tail).join(' '));
+  const label = [
+    ...words[0].slice(0, head),
+    ...words[0].slice(words[0].length - tail),
+  ].join(' ');
+  const usable =
+    names.length > 1 &&
+    short.every(Boolean) &&
+    new Set(short.map((s) => s.toLowerCase())).size === short.length;
+  return {
+    label: label || names[0] || 'Item',
+    short: usable ? short : names.map((n) => n.trim()),
+  };
 }

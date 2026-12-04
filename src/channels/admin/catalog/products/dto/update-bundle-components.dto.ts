@@ -29,6 +29,24 @@ export class BundleComponentDto {
   @IsArray()
   @IsUUID('all', { each: true })
   allowedVariantIds?: string[] | null;
+
+  // Two or more products: shoppers pick one of them for this item ("any
+  // Archipelago jar candle"). componentProductId is then the first.
+  @IsOptional()
+  @IsArray()
+  @IsUUID('all', { each: true })
+  choiceProductIds?: string[] | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  label?: string | null;
+
+  // The name of the pick between the products, e.g. "Scent".
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  choiceLabel?: string | null;
 }
 
 export class UpdateBundleComponentsDto {

@@ -175,6 +175,9 @@ export class BundleComponentsService {
         .select({
           id: bundleComponents.id,
           componentProductId: bundleComponents.componentProductId,
+          choiceProductIds: bundleComponents.choiceProductIds,
+          label: bundleComponents.label,
+          choiceLabel: bundleComponents.choiceLabel,
           quantity: bundleComponents.quantity,
           allowedVariantIds: bundleComponents.allowedVariantIds,
           sortOrder: bundleComponents.sortOrder,
@@ -219,10 +222,35 @@ export class BundleComponentsService {
       ).map((d) => [d.productId, d]),
     );
 
+    // The products a choice item offers, for its row in the bundle form.
+    const choiceIds = Array.from(
+      new Set(components.flatMap((c) => c.choiceProductIds ?? [])),
+    );
+    const choiceRows = choiceIds.length
+      ? await this.db
+          .select({ id: products.id, name: products.name })
+          .from(products)
+          .where(
+            and(
+              eq(products.companyId, companyId),
+              inArray(products.id, choiceIds),
+            ),
+          )
+          .execute()
+      : [];
+    const nameOf = new Map(choiceRows.map((r) => [r.id, r.name]));
+
     const rules = bundleSettingsOf(settings);
     return {
       components: components.map((c) => ({
         ...c,
+        choiceProductIds: c.choiceProductIds?.length
+          ? c.choiceProductIds
+          : null,
+        choices: (c.choiceProductIds ?? []).map((id) => ({
+          productId: id,
+          name: nameOf.get(id) ?? '',
+        })),
         allowedVariantIds: c.allowedVariantIds?.length
           ? c.allowedVariantIds
           : null,
@@ -274,12 +302,17 @@ export class BundleComponentsService {
       throw new BadRequestException("Enter the bundle's fixed price");
     }
 
-    const uniqueComponentIds = new Set(items.map((i) => i.componentProductId));
-    if (uniqueComponentIds.size !== items.length) {
-      throw new BadRequestException(
-        'A bundle cannot list the same component twice — increase its quantity instead.',
+    // An item is one product, or a choice of products (its first is the
+    // item's componentProductId). The same product can be two items.
+    const choiceOf = (item: BundleComponentInput) => {
+      const ids = Array.from(
+        new Set((item.choiceProductIds ?? []).filter(Boolean)),
       );
-    }
+      return ids.length >= 2 ? ids : null;
+    };
+    const productsOfItem = (item: BundleComponentInput) =>
+      choiceOf(item) ?? [item.componentProductId];
+    const uniqueComponentIds = new Set(items.flatMap(productsOfItem));
 
     if (uniqueComponentIds.has(bundleProductId)) {
       throw new BadRequestException(
@@ -318,8 +351,8 @@ export class BundleComponentsService {
       );
     }
 
-    // Allowed variants must be live variants of their own item.
-    const allowedByItem = new Map<string, string[] | null>();
+    // Allowed variants must be live variants of their own item's products.
+    const allowedByIndex = new Map<number, string[] | null>();
     const allAllowed = items.flatMap((i) => i.allowedVariantIds ?? []);
     const allowedRows = allAllowed.length
       ? await this.db
@@ -340,21 +373,20 @@ export class BundleComponentsService {
     const productOfVariant = new Map(
       allowedRows.map((r) => [r.id, r.productId]),
     );
-    for (const item of items) {
+    items.forEach((item, index) => {
       const ids = Array.from(new Set(item.allowedVariantIds ?? []));
       if (!ids.length) {
-        allowedByItem.set(item.componentProductId, null);
-        continue;
+        allowedByIndex.set(index, null);
+        return;
       }
-      if (
-        ids.some((id) => productOfVariant.get(id) !== item.componentProductId)
-      ) {
+      const own = productsOfItem(item);
+      if (ids.some((id) => !own.includes(productOfVariant.get(id) ?? ''))) {
         throw new BadRequestException(
           'An offered variant does not belong to its item, or was deleted.',
         );
       }
-      allowedByItem.set(item.componentProductId, ids);
-    }
+      allowedByIndex.set(index, ids);
+    });
 
     // A shared option has to be an option on at least two of the items.
     const sharedOptions = Array.from(
@@ -367,8 +399,13 @@ export class BundleComponentsService {
         Array.from(uniqueComponentIds),
       );
       for (const key of sharedOptions) {
-        const holders = [...optionsByProduct.values()].filter((opts) =>
-          opts.some((o) => normaliseOptionName(o.name) === key),
+        // Items that have the option (any of a choice's products counts).
+        const holders = items.filter((item) =>
+          productsOfItem(item).some((id) =>
+            (optionsByProduct.get(id) ?? []).some(
+              (o) => normaliseOptionName(o.name) === key,
+            ),
+          ),
         ).length;
         if (holders < 2) {
           throw new BadRequestException(
@@ -387,15 +424,20 @@ export class BundleComponentsService {
       await tx
         .insert(bundleComponents)
         .values(
-          items.map((item, index) => ({
-            companyId,
-            bundleProductId,
-            componentProductId: item.componentProductId,
-            quantity: item.quantity,
-            allowedVariantIds:
-              allowedByItem.get(item.componentProductId) ?? null,
-            sortOrder: index,
-          })),
+          items.map((item, index) => {
+            const choice = choiceOf(item);
+            return {
+              companyId,
+              bundleProductId,
+              componentProductId: choice?.[0] ?? item.componentProductId,
+              choiceProductIds: choice,
+              label: item.label?.trim() || null,
+              choiceLabel: choice ? item.choiceLabel?.trim() || null : null,
+              quantity: item.quantity,
+              allowedVariantIds: allowedByIndex.get(index) ?? null,
+              sortOrder: index,
+            };
+          }),
         )
         .execute();
 

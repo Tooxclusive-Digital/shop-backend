@@ -6,7 +6,7 @@ import { CompanyBankAccountsService } from '../company-bank-accounts.service';
 describe('CompanyBankAccountsService.remove', () => {
   const account = (overrides: Record<string, any> = {}) => ({
     id: 'bank-1',
-    storeId: null,
+    storeId: 'store-1',
     label: 'Old GTB',
     bankName: 'GTBank',
     accountName: 'Shop Ltd',

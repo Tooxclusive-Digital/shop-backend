@@ -100,10 +100,7 @@ export const payments = pgTable(
     index('payments_company_invoice_idx').on(t.companyId, t.invoiceId),
     index('payments_company_order_idx').on(t.companyId, t.orderId),
     index('payments_company_reference_idx').on(t.companyId, t.reference),
-    index('payments_company_bank_account_idx').on(
-      t.companyId,
-      t.bankAccountId,
-    ),
+    index('payments_company_bank_account_idx').on(t.companyId, t.bankAccountId),
 
     index('payments_company_provider_event_idx').on(
       t.companyId,

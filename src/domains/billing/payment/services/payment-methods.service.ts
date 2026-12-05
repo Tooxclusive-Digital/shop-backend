@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { isValidPhoneNumber } from 'libphonenumber-js';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
@@ -80,9 +80,8 @@ export class PaymentMethodsService {
       ? await this.subaccounts.getSubaccountCode(companyId)
       : null;
 
-    // The account shown to a customer paying by transfer. Store-specific
-    // accounts win over company-wide ones, so a merchant running two stores
-    // can point each at its own bank account; sortOrder breaks ties.
+    // The account shown to a customer paying by transfer: the store's own
+    // checkout account (one per store).
     const [checkoutAccount] = await this.db
       .select()
       .from(bankAccounts)
@@ -90,10 +89,10 @@ export class PaymentMethodsService {
         and(
           eq(bankAccounts.companyId, companyId),
           eq(bankAccounts.usableForCheckout, true),
-          or(eq(bankAccounts.storeId, storeId), isNull(bankAccounts.storeId)),
+          eq(bankAccounts.storeId, storeId),
         ),
       )
-      .orderBy(asc(bankAccounts.storeId), asc(bankAccounts.sortOrder))
+      .orderBy(asc(bankAccounts.sortOrder))
       .limit(1)
       .execute();
 

@@ -35,9 +35,9 @@ export class CreateBankAccountDto {
   @Min(0)
   sortOrder?: number;
 
-  @IsOptional()
+  /** The store the account belongs to. */
   @IsUUID()
-  storeId?: string | null;
+  storeId: string;
 
   /** UK sort code / routing number. */
   @IsOptional()

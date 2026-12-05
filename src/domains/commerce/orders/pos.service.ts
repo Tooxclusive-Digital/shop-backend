@@ -1,6 +1,6 @@
 // src/domains/pos/pos.service.ts
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, isNull, or } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -1215,7 +1215,7 @@ export class POSService {
   /**
    * The account a customer paying by transfer at the till should send
    * money to — picked the same way online checkout picks it (marked for
-   * checkout, this store's own before a company-wide one, then sortOrder),
+   * checkout, this store's own, then sortOrder),
    * so a customer is never told two different accounts. Only the fields
    * the customer needs. On the POS channel rather than the bank-accounts
    * API because that needs payments.read, which cashiers on the staff
@@ -1234,11 +1234,10 @@ export class POSService {
         and(
           eq(bankAccounts.companyId, companyId),
           eq(bankAccounts.usableForCheckout, true),
-          or(eq(bankAccounts.storeId, storeId), isNull(bankAccounts.storeId)),
+          eq(bankAccounts.storeId, storeId),
         ),
       )
-      // ASC puts NULLs last in Postgres: the store's own account first.
-      .orderBy(asc(bankAccounts.storeId), asc(bankAccounts.sortOrder))
+      .orderBy(asc(bankAccounts.sortOrder))
       .limit(1)
       .execute();
 

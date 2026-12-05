@@ -1,0 +1,1 @@
+ALTER TABLE "bank_accounts" ALTER COLUMN "store_id" SET NOT NULL;

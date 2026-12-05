@@ -150,6 +150,8 @@ export class ReportRunnerService {
       // ---- payments -------------------------------------------------
       case 'payments_received':
         return this.finance.paymentsReceived(q);
+      case 'payments_by_account':
+        return this.finance.paymentsByAccount(q);
       case 'time_to_get_paid':
         return this.finance.timeToGetPaid(q);
 

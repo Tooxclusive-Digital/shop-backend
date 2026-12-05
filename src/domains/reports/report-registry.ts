@@ -120,6 +120,15 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     filters: ['customerId'],
   },
   {
+    key: 'payments_by_account',
+    basis: 'Payment Received Date',
+    title: 'Payments by Account',
+    description:
+      'Money received in the period, by the bank account it went into.',
+    group: 'payments',
+    kind: 'period',
+  },
+  {
     key: 'time_to_get_paid',
     basis: 'Invoice Issue Date',
     title: 'Time to Get Paid',

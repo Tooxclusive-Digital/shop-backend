@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
+import { resolveReceivedInto } from 'src/domains/billing/payment/payment-received-into';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -2206,6 +2207,14 @@ export class CheckoutService {
 
         const now = new Date();
 
+        // Transfers default to the checkout account, the one the customer
+        // is shown; card to the store's POS machine account.
+        const bankAccountId = await resolveReceivedInto(tx, {
+          companyId,
+          storeId: (orderRow as any).storeId ?? null,
+          method,
+        });
+
         const [p] = await tx
           .insert(payments)
           .values({
@@ -2214,6 +2223,7 @@ export class CheckoutService {
             orderId: orderRow.id,
             invoiceId: invoice?.id ?? null,
             method,
+            bankAccountId,
             provider: paymentProvider ?? null,
             status,
             currency: orderRow.currency,

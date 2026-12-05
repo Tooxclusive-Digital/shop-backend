@@ -98,6 +98,14 @@ export const bankAccounts = pgTable(
     usableForCheckout: boolean('usable_for_checkout').notNull().default(false),
     /** The Paystack subaccount destination. At most one per company. */
     isPayoutAccount: boolean('is_payout_account').notNull().default(false),
+    /**
+     * Card payments (the till's "Card", Record Payment's card options) are
+     * recorded as received into this account: the bank behind the store's
+     * POS machine. At most one per scope (a store, or company-wide), like
+     * the checkout account. Transfers need no flag of their own: they go to
+     * the checkout account, the one customers are told to pay into.
+     */
+    defaultForCard: boolean('default_for_card').notNull().default(false),
 
     /**
      * The Paystack subaccount created from this account's bank details.

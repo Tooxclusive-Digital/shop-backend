@@ -26,8 +26,27 @@ export class RecordInvoicePaymentDto {
   @Length(3, 8)
   currency!: string;
 
-  @IsIn(['bank_transfer', 'cash', 'card_manual', 'other', 'store_credit'])
-  method!: 'bank_transfer' | 'cash' | 'card_manual' | 'other' | 'store_credit';
+  @IsIn([
+    'bank_transfer',
+    'cash',
+    'pos',
+    'card_manual',
+    'other',
+    'store_credit',
+  ])
+  method!:
+    | 'bank_transfer'
+    | 'cash'
+    | 'pos'
+    | 'card_manual'
+    | 'other'
+    | 'store_credit';
+
+  /** The account the money went into. Omitted: the store's default for
+   * the method (card: the POS machine's account; transfer: checkout's). */
+  @IsOptional()
+  @IsUUID('all')
+  bankAccountId?: string | null;
 
   /** Keep anything paid beyond the balance as the customer's store credit
    * instead of refusing it. */

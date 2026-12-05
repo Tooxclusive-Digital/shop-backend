@@ -14,5 +14,8 @@ export type RecordOrderPaymentInput = {
    * instead of refusing it. */
   creditExtra?: boolean;
   reference?: string | null;
+  /** The account the money went into. Omitted: the store's default for the
+   * method (card: the POS machine's account; transfer: checkout's). */
+  bankAccountId?: string | null;
   note?: string | null;
 };

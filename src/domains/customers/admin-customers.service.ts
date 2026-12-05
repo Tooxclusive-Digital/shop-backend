@@ -1355,6 +1355,8 @@ export class AdminCustomersService {
           .select({
             id: customers.id,
             companyId: customers.companyId,
+            // The store whose bank accounts a store credit top-up can go into.
+            storeId: customers.storeId,
             displayName: customers.displayName,
             companyName: customers.companyName,
             taxId: customers.taxId,

@@ -143,6 +143,35 @@ export class CompanyBankAccountsService {
       .execute();
   }
 
+  /**
+   * One card account per scope, for the same reason as checkout: a card
+   * payment is recorded into "the" card account, so two would be a coin
+   * toss. Unlike checkout, none is fine: card payments then name no
+   * account until staff pick one.
+   */
+  private async clearOtherCardAccounts(
+    companyId: string,
+    storeId: string | null,
+    keepId: string,
+  ) {
+    const scope = storeId
+      ? eq(bankAccounts.storeId, storeId)
+      : isNull(bankAccounts.storeId);
+
+    await this.db
+      .update(bankAccounts)
+      .set({ defaultForCard: false, updatedAt: new Date() })
+      .where(
+        and(
+          eq(bankAccounts.companyId, companyId),
+          scope,
+          eq(bankAccounts.defaultForCard, true),
+          ne(bankAccounts.id, keepId),
+        ),
+      )
+      .execute();
+  }
+
   async create(
     companyId: string,
     input: CreateBankAccountInput,
@@ -165,6 +194,9 @@ export class CompanyBankAccountsService {
         }),
         ...(input.usableForCheckout !== undefined && {
           usableForCheckout: input.usableForCheckout,
+        }),
+        ...(input.defaultForCard !== undefined && {
+          defaultForCard: input.defaultForCard,
         }),
         ...(input.instructions !== undefined && {
           instructions: input.instructions?.trim() || null,
@@ -195,6 +227,10 @@ export class CompanyBankAccountsService {
       await this.ensureCheckoutAccount(companyId, row.storeId ?? null);
     }
 
+    if (row.defaultForCard) {
+      await this.clearOtherCardAccounts(companyId, row.storeId ?? null, row.id);
+    }
+
     // Where a merchant's money goes. Recorded with the account details
     // rather than as a bare "created" so an owner reviewing the log can see
     // which account appeared without opening the record.
@@ -217,6 +253,7 @@ export class CompanyBankAccountsService {
           accountNumber: `••••${row.accountNumber.slice(-4)}`,
           usableForInvoice: row.usableForInvoice,
           usableForCheckout: row.usableForCheckout,
+          defaultForCard: row.defaultForCard,
         },
       });
     }
@@ -325,6 +362,9 @@ export class CompanyBankAccountsService {
         ...(input.usableForCheckout !== undefined && {
           usableForCheckout: input.usableForCheckout,
         }),
+        ...(input.defaultForCard !== undefined && {
+          defaultForCard: input.defaultForCard,
+        }),
         ...(input.instructions !== undefined && {
           instructions: input.instructions?.trim() || null,
         }),
@@ -359,6 +399,7 @@ export class CompanyBankAccountsService {
       track('accountName');
       track('usableForInvoice');
       track('usableForCheckout');
+      track('defaultForCard');
       track('sortCode');
       if (current.accountNumber !== row.accountNumber) {
         changed.accountNumber = {
@@ -396,6 +437,11 @@ export class CompanyBankAccountsService {
       // Turning the only one off would leave checkout with nothing to show,
       // so another account in the scope takes over.
       await this.ensureCheckoutAccount(companyId, row.storeId ?? null);
+    }
+
+    if (row.defaultForCard) {
+      // Also on a store move: the account takes the role in its new scope.
+      await this.clearOtherCardAccounts(companyId, row.storeId ?? null, row.id);
     }
 
     return row;

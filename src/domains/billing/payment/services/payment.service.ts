@@ -46,6 +46,7 @@ import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { RecordInvoicePaymentInput } from '../inputs/record-invoice-payment.type';
 import { FinalizePendingOrderBankTransferPaymentInput } from '../inputs/finalize-bank-transfer.type';
 import { RecordOrderPaymentInput } from '../inputs/record-order-payment.type';
+import { resolveReceivedInto } from '../payment-received-into';
 import {
   isInvoicingEnabled,
   INVOICING_ENABLED_SETTING_KEY,
@@ -748,6 +749,13 @@ export class PaymentService {
       });
 
       // 3) Create payment
+      const bankAccountId = await resolveReceivedInto(tx, {
+        companyId,
+        storeId: inv.storeId ?? null,
+        method: dto.method,
+        bankAccountId: dto.bankAccountId,
+      });
+
       const [p] = await tx
         .insert(payments)
         .values({
@@ -758,6 +766,7 @@ export class PaymentService {
           // store", no logo) and store-scoped payment lists miss it.
           storeId: inv.storeId ?? null,
           method: dto.method,
+          bankAccountId,
           status: 'succeeded',
           currency,
           amountMinor: requestedMinor,
@@ -2716,13 +2725,24 @@ export class PaymentService {
         exceedsMessage: `Amount exceeds remaining balance of ${(remainingMinor / 100).toFixed(2)} ${currency}`,
       });
 
+      const bankAccountId = await resolveReceivedInto(tx, {
+        companyId,
+        storeId: order.storeId ?? null,
+        method: dto.method,
+        bankAccountId: dto.bankAccountId,
+      });
+
       const [p] = await tx
         .insert(payments)
         .values({
           companyId,
           orderId: dto.orderId,
           invoiceId: null,
+          // As recordInvoicePayment: store-scoped payment lists and the
+          // receipt email need it.
+          storeId: order.storeId ?? null,
           method: dto.method,
+          bankAccountId,
           status: 'succeeded',
           currency,
           amountMinor: requestedMinor,

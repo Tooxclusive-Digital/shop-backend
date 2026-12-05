@@ -291,11 +291,14 @@ export class OrdersController extends BaseController {
       method:
         | 'bank_transfer'
         | 'cash'
+        | 'pos'
         | 'card_manual'
         | 'other'
         | 'gateway'
         | 'store_credit';
       reference?: string;
+      /** The account it went into; omitted, the store's default. */
+      bankAccountId?: string | null;
       note?: string;
       /** Keep anything paid beyond the balance as store credit. */
       creditExtra?: boolean;

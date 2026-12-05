@@ -159,6 +159,18 @@ export class CheckoutPaymentsService {
         );
       }
 
+      // The transfer lands in the account the customer is shown, so that is
+      // the account the payment went into. Re-pinned on every call: a
+      // customer who comes back after the merchant changed accounts sees,
+      // and pays into, the new one.
+      if (payment.bankAccountId !== account.id) {
+        await tx
+          .update(payments)
+          .set({ bankAccountId: account.id } as any)
+          .where(eq(payments.id, payment.id))
+          .execute();
+      }
+
       const bankDetails = {
         bankName: account.bankName,
         accountName: account.accountName,

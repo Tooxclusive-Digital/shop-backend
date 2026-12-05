@@ -415,6 +415,15 @@ export class PaymentLinksService {
         );
       }
 
+      // The account shown is the one the transfer lands in (as checkout).
+      if (payment.bankAccountId !== account.id) {
+        await tx
+          .update(payments)
+          .set({ bankAccountId: account.id } as any)
+          .where(eq(payments.id, payment.id))
+          .execute();
+      }
+
       const bankDetails = {
         bankName: account.bankName,
         accountName: account.accountName,

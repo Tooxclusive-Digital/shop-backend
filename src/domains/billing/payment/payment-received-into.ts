@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { and, asc, eq, isNull, or } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { bankAccounts } from 'src/infrastructure/drizzle/schema';
 
 /**
@@ -30,18 +30,17 @@ export async function resolveReceivedInto(
     companyId: string;
     storeId: string | null;
     method: string;
-    /** Picked by staff; must belong to this store or the whole company. */
+    /** Picked by staff; must be one of this store's accounts. */
     bankAccountId?: string | null;
   },
 ): Promise<string | null> {
   const { companyId, storeId, method, bankAccountId } = args;
   if (!paymentGoesToBank(method)) return null;
 
-  // The store's own accounts and the company-wide ones; never another
-  // store's (the same rule invoices and checkout follow).
-  const inScope = storeId
-    ? or(eq(bankAccounts.storeId, storeId), isNull(bankAccounts.storeId))
-    : isNull(bankAccounts.storeId);
+  // Only the store's own accounts, the rule invoices and checkout follow.
+  // A payment with no store can name any of the company's accounts but
+  // gets no default.
+  const inScope = storeId ? eq(bankAccounts.storeId, storeId) : undefined;
 
   if (bankAccountId) {
     const [picked] = await tx
@@ -69,18 +68,13 @@ export async function resolveReceivedInto(
     : TRANSFER_METHODS.has(method)
       ? eq(bankAccounts.usableForCheckout, true)
       : null;
-  if (!role) return null;
+  if (!role || !storeId) return null;
 
   const [account] = await tx
     .select({ id: bankAccounts.id })
     .from(bankAccounts)
     .where(and(eq(bankAccounts.companyId, companyId), role, inScope))
-    // The store's own account before a company-wide one (nulls sort last).
-    .orderBy(
-      asc(bankAccounts.storeId),
-      asc(bankAccounts.sortOrder),
-      asc(bankAccounts.createdAt),
-    )
+    .orderBy(asc(bankAccounts.sortOrder), asc(bankAccounts.createdAt))
     .limit(1)
     .execute();
 

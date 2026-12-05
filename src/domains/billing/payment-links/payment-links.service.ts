@@ -6,7 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, desc, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, desc, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
@@ -390,8 +390,8 @@ export class PaymentLinksService {
         payment = created;
       }
 
-      // Bank details — the same source checkout reads: bank_accounts, with a
-      // store-specific account winning over a company-wide one.
+      // Bank details: the same source checkout reads, the store's own
+      // checkout account.
       const [account] = await tx
         .select()
         .from(bankAccounts)
@@ -399,13 +399,10 @@ export class PaymentLinksService {
           and(
             eq(bankAccounts.companyId, link.companyId),
             eq(bankAccounts.usableForCheckout, true),
-            or(
-              eq(bankAccounts.storeId, link.storeId),
-              isNull(bankAccounts.storeId),
-            ),
+            eq(bankAccounts.storeId, link.storeId),
           ),
         )
-        .orderBy(asc(bankAccounts.storeId), asc(bankAccounts.sortOrder))
+        .orderBy(asc(bankAccounts.sortOrder))
         .limit(1)
         .execute();
 

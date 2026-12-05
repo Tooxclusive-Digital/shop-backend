@@ -3,7 +3,6 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  IsUUID,
   Length,
   Min,
 } from 'class-validator';
@@ -38,10 +37,6 @@ export class UpdateBankAccountDto {
   @IsInt()
   @Min(0)
   sortOrder?: number;
-
-  @IsOptional()
-  @IsUUID()
-  storeId?: string | null;
 
   /** UK sort code / routing number. */
   @IsOptional()

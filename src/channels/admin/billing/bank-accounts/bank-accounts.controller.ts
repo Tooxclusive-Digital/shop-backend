@@ -32,10 +32,9 @@ export class BankAccountsController extends BaseController {
   }
 
   /**
-   * @param storeId Scopes the list to one store — its own accounts plus every
-   *   company-wide one. Omit it to manage the full set (settings), pass it to
-   *   pick one for a document (issue invoice), where offering another store's
-   *   account would put the wrong bank details in front of a customer.
+   * @param storeId One store's accounts, which is what settings, invoices
+   *   and Record Payment show. Omit it for every store's accounts, for
+   *   company-level choices such as the Paystack payout account.
    */
   @Get()
   @SetMetadata('permissions', ['payments.read'])

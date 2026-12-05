@@ -3,6 +3,7 @@ export type RecordOrderPaymentInput = {
   method:
     | 'bank_transfer'
     | 'cash'
+    | 'pos'
     | 'card_manual'
     | 'other'
     | 'gateway'
@@ -11,4 +12,6 @@ export type RecordOrderPaymentInput = {
   creditExtra?: boolean;
   reference?: string | null;
   note?: string | null;
+  /** The bank account it went into; defaults by method when left out. */
+  bankAccountId?: string | null;
 };

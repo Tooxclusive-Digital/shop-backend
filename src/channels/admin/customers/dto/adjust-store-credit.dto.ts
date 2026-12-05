@@ -5,6 +5,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   Min,
   MinLength,
@@ -28,6 +29,11 @@ export class MoneyReceivedDto {
   @IsOptional()
   @IsDateString()
   receivedAt?: string;
+
+  /** The bank account it went into; defaults by method when left out. */
+  @IsOptional()
+  @IsUUID('all')
+  bankAccountId?: string;
 }
 
 export class AdjustStoreCreditDto {

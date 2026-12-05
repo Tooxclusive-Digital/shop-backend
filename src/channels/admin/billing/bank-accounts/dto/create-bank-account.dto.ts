@@ -65,6 +65,11 @@ export class CreateBankAccountDto {
   @IsBoolean()
   usableForCheckout?: boolean;
 
+  /** Card payments taken on the POS machine are recorded into this account. */
+  @IsOptional()
+  @IsBoolean()
+  defaultForCard?: boolean;
+
   @IsOptional()
   @IsString()
   @Length(0, 1000)

@@ -14,6 +14,7 @@ import { companies } from '../../companies/companies.schema';
 import { orders } from '../../commerce/orders/orders.schema';
 import { invoices } from '../invoice/invoices.schema';
 import { stores } from '../../commerce/stores/stores.schema';
+import { bankAccounts } from '../bank-accounts.schema';
 
 export const payments = pgTable(
   'payments',
@@ -43,6 +44,18 @@ export const payments = pgTable(
     amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
 
     reference: text('reference'), // bank narration / POS slip / internal ref
+
+    /**
+     * The merchant's account the money went into, so each bank's takings
+     * can be matched against its statement. Set when the payment is
+     * recorded: picked by staff, or the store's default for the method
+     * (card: the POS machine's account; transfer: the checkout account).
+     * Null for gateway payments (they settle through Paystack), cash and
+     * store credit, and for payments recorded before this existed.
+     */
+    bankAccountId: uuid('bank_account_id').references(() => bankAccounts.id, {
+      onDelete: 'set null',
+    }),
 
     /**
      * Split accounting, for gateway payments that settle via a Paystack
@@ -87,6 +100,7 @@ export const payments = pgTable(
     index('payments_company_invoice_idx').on(t.companyId, t.invoiceId),
     index('payments_company_order_idx').on(t.companyId, t.orderId),
     index('payments_company_reference_idx').on(t.companyId, t.reference),
+    index('payments_company_bank_account_idx').on(t.companyId, t.bankAccountId),
 
     index('payments_company_provider_event_idx').on(
       t.companyId,

@@ -26,6 +26,9 @@ export type CreateBankAccountInput = {
 
   usableForInvoice?: boolean;
   usableForCheckout?: boolean;
+  /** Card payments (the POS machine) are recorded into this account. One
+   * per scope, like the checkout account. */
+  defaultForCard?: boolean;
   instructions?: string | null;
   requireProof?: boolean;
 };

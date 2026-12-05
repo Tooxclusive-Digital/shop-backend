@@ -10,6 +10,7 @@ import { STATUSES_KEPT_ON_FULL_PAYMENT } from 'src/domains/commerce/orders/order
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  bankAccounts,
   invoices,
   payments,
   paymentAllocations,
@@ -46,6 +47,7 @@ import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { RecordInvoicePaymentInput } from '../inputs/record-invoice-payment.type';
 import { FinalizePendingOrderBankTransferPaymentInput } from '../inputs/finalize-bank-transfer.type';
 import { RecordOrderPaymentInput } from '../inputs/record-order-payment.type';
+import { resolveReceivedInto } from '../payment-received-into';
 import {
   isInvoicingEnabled,
   INVOICING_ENABLED_SETTING_KEY,
@@ -626,6 +628,11 @@ export class PaymentService {
         meta: payments.meta,
         createdAt: payments.createdAt,
 
+        // ── the account it went into ──
+        bankAccountId: payments.bankAccountId,
+        bankAccountLabel: bankAccounts.label,
+        bankAccountBankName: bankAccounts.bankName,
+
         // ── enriched from invoice ──
         invoiceNumber: invoices.number,
         invoiceStatus: invoices.status,
@@ -646,6 +653,13 @@ export class PaymentService {
       .leftJoin(invoices, invoiceJoin)
       .leftJoin(orders, orderJoin)
       .leftJoin(customers, customerJoin)
+      .leftJoin(
+        bankAccounts,
+        and(
+          eq(bankAccounts.id, payments.bankAccountId),
+          eq(bankAccounts.companyId, payments.companyId),
+        ),
+      )
       .where(where)
       // id breaks ties so pages never repeat or skip a payment
       .orderBy(desc(payments.createdAt), desc(payments.id))
@@ -748,6 +762,13 @@ export class PaymentService {
       });
 
       // 3) Create payment
+      const bankAccountId = await resolveReceivedInto(tx, {
+        companyId,
+        storeId: inv.storeId ?? null,
+        method: dto.method,
+        bankAccountId: dto.bankAccountId,
+      });
+
       const [p] = await tx
         .insert(payments)
         .values({
@@ -758,6 +779,7 @@ export class PaymentService {
           // store", no logo) and store-scoped payment lists miss it.
           storeId: inv.storeId ?? null,
           method: dto.method,
+          bankAccountId,
           status: 'succeeded',
           currency,
           amountMinor: requestedMinor,
@@ -2716,13 +2738,24 @@ export class PaymentService {
         exceedsMessage: `Amount exceeds remaining balance of ${(remainingMinor / 100).toFixed(2)} ${currency}`,
       });
 
+      const bankAccountId = await resolveReceivedInto(tx, {
+        companyId,
+        storeId: order.storeId ?? null,
+        method: dto.method,
+        bankAccountId: dto.bankAccountId,
+      });
+
       const [p] = await tx
         .insert(payments)
         .values({
           companyId,
           orderId: dto.orderId,
           invoiceId: null,
+          // As recordInvoicePayment: store-scoped payment lists and the
+          // receipt email need it.
+          storeId: order.storeId ?? null,
           method: dto.method,
+          bankAccountId,
           status: 'succeeded',
           currency,
           amountMinor: requestedMinor,

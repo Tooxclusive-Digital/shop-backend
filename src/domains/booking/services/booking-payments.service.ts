@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
+import { resolveReceivedInto } from 'src/domains/billing/payment/payment-received-into';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -368,6 +369,12 @@ export class BookingPaymentsService {
         .set({ paymentMethodType: 'bank_transfer', updatedAt: new Date() })
         .where(eq(orders.id, ensured.orderId))
         .execute();
+      // The checkout account, the one the transfer details email shows.
+      const bankAccountId = await resolveReceivedInto(tx, {
+        companyId,
+        storeId,
+        method: 'bank_transfer',
+      });
       const [row] = await tx
         .insert(payments)
         .values({
@@ -375,6 +382,7 @@ export class BookingPaymentsService {
           storeId,
           orderId: ensured.orderId,
           method: 'bank_transfer',
+          bankAccountId,
           status: 'pending',
           currency: appointment.currency,
           amountMinor: charge.amountMinor,

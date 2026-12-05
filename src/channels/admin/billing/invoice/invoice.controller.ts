@@ -185,6 +185,7 @@ export class AdminInvoiceController extends BaseController {
         currency: dto.currency,
         method: dto.method,
         reference: dto.reference ?? null,
+        bankAccountId: dto.bankAccountId ?? null,
         meta: dto.meta ?? null,
         creditExtra: dto.creditExtra,
         evidenceDataUrl: dto.evidenceDataUrl,

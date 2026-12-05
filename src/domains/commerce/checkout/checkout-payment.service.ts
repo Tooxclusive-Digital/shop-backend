@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import { payments, bankAccounts } from 'src/infrastructure/drizzle/schema';
@@ -137,8 +137,8 @@ export class CheckoutPaymentsService {
       // anyone — a customer could be told to pay into an account the merchant
       // had already replaced.
       //
-      // Store-specific wins over company-wide, so a merchant running two
-      // stores can point each at its own account.
+      // The store's own checkout account: each store has its own, so one
+      // brand's customers are never sent another's bank details.
       const [account] = await tx
         .select()
         .from(bankAccounts)
@@ -146,10 +146,10 @@ export class CheckoutPaymentsService {
           and(
             eq(bankAccounts.companyId, companyId),
             eq(bankAccounts.usableForCheckout, true),
-            or(eq(bankAccounts.storeId, storeId), isNull(bankAccounts.storeId)),
+            eq(bankAccounts.storeId, storeId),
           ),
         )
-        .orderBy(asc(bankAccounts.storeId), asc(bankAccounts.sortOrder))
+        .orderBy(asc(bankAccounts.sortOrder))
         .limit(1)
         .execute();
 

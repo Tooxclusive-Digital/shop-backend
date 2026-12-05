@@ -1,8 +1,7 @@
 export type CreateBankAccountInput = {
   label: string;
-  /** Null/omitted means the account belongs to the whole company, which is
-   * how invoices have always treated bank accounts. */
-  storeId?: string | null;
+  /** The store the account belongs to. Every account has one. */
+  storeId: string;
   bankName: string;
   accountName: string;
   accountNumber: string;
@@ -27,10 +26,13 @@ export type CreateBankAccountInput = {
   usableForInvoice?: boolean;
   usableForCheckout?: boolean;
   /** Card payments (the POS machine) are recorded into this account. One
-   * per scope, like the checkout account. */
+   * per store, like the checkout account. */
   defaultForCard?: boolean;
   instructions?: string | null;
   requireProof?: boolean;
 };
 
-export type UpdateBankAccountInput = Partial<CreateBankAccountInput>;
+/** An account stays in the store it was added to. */
+export type UpdateBankAccountInput = Partial<
+  Omit<CreateBankAccountInput, 'storeId'>
+>;

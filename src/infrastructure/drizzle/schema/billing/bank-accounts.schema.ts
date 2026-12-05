@@ -35,13 +35,17 @@ export const bankAccounts = pgTable(
       .references(() => companies.id, { onDelete: 'cascade' }),
 
     /**
-     * Null means the account belongs to the whole company — which is how
-     * invoices have always treated them. Set only when a specific store needs
-     * its own account, so multi-store merchants can separate them.
+     * The store the account belongs to. Every account has one: a store only
+     * ever sees, invoices with and takes payments into its own accounts, so
+     * one brand's bank details never show on another's. A merchant who uses
+     * the same bank account for two stores adds it to each. (Company-wide
+     * accounts, a null store, were removed by 0190.)
      */
-    storeId: uuid('store_id').references(() => stores.id, {
-      onDelete: 'cascade',
-    }),
+    storeId: uuid('store_id')
+      .notNull()
+      .references(() => stores.id, {
+        onDelete: 'cascade',
+      }),
 
     label: text('label').notNull().default('Bank Account'),
 

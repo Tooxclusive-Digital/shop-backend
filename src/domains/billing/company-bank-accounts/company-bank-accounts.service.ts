@@ -4,7 +4,7 @@ import {
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
-import { and, asc, eq, isNull, ne, or } from 'drizzle-orm';
+import { and, asc, eq, ne } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -35,23 +35,21 @@ export class CompanyBankAccountsService {
   ) {}
 
   /**
-   * Accounts available to a store: its own, plus every company-wide one.
+   * A store's accounts, and only its own.
    *
-   * A null storeId on an account means "usable anywhere", which is how bank
-   * accounts behaved before stores could own them. A store-specific account
-   * must NOT leak into another store's list — a merchant running an NGN store
-   * and a GBP store would otherwise be offered the wrong-currency account
-   * when issuing an invoice, and a customer would be emailed the wrong place
-   * to send money.
+   * Every account belongs to one store, so one brand's bank details never
+   * show in another's settings, invoices or Record Payment. A merchant
+   * running an NGN store and a GBP store is never offered the wrong
+   * currency's account either.
    *
-   * Omitting storeId returns everything for the company, which is what the
-   * settings screen wants when managing accounts rather than picking one.
+   * Omitting storeId returns every store's accounts, for company-level
+   * choices such as the Paystack payout account.
    */
   async list(companyId: string, storeId?: string | null) {
     const scope = storeId
       ? and(
           eq(bankAccounts.companyId, companyId),
-          or(eq(bankAccounts.storeId, storeId), isNull(bankAccounts.storeId)),
+          eq(bankAccounts.storeId, storeId),
         )
       : eq(bankAccounts.companyId, companyId);
 
@@ -78,28 +76,31 @@ export class CompanyBankAccountsService {
   }
 
   /**
-   * The currency this account settles in, stamped on at creation.
+   * The store a new account belongs to, and the currency it settles in.
    *
-   * Read from the owning store where there is one — stores carry their own
-   * defaultCurrency, so a merchant running an NGN store and a GBP store gets
-   * the right currency on each account rather than one company-wide guess.
+   * The store must be this company's. The currency is stamped on at
+   * creation from the store, so a merchant running an NGN store and a GBP
+   * store gets the right currency on each account.
    *
    * Recorded rather than derived later because it decides whether the account
    * can be verified at all: Paystack's bank lookup is keyed on currency and
    * returns nothing outside NGN, so a UK account is stored unverified by
    * design rather than by failure.
    */
-  private async resolveCurrency(companyId: string, storeId?: string | null) {
-    if (storeId) {
-      const [store] = await this.db
-        .select({ currency: stores.defaultCurrency })
-        .from(stores)
-        .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
-        .limit(1)
-        .execute();
+  private async resolveStoreCurrency(companyId: string, storeId: string) {
+    const [store] = await this.db
+      .select({ currency: stores.defaultCurrency })
+      .from(stores)
+      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+      .limit(1)
+      .execute();
 
-      if (store?.currency) return store.currency;
+    if (!store) {
+      throw new BadRequestException(
+        'Choose one of your stores for this account.',
+      );
     }
+    if (store.currency) return store.currency;
 
     const [company] = await this.db
       .select({ currency: companies.defaultCurrency })
@@ -112,22 +113,19 @@ export class CompanyBankAccountsService {
   }
 
   /**
-   * Exactly one checkout account per scope.
+   * Exactly one checkout account per store.
    *
    * Checkout, payment links and booking deposits each pick "the" account to
-   * show a customer, so two candidates in the same scope means the customer
+   * show a customer, so two candidates in the same store means the customer
    * is shown whichever sorts first — a silent coin toss over where their
-   * money goes. Scope is the store, not the company: a merchant running an
-   * NGN store and a GBP store needs one for each.
+   * money goes.
    */
   private async clearOtherCheckoutAccounts(
     companyId: string,
-    storeId: string | null,
+    storeId: string,
     keepId?: string,
   ) {
-    const scope = storeId
-      ? eq(bankAccounts.storeId, storeId)
-      : isNull(bankAccounts.storeId);
+    const scope = eq(bankAccounts.storeId, storeId);
 
     await this.db
       .update(bankAccounts)
@@ -144,19 +142,17 @@ export class CompanyBankAccountsService {
   }
 
   /**
-   * One card account per scope, for the same reason as checkout: a card
+   * One card account per store, for the same reason as checkout: a card
    * payment is recorded into "the" card account, so two would be a coin
    * toss. Unlike checkout, none is fine: card payments then name no
    * account until staff pick one.
    */
   private async clearOtherCardAccounts(
     companyId: string,
-    storeId: string | null,
+    storeId: string,
     keepId: string,
   ) {
-    const scope = storeId
-      ? eq(bankAccounts.storeId, storeId)
-      : isNull(bankAccounts.storeId);
+    const scope = eq(bankAccounts.storeId, storeId);
 
     await this.db
       .update(bankAccounts)
@@ -181,8 +177,8 @@ export class CompanyBankAccountsService {
       .insert(bankAccounts)
       .values({
         companyId,
-        storeId: input.storeId ?? null,
-        currency: await this.resolveCurrency(companyId, input.storeId),
+        storeId: input.storeId,
+        currency: await this.resolveStoreCurrency(companyId, input.storeId),
         bankCode: input.bankCode ?? null,
         sortCode: input.sortCode?.trim() || null,
         // Only a Paystack-resolved account is verified. Everything else —
@@ -215,20 +211,16 @@ export class CompanyBankAccountsService {
       .execute();
 
     if (row.usableForCheckout) {
-      await this.clearOtherCheckoutAccounts(
-        companyId,
-        row.storeId ?? null,
-        row.id,
-      );
+      await this.clearOtherCheckoutAccounts(companyId, row.storeId, row.id);
     } else {
       // Nothing shows at checkout without one, and every consumer throws
-      // rather than degrading — so the first account in a scope takes the
+      // rather than degrading — so the first account in a store takes the
       // role by default rather than leaving bank transfer silently broken.
-      await this.ensureCheckoutAccount(companyId, row.storeId ?? null);
+      await this.ensureCheckoutAccount(companyId, row.storeId);
     }
 
     if (row.defaultForCard) {
-      await this.clearOtherCardAccounts(companyId, row.storeId ?? null, row.id);
+      await this.clearOtherCardAccounts(companyId, row.storeId, row.id);
     }
 
     // Where a merchant's money goes. Recorded with the account details
@@ -262,19 +254,14 @@ export class CompanyBankAccountsService {
   }
 
   /**
-   * Guarantees a scope has a checkout account if it has any account at all.
+   * Guarantees a store has a checkout account if it has any account at all.
    *
    * Called after create and after any change that could have removed the
    * last one. Without this a merchant can end up with accounts on file and
    * a checkout that refuses every bank transfer.
    */
-  private async ensureCheckoutAccount(
-    companyId: string,
-    storeId: string | null,
-  ) {
-    const scope = storeId
-      ? eq(bankAccounts.storeId, storeId)
-      : isNull(bankAccounts.storeId);
+  private async ensureCheckoutAccount(companyId: string, storeId: string) {
+    const scope = eq(bankAccounts.storeId, storeId);
 
     const [existing] = await this.db
       .select({ id: bankAccounts.id })
@@ -428,20 +415,15 @@ export class CompanyBankAccountsService {
     }
 
     if (input.usableForCheckout === true) {
-      await this.clearOtherCheckoutAccounts(
-        companyId,
-        row.storeId ?? null,
-        row.id,
-      );
+      await this.clearOtherCheckoutAccounts(companyId, row.storeId, row.id);
     } else if (input.usableForCheckout === false) {
       // Turning the only one off would leave checkout with nothing to show,
-      // so another account in the scope takes over.
-      await this.ensureCheckoutAccount(companyId, row.storeId ?? null);
+      // so another account in the store takes over.
+      await this.ensureCheckoutAccount(companyId, row.storeId);
     }
 
     if (row.defaultForCard) {
-      // Also on a store move: the account takes the role in its new scope.
-      await this.clearOtherCardAccounts(companyId, row.storeId ?? null, row.id);
+      await this.clearOtherCardAccounts(companyId, row.storeId, row.id);
     }
 
     return row;
@@ -477,8 +459,8 @@ export class CompanyBankAccountsService {
       )
       .execute();
 
-    // The deleted account may have been the scope's checkout account.
-    await this.ensureCheckoutAccount(companyId, account.storeId ?? null);
+    // The deleted account may have been the store's checkout account.
+    await this.ensureCheckoutAccount(companyId, account.storeId);
 
     if (actor) {
       await this.audit.logAction({

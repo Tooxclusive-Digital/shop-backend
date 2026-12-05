@@ -315,22 +315,21 @@ function renderEmailCampaign(
   },
 ): string {
   const color = config.brandColor ?? '#111111';
-  const year = new Date().getFullYear();
 
   let socialLinks: Record<string, string> = {};
   try {
     if (config.socialLinks) socialLinks = JSON.parse(config.socialLinks);
   } catch {}
 
-  const SOCIAL_ICONS: Record<string, string> = {
-    twitter:
-      'https://cdn.salescenta.com/companies/019bbc22-ee74-7bfa-a6af-0a801a3d2e24/stores/019bbc3e-20be-7f38-85ed-c6867a6c0cfc/media/files/tmp/019ed187-04c4-7766-8527-64f736b21d4a-twitter.png',
-    facebook:
-      'https://cdn.salescenta.com/companies/019bbc22-ee74-7bfa-a6af-0a801a3d2e24/stores/019bbc3e-20be-7f38-85ed-c6867a6c0cfc/media/files/tmp/019ed186-2d61-7c32-bf6f-83c759dd1798-facebook.png',
-    instagram:
-      'https://cdn.salescenta.com/companies/019bbc22-ee74-7bfa-a6af-0a801a3d2e24/stores/019bbc3e-20be-7f38-85ed-c6867a6c0cfc/media/files/tmp/019ed186-bd42-7061-a6c0-b13dcf232a45-instagram.png',
-    youtube:
-      'https://cdn.salescenta.com/companies/019bbc22-ee74-7bfa-a6af-0a801a3d2e24/stores/019bbc3e-20be-7f38-85ed-c6867a6c0cfc/media/files/tmp/019ed186-768d-7ede-84f3-192c80b21ed7-youtube.png',
+  // One matching set of dark brand marks (Simple Icons, CC0), served by the
+  // landing site so the address never changes: emails stay in inboxes for
+  // years. 96px files shown at 24px, sharp on high-density screens.
+  const ICON_BASE = 'https://salescenta.com/email/icons';
+  const SOCIAL_ICONS: Record<string, { src: string; label: string }> = {
+    twitter: { src: `${ICON_BASE}/x.png`, label: 'X' },
+    facebook: { src: `${ICON_BASE}/facebook.png`, label: 'Facebook' },
+    instagram: { src: `${ICON_BASE}/instagram.png`, label: 'Instagram' },
+    youtube: { src: `${ICON_BASE}/youtube.png`, label: 'YouTube' },
   };
 
   // ── Header ───────────────────────────────────────────────
@@ -413,37 +412,34 @@ function renderEmailCampaign(
     .filter(([, url]) => !!url)
     .map(
       ([name, url]) => `
-    <td style="padding:0 6px;">
+    <td style="padding:0 10px;">
       <a href="${url}" style="display:inline-block;text-decoration:none;">
-        <img src="${SOCIAL_ICONS[name]}" alt="${name}" width="28" height="28"
-          style="display:block;width:28px;height:28px;border-radius:50%;
-          background-color:#333333;border:0;" />
+        <img src="${SOCIAL_ICONS[name].src}" alt="${SOCIAL_ICONS[name].label}" width="24" height="24"
+          style="display:block;width:24px;height:24px;border:0;" />
       </a>
     </td>`,
     )
     .join('');
 
+  // White, like the email above it: the social icons, then the unsubscribe
+  // line. The tagline and address come from the store's email settings and
+  // show only when filled in.
   const footer = `
   <!-- Footer -->
   <tr>
-    <td style="background:#111111;padding:32px 24px;text-align:center;">
+    <td style="background:#ffffff;padding:32px 24px 36px;text-align:center;border-top:1px solid #eeeeee;">
       ${
         socialIcons
-          ? `<table cellpadding="0" cellspacing="0" style="margin:0 auto 16px;">
+          ? `<table cellpadding="0" cellspacing="0" style="margin:0 auto 20px;">
               <tr>${socialIcons}</tr>
              </table>`
           : ''
       }
-      ${config.footerTagline ? `<p style="margin:0 0 8px;font-size:12px;color:#aaaaaa;">${config.footerTagline}</p>` : ''}
-      <p style="margin:0 0 6px;font-size:11px;color:#999999;">
-        ${config.fromName}${config.companyAddress ? ` | ${config.companyAddress}` : ''}
-      </p>
-      <p style="margin:0 0 6px;font-size:11px;color:#777777;">
-        &copy; ${year} | All rights reserved.
-      </p>
-      <p style="margin:0;font-size:11px;color:#777777;">
+      ${config.footerTagline ? `<p style="margin:0 0 6px;font-size:13px;color:#555555;">${config.footerTagline}</p>` : ''}
+      ${config.companyAddress ? `<p style="margin:0 0 6px;font-size:12px;color:#888888;">${config.companyAddress}</p>` : ''}
+      <p style="margin:0;font-size:12px;color:#888888;">
         No longer want to receive these emails?
-        <a href="{{unsubscribeUrl}}" style="color:#aaaaaa;">Unsubscribe</a>
+        <a href="{{unsubscribeUrl}}" style="color:#555555;text-decoration:underline;">Unsubscribe</a>
       </p>
     </td>
   </tr>

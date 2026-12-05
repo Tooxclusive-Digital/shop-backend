@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, desc, eq, gt, ilike, inArray, or, sql } from 'drizzle-orm';
+import { resolveReceivedInto } from 'src/domains/billing/payment/payment-received-into';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -69,6 +70,8 @@ export type AdjustCreditInput = {
     reference?: string | null;
     /** When the money came in, if not now. */
     receivedAt?: string | null;
+    /** The bank account it went into, if not the default for the method. */
+    bankAccountId?: string | null;
   } | null;
 };
 
@@ -501,6 +504,13 @@ export class StoreCreditService {
           );
         }
 
+        const bankAccountId = await resolveReceivedInto(tx, {
+          companyId,
+          storeId: customer.storeId,
+          method: input.moneyReceived.method,
+          bankAccountId: input.moneyReceived.bankAccountId,
+        });
+
         const [payment] = await tx
           .insert(payments)
           .values({
@@ -509,6 +519,7 @@ export class StoreCreditService {
             orderId: null,
             invoiceId: null,
             method: input.moneyReceived.method,
+            bankAccountId,
             status: 'succeeded',
             currency: customer.currency,
             amountMinor,

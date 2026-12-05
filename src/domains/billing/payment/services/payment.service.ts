@@ -10,6 +10,7 @@ import { STATUSES_KEPT_ON_FULL_PAYMENT } from 'src/domains/commerce/orders/order
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  bankAccounts,
   invoices,
   payments,
   paymentAllocations,
@@ -627,6 +628,11 @@ export class PaymentService {
         meta: payments.meta,
         createdAt: payments.createdAt,
 
+        // ── the account it went into ──
+        bankAccountId: payments.bankAccountId,
+        bankAccountLabel: bankAccounts.label,
+        bankAccountBankName: bankAccounts.bankName,
+
         // ── enriched from invoice ──
         invoiceNumber: invoices.number,
         invoiceStatus: invoices.status,
@@ -647,6 +653,13 @@ export class PaymentService {
       .leftJoin(invoices, invoiceJoin)
       .leftJoin(orders, orderJoin)
       .leftJoin(customers, customerJoin)
+      .leftJoin(
+        bankAccounts,
+        and(
+          eq(bankAccounts.id, payments.bankAccountId),
+          eq(bankAccounts.companyId, payments.companyId),
+        ),
+      )
       .where(where)
       // id breaks ties so pages never repeat or skip a payment
       .orderBy(desc(payments.createdAt), desc(payments.id))

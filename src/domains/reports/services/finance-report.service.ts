@@ -3,6 +3,7 @@ import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  bankAccounts,
   customers,
   expenseCategories,
   expenses,
@@ -1037,7 +1038,11 @@ export class FinanceReportService {
    * Dated on receivedAt rather than the invoice date: this report answers
    * "what came in this month", which is a cash question, not a sales one.
    */
-  async paymentsReceived(q: ReportQuery): Promise<ReportData> {
+  /**
+   * The payments both payment reports count: settled, in the period, in
+   * the store. Needs invoices and orders joined.
+   */
+  private receivedClauses(q: ReportQuery) {
     const clauses = [
       eq(payments.companyId, q.companyId),
       // 'succeeded' is the enum's settled state — there is no 'confirmed'.
@@ -1059,11 +1064,17 @@ export class FinanceReportService {
         sql`coalesce(${invoices.storeId}, ${payments.storeId}, ${orders.storeId}) = ${q.storeId}`,
       );
     }
+    return clauses;
+  }
+
+  async paymentsReceived(q: ReportQuery): Promise<ReportData> {
+    const clauses = this.receivedClauses(q);
 
     const rows = await this.drizzle
       .select({
         date: sql<string>`${this.day(payments.receivedAt, q)}`,
         method: payments.method,
+        account: bankAccounts.label,
         customerId: sql<
           string | null
         >`coalesce(${invoices.customerId}, ${orders.customerId})`,
@@ -1088,12 +1099,20 @@ export class FinanceReportService {
           sql`coalesce(${invoices.customerId}, ${orders.customerId})`,
         ),
       )
+      .leftJoin(
+        bankAccounts,
+        and(
+          eq(bankAccounts.id, payments.bankAccountId),
+          eq(bankAccounts.companyId, payments.companyId),
+        ),
+      )
       .where(and(...clauses))
       .orderBy(desc(payments.receivedAt));
 
     const mapped = rows.map((r) => ({
       date: String(r.date ?? ''),
       method: humanLabel(r.method),
+      account: r.account ?? '—',
       customerId: r.customerId ?? '',
       customer: r.customer,
       invoiceNumber: r.invoiceNumber,
@@ -1104,6 +1123,7 @@ export class FinanceReportService {
       columns: [
         { field: 'date', title: 'Date' },
         { field: 'method', title: 'Method' },
+        { field: 'account', title: 'Received into' },
         CUSTOMER_COLUMN,
         { field: 'invoiceNumber', title: 'Invoice / order' },
         { field: 'amount', title: 'Amount', align: 'right', money: true },
@@ -1112,12 +1132,162 @@ export class FinanceReportService {
       totals: {
         date: 'Total',
         method: '',
+        account: '',
         customer: '',
         invoiceNumber: '',
         amount: mapped.reduce((s, r) => s + r.amount, 0),
       },
       period: this.period(q),
       emptyMessage: 'No payments were received in this period.',
+    };
+  }
+
+  /**
+   * Money received, by the account it went into.
+   *
+   * For reconciling: each account's lines should match its statement for
+   * the period. Card and transfer are separate lines because they're
+   * checked against different records (the POS machine's settlements, the
+   * bank's transfer credits). Money that never lands in one of the
+   * merchant's accounts gets its own line, cash and online payments
+   * (paid out by Paystack or Stripe), so the total agrees with Payments
+   * Received.
+   */
+  async paymentsByAccount(q: ReportQuery): Promise<ReportData> {
+    const rows = await this.drizzle
+      .select({
+        bankAccountId: payments.bankAccountId,
+        label: bankAccounts.label,
+        bankName: bankAccounts.bankName,
+        accountNumber: bankAccounts.accountNumber,
+        method: payments.method,
+        count: sql<number>`count(*)::int`,
+        amount: sql<string>`sum(${payments.amountMinor})`,
+      })
+      .from(payments)
+      .leftJoin(invoices, eq(payments.invoiceId, invoices.id))
+      .leftJoin(
+        orders,
+        and(
+          eq(orders.id, payments.orderId),
+          eq(orders.companyId, payments.companyId),
+        ),
+      )
+      .leftJoin(
+        bankAccounts,
+        and(
+          eq(bankAccounts.id, payments.bankAccountId),
+          eq(bankAccounts.companyId, payments.companyId),
+        ),
+      )
+      .where(and(...this.receivedClauses(q)))
+      .groupBy(
+        payments.bankAccountId,
+        bankAccounts.label,
+        bankAccounts.bankName,
+        bankAccounts.accountNumber,
+        payments.method,
+      );
+
+    const methodLine = (method: string) =>
+      method === 'pos' || method === 'card_manual'
+        ? 'Card'
+        : method === 'bank_transfer'
+          ? 'Bank Transfer'
+          : method === 'gateway'
+            ? 'Online'
+            : humanLabel(method);
+
+    // Accounts first, by name; then money outside them; then what's
+    // missing an account, which is the line to chase.
+    type Line = {
+      order: number;
+      account: string;
+      bank: string;
+      method: string;
+      payments: number;
+      amountMinor: number;
+    };
+    const lines = new Map<string, Line>();
+    let unrecordedMinor = 0;
+
+    for (const r of rows) {
+      const method = methodLine(String(r.method));
+      const minor = Number(r.amount ?? 0);
+      let key: string;
+      let base: Omit<Line, 'method' | 'payments' | 'amountMinor'>;
+
+      if (r.bankAccountId && r.label) {
+        key = r.bankAccountId;
+        base = {
+          order: 0,
+          account: r.label,
+          bank: [
+            r.bankName,
+            r.accountNumber ? `••••${String(r.accountNumber).slice(-4)}` : null,
+          ]
+            .filter(Boolean)
+            .join(' '),
+        };
+      } else if (r.method === 'cash') {
+        key = 'cash';
+        base = { order: 1, account: 'Cash', bank: '—' };
+      } else if (r.method === 'gateway') {
+        key = 'online';
+        base = { order: 2, account: 'Online payouts', bank: '—' };
+      } else {
+        key = 'none';
+        base = { order: 3, account: 'No account recorded', bank: '—' };
+        unrecordedMinor += minor;
+      }
+
+      const lineKey = `${key}|${method}`;
+      const line = lines.get(lineKey) ?? {
+        ...base,
+        method,
+        payments: 0,
+        amountMinor: 0,
+      };
+      line.payments += Number(r.count ?? 0);
+      line.amountMinor += minor;
+      lines.set(lineKey, line);
+    }
+
+    const sorted = [...lines.values()].sort(
+      (a, b) =>
+        a.order - b.order ||
+        a.account.localeCompare(b.account) ||
+        a.method.localeCompare(b.method),
+    );
+    const mapped = sorted.map((l) => ({
+      account: l.account,
+      bank: l.bank,
+      method: l.method,
+      payments: l.payments,
+      amount: toMajor(l.amountMinor),
+    }));
+
+    return {
+      columns: [
+        { field: 'account', title: 'Received into' },
+        { field: 'bank', title: 'Bank' },
+        { field: 'method', title: 'Method' },
+        { field: 'payments', title: 'Payments', align: 'right' },
+        { field: 'amount', title: 'Amount', align: 'right', money: true },
+      ],
+      rows: mapped,
+      totals: {
+        account: 'Total',
+        bank: '',
+        method: '',
+        payments: mapped.reduce((s, r) => s + r.payments, 0),
+        amount: mapped.reduce((s, r) => s + r.amount, 0),
+      },
+      period: this.period(q),
+      emptyMessage: 'No payments were received in this period.',
+      ...(unrecordedMinor > 0 && {
+        note: 'Some card and transfer payments have no account recorded, most likely from before accounts were tracked. Record Payment now asks which account money went into.',
+      }),
     };
   }
 

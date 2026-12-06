@@ -1,5 +1,6 @@
 // src/features/quote/dto/convert-quote-to-manual-order.dto.ts
 import { IsBoolean, IsIn, IsOptional, IsString, IsUUID } from 'class-validator';
+import type { OrderDeliveryMethod } from 'src/domains/commerce/orders/input/set-order-delivery.type';
 const SALES_CHANNELS = [
   'manual',
   'pos',
@@ -46,4 +47,14 @@ export class ConvertQuoteToManualOrderDto {
   @IsOptional()
   @IsUUID()
   customerId?: string | null;
+
+  /** How the order reaches the customer: Delivery, Pickup or In store. */
+  @IsOptional()
+  @IsIn(['shipping', 'pickup', 'in_store'])
+  deliveryMethodType?: OrderDeliveryMethod;
+
+  /** Pickup only: one of the store's pickup locations. */
+  @IsOptional()
+  @IsUUID()
+  pickupLocationId?: string | null;
 }

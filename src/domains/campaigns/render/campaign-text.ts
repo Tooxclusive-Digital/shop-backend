@@ -33,11 +33,16 @@ export function cleanCampaignText(
       a: ['href', 'target', 'style'],
       '*': ['style'],
     },
-    // Alignment from the editor, and colour on links.
+    // Alignment and text colour from the editor, and colour on links.
+    // The editor writes hex, but reads colours back as rgb() when a saved
+    // email is opened again.
     allowedStyles: {
       '*': {
         'text-align': [/^(left|right|center)$/],
-        color: [/^#[0-9a-f]{3,6}$/i],
+        color: [
+          /^#[0-9a-f]{3,6}$/i,
+          /^rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)$/i,
+        ],
         'text-decoration': [/^(underline|none)$/],
       },
     },

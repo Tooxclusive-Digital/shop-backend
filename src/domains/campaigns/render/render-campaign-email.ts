@@ -10,6 +10,7 @@ import {
 } from '../content/campaign-content';
 import { campaignLink, type LinkContext } from './campaign-links';
 import { cleanCampaignText, escapeHtml } from './campaign-text';
+import { emailFonts, googleFontHref, type StoreFonts } from './campaign-fonts';
 
 /**
  * A campaign as email HTML. Blocks become MJML, and MJML writes the
@@ -44,6 +45,8 @@ export type RenderContext = {
   sender: SenderBranding;
   products: Map<string, ProductCard>;
   links: LinkContext;
+  /** The storefront's fonts, for emails set to use them. */
+  storeFonts?: StoreFonts | null;
 };
 
 type SocialNetwork = 'twitter' | 'facebook' | 'instagram' | 'youtube';
@@ -64,11 +67,6 @@ const SOCIAL_ICONS: Record<SocialNetwork, string> = {
     'https://cdn.salescenta.com/companies/019bbc22-ee74-7bfa-a6af-0a801a3d2e24/stores/019bbc3e-20be-7f38-85ed-c6867a6c0cfc/media/files/tmp/019ed186-bd42-7061-a6c0-b13dcf232a45-instagram.png',
   youtube:
     'https://cdn.salescenta.com/companies/019bbc22-ee74-7bfa-a6af-0a801a3d2e24/stores/019bbc3e-20be-7f38-85ed-c6867a6c0cfc/media/files/tmp/019ed186-768d-7ede-84f3-192c80b21ed7-youtube.png',
-};
-
-const FONTS = {
-  sans: "'Helvetica Neue', Helvetica, Arial, sans-serif",
-  serif: "Georgia, 'Times New Roman', Times, serif",
 };
 
 /** Space above and below a block. Its sides are set by the block's kind. */
@@ -391,15 +389,16 @@ export function buildCampaignMjml(
   ctx: RenderContext,
 ): string {
   const s = content.settings;
-  const font = FONTS[s.font];
+  const fonts = emailFonts(s.font, ctx.storeFonts);
   const body = content.blocks.map((b) => renderBlock(b, s, ctx)).join('');
 
   return `<mjml lang="en">
 <mj-head>
 <mj-title>${a(ctx.subject ?? '')}</mj-title>
+${fonts.load.map((f) => `<mj-font name="${f}" href="${googleFontHref(f)}" />`).join('\n')}
 ${ctx.previewText?.trim() ? `<mj-preview>${a(ctx.previewText.trim())}${PREVIEW_FILLER}</mj-preview>` : ''}
 <mj-attributes>
-<mj-all font-family="${font}" />
+<mj-all font-family="${fonts.body}" />
 <mj-text color="${s.textColor}" font-size="16px" line-height="1.6" padding="0px" />
 <mj-section padding="0px" />
 <mj-column padding="0px" />
@@ -410,6 +409,7 @@ ${ctx.previewText?.trim() ? `<mj-preview>${a(ctx.previewText.trim())}${PREVIEW_F
 .sc-text h1 { font-size: 30px; line-height: 1.2; margin: 0 0 12px 0; font-weight: 600; }
 .sc-text h2 { font-size: 24px; line-height: 1.25; margin: 0 0 10px 0; font-weight: 600; }
 .sc-text h3 { font-size: 19px; line-height: 1.3; margin: 0 0 8px 0; font-weight: 600; }
+.sc-text h1, .sc-text h2, .sc-text h3 { font-family: ${fonts.heading}; }
 .sc-text ul, .sc-text ol { margin: 0 0 12px 0; padding-left: 22px; }
 .sc-text li { margin: 0 0 4px 0; }
 </mj-style>

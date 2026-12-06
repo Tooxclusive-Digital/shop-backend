@@ -38,6 +38,23 @@ export class DeliveriesListener {
     await this.sync(e.companyId, e.orderId, e.actorId ?? null);
   }
 
+  @OnEvent('order.dispatch_requested', { async: true })
+  async onDispatchRequested(
+    e: DomainEventPayloads['order.dispatch_requested'],
+  ) {
+    try {
+      await this.deliveries.onDispatchRequested(
+        e.companyId,
+        e.orderId,
+        e.actorId ?? null,
+      );
+    } catch (err: any) {
+      this.logger.error(
+        `Delivery sync failed for order ${e.orderId}: ${err?.message ?? err}`,
+      );
+    }
+  }
+
   private async sync(
     companyId: string,
     orderId: string,

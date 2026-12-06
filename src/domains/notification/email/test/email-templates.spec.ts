@@ -144,9 +144,16 @@ describe('email templates', () => {
     for (const html of [
       EMAIL_FIXTURES.deliveryAlertNew(),
       EMAIL_FIXTURES.deliveryAlertAssigned(),
+      EMAIL_FIXTURES.deliveryAlertDispatch(),
     ]) {
       expect(extractPlainText(html).text).not.toMatch(/₦|NGN/);
     }
+  });
+
+  it('the sent-for-dispatch alert says who has the delivery', () => {
+    const { text } = extractPlainText(EMAIL_FIXTURES.deliveryAlertDispatch());
+    expect(text).toMatch(/sent for dispatch/i);
+    expect(text).toContain('Kunle Ade');
   });
 
   it('the credits email never mentions SMS', () => {

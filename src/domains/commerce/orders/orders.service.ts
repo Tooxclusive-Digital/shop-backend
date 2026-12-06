@@ -977,6 +977,13 @@ export class OrdersService {
 
     await this.cache.bumpCompanyVersion(companyId);
 
+    // Paid: an order going to an address now needs delivery.
+    this.events.emit('order.changed', {
+      companyId,
+      orderId,
+      actorId: user?.id ?? null,
+    });
+
     const shortfalls = (reinstated as { shortfalls?: unknown[] } | null)
       ?.shortfalls;
     if (shortfalls?.length) {

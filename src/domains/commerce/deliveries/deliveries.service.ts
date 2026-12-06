@@ -83,6 +83,9 @@ const RESEND_GAP_MS = 60_000;
 const can = (actor: DeliveryActor, permission: string) =>
   !!actor.permissions?.includes(permission);
 
+/** The role that looks after deliveries at its locations. */
+const LOGISTICS_ROLE = 'logistics_officer';
+
 const nameOf = (u: { firstName?: string | null; lastName?: string | null }) =>
   [u.firstName, u.lastName].filter(Boolean).join(' ').trim() || null;
 
@@ -288,6 +291,22 @@ export class DeliveriesService {
       );
     }
     return this.get(actor, delivery.id);
+  }
+
+  /**
+   * Sent for dispatch. A delivery that opens now has already told people
+   * it needs delivery; one that was open tells the Logistics Officers (and
+   * its rider) that it's being packed.
+   */
+  async onDispatchRequested(
+    companyId: string,
+    orderId: string,
+    actorId: string | null,
+  ) {
+    const before = await this.findByOrder(companyId, orderId);
+    const d = await this.syncForOrder(companyId, orderId, actorId);
+    if (!d || !before || !isOpen(before.status) || !isOpen(d.status)) return;
+    void this.alertDispatch(d, actorId);
   }
 
   // ───────────────────────────────────────────────────────────────────
@@ -1271,16 +1290,12 @@ export class DeliveriesService {
   }
 
   /**
-   * Who sees which deliveries: managers and locations.all see all; others
-   * those leaving their locations, and any with no location yet.
+   * Who sees which deliveries: locations.all (owners, managers) see all;
+   * others, Logistics Officers included, those leaving their locations,
+   * and any with no location yet.
    */
   private scopeFor(actor: DeliveryActor): SQL | undefined {
-    if (
-      can(actor, 'deliveries.manage') ||
-      can(actor, ALL_LOCATIONS_PERMISSION)
-    ) {
-      return undefined;
-    }
+    if (can(actor, ALL_LOCATIONS_PERMISSION)) return undefined;
     return or(
       isNull(orderDeliveries.locationId),
       sql`${orderDeliveries.locationId} in (
@@ -1688,6 +1703,33 @@ export class DeliveriesService {
     return list.map((r) => r.id);
   }
 
+  /**
+   * Logistics Officers who look after the location: they hear about every
+   * delivery there, whoever takes it. No location: all of them.
+   */
+  private async logisticsAt(
+    companyId: string,
+    locationId: string | null,
+    actorId: string | null,
+  ): Promise<string[]> {
+    const rows = await this.db.execute(sql`
+      select distinct u.id
+        from users u
+        join company_roles r on r.id = u.company_role_id
+                            and r.company_id = u.company_id
+                            and r.name = ${LOGISTICS_ROLE}
+       where u.company_id = ${companyId}
+         and u.is_active
+         and u.id is distinct from ${actorId}::uuid
+         and (
+           ${locationId}::uuid is null
+           or exists (select 1 from user_locations ul
+                       where ul.user_id = u.id and ul.location_id = ${locationId})
+         )`);
+    const list = ((rows as any).rows ?? rows) as { id: string }[];
+    return list.map((r) => r.id);
+  }
+
   private notify(
     companyId: string,
     userIds: string[],
@@ -1752,16 +1794,19 @@ export class DeliveriesService {
     return `${process.env.CLIENT_DASHBOARD_URL ?? ''}/deliveries/${deliveryId}`;
   }
 
-  /** An order needs delivery: the riders at its location, bell and email. */
+  /**
+   * An order needs delivery (paid, or sent for dispatch first): the riders
+   * and Logistics Officers at its location, bell and email.
+   */
   private async alertNew(deliveryId: string, actorId: string | null) {
     try {
       const f = await this.alertFacts(deliveryId);
       if (!f || f.d.assignedUserId || !isOpen(f.d.status)) return;
-      const people = await this.ridersAt(
-        f.d.companyId,
-        f.d.locationId,
-        actorId,
-      );
+      const [riders, logistics] = await Promise.all([
+        this.ridersAt(f.d.companyId, f.d.locationId, actorId),
+        this.logisticsAt(f.d.companyId, f.d.locationId, actorId),
+      ]);
+      const people = [...new Set([...riders, ...logistics])];
       if (!people.length) return;
       const items = `${f.itemCount} item${f.itemCount === 1 ? '' : 's'}`;
       this.notify(
@@ -1788,7 +1833,10 @@ export class DeliveriesService {
     }
   }
 
-  /** Packed: the rider who has it, or everyone who could take it. Bell only. */
+  /**
+   * Packed: the rider who has it, or everyone who could take it, and the
+   * Logistics Officers. Bell only.
+   */
   private async alertReady(
     d: typeof orderDeliveries.$inferSelect,
     actorId: string | null,
@@ -1796,22 +1844,103 @@ export class DeliveriesService {
     try {
       const f = await this.alertFacts(d.id);
       if (!f) return;
-      const people = d.assignedUserId
-        ? [d.assignedUserId].filter((id) => id !== actorId)
-        : await this.ridersAt(d.companyId, d.locationId, actorId);
+      const logistics = await this.logisticsAt(
+        d.companyId,
+        d.locationId,
+        actorId,
+      );
+      if (d.assignedUserId) {
+        if (d.assignedUserId !== actorId) {
+          this.notify(
+            d.companyId,
+            [d.assignedUserId],
+            d.storeId,
+            'delivery_ready',
+            `${f.orderNumber} is packed`,
+            'It’s ready for you to take out.',
+            d,
+          );
+        }
+        const rider = await this.userName(d.assignedUserId);
+        this.notify(
+          d.companyId,
+          logistics.filter((id) => id !== d.assignedUserId),
+          d.storeId,
+          'delivery_ready',
+          `${f.orderNumber} is packed`,
+          `Ready to go${f.area ? ` to ${f.area}` : ''}. ${nameOf(rider ?? {}) ?? 'A rider'} has it.`,
+          d,
+        );
+        return;
+      }
+      const riders = await this.ridersAt(d.companyId, d.locationId, actorId);
       this.notify(
         d.companyId,
-        people,
+        [...riders, ...logistics],
         d.storeId,
         'delivery_ready',
         `${f.orderNumber} is packed`,
-        d.assignedUserId
-          ? 'It’s ready for you to take out.'
-          : `Ready to go${f.area ? ` to ${f.area}` : ''}. Nobody has taken it yet.`,
+        `Ready to go${f.area ? ` to ${f.area}` : ''}. Nobody has taken it yet.`,
         d,
       );
     } catch (err: any) {
       this.logger.warn(`Delivery ready alert failed: ${err?.message ?? err}`);
+    }
+  }
+
+  /**
+   * Sent for dispatch: the Logistics Officers at its location and the
+   * rider who has it, bell and email.
+   */
+  private async alertDispatch(
+    d: typeof orderDeliveries.$inferSelect,
+    actorId: string | null,
+  ) {
+    try {
+      const f = await this.alertFacts(d.id);
+      if (!f) return;
+      const logistics = await this.logisticsAt(
+        d.companyId,
+        d.locationId,
+        actorId,
+      );
+      const people = [
+        ...new Set([
+          ...logistics,
+          ...(d.assignedUserId && d.assignedUserId !== actorId
+            ? [d.assignedUserId]
+            : []),
+        ]),
+      ];
+      if (!people.length) return;
+      const rider = d.assignedUserId
+        ? nameOf((await this.userName(d.assignedUserId)) ?? {})
+        : null;
+      const items = `${f.itemCount} item${f.itemCount === 1 ? '' : 's'}`;
+      this.notify(
+        d.companyId,
+        people,
+        d.storeId,
+        'delivery_dispatch',
+        `${f.orderNumber} sent for dispatch`,
+        `${items}${f.area ? ` to ${f.area}` : ''} is being packed. ${rider ? `${rider} has it.` : 'Nobody has taken it yet.'}`,
+        d,
+      );
+      await this.emailPeople(d.companyId, people, {
+        kind: 'dispatch',
+        storeName: f.storeName,
+        orderNumber: f.orderNumber,
+        area: f.area,
+        itemCount: f.itemCount,
+        packed: false,
+        locationName: f.locationName,
+        riderName: rider,
+        deliveryUrl: this.deliveryUrl(d.id),
+      });
+    } catch (err: any) {
+      this.logger.warn(
+        `Delivery dispatch alert failed: ${err?.message ?? err}`,
+      );
     }
   }
 

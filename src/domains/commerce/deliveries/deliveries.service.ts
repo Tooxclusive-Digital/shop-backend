@@ -712,14 +712,21 @@ export class DeliveriesService {
       );
     }
 
-    const codeSent = await this.sendCode(updated, code, actor);
+    const sent = await this.sendCode(updated, code, actor);
     await this.event(actor.companyId, d.orderId, 'delivery_out', actor.id, {
-      message: codeSent
-        ? 'Out for delivery. Code sent to the customer'
-        : 'Out for delivery. No code sent: the customer has no email',
+      message:
+        sent === 'sent'
+          ? 'Out for delivery. Code sent to the customer'
+          : sent === 'no_email'
+            ? 'Out for delivery. No code sent: the customer has no email'
+            : 'Out for delivery. The code email didn’t send',
       deliveryId: d.id,
     });
-    return { ...(await this.get(actor, deliveryId)), codeSent };
+    return {
+      ...(await this.get(actor, deliveryId)),
+      codeSent: sent === 'sent',
+      codeProblem: sent === 'sent' ? null : sent,
+    };
   }
 
   /** A new code to the customer (the old one stops working). */
@@ -766,10 +773,15 @@ export class DeliveriesService {
     const rider = d.assignedUserId
       ? await this.userName(d.assignedUserId)
       : null;
-    const codeSent = await this.sendCode(updated, code, rider ?? actor);
-    if (!codeSent) {
+    const sent = await this.sendCode(updated, code, rider ?? actor);
+    if (sent === 'no_email') {
       throw new BadRequestException(
         'The customer has no email address, so there’s no code to send. Use the photo and their name instead.',
+      );
+    }
+    if (sent === 'failed') {
+      throw new BadRequestException(
+        'The code didn’t send. Try again in a minute, or use the photo and their name.',
       );
     }
     await this.event(
@@ -782,7 +794,11 @@ export class DeliveriesService {
         deliveryId: d.id,
       },
     );
-    return { ...(await this.get(actor, deliveryId)), codeSent };
+    return {
+      ...(await this.get(actor, deliveryId)),
+      codeSent: true,
+      codeProblem: null,
+    };
   }
 
   /** Delivered, with the customer's code. */
@@ -1542,15 +1558,15 @@ export class DeliveriesService {
       : null;
   }
 
-  /** Emails the code. False when the customer has no email or it failed. */
+  /** Emails the code to the customer. */
   private async sendCode(
     d: typeof orderDeliveries.$inferSelect,
     code: string,
     rider: { firstName?: string | null },
-  ) {
+  ): Promise<'sent' | 'no_email' | 'failed'> {
     try {
       const c = await this.customerContact(d.companyId, d.orderId);
-      if (!c?.email) return false;
+      if (!c?.email) return 'no_email';
       const [items, orderUrl] = await Promise.all([
         this.itemsOf(d.companyId, d.orderId),
         this.orderUrl(d.companyId, c.storeId, d.orderId),
@@ -1578,10 +1594,10 @@ export class DeliveriesService {
         .set({ codeSentAt: new Date() })
         .where(eq(orderDeliveries.id, d.id))
         .execute();
-      return true;
+      return 'sent';
     } catch (err: any) {
       this.logger.warn(`Delivery code email failed: ${err?.message ?? err}`);
-      return false;
+      return 'failed';
     }
   }
 

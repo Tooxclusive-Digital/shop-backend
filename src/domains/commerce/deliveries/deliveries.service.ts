@@ -301,7 +301,7 @@ export class DeliveriesService {
 
   /**
    * Sent for dispatch. A delivery that opens now has already told people
-   * it needs delivery; one that was open tells the Logistics Officers (and
+   * it needs delivery; one that was open tells whoever oversees it (and
    * its rider) that it's being packed.
    */
   async onDispatchRequested(
@@ -982,14 +982,14 @@ export class DeliveriesService {
     });
 
     void (async () => {
-      const managers = await this.managersAt(
+      const overseers = await this.overseersAt(
         actor.companyId,
         d.locationId,
         actor.id,
       );
       this.notify(
         actor.companyId,
-        managers,
+        overseers,
         d.storeId,
         'delivery_failed',
         `Couldn’t deliver ${await this.orderNumber(d.orderId)}`,
@@ -1245,14 +1245,14 @@ export class DeliveriesService {
     );
     if (how.verifiedBy === 'fallback') {
       void (async () => {
-        const managers = await this.managersAt(
+        const overseers = await this.overseersAt(
           actor.companyId,
           d.locationId,
           actor.id,
         );
         this.notify(
           actor.companyId,
-          managers,
+          overseers,
           d.storeId,
           'delivery_flagged',
           `${await this.orderNumber(d.orderId)} delivered without the code`,
@@ -1664,72 +1664,32 @@ export class DeliveriesService {
   // ── Who hears about it ─────────────────────────────────────────────
 
   /**
-   * People who deliver from a location (user_locations) and whose role
-   * can take deliveries; not the person who did the step. No location:
-   * everyone in the company who delivers and isn't a manager.
+   * Who oversees a delivery and hears how it's going (Tyler, 2026-12-06):
+   * the Logistics Officers who look after its location, and nobody else.
+   * Without one there (most Growth and Pro shops, where the owner does it)
+   * the company's owners hear instead. Riders hear only about deliveries
+   * given to them, and still see the queue on the Deliveries page.
+   *
+   * The person who did the step is left out but still counts: an officer
+   * who packs an order doesn't send the alert to the owner.
    */
-  private async ridersAt(
+  private async overseersAt(
     companyId: string,
     locationId: string | null,
     actorId: string | null,
   ): Promise<string[]> {
-    const rows = await this.db.execute(sql`
-      select distinct u.id
-        from users u
-        join company_role_permissions crp on crp.company_role_id = u.company_role_id
-        join permissions p on p.id = crp.permission_id and p.key = 'deliveries.take'
-       where u.company_id = ${companyId}
-         and u.is_active
-         and u.id is distinct from ${actorId}::uuid
-         and (
-           (${locationId}::uuid is not null and exists (
-              select 1 from user_locations ul
-               where ul.user_id = u.id and ul.location_id = ${locationId}))
-           or (${locationId}::uuid is null and not exists (
-              select 1 from company_role_permissions crp2
-                join permissions p2 on p2.id = crp2.permission_id
-               where crp2.company_role_id = u.company_role_id
-                 and p2.key = 'deliveries.manage'))
-         )`);
-    const list = ((rows as any).rows ?? rows) as { id: string }[];
-    return list.map((r) => r.id);
-  }
-
-  /** People who manage deliveries at the location, or everywhere. */
-  private async managersAt(
-    companyId: string,
-    locationId: string | null,
-    actorId: string | null,
-  ): Promise<string[]> {
-    const rows = await this.db.execute(sql`
-      select distinct u.id
-        from users u
-        join company_role_permissions crp on crp.company_role_id = u.company_role_id
-        join permissions p on p.id = crp.permission_id and p.key = 'deliveries.manage'
-       where u.company_id = ${companyId}
-         and u.is_active
-         and u.id is distinct from ${actorId}::uuid
-         and (
-           ${locationId}::uuid is null
-           or exists (select 1 from user_locations ul
-                       where ul.user_id = u.id and ul.location_id = ${locationId})
-           or exists (select 1 from company_role_permissions crp2
-                        join permissions p2 on p2.id = crp2.permission_id
-                       where crp2.company_role_id = u.company_role_id
-                         and p2.key = ${ALL_LOCATIONS_PERMISSION})
-         )`);
-    const list = ((rows as any).rows ?? rows) as { id: string }[];
-    return list.map((r) => r.id);
+    const officers = await this.logisticsAt(companyId, locationId);
+    const people = officers.length ? officers : await this.ownersOf(companyId);
+    return people.filter((id) => id !== actorId);
   }
 
   /**
-   * Logistics Officers who look after the location: they hear about every
-   * delivery there, whoever takes it. No location: all of them.
+   * Logistics Officers who look after the location (user_locations). No
+   * location: all of them.
    */
   private async logisticsAt(
     companyId: string,
     locationId: string | null,
-    actorId: string | null,
   ): Promise<string[]> {
     const rows = await this.db.execute(sql`
       select distinct u.id
@@ -1739,12 +1699,25 @@ export class DeliveriesService {
                             and r.name = ${LOGISTICS_ROLE}
        where u.company_id = ${companyId}
          and u.is_active
-         and u.id is distinct from ${actorId}::uuid
          and (
            ${locationId}::uuid is null
            or exists (select 1 from user_locations ul
                        where ul.user_id = u.id and ul.location_id = ${locationId})
          )`);
+    const list = ((rows as any).rows ?? rows) as { id: string }[];
+    return list.map((r) => r.id);
+  }
+
+  /** The company's active owners. */
+  private async ownersOf(companyId: string): Promise<string[]> {
+    const rows = await this.db.execute(sql`
+      select u.id
+        from users u
+        join company_roles r on r.id = u.company_role_id
+                            and r.company_id = u.company_id
+                            and r.name = 'owner'
+       where u.company_id = ${companyId}
+         and u.is_active`);
     const list = ((rows as any).rows ?? rows) as { id: string }[];
     return list.map((r) => r.id);
   }
@@ -1814,18 +1787,18 @@ export class DeliveriesService {
   }
 
   /**
-   * An order needs delivery (paid, or sent for dispatch first): the riders
-   * and Logistics Officers at its location, bell and email.
+   * An order needs delivery (paid, or sent for dispatch first), or went
+   * back to the queue: whoever oversees it (overseersAt), bell and email.
    */
   private async alertNew(deliveryId: string, actorId: string | null) {
     try {
       const f = await this.alertFacts(deliveryId);
       if (!f || f.d.assignedUserId || !isOpen(f.d.status)) return;
-      const [riders, logistics] = await Promise.all([
-        this.ridersAt(f.d.companyId, f.d.locationId, actorId),
-        this.logisticsAt(f.d.companyId, f.d.locationId, actorId),
-      ]);
-      const people = [...new Set([...riders, ...logistics])];
+      const people = await this.overseersAt(
+        f.d.companyId,
+        f.d.locationId,
+        actorId,
+      );
       if (!people.length) return;
       const items = `${f.itemCount} item${f.itemCount === 1 ? '' : 's'}`;
       this.notify(
@@ -1853,8 +1826,7 @@ export class DeliveriesService {
   }
 
   /**
-   * Packed: the rider who has it, or everyone who could take it, and the
-   * Logistics Officers. Bell only.
+   * Packed: the rider who has it, and whoever oversees it. Bell only.
    */
   private async alertReady(
     d: typeof orderDeliveries.$inferSelect,
@@ -1863,7 +1835,7 @@ export class DeliveriesService {
     try {
       const f = await this.alertFacts(d.id);
       if (!f) return;
-      const logistics = await this.logisticsAt(
+      const overseers = await this.overseersAt(
         d.companyId,
         d.locationId,
         actorId,
@@ -1883,7 +1855,7 @@ export class DeliveriesService {
         const rider = await this.userName(d.assignedUserId);
         this.notify(
           d.companyId,
-          logistics.filter((id) => id !== d.assignedUserId),
+          overseers.filter((id) => id !== d.assignedUserId),
           d.storeId,
           'delivery_ready',
           `${f.orderNumber} is packed`,
@@ -1892,10 +1864,9 @@ export class DeliveriesService {
         );
         return;
       }
-      const riders = await this.ridersAt(d.companyId, d.locationId, actorId);
       this.notify(
         d.companyId,
-        [...riders, ...logistics],
+        overseers,
         d.storeId,
         'delivery_ready',
         `${f.orderNumber} is packed`,
@@ -1908,8 +1879,8 @@ export class DeliveriesService {
   }
 
   /**
-   * Sent for dispatch: the Logistics Officers at its location and the
-   * rider who has it, bell and email.
+   * Sent for dispatch: whoever oversees it and the rider who has it, bell
+   * and email.
    */
   private async alertDispatch(
     d: typeof orderDeliveries.$inferSelect,
@@ -1918,14 +1889,14 @@ export class DeliveriesService {
     try {
       const f = await this.alertFacts(d.id);
       if (!f) return;
-      const logistics = await this.logisticsAt(
+      const overseers = await this.overseersAt(
         d.companyId,
         d.locationId,
         actorId,
       );
       const people = [
         ...new Set([
-          ...logistics,
+          ...overseers,
           ...(d.assignedUserId && d.assignedUserId !== actorId
             ? [d.assignedUserId]
             : []),

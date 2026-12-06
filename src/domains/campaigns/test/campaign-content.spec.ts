@@ -1,0 +1,187 @@
+import {
+  hasContent,
+  productIdsIn,
+  readCampaignContent,
+} from '../content/campaign-content';
+import { campaignLink } from '../render/campaign-links';
+import { cleanCampaignText } from '../render/campaign-text';
+import { renderCampaignEmail } from '../render/render-campaign-email';
+
+describe('readCampaignContent', () => {
+  it('reads image-only campaigns from before the builder', () => {
+    const content = readCampaignContent(
+      JSON.stringify({
+        blocks: [
+          {
+            imageUrl: 'https://cdn.example/a.jpg',
+            linkUrl: 'x.com',
+            width: 'full',
+          },
+          { imageUrl: 'https://cdn.example/b.jpg', alt: 'B', width: 'half' },
+          { imageUrl: 'https://cdn.example/c.jpg', width: 'half' },
+          { imageUrl: 'https://cdn.example/d.jpg', width: 'half' },
+        ],
+      }),
+    );
+
+    expect(content.version).toBe(2);
+    expect(content.blocks.map((b) => b.type)).toEqual([
+      'image',
+      'images',
+      'images',
+    ]);
+    expect(content.blocks[0]).toMatchObject({
+      src: 'https://cdn.example/a.jpg',
+      href: 'x.com',
+      fullWidth: true,
+    });
+    // Two halves share a row; a lone half keeps its half-width column.
+    expect(content.blocks[1]).toMatchObject({ columns: 2 });
+    expect((content.blocks[1] as any).images).toHaveLength(2);
+    expect((content.blocks[1] as any).images[0].alt).toBe('B');
+    expect((content.blocks[2] as any).images).toHaveLength(1);
+  });
+
+  it('drops unknown blocks and bad values instead of failing', () => {
+    const content = readCampaignContent({
+      version: 2,
+      settings: { background: 'red', font: 'comic' },
+      blocks: [
+        { id: 'a', type: 'spacer', height: 9999 },
+        { id: 'b', type: 'marquee' },
+        { id: 'c', type: 'divider', color: 'javascript:alert(1)' },
+      ],
+    });
+
+    expect(content.settings.background).toBe('#ffffff');
+    expect(content.settings.font).toBe('sans');
+    expect(content.blocks).toHaveLength(2);
+    expect(content.blocks[0]).toMatchObject({ type: 'spacer', height: 160 });
+    expect(content.blocks[1]).toMatchObject({ color: '#e5e5e5' });
+  });
+
+  it('never throws on content it cannot parse', () => {
+    expect(readCampaignContent('{not json').blocks).toEqual([]);
+    expect(hasContent(readCampaignContent(null))).toBe(false);
+  });
+
+  it('lists each product once', () => {
+    const content = readCampaignContent({
+      version: 2,
+      blocks: [
+        { type: 'product', productId: 'p1' },
+        { type: 'products', productIds: ['p1', 'p2'] },
+      ],
+    });
+    expect(productIdsIn(content)).toEqual(['p1', 'p2']);
+  });
+});
+
+describe('campaignLink', () => {
+  const ctx = {
+    storeHosts: new Set(['shop.example']),
+    campaignId: 'c1',
+  };
+
+  it('tags links to the store, and only those', () => {
+    const tagged = new URL(campaignLink('https://www.shop.example/p/1', ctx));
+    expect(tagged.searchParams.get('utm_campaign')).toBe('c1');
+    expect(tagged.searchParams.get('utm_medium')).toBe('email');
+
+    expect(campaignLink('https://instagram.com/shop', ctx)).toBe(
+      'https://instagram.com/shop',
+    );
+  });
+
+  it("keeps the merchant's own tags", () => {
+    const url = new URL(
+      campaignLink('https://shop.example/?utm_source=own', ctx),
+    );
+    expect(url.searchParams.get('utm_source')).toBe('own');
+    expect(url.searchParams.get('utm_campaign')).toBeNull();
+  });
+
+  it('adds a scheme, and refuses links that are not web, mail or phone', () => {
+    expect(campaignLink('shop.example/a', { ...ctx, campaignId: null })).toBe(
+      'https://shop.example/a',
+    );
+    expect(campaignLink('javascript:alert(1)', ctx)).toBe('');
+    expect(campaignLink('mailto:hi@shop.example', ctx)).toBe(
+      'mailto:hi@shop.example',
+    );
+  });
+});
+
+describe('cleanCampaignText', () => {
+  it('keeps the words of a bad link and drops what runs', () => {
+    const html = cleanCampaignText(
+      '<p>Hi <a href="javascript:alert(1)">there</a><script>x()</script> <a href="shop.example">shop</a></p>',
+      {
+        storeHosts: new Set(['shop.example']),
+        campaignId: 'c1',
+        linkColor: '#123456',
+      },
+    );
+    expect(html).not.toContain('script');
+    expect(html).not.toContain('javascript');
+    expect(html).toContain('<span>there</span>');
+    expect(html).toContain('utm_campaign=c1');
+    expect(html).toContain('color:#123456');
+  });
+});
+
+describe('renderCampaignEmail', () => {
+  const sender = {
+    fromName: 'Ivory Lane',
+    logoUrl: null,
+    brandColor: '#1f4d3a',
+    companyAddress: null,
+    footerTagline: null,
+    socialLinks: {},
+  };
+
+  it('renders every kind of block without MJML warnings', async () => {
+    const content = readCampaignContent({
+      version: 2,
+      blocks: [
+        { type: 'image', src: 'https://cdn.example/a.jpg', alt: 'A' },
+        { type: 'text', html: '<h2>Hello</h2><p>World</p>' },
+        { type: 'button', label: 'Shop', href: 'https://shop.example' },
+        { type: 'products', productIds: ['p1', 'gone'], columns: 3 },
+        {
+          type: 'imageText',
+          image: { src: 'https://cdn.example/b.jpg' },
+          html: '<p>Beside</p>',
+          imageSide: 'right',
+        },
+        { type: 'divider' },
+        { type: 'spacer' },
+      ],
+    });
+
+    const { html, warnings } = await renderCampaignEmail(content, {
+      subject: 'Hi',
+      previewText: 'Seven boxes',
+      sender,
+      products: new Map([
+        [
+          'p1',
+          {
+            id: 'p1',
+            name: 'Box & <Co>',
+            url: 'https://shop.example/products/box',
+            image: null,
+            price: '₦145,000',
+          },
+        ],
+      ]),
+      links: { storeHosts: new Set(['shop.example']), campaignId: 'c1' },
+    });
+
+    expect(warnings).toEqual([]);
+    expect(html).toContain('Seven boxes');
+    expect(html).toContain('Box &amp; &lt;Co&gt;');
+    expect(html).toContain('{{unsubscribeUrl}}');
+    expect(html).toContain('utm_campaign=c1');
+  });
+});

@@ -6,6 +6,8 @@ import {
   IsIn,
   IsISO8601,
   IsEmail,
+  IsUrl,
+  MaxLength,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
@@ -120,4 +122,34 @@ export class AudienceCountDto {
   @IsNotEmpty()
   @IsIn(AUDIENCE_TYPES)
   audienceType!: (typeof AUDIENCE_TYPES)[number];
+}
+
+/** Unsaved builder content, rendered for the Preview pane. */
+export class PreviewCampaignDto {
+  @IsString()
+  @IsNotEmpty()
+  storeId!: string;
+
+  @IsString()
+  @MaxLength(400_000)
+  contentJson!: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(300)
+  subject?: string | null;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(300)
+  previewText?: string | null;
+}
+
+export class VideoStillDto {
+  @IsString()
+  @IsNotEmpty()
+  storeId!: string;
+
+  @IsUrl({ protocols: ['https', 'http'], require_protocol: true })
+  imageUrl!: string;
 }

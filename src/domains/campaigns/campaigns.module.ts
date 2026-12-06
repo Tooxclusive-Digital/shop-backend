@@ -12,9 +12,15 @@ import { CampaignReportPdfService } from './services/campaign-report-pdf.service
 import { CampaignReportCsvService } from './services/campaign-report-csv.service';
 import { ResendProvider } from '../notification/email/resend.provider';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
+import { CatalogModule } from '../catalog/catalog.module';
+import { StoresModule } from '../commerce/stores/stores.module';
+import { CampaignRenderService } from './services/campaign-render.service';
+import { CampaignVideoStillService } from './services/campaign-video-still.service';
 
 @Module({
   imports: [
+    CatalogModule,
+    StoresModule,
     JwtModule.registerAsync({
       useFactory: async (configService: ConfigService) => ({
         secret: configService.get<string>('JWT_SECRET'),
@@ -33,6 +39,8 @@ import { AwsService } from 'src/infrastructure/aws/aws.service';
     CampaignUnsubscribeService,
     CampaignReportPdfService,
     CampaignReportCsvService,
+    CampaignRenderService,
+    CampaignVideoStillService,
     AwsService,
   ],
   exports: [
@@ -45,6 +53,8 @@ import { AwsService } from 'src/infrastructure/aws/aws.service';
     CampaignUnsubscribeService,
     CampaignReportPdfService,
     CampaignReportCsvService,
+    CampaignRenderService,
+    CampaignVideoStillService,
   ],
 })
 export class CampaignsModule {}

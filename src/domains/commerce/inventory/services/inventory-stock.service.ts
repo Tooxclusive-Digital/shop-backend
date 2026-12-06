@@ -1609,45 +1609,11 @@ export class InventoryStockService {
   ) {
     if (!Number.isFinite(qty) || qty <= 0) return;
 
-    const updated = await tx
-      .update(inventoryItems)
-      .set({
-        reserved: sql<number>`${inventoryItems.reserved} - ${qty}`,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(inventoryItems.companyId, companyId),
-          eq(inventoryItems.locationId, locationId),
-          eq(inventoryItems.productVariantId, productVariantId),
-          sql`${inventoryItems.reserved} >= ${qty}`,
-        ),
-      )
-      .returning({ id: inventoryItems.id })
-      .execute();
-
-    if (updated.length === 0) {
-      throw new BadRequestException(
-        'Cannot release reservation (reserved too low).',
-      );
-    }
-
-    await this.ledger.logInTx(tx, {
-      companyId,
-      locationId,
-      productVariantId,
-      type: 'release',
-      deltaReserved: -qty,
-      ref: ref ?? null,
-      note: 'Released reserved stock',
-      meta,
-    });
-
-    // Shrink the order's reservation row rather than deleting it. A partial
-    // release (a manual order's line cut from 5 to 3) used to drop the
-    // whole row, leaving the other 3 counted in `reserved` with nothing to
-    // fulfil or release them later. A fully released row is kept too,
-    // marked with its outcome, as the order's hold history.
+    // Only what this order holds here is released. This used to take
+    // `qty` off the location's shared count whatever the order held, so
+    // removing a line from an order that held less (or nothing) took other
+    // orders' holds off the count, and their own release or fulfilment
+    // later failed with "reserved too low".
     const [row] = await tx
       .select({
         id: inventoryReservations.id,
@@ -1667,8 +1633,60 @@ export class InventoryStockService {
       .execute();
 
     if (!row) return;
+    const held = Number(row.quantity ?? 0);
+    const release = Math.min(qty, held);
 
-    const remaining = Number(row.quantity ?? 0) - qty;
+    // A count already short of the holds (from the bug above) stops at
+    // zero rather than blocking the order.
+    const [inv] = await tx
+      .select({ id: inventoryItems.id, reserved: inventoryItems.reserved })
+      .from(inventoryItems)
+      .where(
+        and(
+          eq(inventoryItems.companyId, companyId),
+          eq(inventoryItems.locationId, locationId),
+          eq(inventoryItems.productVariantId, productVariantId),
+        ),
+      )
+      .for('update')
+      .limit(1)
+      .execute();
+    const fromCount = Math.min(
+      release,
+      Math.max(Number(inv?.reserved ?? 0), 0),
+    );
+
+    if (inv && fromCount > 0) {
+      await tx
+        .update(inventoryItems)
+        .set({
+          reserved: sql<number>`${inventoryItems.reserved} - ${fromCount}`,
+          updatedAt: new Date(),
+        })
+        .where(eq(inventoryItems.id, inv.id))
+        .execute();
+
+      await this.ledger.logInTx(tx, {
+        companyId,
+        locationId,
+        productVariantId,
+        type: 'release',
+        deltaReserved: -fromCount,
+        ref: ref ?? null,
+        note: 'Released reserved stock',
+        meta:
+          fromCount < release
+            ? { ...(meta ?? {}), countWasShort: release - fromCount }
+            : meta,
+      });
+    }
+
+    // Shrink the order's reservation row rather than deleting it. A partial
+    // release (a manual order's line cut from 5 to 3) used to drop the
+    // whole row, leaving the other 3 counted in `reserved` with nothing to
+    // fulfil or release them later. A fully released row is kept too,
+    // marked with its outcome, as the order's hold history.
+    const remaining = held - release;
     await tx
       .update(inventoryReservations)
       .set(
@@ -1733,30 +1751,52 @@ export class InventoryStockService {
   ) {
     if (!Number.isFinite(qty) || qty <= 0) return;
 
-    const updated = await tx
-      .update(inventoryItems)
-      .set({
-        available: sql<number>`${inventoryItems.available} - ${qty}`,
-        reserved: sql<number>`${inventoryItems.reserved} - ${qty}`,
-        updatedAt: new Date(),
+    const [inv] = await tx
+      .select({
+        id: inventoryItems.id,
+        available: inventoryItems.available,
+        reserved: inventoryItems.reserved,
       })
+      .from(inventoryItems)
       .where(
         and(
           eq(inventoryItems.companyId, companyId),
           eq(inventoryItems.locationId, locationId),
           eq(inventoryItems.productVariantId, productVariantId),
-          sql`${inventoryItems.reserved} >= ${qty}`,
-          sql`${inventoryItems.available} >= ${qty}`,
         ),
       )
-      .returning({ id: inventoryItems.id })
+      .for('update')
+      .limit(1)
       .execute();
 
-    if (updated.length === 0) {
+    const available = Number(inv?.available ?? 0);
+    if (!inv || available < qty) {
       throw new BadRequestException(
-        'Cannot fulfill (insufficient reserved/available).',
+        await this.cannotFulfilMessage(
+          tx,
+          companyId,
+          locationId,
+          productVariantId,
+          available,
+          qty,
+        ),
       );
     }
+
+    // The goods are on hand. A held count already short of the order's
+    // hold (see releaseReservationInTx) stops at zero instead of
+    // refusing the fulfilment.
+    const fromHeld = Math.min(qty, Math.max(Number(inv.reserved ?? 0), 0));
+
+    await tx
+      .update(inventoryItems)
+      .set({
+        available: sql<number>`${inventoryItems.available} - ${qty}`,
+        reserved: sql<number>`${inventoryItems.reserved} - ${fromHeld}`,
+        updatedAt: new Date(),
+      })
+      .where(eq(inventoryItems.id, inv.id))
+      .execute();
 
     // ✅ ledger: fulfill reduces available and reserved
     await this.ledger.logInTx(tx, {
@@ -1765,11 +1805,57 @@ export class InventoryStockService {
       productVariantId,
       type: 'fulfill',
       deltaAvailable: -qty,
-      deltaReserved: -qty,
+      deltaReserved: -fromHeld,
       ref: ref ?? null,
       note: 'Fulfilled reserved stock',
-      meta,
+      meta:
+        fromHeld < qty
+          ? { ...(meta ?? {}), countWasShort: qty - fromHeld }
+          : meta,
     });
+  }
+
+  /**
+   * Why a held line can't be fulfilled, by item and location: the stock
+   * there was set or counted below what the order needs after it was
+   * held (stock edits stop at zero, not at what's held).
+   */
+  private async cannotFulfilMessage(
+    tx: db,
+    companyId: string,
+    locationId: string,
+    productVariantId: string,
+    available: number,
+    qty: number,
+  ) {
+    const [names] = await tx
+      .select({
+        product: products.name,
+        variant: productVariants.title,
+        location: inventoryLocations.name,
+      })
+      .from(productVariants)
+      .leftJoin(products, eq(products.id, productVariants.productId))
+      .leftJoin(
+        inventoryLocations,
+        and(
+          eq(inventoryLocations.companyId, companyId),
+          eq(inventoryLocations.id, locationId),
+        ),
+      )
+      .where(
+        and(
+          eq(productVariants.companyId, companyId),
+          eq(productVariants.id, productVariantId),
+        ),
+      )
+      .limit(1)
+      .execute();
+
+    const item =
+      [names?.product, names?.variant].filter(Boolean).join(' — ') || 'An item';
+    const place = names?.location?.trim() || 'its location';
+    return `${item}: ${place} has ${Math.max(available, 0)}, and this order needs ${qty}. Add the stock there, or fulfil from another location.`;
   }
 
   async deductAvailableInTx(

@@ -59,6 +59,10 @@ export const FEATURE_MIN_PLAN: Record<PlanFeatureKey, PlanName> = {
   // staff role the way dispatch does, so it stays Starter+ like most
   // features rather than sitting with the genuine Enterprise-only group.
   multiLocation: 'Starter',
+  // Deliveries by the store's own riders (docs/deliveries/plan.md). Works
+  // without Dispatches (an order fulfilled is packed), so a shop with a
+  // rider or two gets it from Growth; the owner can deliver too.
+  deliveries: 'Growth',
   // ── Enterprise-only ─────────────────────────────────────────
   // These assume staff/scale a self-serve merchant doesn't have: dispatch
   // splits order-taking from a warehouse-handler role, staffActivityLogs

@@ -17,6 +17,7 @@ export type PlanFeatureKey =
   | 'customDomain'
   | 'customOrders'
   | 'customerGroups'
+  | 'deliveries'
   | 'dispatch'
   | 'discountCodes'
   | 'emailCampaigns'

@@ -10,13 +10,22 @@ describe('Logistics Officer role', () => {
     );
   });
 
-  it('only reads and takes deliveries', () => {
+  it('runs deliveries and nothing else', () => {
     expect([...LogisticsOfficerPermissions].sort()).toEqual(
-      ['deliveries.read', 'deliveries.take', 'stores.read'].sort(),
+      [
+        'deliveries.read',
+        'deliveries.take',
+        'deliveries.manage',
+        'stores.read',
+      ].sort(),
     );
   });
 
-  it('cannot read orders: delivery endpoints give riders what they need', () => {
+  it('works at its own locations, not every one', () => {
+    expect(LogisticsOfficerPermissions).not.toContain('locations.all');
+  });
+
+  it('cannot read orders: delivery endpoints give it what it needs', () => {
     expect(LogisticsOfficerPermissions).not.toContain('orders.read');
   });
 

@@ -1,5 +1,11 @@
 // src/domains/pos/pos.service.ts
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  Optional,
+} from '@nestjs/common';
+import { DomainEvents } from 'src/infrastructure/events/domain-events';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
@@ -116,6 +122,7 @@ export class POSService {
     private readonly stock: InventoryStockService, // ← add
     private readonly loyalty: LoyaltyService,
     private readonly ledger: InventoryLedgerService,
+    @Optional() private readonly events?: DomainEvents,
   ) {}
 
   async checkout(companyId: string, dto: POSCheckoutInput, actor: User) {
@@ -553,6 +560,7 @@ export class POSService {
         .catch(console.error);
 
       await this.cache.bumpCompanyVersion(companyId);
+      this.announce(companyId, orderId, actor.id);
 
       return {
         orderId,
@@ -794,6 +802,7 @@ export class POSService {
       .catch(console.error);
 
     await this.cache.bumpCompanyVersion(companyId);
+    this.announce(companyId, orderId, actor.id);
 
     return {
       orderId,
@@ -873,6 +882,15 @@ export class POSService {
   }
 
   // ── Private helpers ──────────────────────────────────────────────────────────
+
+  /**
+   * The sale is done: paid, and handed over or held. Its payment fired
+   * before the till marked it fulfilled, so a sale for delivery is looked
+   * at again now, packed.
+   */
+  private announce(companyId: string, orderId: string, actorId: string) {
+    this.events?.emit('order.changed', { companyId, orderId, actorId });
+  }
 
   private isUniqueViolation(err: any) {
     return err?.code === '23505';

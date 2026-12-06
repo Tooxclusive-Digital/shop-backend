@@ -41,7 +41,7 @@ export const CATEGORY_META: Record<
   deliveries: {
     label: 'Deliveries',
     description:
-      'Orders that need delivery from your locations, deliveries given to you, and for managers, deliveries that failed or went without the code.',
+      'Orders that need delivery from your locations, deliveries given to you, and for whoever looks after deliveries, orders sent for dispatch and deliveries that failed or went without the code.',
   },
   bookings: {
     label: 'Bookings',
@@ -119,6 +119,7 @@ const TYPE_CATEGORY: Record<string, NotificationCategory> = {
 
   delivery_new: 'deliveries',
   delivery_ready: 'deliveries',
+  delivery_dispatch: 'deliveries',
   delivery_assigned: 'deliveries',
   delivery_failed: 'deliveries',
   delivery_flagged: 'deliveries',

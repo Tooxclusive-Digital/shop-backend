@@ -15,7 +15,6 @@ import { bookingEmailVerificationHtml } from '../templates/booking-email-verific
 import { bookingRequestAdminHtml } from '../templates/booking-request-admin.html';
 import { bookingRequestReceivedHtml } from '../templates/booking-request-received.html';
 import { bookingTransferDueHtml } from '../templates/booking-transfer-due.html';
-import { confirmDispatchHtml } from '../templates/confirm-dispatch.html';
 import { contactNotificationHtml } from '../templates/contact-notification.html';
 import { chatWaitingHtml } from '../templates/chat-waiting.html';
 import { deliveryAlertHtml } from '../templates/delivery-alert.html';
@@ -269,20 +268,6 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       bankDetails: bank,
     }),
 
-  confirmDispatch: () =>
-    confirmDispatchHtml({
-      orderNumber: 'ORD-000214',
-      orderId: '1',
-      customerName: 'Amaka Obi',
-      itemCount: 3,
-      total: '45000',
-      currency: 'NGN',
-      confirmedBy: 'Tunde',
-      dispatchedAt: '2026-10-13T10:24:00.000Z',
-      storeName: 'Ivory Lane',
-      shippingAddress: { city: 'Ikeja', state: 'Lagos', country: 'Nigeria' },
-    }),
-
   contactNotification: () =>
     contactNotificationHtml({
       storeName: 'Ivory Lane',
@@ -382,6 +367,20 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       assignedBy: 'Amaka Obi',
       deliveryUrl:
         'https://app.salescenta.com/deliveries/0193a1b2-0000-7000-8000-000000000002',
+    }),
+
+  deliveryAlertDispatch: () =>
+    deliveryAlertHtml({
+      kind: 'dispatch',
+      storeName: 'Ivory Lane',
+      orderNumber: 'ORD-000216',
+      area: 'Yaba, Lagos',
+      itemCount: 2,
+      packed: false,
+      locationName: 'Lekki warehouse',
+      riderName: 'Kunle Ade',
+      deliveryUrl:
+        'https://app.salescenta.com/deliveries/0193a1b2-0000-7000-8000-000000000003',
     }),
 
   depositReceived: () =>

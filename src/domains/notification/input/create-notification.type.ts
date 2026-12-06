@@ -31,6 +31,7 @@ export type NotificationType =
   // (docs/deliveries/plan.md).
   | 'delivery_new'
   | 'delivery_ready'
+  | 'delivery_dispatch'
   | 'delivery_assigned'
   | 'delivery_failed'
   | 'delivery_flagged'

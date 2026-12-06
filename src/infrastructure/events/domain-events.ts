@@ -23,11 +23,18 @@ export type DomainEventPayloads = {
   /** An order was fulfilled: marked so, or its dispatch confirmed. */
   'order.fulfilled': { companyId: string; storeId: string; orderId: string };
   /**
-   * Something that can change whether an order needs delivery: sent for
-   * dispatch or the request cancelled, the order cancelled or refunded,
-   * its delivery method changed (docs/deliveries/plan.md).
+   * Something that can change whether an order needs delivery: the
+   * dispatch request cancelled, the order marked paid, sold at the till,
+   * cancelled or refunded, its delivery method changed
+   * (docs/deliveries/plan.md).
    */
   'order.changed': {
+    companyId: string;
+    orderId: string;
+    actorId?: string | null;
+  };
+  /** Sent for dispatch: the warehouse is asked to pack it. */
+  'order.dispatch_requested': {
     companyId: string;
     orderId: string;
     actorId?: string | null;
@@ -42,9 +49,9 @@ export type DomainEventPayloads = {
   /**
    * A payment succeeded — on an order, an invoice, or both. Fired once per
    * payment by the paths that confirm one on their own transaction: payments
-   * recorded on an order or invoice, Paystack, bank transfers and Zoho.
-   * Payments recorded inside a larger transaction (POS sales, bookings,
-   * offline checkout) don't fire it yet.
+   * recorded on an order or invoice (the till's included), Paystack, card
+   * checkout, bank transfers and Zoho. Payments recorded inside a larger
+   * transaction (bookings) don't fire it yet.
    */
   'payment.succeeded': {
     companyId: string;

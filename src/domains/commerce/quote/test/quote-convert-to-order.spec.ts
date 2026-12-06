@@ -265,3 +265,86 @@ describe('QuoteService.convertToManualOrderTx totals', () => {
     ).toBeLessThan(orders.recalculateTotals.mock.invocationCallOrder[0]);
   });
 });
+
+// Converting never asked how the order reaches the customer, so a quote
+// with no fee and a customer with no saved address came out "Not set",
+// and never got a delivery.
+describe('QuoteService.convertToManualOrderTx delivery', () => {
+  const priced = (over: Record<string, any> = {}) => ({
+    ...quote(null),
+    discountMinor: 0,
+    shippingMinor: 0,
+    adjustmentMinor: 0,
+    ...over,
+  });
+
+  it('makes it a pickup from the chosen location', async () => {
+    const { run, tx } = convert(
+      [[priced()], [item], [{ id: 'pickup-1', name: 'Lekki showroom' }]],
+      { deliveryMethodType: 'pickup', pickupLocationId: 'pickup-1' },
+    );
+    await run;
+
+    expect(tx.set).toHaveBeenCalledWith(
+      expect.objectContaining({
+        deliveryMethodType: 'pickup',
+        pickupLocationId: 'pickup-1',
+        shippingMethodLabel: 'Pickup - Lekki showroom',
+      }),
+    );
+  });
+
+  it('records Delivery or In store as chosen', async () => {
+    const { run, tx } = convert([[priced()], [item]], {
+      deliveryMethodType: 'in_store',
+    });
+    await run;
+
+    expect(tx.set).toHaveBeenCalledWith(
+      expect.objectContaining({
+        deliveryMethodType: 'in_store',
+        pickupLocationId: null,
+        shippingMethodLabel: null,
+      }),
+    );
+  });
+
+  it('refuses pickup or in store for a quote with a delivery fee', async () => {
+    const { run, created } = convert(
+      [[priced({ shippingMinor: 3_000 })], [item]],
+      { deliveryMethodType: 'in_store' },
+    );
+
+    await expect(run).rejects.toThrow("so it's a delivery");
+    expect(created().calls).toHaveLength(0);
+  });
+
+  it("refuses a pickup location that isn't one of the store's", async () => {
+    const { run, created } = convert([[priced()], [item], []], {
+      deliveryMethodType: 'pickup',
+      pickupLocationId: 'pickup-elsewhere',
+    });
+
+    await expect(run).rejects.toThrow('pickup locations');
+    expect(created().calls).toHaveLength(0);
+  });
+
+  it('makes a quote with a fee a delivery when nothing was chosen', async () => {
+    const { run, tx } = convert([[priced({ shippingMinor: 3_000 })], [item]]);
+    await run;
+
+    const set = tx.set.mock.calls[0][0];
+    expect(set).toHaveProperty('deliveryMethodType');
+    expect(set.shippingTotalMinor).toBe(300_000);
+  });
+
+  it('leaves how the order started when nothing was chosen and no fee', async () => {
+    const { run, tx } = convert([[priced()], [item]]);
+    await run;
+
+    // Only the quote itself is updated (marked converted).
+    for (const [values] of tx.set.mock.calls) {
+      expect(values).not.toHaveProperty('deliveryMethodType');
+    }
+  });
+});

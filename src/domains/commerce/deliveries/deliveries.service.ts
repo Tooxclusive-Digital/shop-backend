@@ -46,6 +46,9 @@ import { NotificationPreferencesService } from 'src/domains/notification/prefere
 import { DeliveryEmailsService } from 'src/domains/notification/email/services/delivery-emails.service';
 import type { NotificationType } from 'src/domains/notification/input/create-notification.type';
 import { StoresService } from '../stores/stores.service';
+import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
+import { planHasFeature } from 'src/domains/subscriptions/plan-features.map';
+import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
 import { describeBundlePicks } from 'src/domains/catalog/utils/bundle-selections';
 import {
   MAX_CODE_ATTEMPTS,
@@ -107,6 +110,7 @@ export class DeliveriesService {
     private readonly prefs: NotificationPreferencesService,
     private readonly emails: DeliveryEmailsService,
     private readonly stores: StoresService,
+    private readonly subscriptions: CompanySubscriptionsService,
   ) {}
 
   // ───────────────────────────────────────────────────────────────────
@@ -144,6 +148,7 @@ export class DeliveriesService {
 
     if (!existing) {
       if (need.kind !== 'open') return null;
+      if (!(await this.planAllows(companyId))) return null;
       const now = new Date();
       const [created] = await this.db
         .insert(orderDeliveries)
@@ -211,6 +216,7 @@ export class DeliveriesService {
 
     // Called off earlier (say changed to Pickup), now for delivery again.
     if (existing.status === 'cancelled') {
+      if (!(await this.planAllows(companyId))) return existing;
       const [reopened] = await this.db
         .update(orderDeliveries)
         .set({
@@ -1279,6 +1285,19 @@ export class DeliveriesService {
 
   private proofPrefix(companyId: string, deliveryId: string) {
     return `companies/${companyId}/deliveries/${deliveryId}/`;
+  }
+
+  /**
+   * Whether the company's plan has Deliveries, as PlanGuard decides for
+   * the page: a trial gets it, a lapsed plan doesn't. Orders on plans
+   * without it don't open deliveries, so nobody is alerted about a page
+   * they can't open.
+   */
+  private async planAllows(companyId: string) {
+    const sub = await this.subscriptions.getWithPlan(companyId);
+    if (!sub || !isSubscriptionUsable(sub)) return false;
+    if (sub.status === 'trialing') return true;
+    return planHasFeature(sub.plan?.name, 'deliveries');
   }
 
   /** The row at one of these statuses, for a guarded update. */

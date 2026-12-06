@@ -33,7 +33,7 @@ import {
  */
 @Controller('deliveries')
 @UseGuards(JwtAuthGuard, PlanGuard)
-@RequirePlanFeature('dispatch')
+@RequirePlanFeature('deliveries')
 export class DeliveriesController extends BaseController {
   constructor(private readonly deliveries: DeliveriesService) {
     super();

@@ -103,9 +103,10 @@ describe('reserveForOrderInTx', () => {
 describe('releaseReservationInTx', () => {
   it('shrinks the row on a partial release instead of deleting it', async () => {
     const { db, sets, calls } = fakeDb([
-      [{ id: 'i1' }], // reserved counter decremented
-      [{ id: 'r1', quantity: 5 }],
-      undefined,
+      [{ id: 'r1', quantity: 5 }], // the order's hold
+      [{ id: 'i1', reserved: 5 }], // the location's count, locked
+      undefined, // count lowered
+      undefined, // row shrunk
     ]);
     const { service } = makeService(db);
 
@@ -117,8 +118,9 @@ describe('releaseReservationInTx', () => {
 
   it('marks a fully released row with its outcome', async () => {
     const { db, sets } = fakeDb([
-      [{ id: 'i1' }],
       [{ id: 'r1', quantity: 2 }],
+      [{ id: 'i1', reserved: 2 }],
+      undefined,
       undefined,
     ]);
     const { service } = makeService(db);
@@ -137,6 +139,89 @@ describe('releaseReservationInTx', () => {
 
     expect(sets()).toContainEqual({ status: 'expired' });
   });
+
+  it('releases only what the order holds, not other orders’ holds', async () => {
+    const { db, sets, remaining } = fakeDb([
+      [{ id: 'r1', quantity: 1 }], // this order holds 1
+      [{ id: 'i1', reserved: 4 }], // 3 more held by other orders
+      undefined,
+      undefined,
+    ]);
+    const { service, ledger } = makeService(db);
+
+    await service.releaseReservationInTx(db, 'c1', 'o1', 'l1', 'v1', 3);
+
+    expect(ledger.logInTx.mock.calls[0][1]).toMatchObject({
+      type: 'release',
+      deltaReserved: -1,
+    });
+    expect(sets()).toContainEqual({ status: 'released' });
+    expect(remaining()).toBe(0);
+  });
+
+  it('leaves the count alone when the order holds nothing there', async () => {
+    const { db, sets, remaining } = fakeDb([[]]);
+    const { service, ledger } = makeService(db);
+
+    await service.releaseReservationInTx(db, 'c1', 'o1', 'l1', 'v1', 2);
+
+    expect(sets()).toEqual([]);
+    expect(ledger.logInTx).not.toHaveBeenCalled();
+    expect(remaining()).toBe(0);
+  });
+
+  it('still releases when the count is already short of the hold', async () => {
+    const { db, sets } = fakeDb([
+      [{ id: 'r1', quantity: 2 }],
+      [{ id: 'i1', reserved: 1 }], // drifted below the hold
+      undefined,
+      undefined,
+    ]);
+    const { service, ledger } = makeService(db);
+
+    await service.releaseReservationInTx(db, 'c1', 'o1', 'l1', 'v1', 2);
+
+    expect(ledger.logInTx.mock.calls[0][1]).toMatchObject({
+      deltaReserved: -1,
+      meta: { countWasShort: 1 },
+    });
+    expect(sets()).toContainEqual({ status: 'released' });
+  });
+});
+
+describe('fulfillFromReservationInTx', () => {
+  it('names the item and location when the stock on hand is short', async () => {
+    const { db, sets } = fakeDb([
+      [{ id: 'i1', available: 1, reserved: 2 }],
+      [{ product: 'Wrap dress', variant: 'S', location: 'Main shop' }],
+    ]);
+    const { service } = makeService(db);
+
+    await expect(
+      service.fulfillFromReservationInTx(db, 'c1', 'l1', 'v1', 2),
+    ).rejects.toThrow(
+      'Wrap dress — S: Main shop has 1, and this order needs 2.',
+    );
+    expect(sets()).toEqual([]);
+  });
+
+  it('fulfils goods on hand even when the held count fell short', async () => {
+    const { db, remaining } = fakeDb([
+      [{ id: 'i1', available: 3, reserved: 1 }],
+      undefined, // stock deducted
+    ]);
+    const { service, ledger } = makeService(db);
+
+    await service.fulfillFromReservationInTx(db, 'c1', 'l1', 'v1', 2);
+
+    expect(ledger.logInTx.mock.calls[0][1]).toMatchObject({
+      type: 'fulfill',
+      deltaAvailable: -2,
+      deltaReserved: -1,
+      meta: { countWasShort: 1 },
+    });
+    expect(remaining()).toBe(0);
+  });
 });
 
 describe('sweepExpiredReservations', () => {
@@ -147,8 +232,9 @@ describe('sweepExpiredReservations', () => {
       [], // no succeeded payment
       [], // no paid invoice
       [{ id: 'r1', quantity: 2, locationId: 'l1', productVariantId: 'v1' }],
-      [{ id: 'i1' }], // reserved counter decremented
-      [{ id: 'r1', quantity: 2 }],
+      [{ id: 'r1', quantity: 2 }], // the hold, for its release
+      [{ id: 'i1', reserved: 2 }], // the location's count, locked
+      undefined, // count lowered
       undefined, // row marked expired
       undefined, // order cancelled
       undefined, // order event inserted

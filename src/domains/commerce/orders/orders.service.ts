@@ -1424,6 +1424,9 @@ export class OrdersService {
             .for('update')
             .execute();
           await this.reserveForDirectFulfilmentInTx(tx, companyId, locked);
+          // The held stock must still be on hand too: a count set below
+          // what's held passes the reserve but fails the fulfil itself.
+          await this.stock.fulfillOrderReservationsInTx(tx, companyId, orderId);
           throw new DryRunRollback();
         });
       } catch (err) {

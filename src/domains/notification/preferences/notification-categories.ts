@@ -8,6 +8,7 @@
 export const NOTIFICATION_CATEGORIES = [
   'orders',
   'dispatch',
+  'deliveries',
   'bookings',
   'chats',
   'follow_ups',
@@ -37,6 +38,11 @@ export const CATEGORY_META: Record<
     description:
       'Dispatch requests and updates, stock transfers to and from your locations, and stock running out or oversold.',
   },
+  deliveries: {
+    label: 'Deliveries',
+    description:
+      'Orders that need delivery from your locations, deliveries given to you, and for managers, deliveries that failed or went without the code.',
+  },
   bookings: {
     label: 'Bookings',
     description:
@@ -65,9 +71,13 @@ export const CATEGORY_META: Record<
 /**
  * Categories that never push: their settings have no Push switch. Chats
  * reach the bell and email only, as the app has no Chats (Tyler,
- * 2026-11-19).
+ * 2026-11-19). Deliveries too, until the app has a Deliveries screen to
+ * open (docs/deliveries/plan.md, phase 2).
  */
-export const NO_PUSH: ReadonlySet<NotificationCategory> = new Set(['chats']);
+export const NO_PUSH: ReadonlySet<NotificationCategory> = new Set([
+  'chats',
+  'deliveries',
+]);
 
 /**
  * Which category an in-app notification's type belongs to, for push.
@@ -106,6 +116,13 @@ const TYPE_CATEGORY: Record<string, NotificationCategory> = {
 
   chat_needs_you: 'chats',
   chat_customer_replied: 'chats',
+
+  delivery_new: 'deliveries',
+  delivery_ready: 'deliveries',
+  delivery_assigned: 'deliveries',
+  delivery_failed: 'deliveries',
+  delivery_flagged: 'deliveries',
+  delivery_cancelled: 'deliveries',
 
   follow_ups_due: 'follow_ups',
   deals_needed_soon: 'follow_ups',

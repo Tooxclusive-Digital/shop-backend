@@ -70,10 +70,9 @@ export const orderDeliveries = pgTable(
     claimedAt: timestamp('claimed_at', { withTimezone: true }),
     outAt: timestamp('out_at', { withTimezone: true }),
     deliveredAt: timestamp('delivered_at', { withTimezone: true }),
-    deliveredByUserId: uuid('delivered_by_user_id').references(
-      () => users.id,
-      { onDelete: 'set null' },
-    ),
+    deliveredByUserId: uuid('delivered_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
 
     // The customer's code, hashed. Staff never see it.
     codeHash: text('code_hash'),
@@ -89,7 +88,9 @@ export const orderDeliveries = pgTable(
     flaggedAt: timestamp('flagged_at', { withTimezone: true }),
     reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
 
-    failedReason: varchar('failed_reason', { length: 32 }).$type<DeliveryFailedReason>(),
+    failedReason: varchar('failed_reason', {
+      length: 32,
+    }).$type<DeliveryFailedReason>(),
     failedAt: timestamp('failed_at', { withTimezone: true }),
     failedCount: integer('failed_count').notNull().default(0),
 

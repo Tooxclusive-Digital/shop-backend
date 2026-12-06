@@ -123,6 +123,32 @@ describe('email templates', () => {
     expect(text).not.toContain('Hi ');
   });
 
+  it('the out-for-delivery email carries the code and the rider’s name', () => {
+    const { text } = extractPlainText(EMAIL_FIXTURES.deliveryOut());
+    expect(text).toContain('4827');
+    expect(text).toContain('Kunle');
+    expect(text).toMatch(/only share the code/i);
+  });
+
+  it('the delivered email names who took it in only without the code', () => {
+    const withCode = extractPlainText(EMAIL_FIXTURES.deliveryDone()).text!;
+    expect(withCode).not.toMatch(/received by/i);
+    const without = extractPlainText(
+      EMAIL_FIXTURES.deliveryDoneWithoutCode(),
+    ).text!;
+    expect(without).toMatch(/received by/i);
+    expect(without).toContain('Musa (gate)');
+  });
+
+  it('rider alerts never show a price', () => {
+    for (const html of [
+      EMAIL_FIXTURES.deliveryAlertNew(),
+      EMAIL_FIXTURES.deliveryAlertAssigned(),
+    ]) {
+      expect(extractPlainText(html).text).not.toMatch(/₦|NGN/);
+    }
+  });
+
   it('the credits email never mentions SMS', () => {
     for (const name of ['lowCredit', 'lowCreditDepleted']) {
       expect(EMAIL_FIXTURES[name]()).not.toMatch(/\bSMS\b/);

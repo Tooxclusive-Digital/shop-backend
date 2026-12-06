@@ -1,0 +1,96 @@
+/// <reference types="jest" />
+import {
+  addressLine,
+  areaOf,
+  deliveryNeed,
+  isFailedReason,
+} from '../delivery-rules';
+
+const order = (over: Partial<Parameters<typeof deliveryNeed>[0]>) => ({
+  status: 'paid',
+  deliveryMethodType: 'shipping',
+  paidAt: new Date(),
+  ...over,
+});
+
+describe('deliveryNeed', () => {
+  it('opens one, not packed, once a delivery order is paid in full', () => {
+    expect(deliveryNeed(order({}))).toEqual({ kind: 'open', packed: false });
+  });
+
+  it('opens one for an unpaid order sent for dispatch', () => {
+    expect(
+      deliveryNeed(order({ status: 'awaiting_dispatch', paidAt: null })),
+    ).toEqual({ kind: 'open', packed: false });
+  });
+
+  it('is packed once fulfilled or dispatch confirmed', () => {
+    expect(deliveryNeed(order({ status: 'fulfilled' }))).toEqual({
+      kind: 'open',
+      packed: true,
+    });
+    expect(deliveryNeed(order({ status: 'dispatched' }))).toEqual({
+      kind: 'open',
+      packed: true,
+    });
+  });
+
+  it('waits while a lay-buy or pending order is not paid', () => {
+    expect(deliveryNeed(order({ status: 'lay_buy', paidAt: null }))).toEqual({
+      kind: 'none',
+    });
+    expect(
+      deliveryNeed(order({ status: 'pending_payment', paidAt: null })),
+    ).toEqual({ kind: 'none' });
+  });
+
+  it('calls it off when the order ends or stops being a delivery', () => {
+    expect(deliveryNeed(order({ status: 'cancelled' }))).toEqual({
+      kind: 'cancel',
+    });
+    expect(deliveryNeed(order({ status: 'refunded' }))).toEqual({
+      kind: 'cancel',
+    });
+    expect(deliveryNeed(order({ deliveryMethodType: 'pickup' }))).toEqual({
+      kind: 'cancel',
+    });
+    expect(deliveryNeed(order({ deliveryMethodType: null }))).toEqual({
+      kind: 'cancel',
+    });
+  });
+
+  it('never opens one for a completed order', () => {
+    expect(deliveryNeed(order({ status: 'completed' }))).toEqual({
+      kind: 'none',
+    });
+  });
+
+  it('keeps a partly refunded order going', () => {
+    expect(deliveryNeed(order({ status: 'partially_refunded' }))).toEqual({
+      kind: 'open',
+      packed: false,
+    });
+  });
+});
+
+describe('addresses', () => {
+  it('names the area once when city and state are the same', () => {
+    expect(areaOf({ city: 'Lagos', state: 'Lagos' })).toBe('Lagos');
+    expect(areaOf({ city: 'Lekki', state: 'Lagos' })).toBe('Lekki, Lagos');
+    expect(areaOf(null)).toBeNull();
+  });
+
+  it('puts the address on one line, skipping blanks', () => {
+    expect(
+      addressLine({ address1: '3 Admiralty Way', address2: '', city: 'Lekki' }),
+    ).toBe('3 Admiralty Way, Lekki');
+  });
+});
+
+describe('isFailedReason', () => {
+  it('knows the five reasons', () => {
+    expect(isFailedReason('not_home')).toBe(true);
+    expect(isFailedReason('other')).toBe(true);
+    expect(isFailedReason('toString')).toBe(false);
+  });
+});

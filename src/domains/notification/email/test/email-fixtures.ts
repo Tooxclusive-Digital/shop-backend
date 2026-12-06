@@ -18,6 +18,9 @@ import { bookingTransferDueHtml } from '../templates/booking-transfer-due.html';
 import { confirmDispatchHtml } from '../templates/confirm-dispatch.html';
 import { contactNotificationHtml } from '../templates/contact-notification.html';
 import { chatWaitingHtml } from '../templates/chat-waiting.html';
+import { deliveryAlertHtml } from '../templates/delivery-alert.html';
+import { deliveryDoneHtml } from '../templates/delivery-done.html';
+import { deliveryOutHtml } from '../templates/delivery-out.html';
 import { depositReceivedHtml } from '../templates/deposit-received.html';
 import { storeCreditIssuedHtml } from '../templates/store-credit-issued.html';
 import { emailVerificationHtml } from '../templates/email-verification.html';
@@ -311,6 +314,74 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       ],
       chatUrl:
         'https://app.salescenta.com/chats?c=0193a1b2-0000-7000-8000-000000000001',
+    }),
+
+  deliveryOut: () =>
+    deliveryOutHtml({
+      orderNumber: 'ORD-000214',
+      storeName: 'Ivory Lane',
+      customerName: 'Adaeze',
+      riderName: 'Kunle',
+      code: '4827',
+      address: '3 Bishop Durosimi-Etti Drive, Lekki, Lagos',
+      brand: STORE,
+      orderUrl: 'https://ivorylane.example/order/1',
+      items: [
+        { name: 'Silk pillowcase, Ivory', quantity: 2 },
+        { name: 'Satin bonnet, Black', quantity: 1 },
+      ],
+    }),
+
+  deliveryDone: () =>
+    deliveryDoneHtml({
+      orderNumber: 'ORD-000214',
+      storeName: 'Ivory Lane',
+      customerName: 'Adaeze',
+      deliveredAt: '2026-10-14T13:05:00.000Z',
+      brand: STORE,
+      orderUrl: 'https://ivorylane.example/order/1',
+      items: [
+        { name: 'Silk pillowcase, Ivory', quantity: 2 },
+        { name: 'Satin bonnet, Black', quantity: 1 },
+      ],
+    }),
+
+  deliveryDoneWithoutCode: () =>
+    deliveryDoneHtml({
+      orderNumber: 'ORD-000215',
+      storeName: 'Ivory Lane',
+      customerName: 'Tolu',
+      deliveredAt: '2026-10-14T15:40:00.000Z',
+      receiverName: 'Musa (gate)',
+      brand: STORE,
+      items: [{ name: 'Duvet, King', quantity: 1 }],
+    }),
+
+  deliveryAlertNew: () =>
+    deliveryAlertHtml({
+      kind: 'new',
+      storeName: 'Ivory Lane',
+      orderNumber: 'ORD-000214',
+      area: 'Lekki, Lagos',
+      itemCount: 3,
+      packed: false,
+      locationName: 'Lekki warehouse',
+      deliveryUrl:
+        'https://app.salescenta.com/deliveries/0193a1b2-0000-7000-8000-000000000001',
+    }),
+
+  deliveryAlertAssigned: () =>
+    deliveryAlertHtml({
+      kind: 'assigned',
+      storeName: 'Ivory Lane',
+      orderNumber: 'ORD-000215',
+      area: 'Ikeja, Lagos',
+      itemCount: 1,
+      packed: true,
+      locationName: 'Lekki warehouse',
+      assignedBy: 'Amaka Obi',
+      deliveryUrl:
+        'https://app.salescenta.com/deliveries/0193a1b2-0000-7000-8000-000000000002',
     }),
 
   depositReceived: () =>

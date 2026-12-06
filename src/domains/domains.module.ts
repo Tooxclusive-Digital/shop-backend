@@ -15,6 +15,7 @@ import { CatalogModule } from './catalog/catalog.module';
 import { CartModule } from './commerce/cart/cart.module';
 import { ShippingModule } from './fulfillment/shipping/shipping.module';
 import { OrdersModule } from './commerce/orders/orders.module';
+import { DeliveriesModule } from './commerce/deliveries/deliveries.module';
 import { CheckoutModule } from './commerce/checkout/checkout.module';
 import { ReviewsModule } from './reviews/reviews.module';
 import { PickupModule } from './fulfillment/pickup/pickup.module';
@@ -61,6 +62,7 @@ import { WalletModule } from './billing/wallet/wallet.module';
     CartModule,
     ShippingModule,
     OrdersModule,
+    DeliveriesModule,
     CheckoutModule,
     ReviewsModule,
     PickupModule,
@@ -102,6 +104,7 @@ import { WalletModule } from './billing/wallet/wallet.module';
     CartModule,
     ShippingModule,
     OrdersModule,
+    DeliveriesModule,
     CheckoutModule,
     ReviewsModule,
     PickupModule,

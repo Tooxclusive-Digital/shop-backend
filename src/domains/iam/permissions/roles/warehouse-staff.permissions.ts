@@ -29,6 +29,10 @@ export const WarehouseStaffPermissions = [
   'fulfillment.manage',
   'fulfillment.manage_returns',
 
+  // Deliveries — people who pack can take orders out too
+  'deliveries.read',
+  'deliveries.take',
+
   // Products — picking/packing context
   'products.read',
 

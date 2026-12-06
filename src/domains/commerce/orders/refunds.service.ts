@@ -2,8 +2,10 @@ import {
   BadRequestException,
   Inject,
   Injectable,
+  Optional,
   NotFoundException,
 } from '@nestjs/common';
+import { DomainEvents } from 'src/infrastructure/events/domain-events';
 import { and, eq, inArray } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -73,6 +75,7 @@ export class RefundsService {
     private readonly cache: CacheService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditLogService,
+    @Optional() private readonly events?: DomainEvents,
   ) {}
 
   async createRefund(
@@ -427,6 +430,13 @@ export class RefundsService {
     ip?: string,
   ) {
     await this.cache.bumpCompanyVersion(result.order.companyId);
+
+    // Refunded in full: a delivery still to be made is called off.
+    this.events?.emit('order.changed', {
+      companyId: result.order.companyId,
+      orderId,
+      actorId: user?.id ?? null,
+    });
 
     const toCredit = result.refund.destination === 'store_credit';
     this.notifications

@@ -5,10 +5,10 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, ilike, or, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, lte, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { campaigns } from 'src/infrastructure/drizzle/schema';
+import { campaignEvents, campaigns } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import {
   CreateCampaignInput,
@@ -246,19 +246,117 @@ export class CampaignService {
   }
 
   // -----------------------
-  // Mark sending (called by send service before batch)
+  // Claim for sending (called by send service before batch)
+  // One update moves a draft or scheduled campaign to "sending". A second
+  // click, or the scheduler running while someone presses Send, finds it
+  // already moved and gets false, so a campaign never goes out twice.
   // -----------------------
-  async markSending(companyId: string, campaignId: string) {
-    const [updated] = await this.db
+  async claimForSending(
+    companyId: string,
+    campaignId: string,
+  ): Promise<boolean> {
+    const claimed = await this.db
       .update(campaigns)
       .set({ status: 'sending', updatedAt: new Date() })
       .where(
-        and(eq(campaigns.companyId, companyId), eq(campaigns.id, campaignId)),
+        and(
+          eq(campaigns.companyId, companyId),
+          eq(campaigns.id, campaignId),
+          inArray(campaigns.status, ['draft', 'scheduled']),
+        ),
       )
-      .returning()
+      .returning({ id: campaigns.id })
       .execute();
 
-    return updated;
+    await this.bumpCompany(companyId);
+
+    return claimed.length > 0;
+  }
+
+  // -----------------------
+  // Release a claim when nothing was sent (e.g. not enough credits)
+  // -----------------------
+  async releaseClaim(
+    companyId: string,
+    campaignId: string,
+    status: 'draft' | 'scheduled',
+  ) {
+    await this.db
+      .update(campaigns)
+      .set({ status, updatedAt: new Date() })
+      .where(
+        and(
+          eq(campaigns.companyId, companyId),
+          eq(campaigns.id, campaignId),
+          eq(campaigns.status, 'sending'),
+        ),
+      )
+      .execute();
+
+    await this.bumpCompany(companyId);
+  }
+
+  // -----------------------
+  // A scheduled campaign that could not start goes back to draft. Only
+  // while still scheduled: never pulls one another send has claimed.
+  // -----------------------
+  async returnScheduledToDraft(companyId: string, campaignId: string) {
+    await this.db
+      .update(campaigns)
+      .set({ status: 'draft', scheduledAt: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(campaigns.companyId, companyId),
+          eq(campaigns.id, campaignId),
+          eq(campaigns.status, 'scheduled'),
+        ),
+      )
+      .execute();
+
+    await this.bumpCompany(companyId);
+  }
+
+  // -----------------------
+  // Campaigns whose scheduled time has come
+  // -----------------------
+  async listDueScheduled(now: Date) {
+    return this.db
+      .select({ id: campaigns.id, companyId: campaigns.companyId })
+      .from(campaigns)
+      .where(
+        and(eq(campaigns.status, 'scheduled'), lte(campaigns.scheduledAt, now)),
+      )
+      .orderBy(campaigns.scheduledAt)
+      .execute();
+  }
+
+  // -----------------------
+  // People, not events: how many recipients opened and clicked.
+  // open_count and click_count count every event, so one person opening
+  // three times counts three.
+  // -----------------------
+  async uniqueEngagement(campaignId: string) {
+    const [row] = await this.db
+      .select({
+        opened: sql<number>`count(distinct ${campaignEvents.recipientEmail}) filter (where ${campaignEvents.eventType} = 'opened')`,
+        clicked: sql<number>`count(distinct ${campaignEvents.recipientEmail}) filter (where ${campaignEvents.eventType} = 'clicked')`,
+      })
+      .from(campaignEvents)
+      .where(eq(campaignEvents.campaignId, campaignId))
+      .execute();
+
+    return {
+      uniqueOpenCount: Number(row?.opened ?? 0),
+      uniqueClickCount: Number(row?.clicked ?? 0),
+    };
+  }
+
+  // -----------------------
+  // GET by id, with people counts — for the campaign page
+  // -----------------------
+  async getWithEngagement(companyId: string, campaignId: string) {
+    const campaign = await this.getById(companyId, campaignId);
+    return { ...campaign, ...(await this.uniqueEngagement(campaign.id)) };
   }
 
   // -----------------------

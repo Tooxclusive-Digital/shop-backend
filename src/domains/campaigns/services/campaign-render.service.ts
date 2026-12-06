@@ -3,6 +3,7 @@ import { ProductsService } from 'src/domains/catalog/services/products.service';
 import { BundleAvailabilityService } from 'src/domains/catalog/services/bundle-availability.service';
 import { mapProductToDetailResponse } from 'src/domains/catalog/mappers/product.mapper';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
+import { StorefrontConfigService } from 'src/domains/storefront-config/services/storefront-config.service';
 import { EmailSenderConfigService } from './email-sender-config.service';
 import {
   productIdsIn,
@@ -15,6 +16,7 @@ import {
   type ProductCard,
   type SenderBranding,
 } from '../render/render-campaign-email';
+import type { StoreFonts } from '../render/campaign-fonts';
 
 type RenderInput = {
   companyId: string;
@@ -41,6 +43,7 @@ export class CampaignRenderService {
     private readonly stores: StoresService,
     private readonly products: ProductsService,
     private readonly bundles: BundleAvailabilityService,
+    private readonly storefrontConfig: StorefrontConfigService,
   ) {}
 
   /**
@@ -66,12 +69,18 @@ export class CampaignRenderService {
       productIdsIn(content),
     );
 
+    const storeFonts =
+      content.settings.font === 'store'
+        ? await this.storeFonts(input.storeId)
+        : null;
+
     const { html, warnings } = await renderCampaignEmail(content, {
       subject: input.subject,
       previewText: input.previewText,
       sender,
       products,
       links: { storeHosts, campaignId: input.campaignId },
+      storeFonts,
     });
     if (warnings.length) {
       this.logger.warn(
@@ -121,6 +130,24 @@ export class CampaignRenderService {
       footerTagline: config?.footerTagline ?? null,
       socialLinks,
     };
+  }
+
+  /**
+   * The fonts on the live storefront. Without them the email uses its
+   * everyday fonts; never worth failing a send over.
+   */
+  private async storeFonts(storeId: string): Promise<StoreFonts | null> {
+    try {
+      const resolved: any =
+        await this.storefrontConfig.getResolvedByStoreId(storeId);
+      const fonts = resolved?.theme?.fonts ?? {};
+      return { sans: fonts.sans ?? null, heading: fonts.heading ?? null };
+    } catch (err) {
+      this.logger.warn(
+        `Store fonts for ${storeId} could not be read: ${(err as Error).message}`,
+      );
+      return null;
+    }
   }
 
   /** The website's address, and every domain the store answers on. */

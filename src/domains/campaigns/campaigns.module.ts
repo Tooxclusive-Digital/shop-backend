@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { StorefrontConfigModule } from 'src/domains/storefront-config/storefront-config.module';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { EmailSenderConfigService } from './services/email-sender-config.service';
@@ -21,6 +22,7 @@ import { CampaignVideoStillService } from './services/campaign-video-still.servi
   imports: [
     CatalogModule,
     StoresModule,
+    StorefrontConfigModule,
     JwtModule.registerAsync({
       useFactory: async (configService: ConfigService) => ({
         secret: configService.get<string>('JWT_SECRET'),

@@ -4,6 +4,7 @@ import {
   readCampaignContent,
 } from '../content/campaign-content';
 import { campaignLink } from '../render/campaign-links';
+import { emailFonts, storeFontStack } from '../render/campaign-fonts';
 import { cleanCampaignText } from '../render/campaign-text';
 import { renderCampaignEmail } from '../render/render-campaign-email';
 
@@ -128,6 +129,58 @@ describe('cleanCampaignText', () => {
     expect(html).toContain('utm_campaign=c1');
     expect(html).toContain('color:#123456');
   });
+
+  it('keeps text colour from the editor, and only real colours', () => {
+    const ctx = {
+      storeHosts: new Set<string>(),
+      campaignId: null,
+      linkColor: '#000',
+    };
+    const html = cleanCampaignText(
+      '<p><span style="color: #dc2626">Red</span> <span style="color: rgb(31, 77, 58)">Green</span> <span style="color: url(x)">Bad</span></p>',
+      ctx,
+    );
+    expect(html).toContain('color:#dc2626');
+    expect(html).toContain('color:rgb(31, 77, 58)');
+    expect(html).not.toContain('url(');
+  });
+});
+
+describe('email fonts', () => {
+  it("turns the storefront's stacks into ones an inbox can use", () => {
+    expect(
+      storeFontStack('Cormorant Garamond, Georgia, ui-serif, serif'),
+    ).toEqual({
+      stack: "'Cormorant Garamond', Georgia, 'Times New Roman', Times, serif",
+      google: 'Cormorant Garamond',
+    });
+    expect(
+      storeFontStack('Plus Jakarta Sans, ui-sans-serif, system-ui, sans-serif')
+        ?.stack,
+    ).toBe(
+      "'Plus Jakarta Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif",
+    );
+    // Installed fonts are named but never fetched.
+    expect(storeFontStack('Georgia, serif')?.google).toBeNull();
+    // A stack with no particular font, or a name that isn't one.
+    expect(storeFontStack('ui-sans-serif, system-ui')).toBeNull();
+    expect(storeFontStack("Evil'; } body { x")).toBeNull();
+    expect(storeFontStack(undefined)).toBeNull();
+  });
+
+  it("uses the store's heading and body fonts only when asked", () => {
+    const store = {
+      sans: 'Plus Jakarta Sans, sans-serif',
+      heading: 'Cormorant Garamond, serif',
+    };
+    expect(emailFonts('sans', store).load).toEqual([]);
+    const fonts = emailFonts('store', store);
+    expect(fonts.load).toEqual(['Plus Jakarta Sans', 'Cormorant Garamond']);
+    expect(fonts.heading).toContain('Cormorant Garamond');
+    expect(fonts.body).toContain('Plus Jakarta Sans');
+    // No theme fonts: the everyday sans.
+    expect(emailFonts('store', null).body).toContain('Helvetica');
+  });
 });
 
 describe('renderCampaignEmail', () => {
@@ -183,5 +236,29 @@ describe('renderCampaignEmail', () => {
     expect(html).toContain('Box &amp; &lt;Co&gt;');
     expect(html).toContain('{{unsubscribeUrl}}');
     expect(html).toContain('utm_campaign=c1');
+  });
+
+  it("loads the store's fonts and puts the heading font on headings", async () => {
+    const content = readCampaignContent({
+      version: 2,
+      settings: { font: 'store' },
+      blocks: [{ type: 'text', html: '<h2>Hello</h2><p>World</p>' }],
+    });
+    expect(content.settings.font).toBe('store');
+
+    const { html, warnings } = await renderCampaignEmail(content, {
+      sender,
+      products: new Map(),
+      links: { storeHosts: new Set(), campaignId: null },
+      storeFonts: {
+        sans: 'Plus Jakarta Sans, sans-serif',
+        heading: 'Cormorant Garamond, Georgia, serif',
+      },
+    });
+
+    expect(warnings).toEqual([]);
+    expect(html).toContain('family=Plus+Jakarta+Sans');
+    expect(html).toContain('family=Cormorant+Garamond');
+    expect(html).toMatch(/<h2 style="[^"]*Cormorant Garamond/);
   });
 });

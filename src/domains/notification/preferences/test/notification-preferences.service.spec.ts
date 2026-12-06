@@ -84,7 +84,7 @@ describe('NotificationPreferencesService', () => {
       const prefs = await svc.getForUser(OWNER_A, { hide: ['follow_ups'] });
 
       expect(prefs.map((p) => p.category)).not.toContain('follow_ups');
-      expect(prefs).toHaveLength(6);
+      expect(prefs).toHaveLength(7);
     });
 
     it('uses a saved choice over the default', async () => {

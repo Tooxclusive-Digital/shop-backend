@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { and, eq, gt } from 'drizzle-orm';
+import { sameEmail } from '../email-match';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -86,7 +87,7 @@ export class CampaignBounceSuppressionCronService {
         .where(
           and(
             eq(customers.companyId, bounce.companyId),
-            eq(customers.billingEmail, email),
+            sameEmail(customers.billingEmail, email),
           ),
         )
         .execute();
@@ -97,7 +98,7 @@ export class CampaignBounceSuppressionCronService {
         .where(
           and(
             eq(subscribers.companyId, bounce.companyId),
-            eq(subscribers.email, email),
+            sameEmail(subscribers.email, email),
           ),
         )
         .execute();

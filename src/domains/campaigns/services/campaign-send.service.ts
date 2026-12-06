@@ -5,10 +5,10 @@ import {
   Injectable,
   Logger,
 } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { campaigns, campaignEvents } from 'src/infrastructure/drizzle/schema';
+import { campaignEvents } from 'src/infrastructure/drizzle/schema';
 import { CampaignService } from './campaigns.service';
 import { CampaignAudienceService } from './campaign-audience.service';
 import { EmailSenderConfigService } from './email-sender-config.service';
@@ -62,10 +62,11 @@ export class CampaignSendService {
 
     let html: string;
     try {
-      html = renderEmailCampaign(parsedContent, config).replace(
-        '{{unsubscribeUrl}}',
-        '#',
-      );
+      html = renderEmailCampaign(
+        parsedContent,
+        config,
+        campaign.previewText,
+      ).replace('{{unsubscribeUrl}}', '#');
     } catch (err) {
       throw new BadRequestException('Failed to render email template');
     }
@@ -148,14 +149,39 @@ export class CampaignSendService {
       );
     }
 
-    // ── Credit check + debit (atomic) ───────────────────────
-    await this.credits.debit(companyId, count, 'email', 'campaign', campaignId);
+    // ── Claim it, so a second click or the scheduler can't send it too ──
+    const claimed = await this.campaignService.claimForSending(
+      companyId,
+      campaignId,
+    );
+    if (!claimed) {
+      throw new BadRequestException('This campaign is already being sent.');
+    }
 
-    // ── Mark sending ────────────────────────────────────────
-    await this.campaignService.markSending(companyId, campaignId);
+    // ── Credit check + debit (atomic) ───────────────────────
+    try {
+      await this.credits.debit(
+        companyId,
+        count,
+        'email',
+        'campaign',
+        campaignId,
+      );
+    } catch (err) {
+      await this.campaignService.releaseClaim(
+        companyId,
+        campaignId,
+        campaign.status as 'draft' | 'scheduled',
+      );
+      throw err;
+    }
 
     // ── Render ──────────────────────────────────────────────
-    const html = renderEmailCampaign(JSON.parse(campaign.contentJson), config);
+    const html = renderEmailCampaign(
+      JSON.parse(campaign.contentJson),
+      config,
+      campaign.previewText,
+    );
 
     // ── Batch send via Resend ───────────────────────────────
     try {
@@ -176,9 +202,6 @@ export class CampaignSendService {
             to: [email],
             subject: campaign.subject,
             headers: {
-              ...(campaign.previewText && {
-                'X-Preview-Text': campaign.previewText,
-              }),
               'List-Unsubscribe': `<${unsubscribeUrl}>`,
               'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
             },
@@ -248,34 +271,46 @@ export class CampaignSendService {
   }
 
   // -----------------------
-  // SCHEDULE SEND
-  // Called by cron job — picks up scheduled campaigns due to send
+  // SCHEDULED SENDS
+  // Every minute, sends the campaigns whose time has come. The claim in
+  // sendNow stops a campaign going out twice; the flag stops a long send
+  // from overlapping the next tick on this instance.
   // -----------------------
-  async processDueScheduled() {
-    const now = new Date();
+  private scheduledRunActive = false;
 
-    const due = await this.db
-      .select()
-      .from(campaigns)
-      .where(
-        and(
-          eq(campaigns.status, 'scheduled'),
-          // scheduledAt <= now
-          // drizzle doesn't have lte for timestamps natively — use sql
-        ),
-      )
-      .execute();
+  @Cron(CronExpression.EVERY_MINUTE, { name: 'campaign-scheduled-sends' })
+  async runScheduledSends() {
+    if (this.scheduledRunActive) return;
+    this.scheduledRunActive = true;
+    try {
+      await this.processDueScheduled();
+    } catch (err) {
+      this.logger.error('Scheduled campaign run failed', err);
+    } finally {
+      this.scheduledRunActive = false;
+    }
+  }
 
-    // Filter in JS for safety
-    const dueNow = due.filter((c) => c.scheduledAt && c.scheduledAt <= now);
+  async processDueScheduled(now = new Date()) {
+    const due = await this.campaignService.listDueScheduled(now);
+    if (due.length === 0) return;
 
-    this.logger.log(`Processing ${dueNow.length} scheduled campaigns`);
+    this.logger.log(`Processing ${due.length} scheduled campaign(s)`);
 
-    for (const campaign of dueNow) {
+    for (const campaign of due) {
       try {
         await this.sendNow(campaign.companyId, campaign.id);
       } catch (err) {
+        // A campaign that could not start (no recipients, not enough
+        // credits) would otherwise be retried every minute and go out
+        // whenever the cause cleared. Back to draft instead, so the
+        // merchant can fix it and send or schedule again. One that failed
+        // mid-send is already marked failed by sendNow.
         this.logger.error(`Scheduled campaign ${campaign.id} failed`, err);
+        await this.campaignService.returnScheduledToDraft(
+          campaign.companyId,
+          campaign.id,
+        );
       }
     }
   }
@@ -290,10 +325,35 @@ function chunkArray<T>(arr: T[], size: number): T[][] {
   return chunks;
 }
 
+function escapeAttr(value?: string | null): string {
+  return (value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/**
+ * The preview text inboxes show after the subject. Inboxes read it from the
+ * first text in the body, not from a header, so it sits hidden at the top.
+ * The filler after it stops the inbox running on into the next text it
+ * finds (the footer, in an email of images).
+ */
+function renderPreheader(previewText?: string | null): string {
+  const text = previewText?.trim();
+  if (!text) return '';
+  const hidden =
+    'display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;';
+  return `<div style="${hidden}">${escapeAttr(text)}</div>
+<div style="${hidden}">${'&#847;&zwnj;&nbsp;'.repeat(80)}</div>`;
+}
+
 // ── Types ────────────────────────────────────────────────────
 type Block = {
   imageUrl: string;
   linkUrl?: string | null;
+  // Shown when an inbox blocks images; without it the email reads blank.
+  alt?: string | null;
   width: 'full' | 'half';
 };
 
@@ -313,6 +373,7 @@ function renderEmailCampaign(
     footerTagline?: string | null;
     socialLinks?: string | null;
   },
+  previewText?: string | null,
 ): string {
   const color = config.brandColor ?? '#111111';
   const year = new Date().getFullYear();
@@ -343,6 +404,7 @@ function renderEmailCampaign(
   <title>Email</title>
 </head>
 <body style="margin:0;padding:0;background:#ffffff;font-family:Helvetica Neue,Helvetica,Arial,sans-serif;">
+${renderPreheader(previewText)}
 <center>
 <table width="600" cellpadding="0" cellspacing="0" style="margin:0 auto;background:#ffffff;">
 
@@ -370,7 +432,7 @@ function renderEmailCampaign(
   <tr>
     <td style="padding:0;font-size:0;line-height:0;">
       ${block.linkUrl ? `<a href="${block.linkUrl}" style="display:block;">` : ''}
-      <img src="${block.imageUrl}" alt="" width="600"
+      <img src="${block.imageUrl}" alt="${escapeAttr(block.alt)}" width="600"
         style="display:block;width:100%;max-width:600px;height:auto;border:0;" />
       ${block.linkUrl ? `</a>` : ''}
     </td>
@@ -386,13 +448,13 @@ function renderEmailCampaign(
         <tr>
           <td width="50%" style="padding:0;font-size:0;line-height:0;">
             ${block.linkUrl ? `<a href="${block.linkUrl}" style="display:block;">` : ''}
-            <img src="${block.imageUrl}" alt="" width="300"
+            <img src="${block.imageUrl}" alt="${escapeAttr(block.alt)}" width="300"
               style="display:block;width:100%;max-width:300px;height:auto;border:0;" />
             ${block.linkUrl ? `</a>` : ''}
           </td>
           <td width="50%" style="padding:0;font-size:0;line-height:0;">
             ${next ? (next.linkUrl ? `<a href="${next.linkUrl}" style="display:block;">` : '') : ''}
-            ${next ? `<img src="${next.imageUrl}" alt="" width="300" style="display:block;width:100%;max-width:300px;height:auto;border:0;" />` : ''}
+            ${next ? `<img src="${next.imageUrl}" alt="${escapeAttr(next.alt)}" width="300" style="display:block;width:100%;max-width:300px;height:auto;border:0;" />` : ''}
             ${next && next.linkUrl ? `</a>` : ''}
           </td>
         </tr>

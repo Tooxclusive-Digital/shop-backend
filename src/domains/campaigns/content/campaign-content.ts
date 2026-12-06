@@ -10,7 +10,8 @@
 
 export type Align = 'left' | 'center' | 'right';
 export type Padding = 'none' | 'small' | 'medium' | 'large';
-export type FontChoice = 'sans' | 'serif';
+/** Modern, Classic, or the storefront's own fonts. */
+export type FontChoice = 'sans' | 'serif' | 'store';
 
 export type LinkedImage = {
   src: string;
@@ -359,7 +360,7 @@ export function readCampaignContent(
       textColor: colour(s.textColor, defaults.textColor),
       linkColor: colour(s.linkColor, defaults.linkColor),
       buttonColor: colour(s.buttonColor, defaults.buttonColor),
-      font: s.font === 'serif' ? 'serif' : 'sans',
+      font: s.font === 'serif' || s.font === 'store' ? s.font : 'sans',
     },
     blocks: blocks
       .map((b, i) => readBlock(b, i))

@@ -50,6 +50,7 @@ describe('NotificationPreferencesService', () => {
       expect(prefs.map((p) => p.category)).toEqual([
         'orders',
         'dispatch',
+        'deliveries',
         'bookings',
         'chats',
         'follow_ups',
@@ -66,6 +67,11 @@ describe('NotificationPreferencesService', () => {
       });
       // Chats never push, so there's no Push switch to show.
       expect(prefs.find((p) => p.category === 'chats')).toMatchObject({
+        email: true,
+        push: null,
+      });
+      // Nor do deliveries, until the app has a Deliveries screen.
+      expect(prefs.find((p) => p.category === 'deliveries')).toMatchObject({
         email: true,
         push: null,
       });

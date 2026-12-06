@@ -240,6 +240,13 @@ export class OrderDispatchService {
       console.error('Failed to send request dispatch emails:', err);
     }
 
+    // Sent for dispatch: it needs delivery now, even if not paid in full.
+    this.events.emit('order.changed', {
+      companyId,
+      orderId,
+      actorId: actor.id,
+    });
+
     return dispatch;
   }
 
@@ -508,7 +515,7 @@ export class OrderDispatchService {
     actor: Actor,
     note?: string,
   ) {
-    return this.db.transaction(async (tx) => {
+    const cancelled = await this.db.transaction(async (tx) => {
       const [order] = await tx
         .select()
         .from(orders)
@@ -595,6 +602,14 @@ export class OrderDispatchService {
 
       return dispatch;
     });
+
+    // Its delivery waits to be packed again.
+    this.events.emit('order.changed', {
+      companyId,
+      orderId,
+      actorId: actor.id,
+    });
+    return cancelled;
   }
 
   // ─────────────────────────────────────────────

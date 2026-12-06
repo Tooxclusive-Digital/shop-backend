@@ -22,6 +22,16 @@ export type DomainEventPayloads = {
   };
   /** An order was fulfilled: marked so, or its dispatch confirmed. */
   'order.fulfilled': { companyId: string; storeId: string; orderId: string };
+  /**
+   * Something that can change whether an order needs delivery: sent for
+   * dispatch or the request cancelled, the order cancelled or refunded,
+   * its delivery method changed (docs/deliveries/plan.md).
+   */
+  'order.changed': {
+    companyId: string;
+    orderId: string;
+    actorId?: string | null;
+  };
   /** A quote became an order. */
   'quote.converted': {
     companyId: string;

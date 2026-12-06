@@ -86,6 +86,11 @@ export const ManagerPermissions = [
   'fulfillment.manage',
   'fulfillment.manage_returns',
 
+  // Deliveries — run the riders, and take one out when needed
+  'deliveries.read',
+  'deliveries.take',
+  'deliveries.manage',
+
   // Customers
   'customers.read',
   'customers.create',

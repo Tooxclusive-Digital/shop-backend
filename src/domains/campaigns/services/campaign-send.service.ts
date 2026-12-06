@@ -15,6 +15,8 @@ import { EmailSenderConfigService } from './email-sender-config.service';
 import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
 import { ResendProvider } from 'src/domains/notification/email/resend.provider';
 import { CampaignUnsubscribeService } from './campaign-unsubscribe.service';
+import { CampaignRenderService } from './campaign-render.service';
+import { hasContent, readCampaignContent } from '../content/campaign-content';
 import { storeReplyTo } from 'src/domains/notification/email/store-reply-to';
 
 @Injectable()
@@ -29,7 +31,33 @@ export class CampaignSendService {
     private readonly emailConfig: EmailSenderConfigService,
     private readonly credits: CreditService,
     private readonly unsubscribe: CampaignUnsubscribeService,
+    private readonly renderer: CampaignRenderService,
   ) {}
+
+  /** The email as sent, with {{unsubscribeUrl}} left to fill per person. */
+  private async renderForSend(campaign: {
+    id: string;
+    companyId: string;
+    storeId: string;
+    contentJson: string | null;
+    subject: string;
+    previewText: string | null;
+  }): Promise<string> {
+    if (!hasContent(readCampaignContent(campaign.contentJson))) {
+      throw new BadRequestException(
+        'This email has nothing in it yet. Add a block before sending.',
+      );
+    }
+    const { html } = await this.renderer.render({
+      companyId: campaign.companyId,
+      storeId: campaign.storeId,
+      campaignId: campaign.id,
+      contentJson: campaign.contentJson,
+      subject: campaign.subject,
+      previewText: campaign.previewText,
+    });
+    return html;
+  }
 
   // -----------------------
   // SEND TEST
@@ -46,30 +74,7 @@ export class CampaignSendService {
       () => undefined,
     );
 
-    if (!campaign.contentJson) {
-      throw new BadRequestException(
-        'Campaign has no content. Please add image blocks before sending.',
-      );
-    }
-
-    let parsedContent: any;
-    try {
-      parsedContent = JSON.parse(campaign.contentJson);
-    } catch (err) {
-      this.logger.error(`[sendTest] Failed to parse contentJson`, err);
-      throw new BadRequestException('Invalid campaign content JSON');
-    }
-
-    let html: string;
-    try {
-      html = renderEmailCampaign(
-        parsedContent,
-        config,
-        campaign.previewText,
-      ).replace('{{unsubscribeUrl}}', '#');
-    } catch (err) {
-      throw new BadRequestException('Failed to render email template');
-    }
+    const html = fillUnsubscribe(await this.renderForSend(campaign), '#');
 
     try {
       const result = await this.resend.client.emails.send({
@@ -121,12 +126,6 @@ export class CampaignSendService {
       );
     }
 
-    if (!campaign.contentJson) {
-      throw new BadRequestException(
-        'Campaign has no content. Please add image blocks before sending.',
-      );
-    }
-
     const config = await this.emailConfig.getConfigOrThrow(
       companyId,
       campaign.storeId,
@@ -148,6 +147,9 @@ export class CampaignSendService {
         'No recipients found for this audience. Make sure subscribers or customers with marketing opt-in exist.',
       );
     }
+
+    // ── Render, before anything is claimed or charged ───────
+    const html = await this.renderForSend(campaign);
 
     // ── Claim it, so a second click or the scheduler can't send it too ──
     const claimed = await this.campaignService.claimForSending(
@@ -176,13 +178,6 @@ export class CampaignSendService {
       throw err;
     }
 
-    // ── Render ──────────────────────────────────────────────
-    const html = renderEmailCampaign(
-      JSON.parse(campaign.contentJson),
-      config,
-      campaign.previewText,
-    );
-
     // ── Batch send via Resend ───────────────────────────────
     try {
       const BATCH_SIZE = 100;
@@ -205,7 +200,7 @@ export class CampaignSendService {
               'List-Unsubscribe': `<${unsubscribeUrl}>`,
               'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
             },
-            html: html.replace('{{unsubscribeUrl}}', unsubscribeUrl),
+            html: fillUnsubscribe(html, unsubscribeUrl),
           };
         });
 
@@ -317,203 +312,15 @@ export class CampaignSendService {
 }
 
 // ── Helpers ──────────────────────────────────────────────────
+/** Every unsubscribe link in the email, for one recipient. */
+function fillUnsubscribe(html: string, url: string): string {
+  return html.split('{{unsubscribeUrl}}').join(url);
+}
+
 function chunkArray<T>(arr: T[], size: number): T[][] {
   const chunks: T[][] = [];
   for (let i = 0; i < arr.length; i += size) {
     chunks.push(arr.slice(i, i + size));
   }
   return chunks;
-}
-
-function escapeAttr(value?: string | null): string {
-  return (value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-/**
- * The preview text inboxes show after the subject. Inboxes read it from the
- * first text in the body, not from a header, so it sits hidden at the top.
- * The filler after it stops the inbox running on into the next text it
- * finds (the footer, in an email of images).
- */
-function renderPreheader(previewText?: string | null): string {
-  const text = previewText?.trim();
-  if (!text) return '';
-  const hidden =
-    'display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;';
-  return `<div style="${hidden}">${escapeAttr(text)}</div>
-<div style="${hidden}">${'&#847;&zwnj;&nbsp;'.repeat(80)}</div>`;
-}
-
-// ── Types ────────────────────────────────────────────────────
-type Block = {
-  imageUrl: string;
-  linkUrl?: string | null;
-  // Shown when an inbox blocks images; without it the email reads blank.
-  alt?: string | null;
-  width: 'full' | 'half';
-};
-
-type ContentJson = {
-  blocks: Block[];
-};
-
-// ── Renderer ─────────────────────────────────────────────────
-
-function renderEmailCampaign(
-  content: ContentJson,
-  config: {
-    fromName: string;
-    logoUrl?: string | null;
-    brandColor?: string | null;
-    companyAddress?: string | null;
-    footerTagline?: string | null;
-    socialLinks?: string | null;
-  },
-  previewText?: string | null,
-): string {
-  const color = config.brandColor ?? '#111111';
-  const year = new Date().getFullYear();
-
-  let socialLinks: Record<string, string> = {};
-  try {
-    if (config.socialLinks) socialLinks = JSON.parse(config.socialLinks);
-  } catch {}
-
-  const SOCIAL_ICONS: Record<string, string> = {
-    twitter:
-      'https://cdn.salescenta.com/companies/019bbc22-ee74-7bfa-a6af-0a801a3d2e24/stores/019bbc3e-20be-7f38-85ed-c6867a6c0cfc/media/files/tmp/019ed187-04c4-7766-8527-64f736b21d4a-twitter.png',
-    facebook:
-      'https://cdn.salescenta.com/companies/019bbc22-ee74-7bfa-a6af-0a801a3d2e24/stores/019bbc3e-20be-7f38-85ed-c6867a6c0cfc/media/files/tmp/019ed186-2d61-7c32-bf6f-83c759dd1798-facebook.png',
-    instagram:
-      'https://cdn.salescenta.com/companies/019bbc22-ee74-7bfa-a6af-0a801a3d2e24/stores/019bbc3e-20be-7f38-85ed-c6867a6c0cfc/media/files/tmp/019ed186-bd42-7061-a6c0-b13dcf232a45-instagram.png',
-    youtube:
-      'https://cdn.salescenta.com/companies/019bbc22-ee74-7bfa-a6af-0a801a3d2e24/stores/019bbc3e-20be-7f38-85ed-c6867a6c0cfc/media/files/tmp/019ed186-768d-7ede-84f3-192c80b21ed7-youtube.png',
-  };
-
-  // ── Header ───────────────────────────────────────────────
-  const header = `
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Email</title>
-</head>
-<body style="margin:0;padding:0;background:#ffffff;font-family:Helvetica Neue,Helvetica,Arial,sans-serif;">
-${renderPreheader(previewText)}
-<center>
-<table width="600" cellpadding="0" cellspacing="0" style="margin:0 auto;background:#ffffff;">
-
-  <!-- Logo header -->
-  <tr>
-    <td align="center" style="padding:24px;background:${color};">
-      ${
-        config.logoUrl
-          ? `<img src="${config.logoUrl}" alt="${config.fromName}" height="40" style="display:block;height:40px;width:auto;" />`
-          : `<span style="color:#ffffff;font-size:20px;font-weight:bold;">${config.fromName}</span>`
-      }
-    </td>
-  </tr>`;
-
-  // ── Blocks ───────────────────────────────────────────────
-  const blocks = content?.blocks ?? [];
-  let bodyHtml = '';
-  let i = 0;
-
-  while (i < blocks.length) {
-    const block = blocks[i];
-
-    if (block.width === 'full') {
-      bodyHtml += `
-  <tr>
-    <td style="padding:0;font-size:0;line-height:0;">
-      ${block.linkUrl ? `<a href="${block.linkUrl}" style="display:block;">` : ''}
-      <img src="${block.imageUrl}" alt="${escapeAttr(block.alt)}" width="600"
-        style="display:block;width:100%;max-width:600px;height:auto;border:0;" />
-      ${block.linkUrl ? `</a>` : ''}
-    </td>
-  </tr>`;
-      i++;
-    } else {
-      const next = blocks[i + 1]?.width === 'half' ? blocks[i + 1] : null;
-
-      bodyHtml += `
-  <tr>
-    <td style="padding:0;font-size:0;line-height:0;">
-      <table width="100%" cellpadding="0" cellspacing="0">
-        <tr>
-          <td width="50%" style="padding:0;font-size:0;line-height:0;">
-            ${block.linkUrl ? `<a href="${block.linkUrl}" style="display:block;">` : ''}
-            <img src="${block.imageUrl}" alt="${escapeAttr(block.alt)}" width="300"
-              style="display:block;width:100%;max-width:300px;height:auto;border:0;" />
-            ${block.linkUrl ? `</a>` : ''}
-          </td>
-          <td width="50%" style="padding:0;font-size:0;line-height:0;">
-            ${next ? (next.linkUrl ? `<a href="${next.linkUrl}" style="display:block;">` : '') : ''}
-            ${next ? `<img src="${next.imageUrl}" alt="${escapeAttr(next.alt)}" width="300" style="display:block;width:100%;max-width:300px;height:auto;border:0;" />` : ''}
-            ${next && next.linkUrl ? `</a>` : ''}
-          </td>
-        </tr>
-      </table>
-    </td>
-  </tr>`;
-      i += next ? 2 : 1;
-    }
-  }
-
-  // ── Footer ───────────────────────────────────────────────
-  const socialIcons = Object.entries({
-    twitter: socialLinks.twitter,
-    facebook: socialLinks.facebook,
-    instagram: socialLinks.instagram,
-    youtube: socialLinks.youtube,
-  })
-    .filter(([, url]) => !!url)
-    .map(
-      ([name, url]) => `
-    <td style="padding:0 6px;">
-      <a href="${url}" style="display:inline-block;text-decoration:none;">
-        <img src="${SOCIAL_ICONS[name]}" alt="${name}" width="28" height="28"
-          style="display:block;width:28px;height:28px;border-radius:50%;
-          background-color:#333333;border:0;" />
-      </a>
-    </td>`,
-    )
-    .join('');
-
-  const footer = `
-  <!-- Footer -->
-  <tr>
-    <td style="background:#111111;padding:32px 24px;text-align:center;">
-      ${
-        socialIcons
-          ? `<table cellpadding="0" cellspacing="0" style="margin:0 auto 16px;">
-              <tr>${socialIcons}</tr>
-             </table>`
-          : ''
-      }
-      ${config.footerTagline ? `<p style="margin:0 0 8px;font-size:12px;color:#aaaaaa;">${config.footerTagline}</p>` : ''}
-      <p style="margin:0 0 6px;font-size:11px;color:#999999;">
-        ${config.fromName}${config.companyAddress ? ` | ${config.companyAddress}` : ''}
-      </p>
-      <p style="margin:0 0 6px;font-size:11px;color:#777777;">
-        &copy; ${year} | All rights reserved.
-      </p>
-      <p style="margin:0;font-size:11px;color:#777777;">
-        No longer want to receive these emails?
-        <a href="{{unsubscribeUrl}}" style="color:#aaaaaa;">Unsubscribe</a>
-      </p>
-    </td>
-  </tr>
-
-</table>
-</center>
-</body>
-</html>`;
-
-  return header + bodyHtml + footer;
 }

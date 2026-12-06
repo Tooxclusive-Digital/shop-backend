@@ -62,7 +62,7 @@ export class CampaignsController extends BaseController {
   @Get(':id')
   @SetMetadata('permissions', ['campaigns.read'])
   getById(@CurrentUser() user: User, @Param('id') id: string) {
-    return this.campaignService.getById(user.companyId, id);
+    return this.campaignService.getWithEngagement(user.companyId, id);
   }
 
   @Patch(':id')

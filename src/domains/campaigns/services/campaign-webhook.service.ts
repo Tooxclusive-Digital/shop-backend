@@ -1,6 +1,7 @@
 // src/domains/campaigns/services/campaign-webhook.service.ts
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
+import { sameEmail } from '../email-match';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -101,7 +102,7 @@ export class CampaignWebhookService {
           .where(
             and(
               eq(subscribers.companyId, companyId),
-              eq(subscribers.email, recipientEmail),
+              sameEmail(subscribers.email, recipientEmail),
             ),
           )
           .execute();
@@ -113,7 +114,7 @@ export class CampaignWebhookService {
           .where(
             and(
               eq(customers.companyId, companyId),
-              eq(customers.billingEmail, recipientEmail),
+              sameEmail(customers.billingEmail, recipientEmail),
             ),
           )
           .execute();
@@ -147,7 +148,7 @@ export class CampaignWebhookService {
           .where(
             and(
               eq(customers.companyId, companyId),
-              eq(customers.billingEmail, recipientEmail),
+              sameEmail(customers.billingEmail, recipientEmail),
             ),
           )
           .execute();
@@ -158,7 +159,7 @@ export class CampaignWebhookService {
           .where(
             and(
               eq(subscribers.companyId, companyId),
-              eq(subscribers.email, recipientEmail),
+              sameEmail(subscribers.email, recipientEmail),
             ),
           )
           .execute();
@@ -185,7 +186,7 @@ export class CampaignWebhookService {
           .where(
             and(
               eq(subscribers.companyId, companyId),
-              eq(subscribers.email, recipientEmail),
+              sameEmail(subscribers.email, recipientEmail),
             ),
           )
           .execute();
@@ -196,7 +197,7 @@ export class CampaignWebhookService {
           .where(
             and(
               eq(customers.companyId, companyId),
-              eq(customers.billingEmail, recipientEmail),
+              sameEmail(customers.billingEmail, recipientEmail),
             ),
           )
           .execute();

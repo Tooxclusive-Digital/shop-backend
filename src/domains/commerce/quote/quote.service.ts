@@ -38,6 +38,7 @@ import {
   customers,
   inventoryItems,
   orders,
+  pickupLocations,
   productImages,
   products,
   productVariants,
@@ -55,6 +56,7 @@ import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.servic
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { SalesChannel } from './input/sales-channel.type';
+import type { OrderDeliveryMethod } from '../orders/input/set-order-delivery.type';
 import { DomainEvents } from 'src/infrastructure/events/domain-events';
 import { withDimensions } from './quote-line-dimensions';
 
@@ -1802,6 +1804,8 @@ export class QuoteService {
       billingAddress?: any;
       customerId?: string | null;
       skipDraft?: boolean;
+      deliveryMethodType?: OrderDeliveryMethod;
+      pickupLocationId?: string | null;
     },
     actor?: User,
     ip?: string,
@@ -1873,6 +1877,43 @@ export class QuoteService {
               `Required: ${it.quantity}, available: ${sellable}`,
           );
         }
+      }
+    }
+
+    // How it reaches the customer, chosen in the convert dialog. A quote
+    // with a delivery fee is a delivery: pickup and in-store orders carry
+    // no fee, as on the order page.
+    const chosenDelivery = input.deliveryMethodType ?? null;
+    if (
+      chosenDelivery &&
+      chosenDelivery !== 'shipping' &&
+      Number(quote.shippingMinor ?? 0) > 0
+    ) {
+      throw new BadRequestException(
+        "This quote has a delivery fee, so it's a delivery. Take the fee off the quote to choose pickup or in store.",
+      );
+    }
+    let pickup: { id: string; name: string } | undefined;
+    if (chosenDelivery === 'pickup') {
+      [pickup] = input.pickupLocationId
+        ? await tx
+            .select({ id: pickupLocations.id, name: pickupLocations.name })
+            .from(pickupLocations)
+            .where(
+              and(
+                eq(pickupLocations.companyId, companyId),
+                eq(pickupLocations.storeId, quote.storeId),
+                eq(pickupLocations.id, input.pickupLocationId),
+                eq(pickupLocations.isActive, true),
+              ),
+            )
+            .limit(1)
+            .execute()
+        : [];
+      if (!pickup) {
+        throw new BadRequestException(
+          "Choose one of this store's pickup locations",
+        );
       }
     }
 
@@ -2017,22 +2058,34 @@ export class QuoteService {
     const discount =
       Number(quote.discountMinor ?? 0) + (adjustment < 0 ? -adjustment : 0);
     const shipping = Number(quote.shippingMinor ?? 0);
-    if (discount > 0 || shipping > 0) {
+    // The dialog's choice wins. Without one (the assistant), a delivery
+    // fee means it's being delivered, as setting a fee on the order does;
+    // otherwise the order keeps how it started (an address = Delivery).
+    const delivery = chosenDelivery
+      ? {
+          deliveryMethodType: chosenDelivery,
+          pickupLocationId: pickup?.id ?? null,
+          // Same label the online checkout gives a pickup order.
+          shippingMethodLabel: pickup ? `Pickup - ${pickup.name}` : null,
+        }
+      : shipping > 0
+        ? {
+            deliveryMethodType: sql`coalesce(${orders.deliveryMethodType}, 'shipping')`,
+          }
+        : null;
+    if (discount > 0 || shipping > 0 || delivery) {
       await tx
         .update(orders)
         .set({
-          discountTotal: discount.toFixed(2),
-          discountTotalMinor: Math.round(discount * 100),
-          shippingTotal: shipping.toFixed(2),
-          shippingTotalMinor: Math.round(shipping * 100),
-          // A delivery fee means it's being delivered, as setting a fee on
-          // the order does. Otherwise it waited for someone to pick
-          // Delivery by hand, and never got a delivery.
-          ...(shipping > 0
+          ...(discount > 0 || shipping > 0
             ? {
-                deliveryMethodType: sql`coalesce(${orders.deliveryMethodType}, 'shipping')`,
+                discountTotal: discount.toFixed(2),
+                discountTotalMinor: Math.round(discount * 100),
+                shippingTotal: shipping.toFixed(2),
+                shippingTotalMinor: Math.round(shipping * 100),
               }
             : {}),
+          ...(delivery ?? {}),
           updatedAt: new Date(),
         } as any)
         .where(and(eq(orders.companyId, companyId), eq(orders.id, order.id)))
@@ -2083,6 +2136,8 @@ export class QuoteService {
       billingAddress?: any;
       customerId?: string | null;
       skipDraft?: boolean;
+      deliveryMethodType?: OrderDeliveryMethod;
+      pickupLocationId?: string | null;
     },
     actor?: User,
     ip?: string,

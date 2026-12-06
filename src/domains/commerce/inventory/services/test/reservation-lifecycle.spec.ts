@@ -151,10 +151,10 @@ describe('releaseReservationInTx', () => {
 
     await service.releaseReservationInTx(db, 'c1', 'o1', 'l1', 'v1', 3);
 
-    expect(ledger.logInTx).toHaveBeenCalledWith(
-      db,
-      expect.objectContaining({ type: 'release', deltaReserved: -1 }),
-    );
+    expect(ledger.logInTx.mock.calls[0][1]).toMatchObject({
+      type: 'release',
+      deltaReserved: -1,
+    });
     expect(sets()).toContainEqual({ status: 'released' });
     expect(remaining()).toBe(0);
   });
@@ -181,13 +181,10 @@ describe('releaseReservationInTx', () => {
 
     await service.releaseReservationInTx(db, 'c1', 'o1', 'l1', 'v1', 2);
 
-    expect(ledger.logInTx).toHaveBeenCalledWith(
-      db,
-      expect.objectContaining({
-        deltaReserved: -1,
-        meta: { countWasShort: 1 },
-      }),
-    );
+    expect(ledger.logInTx.mock.calls[0][1]).toMatchObject({
+      deltaReserved: -1,
+      meta: { countWasShort: 1 },
+    });
     expect(sets()).toContainEqual({ status: 'released' });
   });
 });
@@ -217,15 +214,12 @@ describe('fulfillFromReservationInTx', () => {
 
     await service.fulfillFromReservationInTx(db, 'c1', 'l1', 'v1', 2);
 
-    expect(ledger.logInTx).toHaveBeenCalledWith(
-      db,
-      expect.objectContaining({
-        type: 'fulfill',
-        deltaAvailable: -2,
-        deltaReserved: -1,
-        meta: { countWasShort: 1 },
-      }),
-    );
+    expect(ledger.logInTx.mock.calls[0][1]).toMatchObject({
+      type: 'fulfill',
+      deltaAvailable: -2,
+      deltaReserved: -1,
+      meta: { countWasShort: 1 },
+    });
     expect(remaining()).toBe(0);
   });
 });

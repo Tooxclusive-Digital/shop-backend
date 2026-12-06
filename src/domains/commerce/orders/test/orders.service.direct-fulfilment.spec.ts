@@ -57,10 +57,11 @@ describe('OrdersService direct fulfilment', () => {
       transaction: async (cb: (t: typeof tx) => unknown) => cb(tx),
     };
 
+    const fulfil = jest.fn().mockResolvedValue(undefined);
     const svc = new OrdersService(
       db as never,
       { bumpCompanyVersion: jest.fn() } as never, // cache
-      {} as never, // stock
+      { fulfillOrderReservationsInTx: fulfil } as never, // stock
       {} as never, // ledger
       {} as never, // zohoBooks
       {} as never, // notifications
@@ -73,7 +74,7 @@ describe('OrdersService direct fulfilment', () => {
     );
     const reserve = jest.fn().mockResolvedValue(undefined);
     (svc as any).reserveForDirectFulfilmentInTx = reserve;
-    return { svc, reserve };
+    return { svc, reserve, fulfil };
   };
 
   describe('fulfillOrder', () => {
@@ -128,6 +129,22 @@ describe('OrdersService direct fulfilment', () => {
       const { svc, reserve } = make({ plan: 'Enterprise', storeAllows: true });
       reserve.mockRejectedValue(
         new BadRequestException('Insufficient stock for selected item'),
+      );
+      await expect(
+        svc.getFulfilmentOptions('co-1', 'order-1'),
+      ).resolves.toMatchObject({
+        directAllowed: true,
+        stockAtOrigin: false,
+        reason: 'Not enough stock at Lekki for this order.',
+      });
+    });
+
+    it('reports no stock when what the order holds is no longer on hand', async () => {
+      const { svc, fulfil } = make({ plan: 'Pro', storeAllows: false });
+      fulfil.mockRejectedValue(
+        new BadRequestException(
+          'Dress — S: Lekki has 1, and this order needs 2.',
+        ),
       );
       await expect(
         svc.getFulfilmentOptions('co-1', 'order-1'),

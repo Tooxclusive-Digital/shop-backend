@@ -51,12 +51,14 @@ export class DeliveryEmailsService {
         data.storeName,
       ),
     ]);
-    await sendAsStore(this.resend.client, from, {
+    const res = await sendAsStore(this.resend.client, from, {
       to: ref.toEmail,
       replyTo,
       subject: deliveryOutSubject(data),
       html: deliveryOutHtml({ ...data, brand }),
     });
+    // Resend refuses in the response, not by throwing.
+    if (res?.error) throw new Error(res.error.message ?? 'Email not sent');
   }
 
   async sendDelivered(
@@ -73,12 +75,13 @@ export class DeliveryEmailsService {
         data.storeName,
       ),
     ]);
-    await sendAsStore(this.resend.client, from, {
+    const res = await sendAsStore(this.resend.client, from, {
       to: ref.toEmail,
       replyTo,
       subject: deliveryDoneSubject(data),
       html: deliveryDoneHtml({ ...data, brand }),
     });
+    if (res?.error) throw new Error(res.error.message ?? 'Email not sent');
   }
 
   /** To riders. Their email choice is applied by the caller. */

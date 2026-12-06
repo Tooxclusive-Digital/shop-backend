@@ -15,7 +15,6 @@ import {
   gte,
   inArray,
   isNull,
-  like,
   or,
   sql,
   type SQL,
@@ -305,7 +304,7 @@ export class DeliveriesService {
     opts: { tab: DeliveryTab; storeId?: string; riderId?: string },
   ) {
     const manager = can(actor, 'deliveries.manage');
-    const scope = this.scopeFor(actor);
+    const scope = this.visibleTo(actor);
     const base = and(
       eq(orderDeliveries.companyId, actor.companyId),
       opts.storeId ? eq(orderDeliveries.storeId, opts.storeId) : undefined,
@@ -465,7 +464,7 @@ export class DeliveriesService {
     const address = (row.shippingAddress ?? {}) as Record<string, any>;
     const [items, history, proofPhotoUrl] = await Promise.all([
       this.itemsOf(companyId, d.orderId),
-      this.history(companyId, d.orderId),
+      this.history(companyId, d.orderId, d.id),
       d.proofPhotoKey
         ? this.aws.getSignedUrl(d.proofPhotoKey, 600).catch(() => null)
         : Promise.resolve(null),
@@ -851,6 +850,15 @@ export class DeliveriesService {
     }
     if (!input.photoKey?.startsWith(this.proofPrefix(actor.companyId, d.id))) {
       throw new BadRequestException('Add a photo of the delivery.');
+    }
+    // The photo is the proof, so it must really be there.
+    const uploaded = await this.aws
+      .assertObjectExists(input.photoKey)
+      .catch(() => false);
+    if (!uploaded) {
+      throw new BadRequestException(
+        'The photo didn’t finish uploading. Take it again.',
+      );
     }
     return this.markDelivered(actor, d, {
       verifiedBy: 'fallback',
@@ -1266,6 +1274,13 @@ export class DeliveriesService {
     );
   }
 
+  /** scopeFor, plus your own: a delivery stays yours if your locations change. */
+  private visibleTo(actor: DeliveryActor): SQL | undefined {
+    const scope = this.scopeFor(actor);
+    if (!scope) return undefined;
+    return or(eq(orderDeliveries.assignedUserId, actor.id), scope);
+  }
+
   private async loadVisible(actor: DeliveryActor, deliveryId: string) {
     const [d] = await this.db
       .select()
@@ -1274,11 +1289,7 @@ export class DeliveriesService {
         and(
           eq(orderDeliveries.companyId, actor.companyId),
           eq(orderDeliveries.id, deliveryId),
-          // Your own delivery stays yours even if your locations change.
-          or(
-            eq(orderDeliveries.assignedUserId, actor.id),
-            this.scopeFor(actor),
-          ),
+          this.visibleTo(actor),
         ),
       )
       .limit(1)
@@ -1397,7 +1408,11 @@ export class DeliveriesService {
   }
 
   /** The delivery's steps from the order's audit trail. */
-  private async history(companyId: string, orderId: string) {
+  private async history(
+    companyId: string,
+    orderId: string,
+    deliveryId: string,
+  ) {
     const rows = await this.db
       .select({
         id: orderEvents.id,
@@ -1413,7 +1428,8 @@ export class DeliveriesService {
         and(
           eq(orderEvents.companyId, companyId),
           eq(orderEvents.orderId, orderId),
-          like(orderEvents.type, 'delivery_%'),
+          // Its own steps; the order's other events stay on the order.
+          sql`${orderEvents.meta}->>'deliveryId' = ${deliveryId}`,
         ),
       )
       .orderBy(desc(orderEvents.createdAt))

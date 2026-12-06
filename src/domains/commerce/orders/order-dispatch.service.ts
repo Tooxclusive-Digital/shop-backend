@@ -240,6 +240,14 @@ export class OrderDispatchService {
       console.error('Failed to send request dispatch emails:', err);
     }
 
+    // Sent for dispatch: it needs delivery now, even if not paid in full,
+    // and whoever looks after deliveries hears about it.
+    this.events.emit('order.dispatch_requested', {
+      companyId,
+      orderId,
+      actorId: actor.id,
+    });
+
     return dispatch;
   }
 
@@ -396,84 +404,11 @@ export class OrderDispatchService {
     // Committed: a Follow-ups deal for this order can move to won.
     this.events.emit('order.fulfilled', { companyId, storeId, orderId });
 
-    // ✅ notify owners + accountants — inventory_manager is the one who just
-    // performed the dispatch, so they don't need to notify themselves.
-    // Outside transaction so email failure never rolls back the dispatch.
+    // The bell only. No email: confirming a dispatch isn't news anyone
+    // needs in their inbox, and the order's delivery carries it from here.
     try {
-      const [
-        actorName,
-        recipientEmails,
-        store,
-        itemCountRow,
-        customItemCountRow,
-      ] = await Promise.all([
-        this.getActorName(actor.id),
-        this.getUserEmailsByRoles(companyId, ['owner', 'accountant']),
-        this.db.query.stores.findFirst({
-          columns: { name: true },
-          where: (f, { and, eq }) =>
-            and(eq(f.companyId, companyId), eq(f.id, storeId)),
-        }),
-        this.db
-          .select({ count: sql<number>`count(*)` })
-          .from(orderItems)
-          .where(
-            and(
-              eq(orderItems.companyId, companyId),
-              eq(orderItems.orderId, orderId),
-            ),
-          )
-          .execute()
-          .then((r) => Number(r[0]?.count ?? 0)),
-        this.db
-          .select({ count: sql<number>`count(*)` })
-          .from(orderCustomItems)
-          .where(
-            and(
-              eq(orderCustomItems.companyId, companyId),
-              eq(orderCustomItems.orderId, orderId),
-            ),
-          )
-          .execute()
-          .then((r) => Number(r[0]?.count ?? 0)),
-      ]);
+      const totalItemCount = await this.itemCount(companyId, orderId);
 
-      const totalItemCount = itemCountRow + customItemCountRow;
-
-      const order = result.order;
-      const dispatch = result.dispatch;
-      const shippingAddress = (order as any)?.shippingAddress as any;
-      const customerName = shippingAddress
-        ? [shippingAddress?.firstName, shippingAddress?.lastName]
-            .filter(Boolean)
-            .join(' ') || null
-        : null;
-
-      await Promise.all(
-        recipientEmails.map((toEmail) =>
-          this.dispatchNotification.sendConfirmDispatchEmail({
-            toEmail,
-            orderNumber: (order as any).orderNumber ?? orderId,
-            orderId,
-            customerName,
-            itemCount: totalItemCount,
-            total: (order as any).total ?? null,
-            currency: (order as any).currency ?? null,
-            confirmedBy: actorName,
-            dispatchedAt: dispatch.dispatchedAt?.toISOString() ?? null,
-            storeName: store?.name ?? undefined,
-            shippingAddress: shippingAddress
-              ? {
-                  city: shippingAddress?.city ?? null,
-                  state: shippingAddress?.state ?? null,
-                  country: shippingAddress?.country ?? null,
-                }
-              : null,
-          }),
-        ),
-      );
-
-      // ✅ Add notification
       this.notifications
         .create({
           companyId,
@@ -492,7 +427,7 @@ export class OrderDispatchService {
         })
         .catch(console.error);
     } catch (err) {
-      console.error('Failed to send confirm dispatch emails:', err);
+      console.error('Failed to notify about the confirmed dispatch:', err);
     }
 
     return result;
@@ -508,7 +443,7 @@ export class OrderDispatchService {
     actor: Actor,
     note?: string,
   ) {
-    return this.db.transaction(async (tx) => {
+    const cancelled = await this.db.transaction(async (tx) => {
       const [order] = await tx
         .select()
         .from(orders)
@@ -595,6 +530,14 @@ export class OrderDispatchService {
 
       return dispatch;
     });
+
+    // Its delivery waits to be packed again.
+    this.events.emit('order.changed', {
+      companyId,
+      orderId,
+      actorId: actor.id,
+    });
+    return cancelled;
   }
 
   // ─────────────────────────────────────────────
@@ -958,6 +901,33 @@ export class OrderDispatchService {
         message: errors.join(' | '),
       });
     }
+  }
+
+  /** Lines on the order: products and custom items. */
+  private async itemCount(companyId: string, orderId: string) {
+    const [items, custom] = await Promise.all([
+      this.db
+        .select({ count: sql<number>`count(*)` })
+        .from(orderItems)
+        .where(
+          and(
+            eq(orderItems.companyId, companyId),
+            eq(orderItems.orderId, orderId),
+          ),
+        )
+        .execute(),
+      this.db
+        .select({ count: sql<number>`count(*)` })
+        .from(orderCustomItems)
+        .where(
+          and(
+            eq(orderCustomItems.companyId, companyId),
+            eq(orderCustomItems.orderId, orderId),
+          ),
+        )
+        .execute(),
+    ]);
+    return Number(items[0]?.count ?? 0) + Number(custom[0]?.count ?? 0);
   }
 
   /** Team members in these roles who haven't turned dispatch emails off. */

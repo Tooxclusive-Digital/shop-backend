@@ -37,8 +37,8 @@ export class NotificationPreferencesController extends BaseController {
 
   /**
    * Your email and push choices, per category. Follow-ups only shows
-   * while the company has the plugin, and Chats once it has a sales agent
-   * or a chat.
+   * while the company has the plugin, Chats once it has a sales agent
+   * or a chat, and Deliveries to people who can see deliveries.
    */
   @Get('preferences')
   async getMine(@CurrentUser() user: User) {
@@ -50,6 +50,9 @@ export class NotificationPreferencesController extends BaseController {
       hide: [
         ...(followUps ? [] : (['follow_ups'] as const)),
         ...(chats ? [] : (['chats'] as const)),
+        ...(user.permissions?.includes('deliveries.read')
+          ? []
+          : (['deliveries'] as const)),
       ],
     });
   }

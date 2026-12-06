@@ -1,0 +1,2021 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  aliasedTable,
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
+import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
+import { db } from 'src/infrastructure/drizzle/types/drizzle';
+import {
+  checkouts,
+  customers,
+  inventoryLocations,
+  orderCustomItems,
+  orderDeliveries,
+  orderEvents,
+  orderItems,
+  orders,
+  productImages,
+  productVariants,
+  products,
+  stores,
+  users,
+  type DeliveryFailedReason,
+  type DeliveryStatus,
+} from 'src/infrastructure/drizzle/schema';
+import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { AwsService } from 'src/infrastructure/aws/aws.service';
+import { ALL_LOCATIONS_PERMISSION } from 'src/domains/auth/services/user-locations.service';
+import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
+import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
+import { DeliveryEmailsService } from 'src/domains/notification/email/services/delivery-emails.service';
+import type { NotificationType } from 'src/domains/notification/input/create-notification.type';
+import { StoresService } from '../stores/stores.service';
+import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
+import { planHasFeature } from 'src/domains/subscriptions/plan-features.map';
+import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
+import { describeBundlePicks } from 'src/domains/catalog/utils/bundle-selections';
+import {
+  MAX_CODE_ATTEMPTS,
+  FAILED_REASONS,
+  OPEN_STATUSES,
+  addressLine,
+  areaOf,
+  deliveryNeed,
+  isFailedReason,
+  isOpen,
+} from './delivery-rules';
+import {
+  deliveryCodeMatches,
+  hashDeliveryCode,
+  newDeliveryCode,
+} from './delivery-code';
+
+/** Who is acting: the signed-in person. */
+export type DeliveryActor = {
+  id: string;
+  companyId: string;
+  permissions?: string[];
+  firstName?: string | null;
+  lastName?: string | null;
+};
+
+export type DeliveryTab = 'new' | 'mine' | 'riders' | 'done';
+
+const defaultImages = aliasedTable(productImages, 'default_images');
+const riders = aliasedTable(users, 'riders');
+
+/** A rider may send the code again once a minute. */
+const RESEND_GAP_MS = 60_000;
+
+const can = (actor: DeliveryActor, permission: string) =>
+  !!actor.permissions?.includes(permission);
+
+/** The role that looks after deliveries at its locations. */
+const LOGISTICS_ROLE = 'logistics_officer';
+
+const nameOf = (u: { firstName?: string | null; lastName?: string | null }) =>
+  [u.firstName, u.lastName].filter(Boolean).join(' ').trim() || null;
+
+/**
+ * Deliveries by the company's own riders (docs/deliveries/plan.md). One
+ * per order going to an address. The order's own steps (paid, sent for
+ * dispatch, packed, cancelled) open, ready and call off its delivery
+ * through syncForOrder; riders and managers move it on from there.
+ */
+@Injectable()
+export class DeliveriesService {
+  private readonly logger = new Logger(DeliveriesService.name);
+
+  constructor(
+    @Inject(DRIZZLE) private readonly db: db,
+    private readonly cache: CacheService,
+    private readonly aws: AwsService,
+    private readonly notifications: NotificationsService,
+    private readonly prefs: NotificationPreferencesService,
+    private readonly emails: DeliveryEmailsService,
+    private readonly stores: StoresService,
+    private readonly subscriptions: CompanySubscriptionsService,
+  ) {}
+
+  // ───────────────────────────────────────────────────────────────────
+  // Following the order
+  // ───────────────────────────────────────────────────────────────────
+
+  /**
+   * Makes the order's delivery match the order: opens one when it needs
+   * delivery, marks it packed, calls it off when the order is cancelled,
+   * refunded or no longer going to an address. Safe to call any number of
+   * times, from any event. Returns the delivery, if there is one.
+   */
+  async syncForOrder(
+    companyId: string,
+    orderId: string,
+    actorId: string | null = null,
+  ) {
+    const [order] = await this.db
+      .select({
+        id: orders.id,
+        storeId: orders.storeId,
+        status: orders.status,
+        deliveryMethodType: orders.deliveryMethodType,
+        paidAt: orders.paidAt,
+        locationId: orders.originInventoryLocationId,
+      })
+      .from(orders)
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .limit(1)
+      .execute();
+    if (!order) return null;
+
+    const need = deliveryNeed(order);
+    const existing = await this.findByOrder(companyId, orderId);
+
+    if (!existing) {
+      if (need.kind !== 'open') return null;
+      if (!(await this.planAllows(companyId))) return null;
+      const now = new Date();
+      const [created] = await this.db
+        .insert(orderDeliveries)
+        .values({
+          companyId,
+          storeId: order.storeId,
+          orderId,
+          locationId: order.locationId ?? null,
+          status: need.packed ? 'ready' : 'waiting',
+          packedAt: need.packed ? now : null,
+        })
+        .onConflictDoNothing({ target: orderDeliveries.orderId })
+        .returning()
+        .execute();
+      // Someone else made it first.
+      if (!created) return this.findByOrder(companyId, orderId);
+
+      await this.event(companyId, orderId, 'delivery_created', actorId, {
+        message: need.packed
+          ? 'Ready for delivery'
+          : 'Needs delivery: waiting to be packed',
+        deliveryId: created.id,
+      });
+      void this.alertNew(created.id, actorId);
+      return created;
+    }
+
+    if (need.kind === 'cancel') {
+      if (!isOpen(existing.status)) return existing;
+      const [cancelled] = await this.db
+        .update(orderDeliveries)
+        .set({
+          status: 'cancelled',
+          codeHash: null,
+          updatedAt: new Date(),
+        })
+        .where(this.isAt(existing.id, OPEN_STATUSES))
+        .returning()
+        .execute();
+      if (!cancelled) return this.findByOrder(companyId, orderId);
+      await this.event(companyId, orderId, 'delivery_cancelled', actorId, {
+        message:
+          order.deliveryMethodType !== 'shipping'
+            ? 'Delivery called off: the order is no longer for delivery'
+            : 'Delivery called off: the order was cancelled',
+        deliveryId: existing.id,
+      });
+      if (existing.assignedUserId && existing.assignedUserId !== actorId) {
+        this.notify(
+          companyId,
+          [existing.assignedUserId],
+          existing.storeId,
+          'delivery_cancelled',
+          `Delivery ${await this.orderNumber(orderId)} called off`,
+          existing.status === 'out'
+            ? 'The order was changed while you had it. Bring it back.'
+            : "The order was changed, so there's nothing to deliver.",
+          existing,
+        );
+      }
+      return cancelled;
+    }
+
+    if (need.kind !== 'open') return existing;
+
+    // Called off earlier (say changed to Pickup), now for delivery again.
+    if (existing.status === 'cancelled') {
+      if (!(await this.planAllows(companyId))) return existing;
+      const [reopened] = await this.db
+        .update(orderDeliveries)
+        .set({
+          status: need.packed ? 'ready' : 'waiting',
+          packedAt: need.packed ? new Date() : null,
+          locationId: order.locationId ?? null,
+          assignedUserId: null,
+          claimedAt: null,
+          outAt: null,
+          codeHash: null,
+          codeAttempts: 0,
+          codeSentAt: null,
+          updatedAt: new Date(),
+        })
+        .where(this.isAt(existing.id, ['cancelled']))
+        .returning()
+        .execute();
+      if (!reopened) return this.findByOrder(companyId, orderId);
+      await this.event(companyId, orderId, 'delivery_created', actorId, {
+        message: 'Needs delivery again',
+        deliveryId: existing.id,
+      });
+      void this.alertNew(existing.id, actorId);
+      return reopened;
+    }
+
+    const patch: Partial<typeof orderDeliveries.$inferInsert> = {};
+    if (need.packed && existing.status === 'waiting') {
+      patch.status = 'ready';
+      patch.packedAt = new Date();
+    }
+    // Dispatch cancelled: back to waiting until it's packed again.
+    if (!need.packed && existing.status === 'ready' && existing.packedAt) {
+      patch.status = 'waiting';
+      patch.packedAt = null;
+    }
+    // Not taken out yet, and the order now leaves from somewhere else.
+    if (
+      (existing.status === 'waiting' || existing.status === 'ready') &&
+      (order.locationId ?? null) !== (existing.locationId ?? null)
+    ) {
+      patch.locationId = order.locationId ?? null;
+    }
+    if (!Object.keys(patch).length) return existing;
+
+    const [updated] = await this.db
+      .update(orderDeliveries)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(this.isAt(existing.id, [existing.status]))
+      .returning()
+      .execute();
+    if (!updated) return this.findByOrder(companyId, orderId);
+
+    if (patch.status === 'ready') {
+      await this.event(companyId, orderId, 'delivery_ready', actorId, {
+        message: 'Packed and ready for delivery',
+        deliveryId: existing.id,
+      });
+      void this.alertReady(updated, actorId);
+    }
+    return updated;
+  }
+
+  /**
+   * A manager opens a delivery by hand, for an order that needs one but
+   * has none: orders from before deliveries, or paid in a way that didn't
+   * say so.
+   */
+  async start(actor: DeliveryActor, orderId: string) {
+    const delivery = await this.syncForOrder(
+      actor.companyId,
+      orderId,
+      actor.id,
+    );
+    if (!delivery || !isOpen(delivery.status)) {
+      throw new BadRequestException(
+        'This order doesn’t need delivery: it has to be for Delivery, and paid or sent for dispatch.',
+      );
+    }
+    return this.get(actor, delivery.id);
+  }
+
+  /**
+   * Sent for dispatch. A delivery that opens now has already told people
+   * it needs delivery; one that was open tells the Logistics Officers (and
+   * its rider) that it's being packed.
+   */
+  async onDispatchRequested(
+    companyId: string,
+    orderId: string,
+    actorId: string | null,
+  ) {
+    const before = await this.findByOrder(companyId, orderId);
+    const d = await this.syncForOrder(companyId, orderId, actorId);
+    if (!d || !before || !isOpen(before.status) || !isOpen(d.status)) return;
+    void this.alertDispatch(d, actorId);
+  }
+
+  // ───────────────────────────────────────────────────────────────────
+  // Reading
+  // ───────────────────────────────────────────────────────────────────
+
+  /**
+   * The Deliveries page. new: open and nobody has it. mine: yours.
+   * riders (managers): open and someone has it. done: delivered or called
+   * off in the last 30 days, yours unless you manage deliveries.
+   */
+  async list(
+    actor: DeliveryActor,
+    opts: { tab: DeliveryTab; storeId?: string; riderId?: string },
+  ) {
+    const manager = can(actor, 'deliveries.manage');
+    const scope = this.visibleTo(actor);
+    const base = and(
+      eq(orderDeliveries.companyId, actor.companyId),
+      opts.storeId ? eq(orderDeliveries.storeId, opts.storeId) : undefined,
+      scope,
+    );
+
+    const open = inArray(orderDeliveries.status, OPEN_STATUSES);
+    const since = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+    const tabWhere: Record<DeliveryTab, SQL | undefined> = {
+      new: and(open, isNull(orderDeliveries.assignedUserId)),
+      mine: and(open, eq(orderDeliveries.assignedUserId, actor.id)),
+      riders: and(
+        open,
+        sql`${orderDeliveries.assignedUserId} is not null`,
+        opts.riderId
+          ? eq(orderDeliveries.assignedUserId, opts.riderId)
+          : undefined,
+      ),
+      done: and(
+        inArray(orderDeliveries.status, ['delivered', 'cancelled']),
+        gte(orderDeliveries.updatedAt, since),
+        manager
+          ? opts.riderId
+            ? eq(orderDeliveries.assignedUserId, opts.riderId)
+            : undefined
+          : or(
+              eq(orderDeliveries.assignedUserId, actor.id),
+              eq(orderDeliveries.deliveredByUserId, actor.id),
+            ),
+      ),
+    };
+    const tab: DeliveryTab =
+      opts.tab === 'riders' && !manager ? 'mine' : opts.tab;
+
+    const rows = await this.db
+      .select({
+        delivery: orderDeliveries,
+        orderNumber: orders.orderNumber,
+        orderStatus: orders.status,
+        paidAt: orders.paidAt,
+        shippingAddress: orders.shippingAddress,
+        locationName: inventoryLocations.name,
+        riderFirstName: riders.firstName,
+        riderLastName: riders.lastName,
+        itemCount: sql<number>`(
+          coalesce((select sum(oi.quantity) from order_items oi where oi.order_id = ${orderDeliveries.orderId}), 0)
+          + coalesce((select sum(oc.quantity) from order_custom_items oc where oc.order_id = ${orderDeliveries.orderId}), 0)
+        )`,
+      })
+      .from(orderDeliveries)
+      .innerJoin(orders, eq(orders.id, orderDeliveries.orderId))
+      .leftJoin(
+        inventoryLocations,
+        eq(inventoryLocations.id, orderDeliveries.locationId),
+      )
+      .leftJoin(riders, eq(riders.id, orderDeliveries.assignedUserId))
+      .where(and(base, tabWhere[tab]))
+      .orderBy(
+        tab === 'done'
+          ? desc(orderDeliveries.updatedAt)
+          : asc(orderDeliveries.createdAt),
+      )
+      .limit(tab === 'done' ? 100 : 200)
+      .execute();
+
+    const counts = await this.db
+      .select({
+        new: sql<number>`count(*) filter (where ${tabWhere.new})`,
+        mine: sql<number>`count(*) filter (where ${tabWhere.mine})`,
+        riders: sql<number>`count(*) filter (where ${and(open, sql`${orderDeliveries.assignedUserId} is not null`)})`,
+      })
+      .from(orderDeliveries)
+      .where(base)
+      .execute()
+      .then((r) => r[0]);
+
+    return {
+      tab,
+      counts: {
+        new: Number(counts?.new ?? 0),
+        mine: Number(counts?.mine ?? 0),
+        riders: manager ? Number(counts?.riders ?? 0) : null,
+      },
+      items: rows.map((r) => ({
+        id: r.delivery.id,
+        orderId: r.delivery.orderId,
+        orderNumber: r.orderNumber,
+        status: r.delivery.status,
+        packed: !!r.delivery.packedAt,
+        paid: !!r.paidAt,
+        area: areaOf(r.shippingAddress),
+        itemCount: Number(r.itemCount ?? 0),
+        locationName: r.locationName ?? null,
+        rider: r.delivery.assignedUserId
+          ? {
+              id: r.delivery.assignedUserId,
+              name: nameOf({
+                firstName: r.riderFirstName,
+                lastName: r.riderLastName,
+              }),
+            }
+          : null,
+        isMine: r.delivery.assignedUserId === actor.id,
+        failedReason: r.delivery.failedReason ?? null,
+        failedCount: r.delivery.failedCount,
+        verifiedBy: r.delivery.verifiedBy ?? null,
+        flagged: !!r.delivery.flaggedAt && !r.delivery.reviewedAt,
+        createdAt: r.delivery.createdAt,
+        outAt: r.delivery.outAt,
+        deliveredAt: r.delivery.deliveredAt,
+        updatedAt: r.delivery.updatedAt,
+      })),
+    };
+  }
+
+  /**
+   * One delivery, with what a rider needs: the items (no prices), the
+   * customer's name, phone and address, and whether it's paid.
+   */
+  async get(actor: DeliveryActor, deliveryId: string) {
+    const d = await this.loadVisible(actor, deliveryId);
+    const companyId = actor.companyId;
+
+    const [row] = await this.db
+      .select({
+        orderNumber: orders.orderNumber,
+        orderStatus: orders.status,
+        paidAt: orders.paidAt,
+        shippingAddress: orders.shippingAddress,
+        shippingMethodLabel: orders.shippingMethodLabel,
+        customerName: customers.displayName,
+        customerPhone: customers.phone,
+        locationName: inventoryLocations.name,
+        storeName: stores.name,
+        riderFirstName: riders.firstName,
+        riderLastName: riders.lastName,
+      })
+      .from(orders)
+      .leftJoin(
+        customers,
+        and(
+          eq(customers.companyId, companyId),
+          eq(customers.id, orders.customerId),
+        ),
+      )
+      .leftJoin(
+        inventoryLocations,
+        eq(inventoryLocations.id, d.locationId as any),
+      )
+      .leftJoin(stores, eq(stores.id, orders.storeId))
+      .leftJoin(riders, eq(riders.id, d.assignedUserId as any))
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, d.orderId)))
+      .limit(1)
+      .execute();
+    if (!row) throw new NotFoundException('Delivery not found');
+
+    const address = (row.shippingAddress ?? {}) as Record<string, any>;
+    const [items, history, proofPhotoUrl] = await Promise.all([
+      this.itemsOf(companyId, d.orderId),
+      this.history(companyId, d.orderId, d.id),
+      d.proofPhotoKey
+        ? this.aws.getSignedUrl(d.proofPhotoKey, 600).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    const isMine = d.assignedUserId === actor.id;
+    const manager = can(actor, 'deliveries.manage');
+
+    return {
+      id: d.id,
+      orderId: d.orderId,
+      orderNumber: row.orderNumber,
+      storeId: d.storeId,
+      storeName: row.storeName ?? null,
+      status: d.status,
+      packed: !!d.packedAt,
+      packedAt: d.packedAt,
+      paid: !!row.paidAt,
+      locationId: d.locationId,
+      locationName: row.locationName ?? null,
+      rider: d.assignedUserId
+        ? {
+            id: d.assignedUserId,
+            name: nameOf({
+              firstName: row.riderFirstName,
+              lastName: row.riderLastName,
+            }),
+          }
+        : null,
+      isMine,
+      customer: {
+        name:
+          nameOf({
+            firstName: address.firstName,
+            lastName: address.lastName,
+          }) ??
+          row.customerName ??
+          null,
+        phone: address.phone || row.customerPhone || null,
+      },
+      address: {
+        line1: address.address1 ?? null,
+        line2: address.address2 ?? null,
+        city: address.city ?? null,
+        state: address.state ?? null,
+        country: address.country ?? null,
+        oneLine: addressLine(address),
+      },
+      area: areaOf(address),
+      methodLabel: row.shippingMethodLabel ?? null,
+      items,
+      claimedAt: d.claimedAt,
+      outAt: d.outAt,
+      deliveredAt: d.deliveredAt,
+      codeSentAt: d.codeSentAt,
+      codeTriesLeft: Math.max(0, MAX_CODE_ATTEMPTS - d.codeAttempts),
+      verifiedBy: d.verifiedBy ?? null,
+      receiverName: d.receiverName ?? null,
+      proofPhotoUrl,
+      flagged: !!d.flaggedAt && !d.reviewedAt,
+      reviewedAt: d.reviewedAt,
+      failedReason: d.failedReason ?? null,
+      failedReasonLabel: d.failedReason ? FAILED_REASONS[d.failedReason] : null,
+      failedAt: d.failedAt,
+      failedCount: d.failedCount,
+      note: d.note ?? null,
+      createdAt: d.createdAt,
+      updatedAt: d.updatedAt,
+      history,
+      can: {
+        claim:
+          can(actor, 'deliveries.take') &&
+          !d.assignedUserId &&
+          (d.status === 'waiting' || d.status === 'ready'),
+        release:
+          (isMine || manager) &&
+          !!d.assignedUserId &&
+          (d.status === 'waiting' || d.status === 'ready'),
+        goOut: isMine && d.status === 'ready',
+        finish: isMine && d.status === 'out',
+        resendCode: (isMine || manager) && d.status === 'out',
+        assign: manager && isOpen(d.status),
+        cancel: manager && isOpen(d.status),
+        review: manager && !!d.flaggedAt && !d.reviewedAt,
+      },
+    };
+  }
+
+  /** The order page's panel: the delivery, if the order has one. */
+  async getForOrder(actor: DeliveryActor, orderId: string) {
+    const d = await this.findByOrder(actor.companyId, orderId);
+    if (!d) return null;
+    return this.get(
+      {
+        ...actor,
+        permissions: [...(actor.permissions ?? []), ALL_LOCATIONS_PERMISSION],
+      },
+      d.id,
+    );
+  }
+
+  /** Who can be given this delivery: people who deliver from its location. */
+  async ridersFor(actor: DeliveryActor, deliveryId: string) {
+    const d = await this.loadVisible(actor, deliveryId);
+    const rows = await this.db.execute(sql`
+      select distinct u.id, u.first_name, u.last_name
+        from users u
+        join company_role_permissions crp on crp.company_role_id = u.company_role_id
+        join permissions p on p.id = crp.permission_id and p.key = 'deliveries.take'
+       where u.company_id = ${actor.companyId}
+         and u.is_active
+         and (
+           ${d.locationId}::uuid is null
+           or exists (select 1 from user_locations ul
+                       where ul.user_id = u.id and ul.location_id = ${d.locationId})
+           or exists (select 1 from company_role_permissions crp2
+                        join permissions p2 on p2.id = crp2.permission_id
+                       where crp2.company_role_id = u.company_role_id
+                         and p2.key = ${ALL_LOCATIONS_PERMISSION})
+         )
+       order by u.first_name, u.last_name`);
+    const list = ((rows as any).rows ?? rows) as {
+      id: string;
+      first_name: string | null;
+      last_name: string | null;
+    }[];
+    return list.map((r) => ({
+      id: r.id,
+      name: nameOf({ firstName: r.first_name, lastName: r.last_name }),
+    }));
+  }
+
+  // ───────────────────────────────────────────────────────────────────
+  // A rider's steps
+  // ───────────────────────────────────────────────────────────────────
+
+  /** "I'll take it". Allowed before it's packed. */
+  async claim(actor: DeliveryActor, deliveryId: string) {
+    const d = await this.loadVisible(actor, deliveryId);
+    if (d.assignedUserId === actor.id) return this.get(actor, deliveryId);
+    if (d.assignedUserId) {
+      throw new BadRequestException(
+        'Someone else has already taken this delivery.',
+      );
+    }
+    const [updated] = await this.db
+      .update(orderDeliveries)
+      .set({
+        assignedUserId: actor.id,
+        claimedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          this.isAt(d.id, ['waiting', 'ready']),
+          isNull(orderDeliveries.assignedUserId),
+        ),
+      )
+      .returning()
+      .execute();
+    if (!updated) {
+      throw new BadRequestException(
+        'Someone else has just taken this delivery.',
+      );
+    }
+    await this.event(actor.companyId, d.orderId, 'delivery_claimed', actor.id, {
+      message: `${nameOf(actor) ?? 'A rider'} took the delivery`,
+      deliveryId: d.id,
+    });
+    return this.get(actor, deliveryId);
+  }
+
+  /** Give it back to the queue, before going out. */
+  async release(actor: DeliveryActor, deliveryId: string) {
+    const d = await this.loadVisible(actor, deliveryId);
+    const manager = can(actor, 'deliveries.manage');
+    if (d.assignedUserId !== actor.id && !manager) {
+      throw new ForbiddenException('This delivery isn’t yours.');
+    }
+    const [updated] = await this.db
+      .update(orderDeliveries)
+      .set({ assignedUserId: null, claimedAt: null, updatedAt: new Date() })
+      .where(this.isAt(d.id, ['waiting', 'ready']))
+      .returning()
+      .execute();
+    if (!updated) {
+      throw new BadRequestException(
+        'It’s already out, so it can’t go back to the queue.',
+      );
+    }
+    await this.event(
+      actor.companyId,
+      d.orderId,
+      'delivery_released',
+      actor.id,
+      {
+        message: 'Delivery put back in the queue',
+        deliveryId: d.id,
+      },
+    );
+    void this.alertNew(d.id, actor.id);
+    return this.get(actor, deliveryId);
+  }
+
+  /**
+   * Out for delivery: makes the customer's code and emails it to them.
+   * Needs the order packed. Without an email for the customer there's no
+   * code, and the rider uses the photo and name at the door.
+   */
+  async goOut(actor: DeliveryActor, deliveryId: string) {
+    const d = await this.loadVisible(actor, deliveryId);
+    if (d.assignedUserId !== actor.id) {
+      throw new ForbiddenException('Take the delivery first.');
+    }
+    if (d.status === 'waiting') {
+      throw new BadRequestException(
+        'It isn’t packed yet. Go once the warehouse has confirmed it.',
+      );
+    }
+
+    const code = newDeliveryCode();
+    const now = new Date();
+    const [updated] = await this.db
+      .update(orderDeliveries)
+      .set({
+        status: 'out',
+        outAt: now,
+        codeHash: hashDeliveryCode(d.id, code),
+        codeAttempts: 0,
+        codeSentAt: null,
+        failedReason: null,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          this.isAt(d.id, ['ready']),
+          eq(orderDeliveries.assignedUserId, actor.id),
+        ),
+      )
+      .returning()
+      .execute();
+    if (!updated) {
+      throw new BadRequestException(
+        'This delivery has changed. Refresh and try again.',
+      );
+    }
+
+    const sent = await this.sendCode(updated, code, actor);
+    await this.event(actor.companyId, d.orderId, 'delivery_out', actor.id, {
+      message:
+        sent === 'sent'
+          ? 'Out for delivery. Code sent to the customer'
+          : sent === 'no_email'
+            ? 'Out for delivery. No code sent: the customer has no email'
+            : 'Out for delivery. The code email didn’t send',
+      deliveryId: d.id,
+    });
+    return {
+      ...(await this.get(actor, deliveryId)),
+      codeSent: sent === 'sent',
+      codeProblem: sent === 'sent' ? null : sent,
+    };
+  }
+
+  /** A new code to the customer (the old one stops working). */
+  async resendCode(actor: DeliveryActor, deliveryId: string) {
+    const d = await this.loadVisible(actor, deliveryId);
+    const manager = can(actor, 'deliveries.manage');
+    if (d.assignedUserId !== actor.id && !manager) {
+      throw new ForbiddenException('This delivery isn’t yours.');
+    }
+    if (d.status !== 'out') {
+      throw new BadRequestException(
+        'There’s a code only while it’s out for delivery.',
+      );
+    }
+    if (
+      !manager &&
+      d.codeSentAt &&
+      Date.now() - new Date(d.codeSentAt).getTime() < RESEND_GAP_MS
+    ) {
+      throw new BadRequestException(
+        'The code was just sent. Give it a minute.',
+      );
+    }
+
+    const code = newDeliveryCode();
+    const [updated] = await this.db
+      .update(orderDeliveries)
+      .set({
+        codeHash: hashDeliveryCode(d.id, code),
+        // A manager's resend also unlocks code entry; a rider's doesn't,
+        // so resending can't be used to keep guessing.
+        ...(manager ? { codeAttempts: 0 } : {}),
+        updatedAt: new Date(),
+      })
+      .where(this.isAt(d.id, ['out']))
+      .returning()
+      .execute();
+    if (!updated) {
+      throw new BadRequestException(
+        'This delivery has changed. Refresh and try again.',
+      );
+    }
+
+    const rider = d.assignedUserId
+      ? await this.userName(d.assignedUserId)
+      : null;
+    const sent = await this.sendCode(updated, code, rider ?? actor);
+    if (sent === 'no_email') {
+      throw new BadRequestException(
+        'The customer has no email address, so there’s no code to send. Use the photo and their name instead.',
+      );
+    }
+    if (sent === 'failed') {
+      throw new BadRequestException(
+        'The code didn’t send. Try again in a minute, or use the photo and their name.',
+      );
+    }
+    await this.event(
+      actor.companyId,
+      d.orderId,
+      'delivery_code_resent',
+      actor.id,
+      {
+        message: 'Delivery code sent to the customer again',
+        deliveryId: d.id,
+      },
+    );
+    return {
+      ...(await this.get(actor, deliveryId)),
+      codeSent: true,
+      codeProblem: null,
+    };
+  }
+
+  /** Delivered, with the customer's code. */
+  async deliverWithCode(
+    actor: DeliveryActor,
+    deliveryId: string,
+    code: string,
+  ) {
+    const d = await this.loadVisible(actor, deliveryId);
+    this.assertHoldingOut(actor, d);
+    if (d.codeAttempts >= MAX_CODE_ATTEMPTS) {
+      throw new BadRequestException(
+        'Too many wrong codes. Use “Customer doesn’t have the code” instead.',
+      );
+    }
+
+    if (!deliveryCodeMatches(d.id, code, d.codeHash)) {
+      const [bumped] = await this.db
+        .update(orderDeliveries)
+        .set({
+          codeAttempts: sql`${orderDeliveries.codeAttempts} + 1`,
+          updatedAt: new Date(),
+        })
+        .where(this.isAt(d.id, ['out']))
+        .returning({ attempts: orderDeliveries.codeAttempts })
+        .execute();
+      const left = Math.max(
+        0,
+        MAX_CODE_ATTEMPTS - (bumped?.attempts ?? MAX_CODE_ATTEMPTS),
+      );
+      await this.event(
+        actor.companyId,
+        d.orderId,
+        'delivery_code_wrong',
+        actor.id,
+        {
+          message: `Wrong delivery code entered (${left} ${left === 1 ? 'try' : 'tries'} left)`,
+          deliveryId: d.id,
+        },
+      );
+      throw new BadRequestException(
+        left > 0
+          ? `That code isn’t right. ${left} ${left === 1 ? 'try' : 'tries'} left.`
+          : 'That code isn’t right, and that was the last try. Use “Customer doesn’t have the code” instead.',
+      );
+    }
+
+    return this.markDelivered(actor, d, { verifiedBy: 'code' });
+  }
+
+  /**
+   * Delivered without the code: a photo and who took it in. Flagged for a
+   * manager to look at.
+   */
+  async deliverWithoutCode(
+    actor: DeliveryActor,
+    deliveryId: string,
+    input: { receiverName: string; photoKey: string },
+  ) {
+    const d = await this.loadVisible(actor, deliveryId);
+    this.assertHoldingOut(actor, d);
+    const receiverName = (input.receiverName ?? '').trim();
+    if (!receiverName) {
+      throw new BadRequestException('Add the name of the person who took it.');
+    }
+    if (!input.photoKey?.startsWith(this.proofPrefix(actor.companyId, d.id))) {
+      throw new BadRequestException('Add a photo of the delivery.');
+    }
+    // The photo is the proof, so it must really be there.
+    const uploaded = await this.aws
+      .assertObjectExists(input.photoKey)
+      .catch(() => false);
+    if (!uploaded) {
+      throw new BadRequestException(
+        'The photo didn’t finish uploading. Take it again.',
+      );
+    }
+    return this.markDelivered(actor, d, {
+      verifiedBy: 'fallback',
+      receiverName: receiverName.slice(0, 120),
+      photoKey: input.photoKey,
+    });
+  }
+
+  /** Where the proof photo goes: a presigned PUT, private. */
+  async proofUploadUrl(
+    actor: DeliveryActor,
+    deliveryId: string,
+    file: { fileName?: string; contentType?: string },
+  ) {
+    const d = await this.loadVisible(actor, deliveryId);
+    this.assertHoldingOut(actor, d);
+    const contentType = file.contentType ?? '';
+    if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(contentType)) {
+      throw new BadRequestException(
+        'The photo must be a JPEG, PNG, WebP or HEIC image.',
+      );
+    }
+    const safeName = (file.fileName ?? 'photo')
+      .replace(/[^a-zA-Z0-9._-]/g, '-')
+      .slice(-60);
+    return this.aws.createPresignedPutUrl({
+      key: `${this.proofPrefix(actor.companyId, d.id)}${Date.now()}-${safeName}`,
+      contentType,
+      publicRead: false,
+    });
+  }
+
+  /** Couldn't deliver: back in the queue for anyone to take. */
+  async fail(
+    actor: DeliveryActor,
+    deliveryId: string,
+    input: { reason: string; note?: string | null },
+  ) {
+    const d = await this.loadVisible(actor, deliveryId);
+    this.assertHoldingOut(actor, d);
+    if (!isFailedReason(input.reason)) {
+      throw new BadRequestException('Choose why it couldn’t be delivered.');
+    }
+    const note = input.note?.trim() || null;
+    if (input.reason === 'other' && !note) {
+      throw new BadRequestException('Say what happened.');
+    }
+
+    const now = new Date();
+    const [updated] = await this.db
+      .update(orderDeliveries)
+      .set({
+        status: 'ready',
+        assignedUserId: null,
+        claimedAt: null,
+        outAt: null,
+        codeHash: null,
+        codeAttempts: 0,
+        codeSentAt: null,
+        failedReason: input.reason as DeliveryFailedReason,
+        failedAt: now,
+        failedCount: sql`${orderDeliveries.failedCount} + 1`,
+        note: note ? note.slice(0, 500) : null,
+        updatedAt: now,
+      })
+      .where(this.isAt(d.id, ['out']))
+      .returning()
+      .execute();
+    if (!updated) {
+      throw new BadRequestException(
+        'This delivery has changed. Refresh and try again.',
+      );
+    }
+
+    const label = FAILED_REASONS[input.reason as DeliveryFailedReason];
+    await this.event(actor.companyId, d.orderId, 'delivery_failed', actor.id, {
+      message: `Couldn’t deliver: ${label}${note ? `. ${note}` : ''}`,
+      deliveryId: d.id,
+      reason: input.reason,
+    });
+
+    void (async () => {
+      const managers = await this.managersAt(
+        actor.companyId,
+        d.locationId,
+        actor.id,
+      );
+      this.notify(
+        actor.companyId,
+        managers,
+        d.storeId,
+        'delivery_failed',
+        `Couldn’t deliver ${await this.orderNumber(d.orderId)}`,
+        `${nameOf(actor) ?? 'The rider'}: ${label}${note ? `. ${note}` : ''}. It’s back in the queue.`,
+        d,
+      );
+    })().catch(() => undefined);
+
+    return this.get(actor, deliveryId);
+  }
+
+  // ───────────────────────────────────────────────────────────────────
+  // A manager's steps
+  // ───────────────────────────────────────────────────────────────────
+
+  /** Give it to a rider, or take it off them (riderId null). */
+  async assign(
+    actor: DeliveryActor,
+    deliveryId: string,
+    riderId: string | null,
+  ) {
+    this.assertManager(actor);
+    const d = await this.loadVisible(actor, deliveryId);
+    if (!isOpen(d.status)) {
+      throw new BadRequestException('This delivery is finished.');
+    }
+    if (riderId === d.assignedUserId) return this.get(actor, deliveryId);
+    if (d.status === 'out' && !riderId) {
+      throw new BadRequestException(
+        'It’s out with a rider. Give it to someone else, or wait for them to finish.',
+      );
+    }
+    if (riderId) {
+      const allowed = await this.ridersFor(actor, deliveryId);
+      if (!allowed.some((r) => r.id === riderId)) {
+        throw new BadRequestException(
+          'They can’t deliver from this location. Give them the Logistics Officer or Warehouse Staff role and the location first.',
+        );
+      }
+    }
+
+    const [updated] = await this.db
+      .update(orderDeliveries)
+      .set({
+        assignedUserId: riderId,
+        claimedAt: riderId ? new Date() : null,
+        updatedAt: new Date(),
+      })
+      .where(this.isAt(d.id, [d.status]))
+      .returning()
+      .execute();
+    if (!updated) {
+      throw new BadRequestException(
+        'This delivery has changed. Refresh and try again.',
+      );
+    }
+
+    const riderName = riderId ? await this.userName(riderId) : null;
+    await this.event(
+      actor.companyId,
+      d.orderId,
+      'delivery_assigned',
+      actor.id,
+      {
+        message: riderId
+          ? `Delivery given to ${nameOf(riderName ?? {}) ?? 'a rider'}`
+          : 'Delivery taken off the rider and put back in the queue',
+        deliveryId: d.id,
+        riderId,
+      },
+    );
+
+    if (riderId && riderId !== actor.id)
+      void this.alertAssigned(updated, actor);
+    if (d.assignedUserId && d.assignedUserId !== actor.id) {
+      this.notify(
+        actor.companyId,
+        [d.assignedUserId],
+        d.storeId,
+        'delivery_assigned',
+        `Delivery ${await this.orderNumber(d.orderId)} moved`,
+        `${nameOf(actor) ?? 'A manager'} gave it to ${riderId ? (nameOf(riderName ?? {}) ?? 'someone else') : 'the queue'}.`,
+        d,
+      );
+    }
+    if (!riderId) void this.alertNew(d.id, actor.id);
+    return this.get(actor, deliveryId);
+  }
+
+  /** Call it off. The order stays as it is. */
+  async cancel(actor: DeliveryActor, deliveryId: string, note?: string | null) {
+    this.assertManager(actor);
+    const d = await this.loadVisible(actor, deliveryId);
+    const [updated] = await this.db
+      .update(orderDeliveries)
+      .set({
+        status: 'cancelled',
+        codeHash: null,
+        note: note?.trim() ? note.trim().slice(0, 500) : d.note,
+        updatedAt: new Date(),
+      })
+      .where(this.isAt(d.id, OPEN_STATUSES))
+      .returning()
+      .execute();
+    if (!updated) {
+      throw new BadRequestException('This delivery is already finished.');
+    }
+    await this.event(
+      actor.companyId,
+      d.orderId,
+      'delivery_cancelled',
+      actor.id,
+      {
+        message: `Delivery cancelled${note?.trim() ? `: ${note.trim()}` : ''}`,
+        deliveryId: d.id,
+      },
+    );
+    if (d.assignedUserId && d.assignedUserId !== actor.id) {
+      this.notify(
+        actor.companyId,
+        [d.assignedUserId],
+        d.storeId,
+        'delivery_cancelled',
+        `Delivery ${await this.orderNumber(d.orderId)} cancelled`,
+        d.status === 'out'
+          ? `${nameOf(actor) ?? 'A manager'} cancelled it while you had it. Bring it back.`
+          : `${nameOf(actor) ?? 'A manager'} cancelled it.`,
+        d,
+      );
+    }
+    return this.get(actor, deliveryId);
+  }
+
+  /** A manager has looked at a delivery made without the code. */
+  async review(actor: DeliveryActor, deliveryId: string) {
+    this.assertManager(actor);
+    const d = await this.loadVisible(actor, deliveryId);
+    if (!d.flaggedAt) return this.get(actor, deliveryId);
+    await this.db
+      .update(orderDeliveries)
+      .set({ reviewedAt: new Date(), updatedAt: new Date() })
+      .where(
+        and(eq(orderDeliveries.id, d.id), isNull(orderDeliveries.reviewedAt)),
+      )
+      .execute();
+    await this.event(
+      actor.companyId,
+      d.orderId,
+      'delivery_reviewed',
+      actor.id,
+      {
+        message: 'Delivery without code checked',
+        deliveryId: d.id,
+      },
+    );
+    return this.get(actor, deliveryId);
+  }
+
+  // ───────────────────────────────────────────────────────────────────
+  // Inside
+  // ───────────────────────────────────────────────────────────────────
+
+  private async markDelivered(
+    actor: DeliveryActor,
+    d: typeof orderDeliveries.$inferSelect,
+    how:
+      | { verifiedBy: 'code' }
+      | { verifiedBy: 'fallback'; receiverName: string; photoKey: string },
+  ) {
+    const now = new Date();
+    const result = await this.db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(orderDeliveries)
+        .set({
+          status: 'delivered',
+          deliveredAt: now,
+          deliveredByUserId: actor.id,
+          verifiedBy: how.verifiedBy,
+          codeHash: null,
+          receiverName: how.verifiedBy === 'fallback' ? how.receiverName : null,
+          proofPhotoKey: how.verifiedBy === 'fallback' ? how.photoKey : null,
+          flaggedAt: how.verifiedBy === 'fallback' ? now : null,
+          failedReason: null,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            this.isAt(d.id, ['out']),
+            eq(orderDeliveries.assignedUserId, actor.id),
+          ),
+        )
+        .returning()
+        .execute();
+      if (!updated) return null;
+
+      await tx.insert(orderEvents).values({
+        companyId: actor.companyId,
+        orderId: d.orderId,
+        type: 'delivery_delivered',
+        actorUserId: actor.id,
+        message:
+          how.verifiedBy === 'code'
+            ? 'Delivered. Customer’s code checked'
+            : `Delivered without the code. Received by ${how.receiverName}, photo taken`,
+        meta: { deliveryId: d.id, verifiedBy: how.verifiedBy },
+      });
+
+      // Delivered closes the order.
+      const [order] = await tx
+        .select({ status: orders.status })
+        .from(orders)
+        .where(
+          and(eq(orders.companyId, actor.companyId), eq(orders.id, d.orderId)),
+        )
+        .for('update')
+        .execute();
+      if (
+        order &&
+        (order.status === 'fulfilled' || order.status === 'dispatched')
+      ) {
+        await tx
+          .update(orders)
+          .set({ status: 'completed', updatedAt: now })
+          .where(
+            and(
+              eq(orders.companyId, actor.companyId),
+              eq(orders.id, d.orderId),
+            ),
+          )
+          .execute();
+        await tx.insert(orderEvents).values({
+          companyId: actor.companyId,
+          orderId: d.orderId,
+          type: 'completed',
+          fromStatus: order.status,
+          toStatus: 'completed',
+          actorUserId: actor.id,
+          message: 'Order completed: delivered to the customer',
+        });
+      }
+      return updated;
+    });
+    if (!result) {
+      throw new BadRequestException(
+        'This delivery has changed. Refresh and try again.',
+      );
+    }
+
+    await this.cache.bumpCompanyVersion(actor.companyId);
+
+    void this.sendDeliveredEmail(result).catch((err) =>
+      this.logger.warn(`Delivered email failed: ${err?.message ?? err}`),
+    );
+    if (how.verifiedBy === 'fallback') {
+      void (async () => {
+        const managers = await this.managersAt(
+          actor.companyId,
+          d.locationId,
+          actor.id,
+        );
+        this.notify(
+          actor.companyId,
+          managers,
+          d.storeId,
+          'delivery_flagged',
+          `${await this.orderNumber(d.orderId)} delivered without the code`,
+          `${nameOf(actor) ?? 'The rider'} left it with ${how.receiverName} and took a photo. Check it on the delivery.`,
+          d,
+        );
+      })().catch(() => undefined);
+    }
+
+    return this.get(actor, d.id);
+  }
+
+  private assertHoldingOut(
+    actor: DeliveryActor,
+    d: typeof orderDeliveries.$inferSelect,
+  ) {
+    if (d.assignedUserId !== actor.id) {
+      throw new ForbiddenException('This delivery isn’t yours.');
+    }
+    if (d.status !== 'out') {
+      throw new BadRequestException('It isn’t out for delivery.');
+    }
+  }
+
+  private assertManager(actor: DeliveryActor) {
+    if (!can(actor, 'deliveries.manage')) {
+      throw new ForbiddenException('Only managers can do that.');
+    }
+  }
+
+  private proofPrefix(companyId: string, deliveryId: string) {
+    return `companies/${companyId}/deliveries/${deliveryId}/`;
+  }
+
+  /**
+   * Whether the company's plan has Deliveries, as PlanGuard decides for
+   * the page: a trial gets it, a lapsed plan doesn't. Orders on plans
+   * without it don't open deliveries, so nobody is alerted about a page
+   * they can't open.
+   */
+  private async planAllows(companyId: string) {
+    const sub = await this.subscriptions.getWithPlan(companyId);
+    if (!sub || !isSubscriptionUsable(sub)) return false;
+    if (sub.status === 'trialing') return true;
+    return planHasFeature(sub.plan?.name, 'deliveries');
+  }
+
+  /** The row at one of these statuses, for a guarded update. */
+  private isAt(id: string, statuses: DeliveryStatus[]) {
+    return and(
+      eq(orderDeliveries.id, id),
+      inArray(orderDeliveries.status, statuses),
+    );
+  }
+
+  /**
+   * Who sees which deliveries: locations.all (owners, managers) see all;
+   * others, Logistics Officers included, those leaving their locations,
+   * and any with no location yet.
+   */
+  private scopeFor(actor: DeliveryActor): SQL | undefined {
+    if (can(actor, ALL_LOCATIONS_PERMISSION)) return undefined;
+    return or(
+      isNull(orderDeliveries.locationId),
+      sql`${orderDeliveries.locationId} in (
+        select ul.location_id from user_locations ul
+         where ul.user_id = ${actor.id}
+      )`,
+    );
+  }
+
+  /** scopeFor, plus your own: a delivery stays yours if your locations change. */
+  private visibleTo(actor: DeliveryActor): SQL | undefined {
+    const scope = this.scopeFor(actor);
+    if (!scope) return undefined;
+    return or(eq(orderDeliveries.assignedUserId, actor.id), scope);
+  }
+
+  private async loadVisible(actor: DeliveryActor, deliveryId: string) {
+    const [d] = await this.db
+      .select()
+      .from(orderDeliveries)
+      .where(
+        and(
+          eq(orderDeliveries.companyId, actor.companyId),
+          eq(orderDeliveries.id, deliveryId),
+          this.visibleTo(actor),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!d) throw new NotFoundException('Delivery not found');
+    return d;
+  }
+
+  private async findByOrder(companyId: string, orderId: string) {
+    const [d] = await this.db
+      .select()
+      .from(orderDeliveries)
+      .where(
+        and(
+          eq(orderDeliveries.companyId, companyId),
+          eq(orderDeliveries.orderId, orderId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    return d ?? null;
+  }
+
+  /** What's in the parcel: photo, name, quantity. No prices. */
+  private async itemsOf(companyId: string, orderId: string) {
+    const [lines, custom] = await Promise.all([
+      this.db
+        .select({
+          id: orderItems.id,
+          name: orderItems.name,
+          sku: orderItems.sku,
+          quantity: orderItems.quantity,
+          metadata: orderItems.metadata,
+          itemType: orderItems.itemType,
+          imageUrl: sql<
+            string | null
+          >`coalesce(${productImages.url}, ${defaultImages.url})`,
+        })
+        .from(orderItems)
+        .leftJoin(
+          productVariants,
+          and(
+            eq(productVariants.companyId, companyId),
+            eq(productVariants.id, orderItems.variantId),
+          ),
+        )
+        .leftJoin(
+          productImages,
+          and(
+            eq(productImages.companyId, companyId),
+            eq(productImages.id, productVariants.imageId),
+          ),
+        )
+        .leftJoin(
+          products,
+          and(
+            eq(products.companyId, companyId),
+            eq(products.id, productVariants.productId),
+          ),
+        )
+        .leftJoin(
+          defaultImages,
+          and(
+            eq(defaultImages.companyId, companyId),
+            eq(defaultImages.id, products.defaultImageId),
+          ),
+        )
+        .where(
+          and(
+            eq(orderItems.companyId, companyId),
+            eq(orderItems.orderId, orderId),
+          ),
+        )
+        .orderBy(asc(orderItems.createdAt))
+        .execute(),
+      this.db
+        .select({
+          id: orderCustomItems.id,
+          name: orderCustomItems.name,
+          quantity: orderCustomItems.quantity,
+        })
+        .from(orderCustomItems)
+        .where(
+          and(
+            eq(orderCustomItems.companyId, companyId),
+            eq(orderCustomItems.orderId, orderId),
+          ),
+        )
+        .execute(),
+    ]);
+
+    return [
+      ...lines
+        .filter((l) => l.itemType !== 'service')
+        .map((l) => ({
+          id: l.id,
+          name: l.name,
+          detail: describeBundlePicks({ metadata: l.metadata }) || null,
+          sku: l.sku ?? null,
+          quantity: Number(l.quantity ?? 0),
+          imageUrl: l.imageUrl ?? null,
+        })),
+      // Custom lines that are a fee, not goods, aren't in the parcel; the
+      // rest (an ad-hoc item) are.
+      ...custom
+        .filter((c) => !/deliver|shipping|logistic/i.test(c.name ?? ''))
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          detail: null,
+          sku: null,
+          quantity: Number(c.quantity ?? 0),
+          imageUrl: null,
+        })),
+    ];
+  }
+
+  /** The delivery's steps from the order's audit trail. */
+  private async history(
+    companyId: string,
+    orderId: string,
+    deliveryId: string,
+  ) {
+    const rows = await this.db
+      .select({
+        id: orderEvents.id,
+        type: orderEvents.type,
+        message: orderEvents.message,
+        createdAt: orderEvents.createdAt,
+        actorFirstName: users.firstName,
+        actorLastName: users.lastName,
+      })
+      .from(orderEvents)
+      .leftJoin(users, eq(users.id, orderEvents.actorUserId))
+      .where(
+        and(
+          eq(orderEvents.companyId, companyId),
+          eq(orderEvents.orderId, orderId),
+          // Its own steps; the order's other events stay on the order.
+          sql`${orderEvents.meta}->>'deliveryId' = ${deliveryId}`,
+        ),
+      )
+      .orderBy(desc(orderEvents.createdAt))
+      .limit(50)
+      .execute();
+    return rows.map((r) => ({
+      id: r.id,
+      type: r.type,
+      message: r.message,
+      createdAt: r.createdAt,
+      actorName: nameOf({
+        firstName: r.actorFirstName,
+        lastName: r.actorLastName,
+      }),
+    }));
+  }
+
+  private async event(
+    companyId: string,
+    orderId: string,
+    type: string,
+    actorId: string | null,
+    meta: { message: string; deliveryId: string; [k: string]: unknown },
+  ) {
+    const { message, ...rest } = meta;
+    await this.db
+      .insert(orderEvents)
+      .values({
+        companyId,
+        orderId,
+        type,
+        actorUserId: actorId,
+        message,
+        meta: rest,
+      })
+      .execute()
+      .catch((err) =>
+        this.logger.warn(
+          `Delivery event ${type} not written: ${err?.message ?? err}`,
+        ),
+      );
+  }
+
+  private async orderNumber(orderId: string) {
+    const [o] = await this.db
+      .select({ n: orders.orderNumber })
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .limit(1)
+      .execute();
+    return o?.n ?? 'an order';
+  }
+
+  private async userName(userId: string) {
+    const [u] = await this.db
+      .select({ firstName: users.firstName, lastName: users.lastName })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1)
+      .execute();
+    return u ?? null;
+  }
+
+  /** The customer's email: the checkout's, the customer's, the address's. */
+  private async customerContact(companyId: string, orderId: string) {
+    const [row] = await this.db
+      .select({
+        checkoutEmail: checkouts.email,
+        customerEmail: customers.billingEmail,
+        customerFirstName: customers.firstName,
+        address: orders.shippingAddress,
+        orderNumber: orders.orderNumber,
+        storeId: orders.storeId,
+        storeName: stores.name,
+      })
+      .from(orders)
+      .leftJoin(checkouts, eq(checkouts.id, orders.checkoutId))
+      .leftJoin(
+        customers,
+        and(
+          eq(customers.companyId, companyId),
+          eq(customers.id, orders.customerId),
+        ),
+      )
+      .leftJoin(stores, eq(stores.id, orders.storeId))
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .limit(1)
+      .execute();
+    if (!row) return null;
+    const address = (row.address ?? {}) as Record<string, any>;
+    const email =
+      row.checkoutEmail || row.customerEmail || address.email || null;
+    return {
+      email:
+        typeof email === 'string' && email.includes('@') ? email.trim() : null,
+      firstName: address.firstName || row.customerFirstName || null,
+      address,
+      orderNumber: row.orderNumber,
+      storeId: row.storeId,
+      storeName: row.storeName ?? undefined,
+    };
+  }
+
+  private async orderUrl(companyId: string, storeId: string, orderId: string) {
+    const store = await this.stores
+      .getPrimaryStoreUrl(companyId, storeId)
+      .catch(() => ({ url: null as string | null }));
+    return store.url
+      ? `${store.url.replace(/\/+$/, '')}/order/${orderId}`
+      : null;
+  }
+
+  /** Emails the code to the customer. */
+  private async sendCode(
+    d: typeof orderDeliveries.$inferSelect,
+    code: string,
+    rider: { firstName?: string | null },
+  ): Promise<'sent' | 'no_email' | 'failed'> {
+    try {
+      const c = await this.customerContact(d.companyId, d.orderId);
+      if (!c?.email) return 'no_email';
+      const [items, orderUrl] = await Promise.all([
+        this.itemsOf(d.companyId, d.orderId),
+        this.orderUrl(d.companyId, c.storeId, d.orderId),
+      ]);
+      await this.emails.sendOutForDelivery(
+        { companyId: d.companyId, storeId: c.storeId, toEmail: c.email },
+        {
+          orderNumber: c.orderNumber,
+          storeName: c.storeName,
+          customerName: c.firstName,
+          riderName: rider.firstName ?? null,
+          code,
+          address: addressLine(c.address),
+          items: items.map((i) => ({
+            name: i.name,
+            variant: i.detail,
+            quantity: i.quantity,
+            imageUrl: i.imageUrl,
+          })),
+          orderUrl,
+        },
+      );
+      await this.db
+        .update(orderDeliveries)
+        .set({ codeSentAt: new Date() })
+        .where(eq(orderDeliveries.id, d.id))
+        .execute();
+      return 'sent';
+    } catch (err: any) {
+      this.logger.warn(`Delivery code email failed: ${err?.message ?? err}`);
+      return 'failed';
+    }
+  }
+
+  private async sendDeliveredEmail(d: typeof orderDeliveries.$inferSelect) {
+    const c = await this.customerContact(d.companyId, d.orderId);
+    if (!c?.email) return;
+    const [items, orderUrl] = await Promise.all([
+      this.itemsOf(d.companyId, d.orderId),
+      this.orderUrl(d.companyId, c.storeId, d.orderId),
+    ]);
+    await this.emails.sendDelivered(
+      { companyId: d.companyId, storeId: c.storeId, toEmail: c.email },
+      {
+        orderNumber: c.orderNumber,
+        storeName: c.storeName,
+        customerName: c.firstName,
+        deliveredAt: (d.deliveredAt ?? new Date()).toISOString(),
+        receiverName: d.verifiedBy === 'fallback' ? d.receiverName : null,
+        items: items.map((i) => ({
+          name: i.name,
+          variant: i.detail,
+          quantity: i.quantity,
+          imageUrl: i.imageUrl,
+        })),
+        orderUrl,
+      },
+    );
+  }
+
+  // ── Who hears about it ─────────────────────────────────────────────
+
+  /**
+   * People who deliver from a location (user_locations) and whose role
+   * can take deliveries; not the person who did the step. No location:
+   * everyone in the company who delivers and isn't a manager.
+   */
+  private async ridersAt(
+    companyId: string,
+    locationId: string | null,
+    actorId: string | null,
+  ): Promise<string[]> {
+    const rows = await this.db.execute(sql`
+      select distinct u.id
+        from users u
+        join company_role_permissions crp on crp.company_role_id = u.company_role_id
+        join permissions p on p.id = crp.permission_id and p.key = 'deliveries.take'
+       where u.company_id = ${companyId}
+         and u.is_active
+         and u.id is distinct from ${actorId}::uuid
+         and (
+           (${locationId}::uuid is not null and exists (
+              select 1 from user_locations ul
+               where ul.user_id = u.id and ul.location_id = ${locationId}))
+           or (${locationId}::uuid is null and not exists (
+              select 1 from company_role_permissions crp2
+                join permissions p2 on p2.id = crp2.permission_id
+               where crp2.company_role_id = u.company_role_id
+                 and p2.key = 'deliveries.manage'))
+         )`);
+    const list = ((rows as any).rows ?? rows) as { id: string }[];
+    return list.map((r) => r.id);
+  }
+
+  /** People who manage deliveries at the location, or everywhere. */
+  private async managersAt(
+    companyId: string,
+    locationId: string | null,
+    actorId: string | null,
+  ): Promise<string[]> {
+    const rows = await this.db.execute(sql`
+      select distinct u.id
+        from users u
+        join company_role_permissions crp on crp.company_role_id = u.company_role_id
+        join permissions p on p.id = crp.permission_id and p.key = 'deliveries.manage'
+       where u.company_id = ${companyId}
+         and u.is_active
+         and u.id is distinct from ${actorId}::uuid
+         and (
+           ${locationId}::uuid is null
+           or exists (select 1 from user_locations ul
+                       where ul.user_id = u.id and ul.location_id = ${locationId})
+           or exists (select 1 from company_role_permissions crp2
+                        join permissions p2 on p2.id = crp2.permission_id
+                       where crp2.company_role_id = u.company_role_id
+                         and p2.key = ${ALL_LOCATIONS_PERMISSION})
+         )`);
+    const list = ((rows as any).rows ?? rows) as { id: string }[];
+    return list.map((r) => r.id);
+  }
+
+  /**
+   * Logistics Officers who look after the location: they hear about every
+   * delivery there, whoever takes it. No location: all of them.
+   */
+  private async logisticsAt(
+    companyId: string,
+    locationId: string | null,
+    actorId: string | null,
+  ): Promise<string[]> {
+    const rows = await this.db.execute(sql`
+      select distinct u.id
+        from users u
+        join company_roles r on r.id = u.company_role_id
+                            and r.company_id = u.company_id
+                            and r.name = ${LOGISTICS_ROLE}
+       where u.company_id = ${companyId}
+         and u.is_active
+         and u.id is distinct from ${actorId}::uuid
+         and (
+           ${locationId}::uuid is null
+           or exists (select 1 from user_locations ul
+                       where ul.user_id = u.id and ul.location_id = ${locationId})
+         )`);
+    const list = ((rows as any).rows ?? rows) as { id: string }[];
+    return list.map((r) => r.id);
+  }
+
+  private notify(
+    companyId: string,
+    userIds: string[],
+    storeId: string | null,
+    type: NotificationType,
+    title: string,
+    body: string,
+    d: { id: string; orderId: string },
+  ) {
+    for (const userId of new Set(userIds)) {
+      void this.notifications
+        .create({
+          companyId,
+          storeId,
+          userId,
+          type,
+          title,
+          body,
+          data: { deliveryId: d.id, orderId: d.orderId },
+          channel: 'both',
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  /** Facts for an alert: order number, area, items, packed. */
+  private async alertFacts(deliveryId: string) {
+    const [row] = await this.db
+      .select({
+        delivery: orderDeliveries,
+        orderNumber: orders.orderNumber,
+        address: orders.shippingAddress,
+        storeName: stores.name,
+        locationName: inventoryLocations.name,
+        itemCount: sql<number>`(
+          coalesce((select sum(oi.quantity) from order_items oi where oi.order_id = ${orderDeliveries.orderId}), 0)
+          + coalesce((select sum(oc.quantity) from order_custom_items oc where oc.order_id = ${orderDeliveries.orderId}), 0)
+        )`,
+      })
+      .from(orderDeliveries)
+      .innerJoin(orders, eq(orders.id, orderDeliveries.orderId))
+      .leftJoin(stores, eq(stores.id, orderDeliveries.storeId))
+      .leftJoin(
+        inventoryLocations,
+        eq(inventoryLocations.id, orderDeliveries.locationId),
+      )
+      .where(eq(orderDeliveries.id, deliveryId))
+      .limit(1)
+      .execute();
+    if (!row) return null;
+    return {
+      d: row.delivery,
+      orderNumber: row.orderNumber,
+      area: areaOf(row.address),
+      storeName: row.storeName ?? 'Your store',
+      locationName: row.locationName ?? null,
+      itemCount: Number(row.itemCount ?? 0),
+    };
+  }
+
+  private deliveryUrl(deliveryId: string) {
+    return `${process.env.CLIENT_DASHBOARD_URL ?? ''}/deliveries/${deliveryId}`;
+  }
+
+  /**
+   * An order needs delivery (paid, or sent for dispatch first): the riders
+   * and Logistics Officers at its location, bell and email.
+   */
+  private async alertNew(deliveryId: string, actorId: string | null) {
+    try {
+      const f = await this.alertFacts(deliveryId);
+      if (!f || f.d.assignedUserId || !isOpen(f.d.status)) return;
+      const [riders, logistics] = await Promise.all([
+        this.ridersAt(f.d.companyId, f.d.locationId, actorId),
+        this.logisticsAt(f.d.companyId, f.d.locationId, actorId),
+      ]);
+      const people = [...new Set([...riders, ...logistics])];
+      if (!people.length) return;
+      const items = `${f.itemCount} item${f.itemCount === 1 ? '' : 's'}`;
+      this.notify(
+        f.d.companyId,
+        people,
+        f.d.storeId,
+        'delivery_new',
+        `${f.orderNumber} needs delivery`,
+        `${items}${f.area ? ` to ${f.area}` : ''}. ${f.d.packedAt ? 'Packed and ready.' : 'Being packed.'}`,
+        f.d,
+      );
+      await this.emailPeople(f.d.companyId, people, {
+        kind: 'new',
+        storeName: f.storeName,
+        orderNumber: f.orderNumber,
+        area: f.area,
+        itemCount: f.itemCount,
+        packed: !!f.d.packedAt,
+        locationName: f.locationName,
+        deliveryUrl: this.deliveryUrl(f.d.id),
+      });
+    } catch (err: any) {
+      this.logger.warn(`Delivery alert failed: ${err?.message ?? err}`);
+    }
+  }
+
+  /**
+   * Packed: the rider who has it, or everyone who could take it, and the
+   * Logistics Officers. Bell only.
+   */
+  private async alertReady(
+    d: typeof orderDeliveries.$inferSelect,
+    actorId: string | null,
+  ) {
+    try {
+      const f = await this.alertFacts(d.id);
+      if (!f) return;
+      const logistics = await this.logisticsAt(
+        d.companyId,
+        d.locationId,
+        actorId,
+      );
+      if (d.assignedUserId) {
+        if (d.assignedUserId !== actorId) {
+          this.notify(
+            d.companyId,
+            [d.assignedUserId],
+            d.storeId,
+            'delivery_ready',
+            `${f.orderNumber} is packed`,
+            'It’s ready for you to take out.',
+            d,
+          );
+        }
+        const rider = await this.userName(d.assignedUserId);
+        this.notify(
+          d.companyId,
+          logistics.filter((id) => id !== d.assignedUserId),
+          d.storeId,
+          'delivery_ready',
+          `${f.orderNumber} is packed`,
+          `Ready to go${f.area ? ` to ${f.area}` : ''}. ${nameOf(rider ?? {}) ?? 'A rider'} has it.`,
+          d,
+        );
+        return;
+      }
+      const riders = await this.ridersAt(d.companyId, d.locationId, actorId);
+      this.notify(
+        d.companyId,
+        [...riders, ...logistics],
+        d.storeId,
+        'delivery_ready',
+        `${f.orderNumber} is packed`,
+        `Ready to go${f.area ? ` to ${f.area}` : ''}. Nobody has taken it yet.`,
+        d,
+      );
+    } catch (err: any) {
+      this.logger.warn(`Delivery ready alert failed: ${err?.message ?? err}`);
+    }
+  }
+
+  /**
+   * Sent for dispatch: the Logistics Officers at its location and the
+   * rider who has it, bell and email.
+   */
+  private async alertDispatch(
+    d: typeof orderDeliveries.$inferSelect,
+    actorId: string | null,
+  ) {
+    try {
+      const f = await this.alertFacts(d.id);
+      if (!f) return;
+      const logistics = await this.logisticsAt(
+        d.companyId,
+        d.locationId,
+        actorId,
+      );
+      const people = [
+        ...new Set([
+          ...logistics,
+          ...(d.assignedUserId && d.assignedUserId !== actorId
+            ? [d.assignedUserId]
+            : []),
+        ]),
+      ];
+      if (!people.length) return;
+      const rider = d.assignedUserId
+        ? nameOf((await this.userName(d.assignedUserId)) ?? {})
+        : null;
+      const items = `${f.itemCount} item${f.itemCount === 1 ? '' : 's'}`;
+      this.notify(
+        d.companyId,
+        people,
+        d.storeId,
+        'delivery_dispatch',
+        `${f.orderNumber} sent for dispatch`,
+        `${items}${f.area ? ` to ${f.area}` : ''} is being packed. ${rider ? `${rider} has it.` : 'Nobody has taken it yet.'}`,
+        d,
+      );
+      await this.emailPeople(d.companyId, people, {
+        kind: 'dispatch',
+        storeName: f.storeName,
+        orderNumber: f.orderNumber,
+        area: f.area,
+        itemCount: f.itemCount,
+        packed: false,
+        locationName: f.locationName,
+        riderName: rider,
+        deliveryUrl: this.deliveryUrl(d.id),
+      });
+    } catch (err: any) {
+      this.logger.warn(
+        `Delivery dispatch alert failed: ${err?.message ?? err}`,
+      );
+    }
+  }
+
+  /** A manager gave it to a rider: bell and email to them. */
+  private async alertAssigned(
+    d: typeof orderDeliveries.$inferSelect,
+    by: DeliveryActor,
+  ) {
+    try {
+      const f = await this.alertFacts(d.id);
+      if (!f || !d.assignedUserId) return;
+      const items = `${f.itemCount} item${f.itemCount === 1 ? '' : 's'}`;
+      this.notify(
+        d.companyId,
+        [d.assignedUserId],
+        d.storeId,
+        'delivery_assigned',
+        `${f.orderNumber} is yours to deliver`,
+        `${nameOf(by) ?? 'A manager'} gave it to you: ${items}${f.area ? ` to ${f.area}` : ''}.`,
+        d,
+      );
+      await this.emailPeople(d.companyId, [d.assignedUserId], {
+        kind: 'assigned',
+        storeName: f.storeName,
+        orderNumber: f.orderNumber,
+        area: f.area,
+        itemCount: f.itemCount,
+        packed: !!f.d.packedAt,
+        locationName: f.locationName,
+        assignedBy: nameOf(by),
+        deliveryUrl: this.deliveryUrl(d.id),
+      });
+    } catch (err: any) {
+      this.logger.warn(
+        `Delivery assigned alert failed: ${err?.message ?? err}`,
+      );
+    }
+  }
+
+  private async emailPeople(
+    companyId: string,
+    userIds: string[],
+    data: Parameters<DeliveryEmailsService['sendAlert']>[1],
+  ) {
+    if (!userIds.length) return;
+    const off = await this.prefs.emailOffUserIds(userIds, 'deliveries');
+    const to = userIds.filter((id) => !off.has(id));
+    if (!to.length) return;
+    const rows = await this.db
+      .select({ email: users.email })
+      .from(users)
+      .where(and(eq(users.companyId, companyId), inArray(users.id, to)))
+      .execute();
+    await this.emails.sendAlert(
+      rows.map((r) => r.email).filter((e): e is string => !!e),
+      data,
+    );
+  }
+}

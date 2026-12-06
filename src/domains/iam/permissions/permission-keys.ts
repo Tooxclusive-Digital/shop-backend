@@ -94,6 +94,11 @@ export const PermissionKeys = [
   'fulfillment.manage',
   'fulfillment.manage_returns',
 
+  // Deliveries by the company's own riders (docs/deliveries/plan.md)
+  'deliveries.read', // the queue and a delivery's detail, at your locations
+  'deliveries.take', // claim, out for delivery, delivered, couldn't deliver
+  'deliveries.manage', // assign, cancel, resend the code, every location
+
   // Customers
   'customers.read',
   'customers.create',

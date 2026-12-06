@@ -43,7 +43,11 @@ export class CampaignReportPdfService {
       );
     }
 
-    const [bounced, complained, topLinks] = await Promise.all([
+    // Opened and clicked count people, not events: one person opening
+    // three times is one open.
+    const [opened, clicked, bounced, complained, topLinks] = await Promise.all([
+      this.countEvents(campaignId, 'opened'),
+      this.countEvents(campaignId, 'clicked'),
       this.countEvents(campaignId, 'bounced'),
       this.countEvents(campaignId, 'complained'),
       this.topClickedLinks(campaignId),
@@ -78,10 +82,10 @@ export class CampaignReportPdfService {
       },
       stats: {
         sent,
-        opens: campaign.openCount ?? 0,
-        openRate: pct(campaign.openCount ?? 0),
-        clicks: campaign.clickCount ?? 0,
-        clickRate: pct(campaign.clickCount ?? 0),
+        opens: opened,
+        openRate: pct(opened),
+        clicks: clicked,
+        clickRate: pct(clicked),
         unsubscribed: campaign.unsubscribeCount ?? 0,
         unsubscribeRate: pct(campaign.unsubscribeCount ?? 0),
         bounced,
@@ -171,8 +175,8 @@ export class CampaignReportPdfService {
 
 <div style="display:flex; gap:12px; margin-bottom:16px;">
   ${statCard('Sent', String(data.stats.sent))}
-  ${statCard('Opens', String(data.stats.opens), `${data.stats.openRate}% open rate`)}
-  ${statCard('Clicks', String(data.stats.clicks), `${data.stats.clickRate}% click rate`)}
+  ${statCard('Opened', String(data.stats.opens), `${data.stats.openRate}% open rate`)}
+  ${statCard('Clicked', String(data.stats.clicks), `${data.stats.clickRate}% click rate`)}
 </div>
 <div style="display:flex; gap:12px; margin-bottom:32px;">
   ${statCard('Unsubscribed', String(data.stats.unsubscribed), `${data.stats.unsubscribeRate}%`)}

@@ -22,6 +22,8 @@ import { CampaignSendService } from 'src/domains/campaigns/services/campaign-sen
 import { CampaignAudienceService } from 'src/domains/campaigns/services/campaign-audience.service';
 import { CampaignReportPdfService } from 'src/domains/campaigns/services/campaign-report-pdf.service';
 import { CampaignReportCsvService } from 'src/domains/campaigns/services/campaign-report-csv.service';
+import { CampaignRenderService } from 'src/domains/campaigns/services/campaign-render.service';
+import { CampaignVideoStillService } from 'src/domains/campaigns/services/campaign-video-still.service';
 import {
   CreateCampaignDto,
   UpdateCampaignDto,
@@ -29,6 +31,8 @@ import {
   SendTestDto,
   ListCampaignsDto,
   AudienceCountDto,
+  PreviewCampaignDto,
+  VideoStillDto,
 } from './dto/campaign.dto';
 
 @Controller('campaigns')
@@ -41,6 +45,8 @@ export class CampaignsController extends BaseController {
     private readonly audienceService: CampaignAudienceService,
     private readonly reportPdfService: CampaignReportPdfService,
     private readonly reportCsvService: CampaignReportCsvService,
+    private readonly renderService: CampaignRenderService,
+    private readonly videoStillService: CampaignVideoStillService,
   ) {
     super();
   }
@@ -79,6 +85,40 @@ export class CampaignsController extends BaseController {
   @SetMetadata('permissions', ['campaigns.manage'])
   delete(@CurrentUser() user: User, @Param('id') id: string) {
     return this.campaignService.delete(user.companyId, id);
+  }
+
+  // ── Builder ─────────────────────────────────────────────────
+
+  /**
+   * The email as it will arrive, from unsaved content: the builder's
+   * Preview. Works before email settings exist; links are not tagged.
+   */
+  @Post('preview')
+  @SetMetadata('permissions', ['campaigns.manage'])
+  async preview(@CurrentUser() user: User, @Body() body: PreviewCampaignDto) {
+    const { html, missingProducts } = await this.renderService.render(
+      {
+        companyId: user.companyId,
+        storeId: body.storeId,
+        campaignId: null,
+        contentJson: body.contentJson,
+        subject: body.subject ?? null,
+        previewText: body.previewText ?? null,
+      },
+      false,
+    );
+    return { html, missingProducts };
+  }
+
+  /** A video block's still with a play button drawn on. */
+  @Post('video-still')
+  @SetMetadata('permissions', ['campaigns.manage'])
+  videoStill(@CurrentUser() user: User, @Body() body: VideoStillDto) {
+    return this.videoStillService.makeStill(
+      user.companyId,
+      body.storeId,
+      body.imageUrl,
+    );
   }
 
   // ── Scheduling ──────────────────────────────────────────────

@@ -2025,6 +2025,14 @@ export class QuoteService {
           discountTotalMinor: Math.round(discount * 100),
           shippingTotal: shipping.toFixed(2),
           shippingTotalMinor: Math.round(shipping * 100),
+          // A delivery fee means it's being delivered, as setting a fee on
+          // the order does. Otherwise it waited for someone to pick
+          // Delivery by hand, and never got a delivery.
+          ...(shipping > 0
+            ? {
+                deliveryMethodType: sql`coalesce(${orders.deliveryMethodType}, 'shipping')`,
+              }
+            : {}),
           updatedAt: new Date(),
         } as any)
         .where(and(eq(orders.companyId, companyId), eq(orders.id, order.id)))

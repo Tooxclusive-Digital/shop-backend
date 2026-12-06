@@ -40,6 +40,7 @@ import { FollowUpsDigestEmailService } from './email/services/follow-ups-digest.
 
 import { NotificationsService } from './in-app/notifications.service';
 import { ChatWaitingEmailService } from './email/services/chat-waiting.service';
+import { DeliveryEmailsService } from './email/services/delivery-emails.service';
 import { AssistantReviewEmailService } from './email/services/assistant-review-email.service';
 
 import { PushSenderService } from './push/push-sender.service';
@@ -81,6 +82,7 @@ const emailServices = [
   FollowUpsDigestEmailService,
   ChatWaitingEmailService,
   AssistantReviewEmailService,
+  DeliveryEmailsService,
 ];
 
 const inAppServices = [NotificationsService];

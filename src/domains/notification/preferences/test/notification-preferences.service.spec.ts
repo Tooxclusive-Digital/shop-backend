@@ -50,6 +50,7 @@ describe('NotificationPreferencesService', () => {
       expect(prefs.map((p) => p.category)).toEqual([
         'orders',
         'dispatch',
+        'deliveries',
         'bookings',
         'chats',
         'follow_ups',
@@ -69,6 +70,11 @@ describe('NotificationPreferencesService', () => {
         email: true,
         push: null,
       });
+      // Nor do deliveries, until the app has a Deliveries screen.
+      expect(prefs.find((p) => p.category === 'deliveries')).toMatchObject({
+        email: true,
+        push: null,
+      });
     });
 
     it('leaves out categories the company does not use', async () => {
@@ -78,7 +84,7 @@ describe('NotificationPreferencesService', () => {
       const prefs = await svc.getForUser(OWNER_A, { hide: ['follow_ups'] });
 
       expect(prefs.map((p) => p.category)).not.toContain('follow_ups');
-      expect(prefs).toHaveLength(6);
+      expect(prefs).toHaveLength(7);
     });
 
     it('uses a saved choice over the default', async () => {

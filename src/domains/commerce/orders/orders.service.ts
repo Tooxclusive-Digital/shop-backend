@@ -977,6 +977,13 @@ export class OrdersService {
 
     await this.cache.bumpCompanyVersion(companyId);
 
+    // Paid: an order going to an address now needs delivery.
+    this.events.emit('order.changed', {
+      companyId,
+      orderId,
+      actorId: user?.id ?? null,
+    });
+
     const shortfalls = (reinstated as { shortfalls?: unknown[] } | null)
       ?.shortfalls;
     if (shortfalls?.length) {
@@ -1597,6 +1604,11 @@ export class OrdersService {
     });
 
     await this.cache.bumpCompanyVersion(companyId);
+    this.events.emit('order.changed', {
+      companyId,
+      orderId,
+      actorId: user?.id ?? null,
+    });
 
     // ✅ notification
     this.notifications
@@ -1748,6 +1760,11 @@ export class OrdersService {
     });
 
     await this.cache.bumpCompanyVersion(companyId);
+    this.events.emit('order.changed', {
+      companyId,
+      orderId,
+      actorId: user?.id ?? null,
+    });
 
     this.notifications
       .create({
@@ -1850,7 +1867,7 @@ export class OrdersService {
     user?: User,
     ip?: string,
   ) {
-    return this.db.transaction(async (tx) => {
+    const result = await this.db.transaction(async (tx) => {
       const [order] = await tx
         .select()
         .from(orders)
@@ -2046,6 +2063,14 @@ export class OrdersService {
 
       return updated;
     });
+
+    // An undecided order becomes a delivery when it gets an address.
+    this.events.emit('order.changed', {
+      companyId,
+      orderId,
+      actorId: user?.id ?? null,
+    });
+    return result;
   }
 
   async updateShippingFee(
@@ -2229,6 +2254,11 @@ export class OrdersService {
     });
 
     await this.cache.bumpCompanyVersion(companyId);
+    this.events.emit('order.changed', {
+      companyId,
+      orderId,
+      actorId: user?.id ?? null,
+    });
     return result;
   }
 

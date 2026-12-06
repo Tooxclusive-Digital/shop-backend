@@ -1,0 +1,75 @@
+import {
+  IsIn,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Length,
+  Matches,
+  MaxLength,
+  ValidateIf,
+} from 'class-validator';
+
+export class ListDeliveriesQuery {
+  @IsOptional()
+  @IsIn(['new', 'mine', 'riders', 'done'])
+  tab?: 'new' | 'mine' | 'riders' | 'done';
+
+  @IsOptional()
+  @IsUUID()
+  storeId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  riderId?: string;
+}
+
+export class DeliverWithCodeDto {
+  @IsString()
+  @Matches(/^\s*\d{4}\s*$/, { message: 'The code is 4 digits.' })
+  code!: string;
+}
+
+export class DeliverWithoutCodeDto {
+  @IsString()
+  @Length(1, 120)
+  receiverName!: string;
+
+  @IsString()
+  @MaxLength(400)
+  photoKey!: string;
+}
+
+export class ProofUploadDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  fileName?: string;
+
+  @IsString()
+  @MaxLength(100)
+  contentType!: string;
+}
+
+export class FailDeliveryDto {
+  @IsIn(['not_home', 'wrong_address', 'refused', 'unreachable', 'other'])
+  reason!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+export class AssignDeliveryDto {
+  /** null takes it off whoever has it. */
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID()
+  riderId!: string | null;
+}
+
+export class CancelDeliveryDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}

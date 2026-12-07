@@ -2,6 +2,7 @@
 import {
   IsArray,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsUUID,
@@ -49,4 +50,10 @@ export class ProcessReturnDto {
   @ValidateNested({ each: true })
   @Type(() => ProcessReturnLineItemDto)
   items!: ProcessReturnLineItemDto[];
+
+  /** An exchange that costs less than what came back: the rest goes on
+   * the customer's store credit (default) or back as a refund. */
+  @IsOptional()
+  @IsIn(['store_credit', 'refund'])
+  exchangeRemainder?: 'store_credit' | 'refund';
 }

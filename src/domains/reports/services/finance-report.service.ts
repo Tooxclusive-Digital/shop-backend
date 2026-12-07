@@ -15,6 +15,8 @@ import {
   orders,
   paymentAllocations,
   payments,
+  returnItems,
+  returns,
   suppliers,
 } from 'src/infrastructure/drizzle/schema';
 import type { ReportData, ReportQuery, ReportRow } from '../report-data.types';
@@ -116,6 +118,19 @@ const INVOICE_LOCATION = sql<
 const PAYMENT_LOCATION = sql<
   string | null
 >`coalesce(${orders.originInventoryLocationId}, (select o.origin_inventory_location_id from orders o where o.id = ${invoices.orderId}), (select qr.location_id from quote_requests qr where qr.id = ${invoices.quoteRequestId}))`;
+
+/** A returned line's value: its units at the line's price, from
+ * unit_price when unit_price_minor is empty (see order-line-money.ts). */
+const RETURNED_VALUE_MINOR = sql`${returnItems.quantity} * coalesce(nullif(${orderItems.unitPriceMinor}, 0), round(${orderItems.unitPrice} * 100))`;
+
+/** What a return line resolved to, as the report names it. */
+const RESOLUTION_LABEL: Record<string, string> = {
+  refund: 'Refund',
+  store_credit: 'Store credit',
+  exchange: 'Exchange',
+  none: 'No payout',
+  pending: 'Not processed yet',
+};
 
 /** Adds numeric fields of rows that share a key, keeping the first row's
  * other fields. */
@@ -1133,6 +1148,168 @@ export class FinanceReportService {
       },
       period: this.period(q),
       emptyMessage: 'Nothing was sold to a customer in this period.',
+    };
+  }
+
+  // ------------------------------------------------------------ returns
+
+  /** Returns logged in the period, not declined or cancelled. */
+  private returnsWindow(q: ReportQuery) {
+    const clauses = [
+      eq(returns.companyId, q.companyId),
+      inArray(returns.status, ['requested', 'open', 'closed']),
+    ];
+    if (q.from) clauses.push(gte(returns.createdAt, new Date(q.from)));
+    if (q.to) clauses.push(lte(returns.createdAt, new Date(q.to)));
+    if (q.storeId) clauses.push(eq(returns.storeId, q.storeId));
+    return and(...clauses);
+  }
+
+  /**
+   * Returns in the period, by what the customer got for them: a refund,
+   * store credit, an exchange, nothing, or not decided yet. The note
+   * gives the return rate against what sold in the same period.
+   */
+  async returnsSummary(q: ReportQuery): Promise<ReportData> {
+    const rows = await this.drizzle
+      .select({
+        resolution: returnItems.resolution,
+        returns: sql<string>`count(distinct ${returns.id})`,
+        units: sql<string>`coalesce(sum(${returnItems.quantity}), 0)`,
+        value: sql<string>`coalesce(sum(${RETURNED_VALUE_MINOR}), 0)`,
+      })
+      .from(returnItems)
+      .innerJoin(returns, eq(returns.id, returnItems.returnId))
+      .innerJoin(orderItems, eq(orderItems.id, returnItems.orderItemId))
+      .where(this.returnsWindow(q))
+      .groupBy(returnItems.resolution);
+
+    const [all] = await this.drizzle
+      .select({ returns: sql<string>`count(distinct ${returns.id})` })
+      .from(returns)
+      .where(this.returnsWindow(q));
+
+    // What sold in the same period, for the return rate.
+    const soldClauses = [
+      eq(orders.companyId, q.companyId),
+      inArray(orders.status, [...SOLD_ORDER_STATUSES, 'refunded']),
+    ];
+    if (q.from) soldClauses.push(gte(orders.createdAt, new Date(q.from)));
+    if (q.to) soldClauses.push(lte(orders.createdAt, new Date(q.to)));
+    if (q.storeId) soldClauses.push(eq(orders.storeId, q.storeId));
+    const [sold] = await this.drizzle
+      .select({
+        units: sql<string>`coalesce(sum(${orderItems.quantity}), 0)`,
+        value: sql<string>`coalesce(sum(${orderItems.quantity} * coalesce(nullif(${orderItems.unitPriceMinor}, 0), round(${orderItems.unitPrice} * 100))), 0)`,
+      })
+      .from(orderItems)
+      .innerJoin(orders, eq(orders.id, orderItems.orderId))
+      .where(and(...soldClauses));
+
+    const order = ['refund', 'store_credit', 'exchange', 'none', 'pending'];
+    const mapped = rows
+      .map((r) => {
+        const key = r.resolution ?? 'pending';
+        return {
+          key,
+          resolution: RESOLUTION_LABEL[key] ?? key,
+          returns: Number(r.returns ?? 0),
+          units: Number(r.units ?? 0),
+          value: toMajor(r.value),
+        };
+      })
+      .sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+    const totalValue = mapped.reduce((s, r) => s + r.value, 0);
+    const totalUnits = mapped.reduce((s, r) => s + r.units, 0);
+    const pct = (part: number, whole: number) =>
+      whole > 0 ? `${Math.round((part / whole) * 1000) / 10}%` : '—';
+
+    const soldUnits = Number(sold?.units ?? 0);
+    const soldValue = toMajor(sold?.value);
+    const naira = (n: number) =>
+      `₦${n.toLocaleString('en-NG', { maximumFractionDigits: 2 })}`;
+
+    return {
+      columns: [
+        { field: 'resolution', title: 'Customer got' },
+        { field: 'returns', title: 'Returns', align: 'right' },
+        { field: 'units', title: 'Units', align: 'right' },
+        { field: 'value', title: 'Value', align: 'right', money: true },
+        { field: 'share', title: 'Share of value', align: 'right' },
+      ],
+      rows: mapped.map(({ key: _key, ...r }) => ({
+        ...r,
+        share: pct(r.value, totalValue),
+      })),
+      totals: {
+        resolution: 'Total',
+        returns: Number(all?.returns ?? 0),
+        units: totalUnits,
+        value: totalValue,
+        share: mapped.length ? '100%' : '',
+      },
+      period: this.period(q),
+      note:
+        mapped.length && soldUnits > 0
+          ? `Return rate: ${totalUnits.toLocaleString('en-NG')} of ${soldUnits.toLocaleString('en-NG')} items sold in the period (${pct(totalUnits, soldUnits)}), ${naira(totalValue)} of ${naira(soldValue)} (${pct(totalValue, soldValue)}).`
+          : undefined,
+      emptyMessage: 'Nothing was returned in this period.',
+    };
+  }
+
+  /**
+   * Why items come back: each reason given (a line's own, else the
+   * return's), ranked by units. Reasons are typed by staff, so ones that
+   * differ only in capitals count together.
+   */
+  async returnReasons(q: ReportQuery): Promise<ReportData> {
+    const reason = sql<string>`coalesce(nullif(trim(${returnItems.reason}), ''), nullif(trim(${returns.reason}), ''), 'No reason given')`;
+    const rows = await this.drizzle
+      .select({
+        reason: sql<string>`min(${reason})`,
+        returns: sql<string>`count(distinct ${returns.id})`,
+        units: sql<string>`coalesce(sum(${returnItems.quantity}), 0)`,
+        value: sql<string>`coalesce(sum(${RETURNED_VALUE_MINOR}), 0)`,
+      })
+      .from(returnItems)
+      .innerJoin(returns, eq(returns.id, returnItems.returnId))
+      .innerJoin(orderItems, eq(orderItems.id, returnItems.orderItemId))
+      .where(this.returnsWindow(q))
+      .groupBy(sql`lower(${reason})`)
+      .orderBy(desc(sql`sum(${returnItems.quantity})`));
+
+    const mapped = rows.map((r) => ({
+      reason: r.reason,
+      returns: Number(r.returns ?? 0),
+      units: Number(r.units ?? 0),
+      value: toMajor(r.value),
+    }));
+    const totalUnits = mapped.reduce((s, r) => s + r.units, 0);
+
+    return {
+      columns: [
+        { field: 'reason', title: 'Reason' },
+        { field: 'returns', title: 'Returns', align: 'right' },
+        { field: 'units', title: 'Units', align: 'right' },
+        { field: 'value', title: 'Value', align: 'right', money: true },
+        { field: 'share', title: 'Share of units', align: 'right' },
+      ],
+      rows: mapped.map((r) => ({
+        ...r,
+        share:
+          totalUnits > 0
+            ? `${Math.round((r.units / totalUnits) * 1000) / 10}%`
+            : '—',
+      })),
+      totals: {
+        reason: 'Total',
+        returns: '',
+        units: totalUnits,
+        value: mapped.reduce((s, r) => s + r.value, 0),
+        share: mapped.length ? '100%' : '',
+      },
+      period: this.period(q),
+      emptyMessage: 'Nothing was returned in this period.',
     };
   }
 

@@ -67,6 +67,9 @@ export const orderDeliveries = pgTable(
     assignedUserId: uuid('assigned_user_id').references(() => users.id, {
       onDelete: 'set null',
     }),
+    // A rider with no account, named by the office that gave it to them.
+    // Set only while assignedUserId is null.
+    riderName: text('rider_name'),
     claimedAt: timestamp('claimed_at', { withTimezone: true }),
     outAt: timestamp('out_at', { withTimezone: true }),
     deliveredAt: timestamp('delivered_at', { withTimezone: true }),
@@ -79,8 +82,10 @@ export const orderDeliveries = pgTable(
     codeAttempts: integer('code_attempts').notNull().default(0),
     codeSentAt: timestamp('code_sent_at', { withTimezone: true }),
 
+    // code: the customer's code. fallback: no code, a photo and who took
+    // it (flagged). photo: the store asks for a photo. tap: Delivered.
     verifiedBy: varchar('verified_by', { length: 16 }).$type<
-      'code' | 'fallback'
+      'code' | 'fallback' | 'photo' | 'tap'
     >(),
     receiverName: text('receiver_name'),
     proofPhotoKey: text('proof_photo_key'),

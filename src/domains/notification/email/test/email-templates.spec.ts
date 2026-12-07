@@ -130,6 +130,12 @@ describe('email templates', () => {
     expect(text).toMatch(/only share the code/i);
   });
 
+  it('the out-for-delivery email has no code when the store uses none', () => {
+    const { text } = extractPlainText(EMAIL_FIXTURES.deliveryOutNoCode());
+    expect(text).toContain('Kunle');
+    expect(text).not.toMatch(/code/i);
+  });
+
   it('the delivered email names who took it in only without the code', () => {
     const withCode = extractPlainText(EMAIL_FIXTURES.deliveryDone()).text!;
     expect(withCode).not.toMatch(/received by/i);

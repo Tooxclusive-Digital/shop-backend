@@ -317,6 +317,18 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       ],
     }),
 
+  deliveryOutNoCode: () =>
+    deliveryOutHtml({
+      orderNumber: 'ORD-000216',
+      storeName: 'Ivory Lane',
+      customerName: 'Adaeze',
+      riderName: 'Kunle',
+      address: '3 Bishop Durosimi-Etti Drive, Lekki, Lagos',
+      brand: STORE,
+      orderUrl: 'https://ivorylane.example/order/1',
+      items: [{ name: 'Silk pillowcase, Ivory', quantity: 2 }],
+    }),
+
   deliveryDone: () =>
     deliveryDoneHtml({
       orderNumber: 'ORD-000214',

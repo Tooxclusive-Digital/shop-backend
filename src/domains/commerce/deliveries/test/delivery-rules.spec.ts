@@ -4,6 +4,7 @@ import {
   areaOf,
   deliveryNeed,
   isFailedReason,
+  whoTakesIt,
 } from '../delivery-rules';
 
 const order = (over: Partial<Parameters<typeof deliveryNeed>[0]>) => ({
@@ -92,5 +93,54 @@ describe('isFailedReason', () => {
     expect(isFailedReason('not_home')).toBe(true);
     expect(isFailedReason('other')).toBe(true);
     expect(isFailedReason('toString')).toBe(false);
+  });
+});
+
+describe('whoTakesIt', () => {
+  const base = { actorId: 'me', assignedUserId: null, riderName: null };
+
+  it('gives a delivery nobody has to whoever presses the button', () => {
+    expect(whoTakesIt(base)).toEqual({
+      userId: 'me',
+      name: null,
+      forOther: false,
+      heldByOther: false,
+    });
+  });
+
+  it('keeps your own delivery with you', () => {
+    expect(whoTakesIt({ ...base, assignedUserId: 'me' })).toMatchObject({
+      userId: 'me',
+      forOther: false,
+    });
+  });
+
+  it("marks a step on someone else's delivery as for them", () => {
+    expect(whoTakesIt({ ...base, assignedUserId: 'kunle' })).toEqual({
+      userId: 'kunle',
+      name: null,
+      forOther: true,
+      heldByOther: true,
+    });
+    expect(whoTakesIt({ ...base, riderName: 'Musa' })).toMatchObject({
+      userId: null,
+      name: 'Musa',
+      forOther: true,
+      heldByOther: true,
+    });
+  });
+
+  it('lets the office name a rider without an account, over any id', () => {
+    expect(
+      whoTakesIt({ ...base, riderId: 'kunle', named: '  Musa (okada)  ' }),
+    ).toMatchObject({ userId: null, name: 'Musa (okada)', forOther: true });
+  });
+
+  it('lets the office choose a rider by id', () => {
+    expect(whoTakesIt({ ...base, riderId: 'kunle' })).toMatchObject({
+      userId: 'kunle',
+      forOther: true,
+      heldByOther: false,
+    });
   });
 });

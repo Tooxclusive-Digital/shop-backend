@@ -19,9 +19,11 @@ import { DeliveriesService } from 'src/domains/commerce/deliveries/deliveries.se
 import {
   AssignDeliveryDto,
   CancelDeliveryDto,
+  DeliverDto,
   DeliverWithCodeDto,
   DeliverWithoutCodeDto,
   FailDeliveryDto,
+  GoOutDto,
   ListDeliveriesQuery,
   ProofUploadDto,
 } from './dto/deliveries.dto';
@@ -93,10 +95,30 @@ export class DeliveriesController extends BaseController {
     return this.deliveries.release(user, id);
   }
 
+  /** The rider taking it (claims it if nobody has), or a manager sending
+   * it out with someone. */
   @Post(':id/out')
-  @SetMetadata('permissions', ['deliveries.take'])
-  goOut(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
-    return this.deliveries.goOut(user, id);
+  @SetMetadata('permissions', ['deliveries.read'])
+  goOut(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: GoOutDto,
+  ) {
+    return this.deliveries.goOut(user, id, {
+      riderId: dto.riderId ?? null,
+      riderName: dto.riderName ?? null,
+    });
+  }
+
+  /** Delivered, for a delivery with no code (tap or photo). */
+  @Post(':id/delivered')
+  @SetMetadata('permissions', ['deliveries.read'])
+  delivered(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DeliverDto,
+  ) {
+    return this.deliveries.deliver(user, id, dto);
   }
 
   /** The rider who has it, or a manager. */
@@ -156,7 +178,12 @@ export class DeliveriesController extends BaseController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: AssignDeliveryDto,
   ) {
-    return this.deliveries.assign(user, id, dto.riderId ?? null);
+    return this.deliveries.assign(
+      user,
+      id,
+      dto.riderId ?? null,
+      dto.riderName ?? null,
+    );
   }
 
   @Post(':id/cancel')

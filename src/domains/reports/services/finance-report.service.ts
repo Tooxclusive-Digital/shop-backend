@@ -1332,7 +1332,8 @@ export class FinanceReportService {
       eq(payments.status, 'succeeded' as never),
       // Paid with store credit: the money came in when the credit was
       // first paid, so counting it again would double it.
-      sql`${payments.method}::text <> 'store_credit'`,
+      // Nor items returned on an exchange: no money came in.
+      sql`${payments.method}::text not in ('store_credit', 'exchange_credit')`,
     ];
     if (q.from) clauses.push(gte(payments.receivedAt, new Date(q.from)));
     if (q.to) clauses.push(lte(payments.receivedAt, new Date(q.to)));

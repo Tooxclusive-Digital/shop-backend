@@ -222,7 +222,11 @@ export class InvoicePdfService {
 
     this.assertTemplateVariables(template.content, data);
 
-    const rawHtml = renderOfferLetter(template.content, data);
+    let rawHtml = renderOfferLetter(template.content, data);
+    // A template written before the title variable says INVOICE outright.
+    if ((data as any)?.invoice?.title === 'CREDIT NOTE') {
+      rawHtml = rawHtml.replace(/>(\s*)INVOICE(\s*)</g, '>$1CREDIT NOTE$2<');
+    }
     const html = wrapInHtml(rawHtml, template.css ?? undefined);
     const pdfBuffer = await this.htmlToPdf(html, template.meta);
 
@@ -473,6 +477,8 @@ export class InvoicePdfService {
     return {
       invoice: {
         id: inv.id,
+        // A credit note prints as one; the templates read the title.
+        title: inv.type === 'credit_note' ? 'CREDIT NOTE' : 'INVOICE',
         number: inv.number ?? inv.id.slice(0, 8),
         issuedAt: formatDate(inv.issuedAt),
         dueAt: formatDate(inv.dueAt),
@@ -552,6 +558,7 @@ export class InvoicePdfService {
 
     return {
       invoice: {
+        title: 'INVOICE',
         number: 'INV-0001',
         issuedAt: '2025-01-01',
         dueAt: '2025-01-15',

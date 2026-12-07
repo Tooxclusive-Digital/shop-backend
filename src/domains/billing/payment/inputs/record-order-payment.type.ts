@@ -9,7 +9,8 @@ export type RecordOrderPaymentInput = {
     | 'card_manual'
     | 'other'
     | 'gateway'
-    | 'store_credit';
+    | 'store_credit'
+    | 'exchange_credit';
   /** Keep anything paid beyond the balance as the customer's store credit,
    * instead of refusing it. */
   creditExtra?: boolean;

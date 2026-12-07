@@ -24,6 +24,7 @@ import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { stockLinesOf } from 'src/domains/catalog/utils/bundle-selections';
 import { lineUnitMinor } from './order-line-money';
+import { CreditNotesService } from 'src/domains/billing/invoice/credit-notes.service';
 
 // Local convention, matching manual-orders.service.ts and
 // discount-validation.service.ts — Drizzle's transaction callback type
@@ -51,6 +52,8 @@ type CreateRefundInput = {
   /** 'store_credit': the value goes on the customer's store credit and no
    * money leaves the store. The caller issues the credit. */
   destination?: 'original' | 'store_credit';
+  /** No credit note: the caller issues one covering this (an exchange). */
+  skipCreditNote?: boolean;
 };
 
 /**
@@ -77,6 +80,7 @@ export class RefundsService {
     private readonly notifications: NotificationsService,
     private readonly audit: AuditLogService,
     @Optional() private readonly events?: DomainEvents,
+    @Optional() private readonly creditNotes?: CreditNotesService,
   ) {}
 
   async createRefund(
@@ -344,7 +348,27 @@ export class RefundsService {
       },
     });
 
-    return { refund, order: updatedOrder };
+    // The order's invoice is never edited: a credit note against it
+    // records what came back and how it was settled.
+    const creditNote =
+      !input.skipCreditNote && this.creditNotes
+        ? await this.creditNotes.issueForOrderInTx(tx as any, {
+            companyId,
+            orderId,
+            lines: refundItemRows.map((r) => ({
+              orderItemId: r.orderItemId,
+              quantity: r.quantity,
+            })),
+            reason: input.reason,
+            settlement:
+              input.destination === 'store_credit' ? 'store_credit' : 'refund',
+            refundId: refund.id,
+            returnId: input.returnId ?? null,
+            userId: user?.id ?? null,
+          })
+        : null;
+
+    return { refund, order: updatedOrder, creditNote };
   }
 
   /**
@@ -366,6 +390,8 @@ export class RefundsService {
       note?: string;
       paymentId?: string;
       returnId?: string;
+      /** No credit note: the caller's covers it (an exchange's remainder). */
+      skipCreditNote?: boolean;
     },
     user?: User,
     ip?: string,
@@ -416,7 +442,21 @@ export class RefundsService {
       },
     });
 
-    return { refund, order };
+    const creditNote =
+      !input.skipCreditNote && this.creditNotes
+        ? await this.creditNotes.issueForOrderInTx(tx as any, {
+            companyId,
+            orderId,
+            amountMinor: input.amountMinor,
+            reason: input.reason,
+            settlement: 'refund',
+            refundId: refund.id,
+            returnId: input.returnId ?? null,
+            userId: user?.id ?? null,
+          })
+        : null;
+
+    return { refund, order, creditNote };
   }
 
   /** Post-commit notification + audit log — shared by createRefund and

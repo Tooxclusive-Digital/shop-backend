@@ -15,7 +15,7 @@ export const globalInvoiceTemplates = [
     content: `
 <div style="display:flex; justify-content:space-between; align-items:flex-start;">
   <div>
-    <h2 style="margin:0;">INVOICE</h2>
+    <h2 style="margin:0;">{{invoice.title}}</h2>
     <div><strong>No:</strong> {{invoice.number}}</div>
     <div><strong>Date:</strong> {{invoice.issuedAt}}</div>
     {{#if invoice.dueAt}}<div><strong>Due:</strong> {{invoice.dueAt}}</div>{{/if}}
@@ -120,7 +120,7 @@ table { font-size: 13px; }
   </div>
 
   <div style="text-align:right;">
-    <div style="font-size:22px; font-weight:700; letter-spacing:1px;">INVOICE</div>
+    <div style="font-size:22px; font-weight:700; letter-spacing:1px;">{{invoice.title}}</div>
     <div style="margin-top:6px;"><strong>#</strong> {{invoice.number}}</div>
     <div><strong>Issued:</strong> {{invoice.issuedAt}}</div>
     {{#if invoice.dueAt}}<div><strong>Due:</strong> {{invoice.dueAt}}</div>{{/if}}

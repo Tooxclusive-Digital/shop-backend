@@ -184,7 +184,11 @@ export async function owedMinor(
     .select({ status: invoices.status, balanceMinor: invoices.balanceMinor })
     .from(invoices)
     .where(
-      and(eq(invoices.orderId, order.id), eq(invoices.companyId, companyId)),
+      and(
+        eq(invoices.orderId, order.id),
+        eq(invoices.type, 'invoice'),
+        eq(invoices.companyId, companyId),
+      ),
     )
     .limit(1)
     .execute();

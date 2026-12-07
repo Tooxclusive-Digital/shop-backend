@@ -56,6 +56,7 @@ export class CheckoutPaymentsService {
           SELECT * FROM invoices
           WHERE company_id = ${companyId}
             AND order_id = ${ord.id}
+            AND type = 'invoice'
           ORDER BY created_at DESC
           LIMIT 1
           FOR UPDATE

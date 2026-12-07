@@ -34,6 +34,7 @@ export class ReturnEmailsService {
     html: (
       brand: Awaited<ReturnType<EmailBrandingService['forStore']>>,
     ) => string,
+    attachments?: { filename: string; path: string }[],
   ) {
     const [brand, replyTo, from] = await Promise.all([
       this.branding.forStore(ref.storeId, storeName),
@@ -45,6 +46,7 @@ export class ReturnEmailsService {
       replyTo,
       subject,
       html: html(brand),
+      ...(attachments?.length ? { attachments } : {}),
     });
     // Resend refuses in the response, not by throwing.
     if (res?.error) throw new Error(res.error.message ?? 'Email not sent');
@@ -59,15 +61,18 @@ export class ReturnEmailsService {
     );
   }
 
+  /** With the return's credit notes attached (their PDFs). */
   sendProcessed(
     ref: StoreRef,
     data: Omit<ReturnProcessedTemplateData, 'brand'>,
+    attachments?: { filename: string; path: string }[],
   ) {
     return this.send(
       ref,
       data.storeName,
       returnProcessedSubject(data),
       (brand) => returnProcessedHtml({ ...data, brand }),
+      attachments,
     );
   }
 }

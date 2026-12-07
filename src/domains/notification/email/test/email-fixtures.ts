@@ -340,6 +340,7 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       refundedMinor: 0,
       creditMinor: 3000000,
       creditBalanceMinor: 4500000,
+      creditNoteNumbers: ['CN-000004'],
       brand: STORE,
       orderUrl: 'https://ivorylane.example/order/1',
     }),

@@ -402,6 +402,7 @@ export class InvoiceService {
         and(
           eq(invoices.companyId, companyId),
           eq(invoices.orderId, orderId),
+          eq(invoices.type, 'invoice'),
           eq(invoices.status, 'draft'),
         ),
       )
@@ -1263,7 +1264,47 @@ export class InvoiceService {
       return { invoice: { ...inv, customerSnapshot: preview }, lines };
     }
 
-    return { invoice: inv, lines };
+    // A credit note names the invoice it credits; an invoice lists the
+    // credit notes against it (returns and refunds; it's never edited).
+    const [credited] = inv.creditedInvoiceId
+      ? await this.db
+          .select({ id: invoices.id, number: invoices.number })
+          .from(invoices)
+          .where(
+            and(
+              eq(invoices.companyId, companyId),
+              eq(invoices.id, inv.creditedInvoiceId),
+            ),
+          )
+          .execute()
+      : [];
+    const creditNotes =
+      inv.type === 'invoice'
+        ? await this.db
+            .select({
+              id: invoices.id,
+              number: invoices.number,
+              totalMinor: invoices.totalMinor,
+              issuedAt: invoices.issuedAt,
+            })
+            .from(invoices)
+            .where(
+              and(
+                eq(invoices.companyId, companyId),
+                eq(invoices.creditedInvoiceId, inv.id),
+                eq(invoices.type, 'credit_note'),
+              ),
+            )
+            .orderBy(invoices.issuedAt)
+            .execute()
+        : [];
+
+    return {
+      invoice: inv,
+      lines,
+      creditedInvoice: credited ?? null,
+      creditNotes,
+    };
   }
 
   // Covers any "how many invoices are paid/unpaid/draft/void" style question
@@ -1414,6 +1455,10 @@ export class InvoiceService {
     if (opts?.status)
       whereClauses.push(eq(invoices.status, opts.status as any));
     if (opts?.type) whereClauses.push(eq(invoices.type, opts.type as any));
+    // An order's invoice, by default: its credit notes are asked for by
+    // type. Clients that take "the order's invoice" from this list would
+    // otherwise pick a newer credit note.
+    else if (opts?.orderId) whereClauses.push(eq(invoices.type, 'invoice'));
     // The location dropdown: the invoice's order's location, else its
     // quote's. An invoice with neither shows only under All locations.
     if (opts?.locationId) {
@@ -1948,7 +1993,11 @@ export class InvoiceService {
       .select()
       .from(invoices)
       .where(
-        and(eq(invoices.companyId, companyId), eq(invoices.orderId, orderId)),
+        and(
+          eq(invoices.companyId, companyId),
+          eq(invoices.orderId, orderId),
+          eq(invoices.type, 'invoice'),
+        ),
       )
       .orderBy(sql`${invoices.createdAt} DESC` as any)
       .limit(1)

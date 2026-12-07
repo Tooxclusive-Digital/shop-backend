@@ -23,6 +23,7 @@ import { NotificationsService } from 'src/domains/notification/in-app/notificati
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { stockLinesOf } from 'src/domains/catalog/utils/bundle-selections';
+import { lineUnitMinor } from './order-line-money';
 
 // Local convention, matching manual-orders.service.ts and
 // discount-validation.service.ts — Drizzle's transaction callback type
@@ -195,8 +196,9 @@ export class RefundsService {
 
       // Snapshotted unit price on the line, not a live lookup — same
       // principle as unitPrice/unitCost themselves (see order_items'
-      // own schema comment).
-      const unitPriceMinor = Number(line.unitPriceMinor ?? 0);
+      // own schema comment). From unit_price when unit_price_minor is
+      // empty, as it is on many manual and quote orders.
+      const unitPriceMinor = lineUnitMinor(line);
       const lineAmount = unitPriceMinor * item.quantity;
       amountMinor += lineAmount;
 

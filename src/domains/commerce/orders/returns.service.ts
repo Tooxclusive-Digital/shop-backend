@@ -25,6 +25,7 @@ import { InventoryStockService } from '../inventory/services/inventory-stock.ser
 import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
 import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
 import { stockLinesOf } from 'src/domains/catalog/utils/bundle-selections';
+import { lineUnitMinor } from './order-line-money';
 
 // Local convention, matching manual-orders.service.ts and
 // refunds.service.ts — Drizzle's transaction callback type isn't
@@ -441,12 +442,14 @@ export class ReturnsService {
         // its own total but doesn't hand back a per-line breakdown.
         for (const i of items) {
           const [orderItem] = await tx
-            .select({ unitPriceMinor: orderItems.unitPriceMinor })
+            .select({
+              unitPriceMinor: orderItems.unitPriceMinor,
+              unitPrice: orderItems.unitPrice,
+            })
             .from(orderItems)
             .where(eq(orderItems.id, i.orderItemId))
             .execute();
-          const lineAmount =
-            Number(orderItem?.unitPriceMinor ?? 0) * i.quantity;
+          const lineAmount = lineUnitMinor(orderItem ?? {}) * i.quantity;
           await tx
             .update(returnItems)
             .set({ refundAmountMinor: lineAmount })
@@ -807,7 +810,11 @@ export class ReturnsService {
   ) {
     if (lines.length === 0) return 0;
     const rows = await tx
-      .select({ id: orderItems.id, unitPriceMinor: orderItems.unitPriceMinor })
+      .select({
+        id: orderItems.id,
+        unitPriceMinor: orderItems.unitPriceMinor,
+        unitPrice: orderItems.unitPrice,
+      })
       .from(orderItems)
       .where(
         and(
@@ -819,9 +826,7 @@ export class ReturnsService {
         ),
       )
       .execute();
-    const priceById = new Map(
-      rows.map((r) => [r.id, Number(r.unitPriceMinor ?? 0)]),
-    );
+    const priceById = new Map(rows.map((r) => [r.id, lineUnitMinor(r)]));
     return lines.reduce(
       (sum, l) => sum + (priceById.get(l.orderItemId) ?? 0) * l.quantity,
       0,

@@ -12,7 +12,8 @@ export type SendOrderPaymentConfirmedEmailInput = {
     | 'cash'
     | 'card_manual'
     | 'other'
-    | 'store_credit';
+    | 'store_credit'
+    | 'exchange_credit';
   paidAt: string | null;
   storeName?: string;
   /** The customer's first name, for the greeting. */

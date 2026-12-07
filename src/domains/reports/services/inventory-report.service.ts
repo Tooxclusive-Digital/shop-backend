@@ -32,34 +32,13 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { dispatchDestination, humanLabel } from '../report-labels';
 import { CHANGES_ON_HAND, MOVEMENT_REFERENCE } from '../movement-reference';
+import { sheetNames } from '../sheet-names';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { ExportUtil } from 'src/infrastructure/exports/export.util';
 import * as Handlebars from 'handlebars';
 
 type Col = { field: string; title: string };
 type Format = 'csv' | 'excel' | 'pdf';
-
-/**
- * Sheet names Excel accepts: at most 31 characters, none of : \ / ? * [ ],
- * and no two the same (a second "Warehouse" becomes "Warehouse (2)").
- */
-function sheetNames<T extends { sheetName: string }>(sheets: T[]): T[] {
-  const used = new Set<string>();
-  return sheets.map((sheet) => {
-    const base =
-      sheet.sheetName
-        .replace(/[:\\/?*[\]]/g, ' ')
-        .trim()
-        .slice(0, 31) || 'Sheet';
-    let name = base;
-    for (let n = 2; used.has(name.toLowerCase()); n++) {
-      const suffix = ` (${n})`;
-      name = base.slice(0, 31 - suffix.length) + suffix;
-    }
-    used.add(name.toLowerCase());
-    return { ...sheet, sheetName: name };
-  });
-}
 
 // ─── shared date helpers ────────────────────────────────────────────────────
 

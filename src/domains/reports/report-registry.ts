@@ -117,7 +117,7 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
       'Payments in the period and the invoices they were applied to.',
     group: 'payments',
     kind: 'period',
-    filters: ['customerId'],
+    filters: ['customerId', 'locationId'],
   },
   {
     key: 'payments_by_account',
@@ -146,6 +146,7 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     description: 'Orders, revenue, discount and tax totals for the period.',
     group: 'sales',
     kind: 'period',
+    filters: ['locationId'],
   },
   {
     key: 'gross_profit',

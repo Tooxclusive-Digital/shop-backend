@@ -6,7 +6,11 @@ import {
   productOptions,
   products,
 } from 'src/infrastructure/drizzle/schema';
-import { parseShopperSearch, termPattern } from '../utils/shopper-search';
+import {
+  parseShopperSearch,
+  termPattern,
+  typedPattern,
+} from '../utils/shopper-search';
 
 /**
  * The storefront search as SQL: which products match what the shopper
@@ -17,9 +21,10 @@ import { parseShopperSearch, termPattern } from '../utils/shopper-search';
  * categories or option values. A name containing the search as typed
  * still matches too, so nothing the old name-only search found is lost.
  *
- * Results whose names hold the most terms come first, then those whose
- * categories do, then the newest: a "Sheet Set" before a bedding set
- * filed under "Sheets", before a towel with a "Bath Sheet" size.
+ * Results whose names hold the most terms come first (the word as typed
+ * above a synonym of it), then those whose categories do, then the
+ * newest: a "Sheet Set" before a bedding set filed under "Sheets", before
+ * a towel with a "Bath Sheet" size; a "Duvet" before a "Quilt".
  */
 export function shopperSearchSql(opts: {
   companyId: string;
@@ -28,8 +33,9 @@ export function shopperSearchSql(opts: {
 }): { where: SQL; orderBy: SQL[] } {
   const { companyId, storeId, search } = opts;
   const asTyped = sql`${products.name} ILIKE ${`%${search}%`}`;
-  const patterns = parseShopperSearch(search).map(termPattern);
-  if (!patterns.length) return { where: asTyped, orderBy: [] };
+  const terms = parseShopperSearch(search);
+  if (!terms.length) return { where: asTyped, orderBy: [] };
+  const patterns = terms.map(termPattern);
 
   // The product's searchable text, built once per product (OFFSET 0
   // keeps Postgres from rebuilding it for every term). Tags are stripped
@@ -78,17 +84,23 @@ export function shopperSearchSql(opts: {
      WHERE pc.company_id = ${products.companyId}
        AND pc.product_id = ${products.id}
   )`;
-  const hits = (text: SQL) =>
-    sql`(${sql.join(
-      patterns.map((p) => sql`(CASE WHEN ${text} ~* ${p} THEN 1 ELSE 0 END)`),
-      sql` + `,
-    )})`;
+  const sum = (parts: SQL[]) => sql`(${sql.join(parts, sql` + `)})`;
+  const nameScore = sum(
+    terms.map(
+      (t) => sql`(CASE
+        WHEN ${products.name} ~* ${typedPattern(t)} THEN 2
+        WHEN ${products.name} ~* ${termPattern(t)} THEN 1
+        ELSE 0 END)`,
+    ),
+  );
+  const categoryScore = sum(
+    patterns.map(
+      (p) => sql`(CASE WHEN ${categoryNames} ~* ${p} THEN 1 ELSE 0 END)`,
+    ),
+  );
 
   return {
     where: sql`(${asTyped} OR ${products.id} IN (${matching}))`,
-    orderBy: [
-      sql`${hits(sql`${products.name}`)} DESC`,
-      sql`${hits(categoryNames)} DESC`,
-    ],
+    orderBy: [sql`${nameScore} DESC`, sql`${categoryScore} DESC`],
   };
 }

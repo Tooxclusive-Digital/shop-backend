@@ -8,12 +8,15 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  checkouts,
+  customers,
   exchangeItems,
   orderEvents,
   orderItems,
   orders,
   returnItems,
   returns,
+  stores,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
@@ -26,6 +29,9 @@ import { InventoryLedgerService } from '../inventory/services/inventory-ledger.s
 import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
 import { stockLinesOf } from 'src/domains/catalog/utils/bundle-selections';
 import { lineUnitMinor } from './order-line-money';
+import { DomainEvents } from 'src/infrastructure/events/domain-events';
+import { ReturnEmailsService } from 'src/domains/notification/email/services/return-emails.service';
+import { StoresService } from '../stores/stores.service';
 
 // Local convention, matching manual-orders.service.ts and
 // refunds.service.ts — Drizzle's transaction callback type isn't
@@ -76,6 +82,9 @@ export class ReturnsService {
     private readonly stock: InventoryStockService,
     private readonly ledger: InventoryLedgerService,
     private readonly storeCredit: StoreCreditService,
+    private readonly events: DomainEvents,
+    private readonly returnEmails: ReturnEmailsService,
+    private readonly stores: StoresService,
   ) {}
 
   // ─────────────────────────────────────────────
@@ -225,6 +234,10 @@ export class ReturnsService {
       });
     }
 
+    void this.emailReceived(companyId, result.return, result.items).catch(
+      () => undefined,
+    );
+
     return result;
   }
 
@@ -234,7 +247,13 @@ export class ReturnsService {
   async processReturn(
     companyId: string,
     returnId: string,
-    input: { items: ProcessReturnLine[] },
+    input: {
+      items: ProcessReturnLine[];
+      /** When an exchange costs less than what came back, where the rest
+       * goes: the customer's store credit (default, when the order has a
+       * customer) or a refund. */
+      exchangeRemainder?: 'store_credit' | 'refund';
+    },
     user?: User,
     ip?: string,
   ) {
@@ -244,7 +263,8 @@ export class ReturnsService {
       );
     }
 
-    // Emailed to the customer once the return is saved.
+    // Store credit this return issued. The customer's "return complete"
+    // email reports it, so the separate credit email isn't sent too.
     const creditEntryIds: string[] = [];
     const refundResult = await this.db.transaction(async (tx) => {
       const [ret] = await tx
@@ -389,6 +409,12 @@ export class ReturnsService {
         order: Awaited<ReturnType<RefundsService['createRefundInTx']>>['order'];
       } | null = null;
       let totalRefundedMinor = 0;
+      // For the customer's email: refunded to them, put on their store
+      // credit, and the returned value taken off an exchange order.
+      let refundedToCustomerMinor = 0;
+      let creditIssuedMinor = 0;
+      let exchangeCreditMinor = 0;
+      let exchangePaid = false;
 
       for (const [groupKey, items] of refundGroups) {
         if (items.length === 0) continue; // defensive — every group here holds only refund-resolution lines
@@ -417,6 +443,11 @@ export class ReturnsService {
         );
         combinedRefund = refundRun;
         totalRefundedMinor += refundRun.refund.amountMinor;
+        if (destination === 'store_credit') {
+          creditIssuedMinor += refundRun.refund.amountMinor;
+        } else {
+          refundedToCustomerMinor += refundRun.refund.amountMinor;
+        }
 
         if (
           destination === 'store_credit' &&
@@ -530,19 +561,7 @@ export class ReturnsService {
           )
           .execute();
 
-        exchangeOrder = await this.createExchangeOrderInTx(
-          tx,
-          companyId,
-          ret,
-          exchangeLines,
-          user,
-          ip,
-        );
-
-        // Positive: customer owes more (new order's own pending_payment
-        // status already asks for this — nothing further to do here).
-        // Negative: the exchange is cheaper than what was given up, so
-        // the difference goes back as a standalone refund.
+        // What the returned items were worth: it pays for the new ones.
         const returnedValueMinor = await this.sumOrderItemsValueMinor(
           tx,
           companyId,
@@ -551,26 +570,74 @@ export class ReturnsService {
             quantity: l.returnedQuantity,
           })),
         );
-        exchangeDifferenceMinor =
-          Number(exchangeOrder.totalMinor ?? 0) - returnedValueMinor;
 
-        if (exchangeDifferenceMinor < 0) {
-          const standaloneRefund =
-            await this.refundsService.createStandaloneRefundInTx(
-              tx,
+        const made = await this.createExchangeOrderInTx(
+          tx,
+          companyId,
+          ret,
+          exchangeLines,
+          returnedValueMinor,
+          user,
+          ip,
+        );
+        exchangeOrder = made.order;
+        exchangeCreditMinor = made.creditMinor;
+        exchangePaid = made.paid;
+
+        // The new items cost less than what came back: the rest goes on
+        // the customer's store credit, or back to them as a refund.
+        const remainderMinor = returnedValueMinor - made.creditMinor;
+        exchangeDifferenceMinor =
+          remainderMinor > 0
+            ? -remainderMinor
+            : Number(exchangeOrder.totalMinor ?? 0);
+
+        if (remainderMinor > 0) {
+          const [ord] = await tx
+            .select({ customerId: orders.customerId })
+            .from(orders)
+            .where(
+              and(eq(orders.companyId, companyId), eq(orders.id, ret.orderId)),
+            )
+            .execute();
+          const customerId = ord?.customerId ?? null;
+          const toCredit =
+            (input.exchangeRemainder ?? 'store_credit') === 'store_credit' &&
+            !!customerId;
+
+          if (toCredit) {
+            const issued = await this.storeCredit.issueInTx(tx, {
               companyId,
-              ret.orderId,
-              {
-                amountMinor: Math.abs(exchangeDifferenceMinor),
-                reason: 'Exchange price adjustment',
-                note: `Exchange order ${exchangeOrder.orderNumber} costs less than the returned item(s)`,
-                returnId: ret.id,
-              },
-              user,
-              ip,
-            );
-          combinedRefund = standaloneRefund;
-          totalRefundedMinor += standaloneRefund.refund.amountMinor;
+              customerId: customerId!,
+              amountMinor: remainderMinor,
+              kind: 'return',
+              currency: exchangeOrder.currency,
+              orderId: ret.orderId,
+              returnId: ret.id,
+              note: `Exchange order ${exchangeOrder.orderNumber} costs less than the returned item(s)`,
+              createdByUserId: user?.id ?? null,
+            });
+            creditEntryIds.push(issued.entry.id);
+            creditIssuedMinor += remainderMinor;
+          } else {
+            const standaloneRefund =
+              await this.refundsService.createStandaloneRefundInTx(
+                tx,
+                companyId,
+                ret.orderId,
+                {
+                  amountMinor: remainderMinor,
+                  reason: 'Exchange price adjustment',
+                  note: `Exchange order ${exchangeOrder.orderNumber} costs less than the returned item(s)`,
+                  returnId: ret.id,
+                },
+                user,
+                ip,
+              );
+            combinedRefund = standaloneRefund;
+            totalRefundedMinor += standaloneRefund.refund.amountMinor;
+            refundedToCustomerMinor += standaloneRefund.refund.amountMinor;
+          }
         }
       }
 
@@ -618,6 +685,11 @@ export class ReturnsService {
         return: updatedReturn,
         refund: combinedRefund,
         exchangeOrder,
+        exchangePaid,
+        refundedToCustomerMinor,
+        creditIssuedMinor,
+        exchangeCreditMinor,
+        exchangeDifferenceMinor,
       };
     });
 
@@ -630,9 +702,19 @@ export class ReturnsService {
     // specific notification.
     const actualRefundMinor = refundResult.refund?.refund.amountMinor ?? 0;
 
-    for (const id of creditEntryIds) {
-      void this.storeCredit.notifyIssued(companyId, id);
+    // An exchange the return paid for in full is a paid order now: it
+    // may need delivery, like any other.
+    if (refundResult.exchangeOrder && refundResult.exchangePaid) {
+      this.events.emit('order.changed', {
+        companyId,
+        orderId: refundResult.exchangeOrder.id,
+        actorId: user?.id ?? null,
+      });
     }
+
+    // One email to the customer with everything: refund, store credit
+    // (this replaces the separate credit email) and the exchange.
+    void this.emailProcessed(companyId, refundResult).catch(() => undefined);
 
     if (actualRefundMinor > 0) {
       await this.refundsService.afterRefund(
@@ -719,6 +801,7 @@ export class ReturnsService {
       variantId: string;
       exchangeQuantity: number;
     }[],
+    returnedValueMinor: number,
     user?: User,
     ip?: string,
   ) {
@@ -762,6 +845,46 @@ export class ReturnsService {
       );
     }
 
+    // The returned items pay for the new ones: their value comes off as
+    // an exchange credit, up to what the new items cost, so only the
+    // difference is due. Sales count once: the new order's revenue is
+    // just that difference.
+    const [priced] = await tx
+      .select({
+        subtotal: orders.subtotal,
+        subtotalMinor: orders.subtotalMinor,
+      })
+      .from(orders)
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, created.id)))
+      .execute();
+    const subtotalMinor =
+      Number(priced?.subtotalMinor ?? 0) > 0
+        ? Number(priced!.subtotalMinor)
+        : Math.round(Number(priced?.subtotal ?? 0) * 100);
+    const creditMinor = Math.min(
+      Math.max(returnedValueMinor, 0),
+      subtotalMinor,
+    );
+    if (creditMinor > 0) {
+      await this.manualOrdersService.applyDiscount(
+        companyId,
+        created.id,
+        { type: 'flat', value: creditMinor / 100 },
+        user,
+        ip,
+        { tx },
+      );
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId: created.id,
+        type: 'exchange_credit',
+        actorUserId: user?.id ?? null,
+        ipAddress: ip ?? null,
+        message: `Exchange credit of ₦${(creditMinor / 100).toLocaleString('en-NG')} for the item(s) returned on ${originalOrder.orderNumber}`,
+        meta: { returnId: ret.id, amountMinor: creditMinor },
+      });
+    }
+
     const [submitted] = await tx
       .update(orders)
       .set({ originatingReturnId: ret.id })
@@ -777,11 +900,37 @@ export class ReturnsService {
       { tx },
     );
 
-    const [final] = await tx
+    let [final] = await tx
       .select()
       .from(orders)
       .where(and(eq(orders.companyId, companyId), eq(orders.id, created.id)))
       .execute();
+
+    // Covered in full by the return: nothing to pay, so it's paid now.
+    let paid = false;
+    if (
+      final &&
+      final.status === 'pending_payment' &&
+      Number(final.totalMinor ?? 0) <= 0
+    ) {
+      [final] = await tx
+        .update(orders)
+        .set({ status: 'paid', paidAt: new Date(), updatedAt: new Date() })
+        .where(and(eq(orders.companyId, companyId), eq(orders.id, created.id)))
+        .returning()
+        .execute();
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId: created.id,
+        type: 'marked_paid',
+        fromStatus: 'pending_payment',
+        toStatus: 'paid',
+        actorUserId: user?.id ?? null,
+        ipAddress: ip ?? null,
+        message: 'Paid in full by the item(s) returned',
+      });
+      paid = true;
+    }
 
     // The exchange_items rows themselves were already inserted by
     // processReturn before this ran (recording intent even if order
@@ -797,7 +946,202 @@ export class ReturnsService {
       )
       .execute();
 
-    return final ?? submitted;
+    return { order: final ?? submitted, creditMinor, paid };
+  }
+
+  // ── The customer's emails ──────────────────────────────────────────
+
+  /** Where the order's emails go, and the store they're from. */
+  private async customerContact(companyId: string, orderId: string) {
+    const [row] = await this.db
+      .select({
+        checkoutEmail: checkouts.email,
+        customerEmail: customers.billingEmail,
+        bounced: customers.emailBounced,
+        customerFirstName: customers.firstName,
+        customerId: orders.customerId,
+        address: orders.shippingAddress,
+        orderNumber: orders.orderNumber,
+        currency: orders.currency,
+        storeId: orders.storeId,
+        storeName: stores.name,
+      })
+      .from(orders)
+      .leftJoin(checkouts, eq(checkouts.id, orders.checkoutId))
+      .leftJoin(
+        customers,
+        and(
+          eq(customers.companyId, companyId),
+          eq(customers.id, orders.customerId),
+        ),
+      )
+      .leftJoin(stores, eq(stores.id, orders.storeId))
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .limit(1)
+      .execute();
+    if (!row || row.bounced) return null;
+    const address = (row.address ?? {}) as Record<string, any>;
+    const email =
+      row.checkoutEmail || row.customerEmail || address.email || null;
+    if (typeof email !== 'string' || !email.includes('@')) return null;
+    return {
+      email: email.trim(),
+      firstName: address.firstName || row.customerFirstName || null,
+      customerId: row.customerId,
+      orderNumber: row.orderNumber,
+      currency: row.currency || 'NGN',
+      storeId: row.storeId,
+      storeName: row.storeName ?? undefined,
+    };
+  }
+
+  private async orderUrl(companyId: string, storeId: string, orderId: string) {
+    const store = await this.stores
+      .getPrimaryStoreUrl(companyId, storeId)
+      .catch(() => ({ url: null as string | null }));
+    return store.url
+      ? `${store.url.replace(/\/+$/, '')}/order/${orderId}`
+      : null;
+  }
+
+  private async lineNames(companyId: string, orderItemIds: string[]) {
+    if (!orderItemIds.length) return new Map<string, string>();
+    const rows = await this.db
+      .select({ id: orderItems.id, name: orderItems.name })
+      .from(orderItems)
+      .where(
+        and(
+          eq(orderItems.companyId, companyId),
+          inArray(orderItems.id, orderItemIds),
+        ),
+      )
+      .execute();
+    return new Map(rows.map((r) => [r.id, r.name]));
+  }
+
+  /** "We've received your return", when the store logs one. */
+  private async emailReceived(
+    companyId: string,
+    ret: typeof returns.$inferSelect,
+    items: { orderItemId: string; quantity: number; reason: string | null }[],
+  ) {
+    const c = await this.customerContact(companyId, ret.orderId);
+    if (!c) return;
+    const [names, orderUrl] = await Promise.all([
+      this.lineNames(
+        companyId,
+        items.map((i) => i.orderItemId),
+      ),
+      this.orderUrl(companyId, c.storeId, ret.orderId),
+    ]);
+    await this.returnEmails.sendReceived(
+      { companyId, storeId: c.storeId, toEmail: c.email },
+      {
+        orderNumber: c.orderNumber,
+        storeName: c.storeName,
+        customerName: c.firstName,
+        items: items.map((i) => ({
+          name: names.get(i.orderItemId) ?? 'Item',
+          quantity: i.quantity,
+        })),
+        reason: ret.reason ?? items.find((i) => i.reason)?.reason ?? null,
+        orderUrl,
+      },
+    );
+  }
+
+  /** "Your return is complete": the refund, store credit and exchange. */
+  private async emailProcessed(
+    companyId: string,
+    r: {
+      return: typeof returns.$inferSelect;
+      exchangeOrder: typeof orders.$inferSelect | null;
+      refundedToCustomerMinor: number;
+      creditIssuedMinor: number;
+      exchangeCreditMinor: number;
+    },
+  ) {
+    const c = await this.customerContact(companyId, r.return.orderId);
+    if (!c) return;
+    const lines = await this.db
+      .select({
+        orderItemId: returnItems.orderItemId,
+        quantity: returnItems.quantity,
+      })
+      .from(returnItems)
+      .where(eq(returnItems.returnId, r.return.id))
+      .execute();
+    const names = await this.lineNames(
+      companyId,
+      lines.map((l) => l.orderItemId),
+    );
+
+    let balanceMinor: number | null = null;
+    if (r.creditIssuedMinor > 0 && c.customerId) {
+      const [cust] = await this.db
+        .select({ balance: customers.storeCreditMinor })
+        .from(customers)
+        .where(
+          and(
+            eq(customers.companyId, companyId),
+            eq(customers.id, c.customerId),
+          ),
+        )
+        .execute();
+      balanceMinor = cust ? Number(cust.balance ?? 0) : null;
+    }
+
+    let exchange: {
+      orderNumber: string;
+      items: { name: string; quantity: number }[];
+      creditMinor: number;
+      dueMinor: number;
+      orderUrl: string | null;
+    } | null = null;
+    if (r.exchangeOrder) {
+      const exItems = await this.db
+        .select({ name: orderItems.name, quantity: orderItems.quantity })
+        .from(orderItems)
+        .where(
+          and(
+            eq(orderItems.companyId, companyId),
+            eq(orderItems.orderId, r.exchangeOrder.id),
+          ),
+        )
+        .execute();
+      exchange = {
+        orderNumber: r.exchangeOrder.orderNumber,
+        items: exItems.map((i) => ({
+          name: i.name,
+          quantity: Number(i.quantity ?? 1),
+        })),
+        creditMinor: r.exchangeCreditMinor,
+        dueMinor:
+          r.exchangeOrder.status === 'paid'
+            ? 0
+            : Math.max(0, Number(r.exchangeOrder.totalMinor ?? 0)),
+        orderUrl: await this.orderUrl(companyId, c.storeId, r.exchangeOrder.id),
+      };
+    }
+
+    await this.returnEmails.sendProcessed(
+      { companyId, storeId: c.storeId, toEmail: c.email },
+      {
+        orderNumber: c.orderNumber,
+        storeName: c.storeName,
+        customerName: c.firstName,
+        currency: c.currency,
+        items: lines.map((l) => ({
+          name: names.get(l.orderItemId) ?? 'Item',
+          quantity: l.quantity,
+        })),
+        refundedMinor: r.refundedToCustomerMinor,
+        creditMinor: r.creditIssuedMinor,
+        creditBalanceMinor: balanceMinor,
+        exchange,
+        orderUrl: await this.orderUrl(companyId, c.storeId, r.return.orderId),
+      },
+    );
   }
 
   /** Sum of unitPriceMinor × quantity for a set of order lines — used

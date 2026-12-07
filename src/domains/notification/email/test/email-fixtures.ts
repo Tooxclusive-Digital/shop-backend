@@ -20,6 +20,8 @@ import { chatWaitingHtml } from '../templates/chat-waiting.html';
 import { deliveryAlertHtml } from '../templates/delivery-alert.html';
 import { deliveryDoneHtml } from '../templates/delivery-done.html';
 import { deliveryOutHtml } from '../templates/delivery-out.html';
+import { returnReceivedHtml } from '../templates/return-received.html';
+import { returnProcessedHtml } from '../templates/return-processed.html';
 import { depositReceivedHtml } from '../templates/deposit-received.html';
 import { storeCreditIssuedHtml } from '../templates/store-credit-issued.html';
 import { emailVerificationHtml } from '../templates/email-verification.html';
@@ -315,6 +317,51 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
         { name: 'Silk pillowcase, Ivory', quantity: 2 },
         { name: 'Satin bonnet, Black', quantity: 1 },
       ],
+    }),
+
+  returnReceived: () =>
+    returnReceivedHtml({
+      orderNumber: 'ORD-000301',
+      storeName: 'Ivory Lane',
+      customerName: 'Adaeze',
+      items: [{ name: 'Silk pillowcase, Ivory', quantity: 2 }],
+      reason: 'Wrong colour',
+      brand: STORE,
+      orderUrl: 'https://ivorylane.example/order/1',
+    }),
+
+  returnProcessedCredit: () =>
+    returnProcessedHtml({
+      orderNumber: 'ORD-000301',
+      storeName: 'Ivory Lane',
+      customerName: 'Adaeze',
+      currency: 'NGN',
+      items: [{ name: 'Silk pillowcase, Ivory', quantity: 2 }],
+      refundedMinor: 0,
+      creditMinor: 3000000,
+      creditBalanceMinor: 4500000,
+      brand: STORE,
+      orderUrl: 'https://ivorylane.example/order/1',
+    }),
+
+  returnProcessedExchange: () =>
+    returnProcessedHtml({
+      orderNumber: 'ORD-000301',
+      storeName: 'Ivory Lane',
+      customerName: 'Adaeze',
+      currency: 'NGN',
+      items: [{ name: 'Silk pillowcase, Ivory', quantity: 1 }],
+      refundedMinor: 0,
+      creditMinor: 0,
+      exchange: {
+        orderNumber: 'ORD-000302',
+        items: [{ name: 'Silk pillowcase, Blush', quantity: 1 }],
+        creditMinor: 1500000,
+        dueMinor: 250000,
+        orderUrl: 'https://ivorylane.example/order/2',
+      },
+      brand: STORE,
+      orderUrl: 'https://ivorylane.example/order/1',
     }),
 
   deliveryOutNoCode: () =>

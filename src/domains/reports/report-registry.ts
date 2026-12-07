@@ -143,7 +143,8 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     key: 'sales_summary',
     basis: 'Invoice Issue Date',
     title: 'Sales Summary',
-    description: 'Orders, revenue, discount and tax totals for the period.',
+    description:
+      'Each sale in the period with its invoice, order, discount and tax.',
     group: 'sales',
     kind: 'period',
     filters: ['locationId'],

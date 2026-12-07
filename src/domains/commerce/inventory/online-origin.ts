@@ -65,3 +65,64 @@ export function rankOnlineOrigins(
 
   return scored.map(({ locationId, fillsAll }) => ({ locationId, fillsAll }));
 }
+
+/** Stock held for an order at one location. */
+export type StockHold = {
+  locationId: string;
+  variantId: string;
+  quantity: number;
+};
+
+/**
+ * Where an order's stock is held once it's known where it ships from
+ * (`origin`): the shipping location holds as much as it has of each
+ * line, and the rest is held at the other candidates for the merchant to
+ * bring there. Those in the shipping location's state go first (the
+ * cheapest move), then the ones with the most of it. `short` is what none
+ * of them has. `sellable` and `required` are as for rankOnlineOrigins.
+ */
+export function planHolds(
+  origin: string,
+  candidates: OnlineOriginCandidate[],
+  sellable: Map<string, Map<string, number>>,
+  required: Map<string, number>,
+): {
+  holds: StockHold[];
+  short: { variantId: string; quantity: number }[];
+} {
+  const originRegion = candidates.find((c) => c.id === origin)?.region;
+  const home = originRegion?.trim() ? regionKey(originRegion) : null;
+  const near = (c: OnlineOriginCandidate) =>
+    !!home && !!c.region && regionKey(c.region) === home;
+  const have = (locationId: string, variantId: string) =>
+    Math.max(0, sellable.get(locationId)?.get(variantId) ?? 0);
+
+  const holds: StockHold[] = [];
+  const short: { variantId: string; quantity: number }[] = [];
+  for (const [variantId, need] of required) {
+    let left = need;
+    const take = (locationId: string) => {
+      const quantity = Math.min(have(locationId, variantId), left);
+      if (quantity > 0) {
+        holds.push({ locationId, variantId, quantity });
+        left -= quantity;
+      }
+    };
+    take(origin);
+    const others = candidates
+      .map((c, index) => ({ c, index }))
+      .filter(({ c }) => c.id !== origin)
+      .sort(
+        (a, b) =>
+          Number(near(b.c)) - Number(near(a.c)) ||
+          have(b.c.id, variantId) - have(a.c.id, variantId) ||
+          a.index - b.index,
+      );
+    for (const { c } of others) {
+      if (left <= 0) break;
+      take(c.id);
+    }
+    if (left > 0) short.push({ variantId, quantity: left });
+  }
+  return { holds, short };
+}

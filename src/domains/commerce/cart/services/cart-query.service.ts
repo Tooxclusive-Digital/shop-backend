@@ -126,10 +126,10 @@ export class CartQueryService {
       }),
     ]);
 
-    // What each line can go up to: what one order can take, from the till's
-    // own location for a POS sale, or the best single online shop (an
-    // online order ships from one, best-shop-stock.ts). Adding every
-    // location together let the bag offer more than could be sent.
+    // What each line can go up to: what an order can take, from the till's
+    // own location for a POS sale, or the online locations added up
+    // (checkout gathers an online order where it ships from,
+    // online-stock.ts).
     const shops =
       cart?.channel === 'pos'
         ? cart.originInventoryLocationId

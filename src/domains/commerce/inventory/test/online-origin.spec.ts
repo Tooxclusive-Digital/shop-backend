@@ -1,4 +1,8 @@
-import { OnlineOriginCandidate, rankOnlineOrigins } from '../online-origin';
+import {
+  OnlineOriginCandidate,
+  planHolds,
+  rankOnlineOrigins,
+} from '../online-origin';
 
 // Serene's shape: a Lagos warehouse and shops in Lekki and Abuja.
 const warehouse: OnlineOriginCandidate = {
@@ -123,5 +127,70 @@ describe('rankOnlineOrigins', () => {
       { locationId: 'abuja', fillsAll: false },
       { locationId: 'warehouse', fillsAll: false },
     ]);
+  });
+});
+
+describe('planHolds', () => {
+  const at = (rows: Record<string, Record<string, number>>) =>
+    new Map(
+      Object.entries(rows).map(([loc, v]) => [loc, new Map(Object.entries(v))]),
+    );
+  const places = [
+    { id: 'warehouse', type: 'warehouse', region: 'Lagos' },
+    { id: 'lekki', type: 'shop', region: 'Lagos' },
+    { id: 'abuja', type: 'shop', region: 'FCT' },
+  ];
+
+  it('holds everything where it ships from when that place has it', () => {
+    const plan = planHolds(
+      'warehouse',
+      places,
+      at({ warehouse: { rug: 6 }, lekki: { rug: 4 } }),
+      new Map([['rug', 2]]),
+    );
+    expect(plan.holds).toEqual([
+      { locationId: 'warehouse', variantId: 'rug', quantity: 2 },
+    ]);
+    expect(plan.short).toEqual([]);
+  });
+
+  it('holds the rest elsewhere, nearest first, to be brought over', () => {
+    // A mixed cart: the warehouse has some throws, Lekki the hand wash,
+    // Abuja the only bedding.
+    const plan = planHolds(
+      'warehouse',
+      places,
+      at({
+        warehouse: { throw: 2 },
+        lekki: { throw: 1, wash: 6 },
+        abuja: { throw: 5, bedding: 2 },
+      }),
+      new Map([
+        ['throw', 3],
+        ['wash', 1],
+        ['bedding', 1],
+      ]),
+    );
+    expect(plan.holds).toEqual([
+      { locationId: 'warehouse', variantId: 'throw', quantity: 2 },
+      // Lekki before Abuja for the last throw: same state as the warehouse.
+      { locationId: 'lekki', variantId: 'throw', quantity: 1 },
+      { locationId: 'lekki', variantId: 'wash', quantity: 1 },
+      { locationId: 'abuja', variantId: 'bedding', quantity: 1 },
+    ]);
+    expect(plan.short).toEqual([]);
+  });
+
+  it('says what none of them has', () => {
+    const plan = planHolds(
+      'warehouse',
+      places,
+      at({ warehouse: { topper: 1 }, lekki: { topper: -1 } }),
+      new Map([['topper', 3]]),
+    );
+    expect(plan.holds).toEqual([
+      { locationId: 'warehouse', variantId: 'topper', quantity: 1 },
+    ]);
+    expect(plan.short).toEqual([{ variantId: 'topper', quantity: 2 }]);
   });
 });

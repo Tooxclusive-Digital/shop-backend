@@ -11,9 +11,10 @@ import {
 import {
   OnlineOriginCandidate,
   OnlineOriginChoice,
+  planHolds,
   rankOnlineOrigins,
 } from '../online-origin';
-import { mostFromOneLocation, StockByLocation } from '../best-shop-stock';
+import { mostAcrossLocations, StockByLocation } from '../online-stock';
 
 type StockLine = { variantId: string; quantity: number };
 
@@ -30,30 +31,21 @@ export class InventoryAvailabilityService {
    * and only pays 2 extra queries when the variant actually is a bundle,
    * regardless of how many components it has.
    */
+  /**
+   * The variant has `requiredQty` sellable at `locationId`, or at the
+   * locations given between them (an online order gathers its lines where
+   * it ships from, online-stock.ts).
+   */
   async assertAvailable(
     companyId: string,
-    locationId: string,
+    locationId: string | string[],
     variantId: string,
     requiredQty: number,
   ) {
-    const [row] = await this.db
-      .select({
-        available: inventoryItems.available,
-        reserved: inventoryItems.reserved,
-        safetyStock: inventoryItems.safetyStock,
-        productType: products.productType,
-        productId: productVariants.productId,
-      })
+    const [variant] = await this.db
+      .select({ productType: products.productType })
       .from(productVariants)
       .innerJoin(products, eq(products.id, productVariants.productId))
-      .leftJoin(
-        inventoryItems,
-        and(
-          eq(inventoryItems.productVariantId, productVariants.id),
-          eq(inventoryItems.locationId, locationId),
-          eq(inventoryItems.companyId, companyId),
-        ),
-      )
       .where(
         and(
           eq(productVariants.companyId, companyId),
@@ -65,20 +57,67 @@ export class InventoryAvailabilityService {
     // A bundle's own variant is a placeholder: what a bundle takes is the
     // variants picked for it, checked by BundleAvailabilityService
     // .assertSelectionAvailable. Sold without picks, it can't be filled.
-    if (row?.productType === 'bundle') {
+    if (variant?.productType === 'bundle') {
       throw new BadRequestException(
         'Choose the items in this bundle before adding it',
       );
     }
 
-    const sellable =
-      Number(row?.available ?? 0) -
-      Number(row?.reserved ?? 0) -
-      Number(row?.safetyStock ?? 0);
+    const locationIds = Array.isArray(locationId) ? locationId : [locationId];
+    const sellable = locationIds.length
+      ? await this.sellableAt(this.db, companyId, locationIds, [variantId])
+      : new Map<string, Map<string, number>>();
+    let total = 0;
+    for (const id of locationIds) {
+      const have = sellable.get(id)?.get(variantId) ?? 0;
+      // One location's oversold count doesn't eat another's stock.
+      total += Array.isArray(locationId) ? Math.max(0, have) : have;
+    }
 
-    if (sellable < requiredQty) {
+    if (total < requiredQty) {
       throw new BadRequestException('Insufficient stock for selected item');
     }
+  }
+
+  /** Sellable stock (available − reserved − safety) per location, then
+   * per variant, at these locations. */
+  private async sellableAt(
+    exec: db,
+    companyId: string,
+    locationIds: string[],
+    variantIds: string[],
+  ): Promise<Map<string, Map<string, number>>> {
+    const sellable = new Map<string, Map<string, number>>();
+    if (!locationIds.length || !variantIds.length) return sellable;
+    const rows = await exec
+      .select({
+        locationId: inventoryItems.locationId,
+        variantId: inventoryItems.productVariantId,
+        available: inventoryItems.available,
+        reserved: inventoryItems.reserved,
+        safetyStock: inventoryItems.safetyStock,
+      })
+      .from(inventoryItems)
+      .where(
+        and(
+          eq(inventoryItems.companyId, companyId),
+          inArray(inventoryItems.locationId, locationIds),
+          inArray(inventoryItems.productVariantId, variantIds),
+        ),
+      )
+      .execute();
+    for (const r of rows) {
+      const byVariant = sellable.get(r.locationId) ?? new Map();
+      byVariant.set(
+        r.variantId,
+        (byVariant.get(r.variantId) ?? 0) +
+          Number(r.available ?? 0) -
+          Number(r.reserved ?? 0) -
+          Number(r.safetyStock ?? 0),
+      );
+      sellable.set(r.locationId, byVariant);
+    }
+    return sellable;
   }
 
   /**
@@ -148,40 +187,12 @@ export class InventoryAvailabilityService {
       );
     }
 
-    const sellable = new Map<string, Map<string, number>>();
-    if (required.size > 0) {
-      const rows = await exec
-        .select({
-          locationId: inventoryItems.locationId,
-          variantId: inventoryItems.productVariantId,
-          available: inventoryItems.available,
-          reserved: inventoryItems.reserved,
-          safetyStock: inventoryItems.safetyStock,
-        })
-        .from(inventoryItems)
-        .where(
-          and(
-            eq(inventoryItems.companyId, companyId),
-            inArray(
-              inventoryItems.locationId,
-              locations.map((l) => l.id),
-            ),
-            inArray(inventoryItems.productVariantId, [...required.keys()]),
-          ),
-        )
-        .execute();
-
-      for (const r of rows) {
-        const byVariant = sellable.get(r.locationId) ?? new Map();
-        byVariant.set(
-          r.variantId,
-          Number(r.available ?? 0) -
-            Number(r.reserved ?? 0) -
-            Number(r.safetyStock ?? 0),
-        );
-        sellable.set(r.locationId, byVariant);
-      }
-    }
+    const sellable = await this.sellableAt(
+      exec,
+      companyId,
+      locations.map((l) => l.id),
+      [...required.keys()],
+    );
 
     return (
       rankOnlineOrigins(locations, sellable, required, destinationState)[0] ??
@@ -190,11 +201,68 @@ export class InventoryAvailabilityService {
   }
 
   /**
-   * The most of each variant that one order can take from a single one of
-   * `locationIds`: its sellable stock at the best of them
-   * (best-shop-stock.ts). A bundle counts in whole bundles, its components
-   * all from that one location. Every variant asked about is in the
-   * result, 0 when none of these locations has it.
+   * Where an order shipping from `origin` holds its stock: `origin` holds
+   * what it has, and the rest is held at the store's other online
+   * locations for the merchant to bring there (planHolds). `short` is what
+   * they don't have between them. `items` are stock effects, bundles
+   * already expanded.
+   */
+  async planHoldsAt(
+    companyId: string,
+    storeId: string,
+    origin: string,
+    items: { variantId: string; quantity: number }[],
+    exec: db = this.db,
+    opts: { onlyOrigin?: boolean } = {},
+  ) {
+    // A till sale takes its stock off the till's own shelf.
+    const online = opts.onlyOrigin
+      ? []
+      : await this.getOnlineLocations(companyId, storeId, exec);
+    let candidates = online;
+    if (!online.some((l) => l.id === origin)) {
+      // A pickup point, or a location switched off for online orders:
+      // still where it ships from, the others bring the rest.
+      const [row] = await exec
+        .select({
+          id: inventoryLocations.id,
+          type: inventoryLocations.type,
+          region: inventoryLocations.region,
+        })
+        .from(inventoryLocations)
+        .where(
+          and(
+            eq(inventoryLocations.companyId, companyId),
+            eq(inventoryLocations.id, origin),
+          ),
+        )
+        .limit(1)
+        .execute();
+      candidates = [row ?? { id: origin, type: '', region: null }, ...online];
+    }
+
+    const required = new Map<string, number>();
+    for (const it of items) {
+      required.set(
+        it.variantId,
+        (required.get(it.variantId) ?? 0) + it.quantity,
+      );
+    }
+    const sellable = await this.sellableAt(
+      exec,
+      companyId,
+      candidates.map((c) => c.id),
+      [...required.keys()],
+    );
+    return planHolds(origin, candidates, sellable, required);
+  }
+
+  /**
+   * The most of each variant that one order can take from `locationIds`
+   * between them: its sellable stock at them added up (online-stock.ts),
+   * since checkout gathers what the shipping location lacks. A bundle
+   * counts in whole bundles. Every variant asked about is in the result,
+   * 0 when none of these locations has it.
    */
   async mostOneOrderCanTake(
     companyId: string,
@@ -244,7 +312,7 @@ export class InventoryAvailabilityService {
     }
 
     for (const id of ids) {
-      most.set(id, mostFromOneLocation(partsOf(id), stock, locationIds));
+      most.set(id, mostAcrossLocations(partsOf(id), stock, locationIds));
     }
     return most;
   }

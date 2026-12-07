@@ -1,7 +1,7 @@
 // src/modules/catalog/product-discovery.service.ts
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { productBestShopSellable } from 'src/domains/commerce/inventory/best-shop-stock';
+import { productOnlineSellable } from 'src/domains/commerce/inventory/online-stock';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -56,7 +56,7 @@ export class ProductDiscoveryService {
       'catalog',
       'discovery',
       'latest',
-      'v5', // bump when the row shape changes (v5: stock is each variant's best single online shop)
+      'v6', // bump when the row shape changes (v6: stock is the online locations added up)
       storeId,
       JSON.stringify({ limit, offset, search }),
     ];
@@ -109,7 +109,7 @@ export class ProductDiscoveryService {
       'catalog',
       'discovery',
       'onSale',
-      'v5', // bump when the row shape changes (v5: stock is each variant's best single online shop)
+      'v6', // bump when the row shape changes (v6: stock is the online locations added up)
       storeId,
       JSON.stringify({ limit, offset, search }),
     ];
@@ -198,7 +198,7 @@ export class ProductDiscoveryService {
       'catalog',
       'discovery',
       'bestSellers',
-      'v6', // bump when the row shape changes (v6: stock is each variant's best single online shop)
+      'v7', // bump when the row shape changes (v7: stock is the online locations added up)
       storeId,
       JSON.stringify({ limit, offset, windowDays }),
     ];
@@ -445,14 +445,14 @@ export class ProductDiscoveryService {
       storeId,
     );
 
-    // Each variant's sellable stock at its best single online shop, added
-    // up per product: an online order ships from one shop, as the cart
-    // checks (best-shop-stock.ts). Sellable is available minus reserved
-    // minus the safety-stock buffer, floored at 0.
+    // Each variant's sellable stock at the online locations, added up per
+    // product: checkout gathers an order's lines where it ships from
+    // (online-stock.ts). Sellable is available minus reserved minus the
+    // safety-stock buffer, floored at 0 per location.
     const stockRows = await this.db
       .select({
         productId: productVariants.productId,
-        stock: productBestShopSellable(onlineLocationIds),
+        stock: productOnlineSellable(onlineLocationIds),
       })
       .from(productVariants)
       .where(

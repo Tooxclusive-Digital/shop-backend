@@ -45,6 +45,26 @@ describe('CartItemMutationService.onlineOriginFor', () => {
     expect(check).toHaveBeenCalledTimes(2);
   });
 
+  it('takes the locations together when no one of them covers it', async () => {
+    // Each refuses alone; the warehouse and Lekki between them have it,
+    // and the rest is brought to wherever the order ships from.
+    const check = jest.fn(async (location: string | string[]) => {
+      if (!Array.isArray(location)) {
+        throw new BadRequestException('Insufficient stock for selected item');
+      }
+    });
+
+    await expect(
+      proto.onlineOriginFor.call(
+        standIn(['warehouse', 'lekki']),
+        'company-1',
+        'store-1',
+        check,
+      ),
+    ).resolves.toBe('warehouse');
+    expect(check).toHaveBeenLastCalledWith(['warehouse', 'lekki']);
+  });
+
   it('refuses with the stock message when no location has it', async () => {
     const check = jest.fn(async () => {
       throw new BadRequestException('Insufficient stock for selected item');
@@ -85,8 +105,8 @@ describe('CartItemMutationService.onlineOriginFor', () => {
     expect(check).toHaveBeenCalledTimes(1);
   });
 
-  it('says the most one order can take when a variant is named', async () => {
-    // 4 at the warehouse and 1 in Lekki: no shop can send 5, one can send 4.
+  it('says the most an order can take when a variant is named', async () => {
+    // 3 at the warehouse and 1 in Lekki: 4 between them, so 5 is refused.
     const self = standIn(['warehouse', 'lekki'], new Map([['pewter', 4]]));
 
     expect(
@@ -98,7 +118,7 @@ describe('CartItemMutationService.onlineOriginFor', () => {
       ),
     ).toEqual({
       code: 'STOCK_LIMIT',
-      message: 'Only 4 can be sent in one order.',
+      message: 'Only 4 available.',
       max: 4,
     });
     expect(self.availability.mostOneOrderCanTake).toHaveBeenCalledWith(
@@ -120,8 +140,7 @@ describe('CartItemMutationService.onlineOriginFor', () => {
         ),
       ),
     ).toMatchObject({
-      message:
-        'Only 4 can be sent in one order, and 3 are in your cart already.',
+      message: 'Only 4 available, and 3 are in your cart already.',
     });
     expect(
       await refusal(

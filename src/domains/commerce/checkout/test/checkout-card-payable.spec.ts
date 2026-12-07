@@ -24,10 +24,15 @@ describe('CheckoutService.complete for card payments', () => {
 });
 
 describe('CheckoutService.reserveStockInTx', () => {
-  const effects = [
-    { variantId: 'in-stock', quantity: 1 },
-    { variantId: 'sold-out', quantity: 2 },
-  ];
+  // The plan: what the shipping location holds, and what's gathered
+  // from another location.
+  const plan = (short: { variantId: string; quantity: number }[] = []) => ({
+    holds: [
+      { locationId: 'location-1', variantId: 'in-stock', quantity: 1 },
+      { locationId: 'location-2', variantId: 'sold-out', quantity: 2 },
+    ],
+    short,
+  });
 
   const standIn = () => ({
     stock: {
@@ -41,6 +46,29 @@ describe('CheckoutService.reserveStockInTx', () => {
     },
   });
 
+  it('holds each line where the plan says', async () => {
+    const self = {
+      stock: { reserveInTx: jest.fn().mockResolvedValue(undefined) },
+    };
+    await expect(
+      proto.reserveStockInTx.call(
+        self,
+        {},
+        'company-1',
+        'order-1',
+        plan(),
+        null,
+        false,
+      ),
+    ).resolves.toEqual([]);
+    expect(
+      self.stock.reserveInTx.mock.calls.map((c) => [c[3], c[4], c[5]]),
+    ).toEqual([
+      ['location-1', 'in-stock', 1],
+      ['location-2', 'sold-out', 2],
+    ]);
+  });
+
   it('refuses an unpaid order that is short of stock', async () => {
     await expect(
       proto.reserveStockInTx.call(
@@ -48,12 +76,27 @@ describe('CheckoutService.reserveStockInTx', () => {
         {},
         'company-1',
         'order-1',
-        'location-1',
-        effects,
+        plan(),
         new Date(),
         false,
       ),
     ).rejects.toThrow('Insufficient sellable stock');
+  });
+
+  it('refuses an unpaid order nowhere has the stock for, before holding any', async () => {
+    const self = standIn();
+    await expect(
+      proto.reserveStockInTx.call(
+        self,
+        {},
+        'company-1',
+        'order-1',
+        plan([{ variantId: 'gone', quantity: 1 }]),
+        new Date(),
+        false,
+      ),
+    ).rejects.toThrow('no longer in stock');
+    expect(self.stock.reserveInTx).not.toHaveBeenCalled();
   });
 
   it('keeps going for a paid order and reports what it could not reserve', async () => {
@@ -65,12 +108,14 @@ describe('CheckoutService.reserveStockInTx', () => {
         {},
         'company-1',
         'order-1',
-        'location-1',
-        effects,
+        plan([{ variantId: 'gone', quantity: 1 }]),
         null,
         true,
       ),
-    ).resolves.toEqual([{ variantId: 'sold-out', quantity: 2 }]);
+    ).resolves.toEqual([
+      { variantId: 'gone', quantity: 1 },
+      { variantId: 'sold-out', quantity: 2 },
+    ]);
     expect(self.stock.reserveInTx).toHaveBeenCalledTimes(2);
     // A paid order's reservation never expires.
     expect(self.stock.reserveInTx.mock.calls[0][6]).toBeNull();
@@ -87,8 +132,7 @@ describe('CheckoutService.reserveStockInTx', () => {
         {},
         'company-1',
         'order-1',
-        'location-1',
-        effects,
+        plan(),
         null,
         true,
       ),
@@ -99,17 +143,19 @@ describe('CheckoutService.reserveStockInTx', () => {
 describe('CheckoutService.assertCardPayableInTx', () => {
   const checkout = {
     id: 'checkout-1',
+    storeId: 'store-1',
+    channel: 'online',
     status: 'open',
     expiresAt: new Date(Date.now() + 60_000),
     total: '25000.00',
   };
 
-  // Answers: the checkout's items, then the stock rows at its location.
-  const standIn = (stockRows: { variantId: string; sellable: number }[]) => {
-    const answers: unknown[][] = [[{ id: 'item-1' }], stockRows];
+  // The checkout's items come from tx; where the stock is held, from the
+  // planner (what the shipping location has, the rest gathered).
+  const standIn = (short: { variantId: string; quantity: number }[]) => {
     const tx: any = {};
     for (const m of ['select', 'from', 'where']) tx[m] = jest.fn(() => tx);
-    tx.execute = jest.fn(async () => answers.shift() ?? []);
+    tx.execute = jest.fn(async () => [{ id: 'item-1' }]);
 
     const self = {
       assertMutableStatusOrThrow: proto.assertMutableStatusOrThrow,
@@ -119,24 +165,36 @@ describe('CheckoutService.assertCardPayableInTx', () => {
       resolveOriginInTx: jest.fn().mockResolvedValue('location-1'),
       stockEffectsInTx: jest.fn().mockResolvedValue([
         { variantId: 'variant-1', quantity: 1 },
-        // A bundle component of the same variant adds to what's needed.
         { variantId: 'variant-1', quantity: 2 },
       ]),
+      holdsForInTx: proto.holdsForInTx,
+      availability: {
+        planHoldsAt: jest.fn().mockResolvedValue({ holds: [], short }),
+      },
       toMinor: proto.toMinor,
     };
     return { self, tx };
   };
 
-  it('passes with enough sellable stock and gives the total in kobo', async () => {
-    const { self, tx } = standIn([{ variantId: 'variant-1', sellable: 3 }]);
+  it('passes when the stock can be held and gives the total in kobo', async () => {
+    const { self, tx } = standIn([]);
 
     await expect(
       proto.assertCardPayableInTx.call(self, tx, 'company-1', checkout),
     ).resolves.toEqual({ totalMinor: 2_500_000 });
+    // Gathered from the store's online locations, not the till's alone.
+    expect(self.availability.planHoldsAt).toHaveBeenCalledWith(
+      'company-1',
+      'store-1',
+      'location-1',
+      expect.any(Array),
+      tx,
+      { onlyOrigin: false },
+    );
   });
 
-  it('refuses before any money moves when stock is short', async () => {
-    const { self, tx } = standIn([{ variantId: 'variant-1', sellable: 2 }]);
+  it('refuses before any money moves when stock is short everywhere', async () => {
+    const { self, tx } = standIn([{ variantId: 'variant-1', quantity: 1 }]);
 
     await expect(
       proto.assertCardPayableInTx.call(self, tx, 'company-1', checkout),
@@ -144,7 +202,7 @@ describe('CheckoutService.assertCardPayableInTx', () => {
   });
 
   it('refuses an expired checkout', async () => {
-    const { self, tx } = standIn([{ variantId: 'variant-1', sellable: 3 }]);
+    const { self, tx } = standIn([]);
 
     await expect(
       proto.assertCardPayableInTx.call(self, tx, 'company-1', {

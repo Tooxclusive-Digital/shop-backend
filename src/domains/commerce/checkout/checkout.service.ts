@@ -29,7 +29,7 @@ import {
   productVariants,
   stores,
   discountCodes,
-  inventoryItems,
+  inventoryLocations,
 } from 'src/infrastructure/drizzle/schema'; // adjust barrel exports
 import { photosOnly } from 'src/domains/catalog/utils/product-media';
 import { CartService } from 'src/domains/commerce/cart/cart.service';
@@ -1480,46 +1480,46 @@ export class CheckoutService {
     const effects = await this.stockEffectsInTx(tx, companyId, items);
     const origin = await this.resolveOriginInTx(tx, companyId, co, effects);
 
-    const needed = new Map<string, number>();
-    for (const effect of effects) {
-      needed.set(
-        effect.variantId,
-        (needed.get(effect.variantId) ?? 0) + effect.quantity,
-      );
-    }
-
-    if (needed.size > 0) {
-      // Same sellable rule reserveInTx applies when the order is created.
-      const rows = await tx
-        .select({
-          variantId: inventoryItems.productVariantId,
-          sellable: sql<number>`${inventoryItems.available} - ${inventoryItems.reserved} - ${inventoryItems.safetyStock}`,
-        })
-        .from(inventoryItems)
-        .where(
-          and(
-            eq(inventoryItems.companyId, companyId),
-            eq(inventoryItems.locationId, origin),
-            inArray(inventoryItems.productVariantId, [...needed.keys()]),
-          ),
-        )
-        .execute();
-
-      const sellable = new Map<string, number>(
-        rows.map((r: any) => [r.variantId, Number(r.sellable)]),
-      );
-      const short = [...needed].filter(
-        ([variantId, quantity]) => (sellable.get(variantId) ?? 0) < quantity,
-      );
-      if (short.length > 0) {
-        throw new BadRequestException({
-          message: 'Some items in your cart are no longer in stock.',
-          variantIds: short.map(([variantId]) => variantId),
-        });
-      }
+    // Same plan, and sellable rule, the order's holds use when it's made:
+    // the shipping location holds what it has, the rest is gathered.
+    const { short } = await this.holdsForInTx(
+      tx,
+      companyId,
+      co,
+      origin,
+      effects,
+    );
+    if (short.length > 0) {
+      throw new BadRequestException({
+        message: 'Some items in your cart are no longer in stock.',
+        variantIds: short.map((s) => s.variantId),
+      });
     }
 
     return { totalMinor: this.toMinor(co.total) };
+  }
+
+  /**
+   * Where each line's stock is held. An online or pickup order holds what
+   * its location has and the rest at the store's other online locations,
+   * for the merchant to bring there (planHoldsAt); a till sale holds it
+   * all at the till. `short` is what can't be held anywhere.
+   */
+  private async holdsForInTx(
+    tx: any,
+    companyId: string,
+    co: CheckoutRow,
+    origin: string,
+    effects: StockShortfall[],
+  ) {
+    return this.availability.planHoldsAt(
+      companyId,
+      co.storeId,
+      origin,
+      effects,
+      tx,
+      { onlyOrigin: co.channel === 'pos' },
+    );
   }
 
   // A paid order reports the lines it couldn't reserve instead of failing: the money has already moved.
@@ -1527,30 +1527,103 @@ export class CheckoutService {
     tx: any,
     companyId: string,
     orderId: string,
-    origin: string,
-    effects: StockShortfall[],
+    plan: {
+      holds: { locationId: string; variantId: string; quantity: number }[];
+      short: StockShortfall[];
+    },
     expiresAt: Date | null,
     paid: boolean,
   ): Promise<StockShortfall[]> {
-    const shortfalls: StockShortfall[] = [];
-    for (const effect of effects) {
+    if (plan.short.length > 0 && !paid) {
+      throw new BadRequestException({
+        message: 'Some items in your cart are no longer in stock.',
+        variantIds: plan.short.map((s) => s.variantId),
+      });
+    }
+    const shortfalls: StockShortfall[] = [...plan.short];
+    for (const hold of plan.holds) {
       try {
         await this.stock.reserveInTx(
           tx,
           companyId,
           orderId,
-          origin,
-          effect.variantId,
-          effect.quantity,
+          hold.locationId,
+          hold.variantId,
+          hold.quantity,
           expiresAt,
         );
       } catch (err) {
         // Insufficient stock throws before writing anything, so the transaction is still good.
         if (!paid || !(err instanceof BadRequestException)) throw err;
-        shortfalls.push(effect);
+        shortfalls.push({ variantId: hold.variantId, quantity: hold.quantity });
       }
     }
     return shortfalls;
+  }
+
+  /**
+   * For the order's history and the team: what has to be brought to where
+   * the order ships from, by location. Null when it's all there.
+   */
+  private async gatherNoteInTx(
+    tx: any,
+    companyId: string,
+    origin: string,
+    holds: { locationId: string; variantId: string; quantity: number }[],
+  ): Promise<string | null> {
+    const away = holds.filter((h) => h.locationId !== origin);
+    if (!away.length) return null;
+    const locationIds = [
+      ...new Set([origin, ...away.map((h) => h.locationId)]),
+    ];
+    const variantIds = [...new Set(away.map((h) => h.variantId))];
+    const [places, items] = await Promise.all([
+      tx
+        .select({ id: inventoryLocations.id, name: inventoryLocations.name })
+        .from(inventoryLocations)
+        .where(
+          and(
+            eq(inventoryLocations.companyId, companyId),
+            inArray(inventoryLocations.id, locationIds),
+          ),
+        )
+        .execute(),
+      tx
+        .select({
+          id: productVariants.id,
+          product: products.name,
+          variant: productVariants.title,
+        })
+        .from(productVariants)
+        .innerJoin(products, eq(products.id, productVariants.productId))
+        .where(inArray(productVariants.id, variantIds))
+        .execute(),
+    ]);
+    const placeName = new Map<string, string>(
+      places.map((p: any) => [p.id, (p.name ?? '').trim() || 'a location']),
+    );
+    const itemName = new Map<string, string>(
+      items.map((i: any) => [
+        i.id,
+        [
+          i.product,
+          i.variant && i.variant !== 'Default Title' ? i.variant : null,
+        ]
+          .filter(Boolean)
+          .join(' – '),
+      ]),
+    );
+    const byPlace = new Map<string, string[]>();
+    for (const h of away) {
+      const list = byPlace.get(h.locationId) ?? [];
+      list.push(`${itemName.get(h.variantId) ?? 'an item'} × ${h.quantity}`);
+      byPlace.set(h.locationId, list);
+    }
+    const parts = [...byPlace].map(
+      ([id, list]) =>
+        `from ${placeName.get(id) ?? 'a location'}: ${list.join(', ')}`,
+    );
+    return `To send from ${placeName.get(origin) ?? 'the shipping location'}, bring ${parts.join('; ')}.`;
   }
 
   private assertDeliveryReady(co: CheckoutRow, isWhatsAppCheckout: boolean) {
@@ -2032,17 +2105,43 @@ export class CheckoutService {
             )
           : null;
 
-      const shortfalls = holdsStock
+      const plan = holdsStock
+        ? await this.holdsForInTx(tx, companyId, co, origin, stockEffectItems)
+        : null;
+      const shortfalls = plan
         ? await this.reserveStockInTx(
             tx,
             companyId,
             orderRow.id,
-            origin,
-            stockEffectItems,
+            plan,
             holdExpiresAt,
             !!options.paid,
           )
         : [];
+
+      // Lines held at other locations: the team brings them to where the
+      // order ships from (merchants move stock to fill orders).
+      if (plan && didCreateOrder) {
+        const gather = await this.gatherNoteInTx(
+          tx,
+          companyId,
+          origin,
+          plan.holds,
+        );
+        if (gather) {
+          await tx.insert(orderEvents).values({
+            companyId,
+            orderId: orderRow.id,
+            type: 'stock_to_gather',
+            actorUserId: null,
+            message: gather,
+            meta: {
+              originInventoryLocationId: origin,
+              holds: plan.holds.filter((h) => h.locationId !== origin),
+            },
+          });
+        }
+      }
 
       for (const effect of stockEffectItems) {
         if (!holdsStock) {

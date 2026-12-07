@@ -13,6 +13,7 @@ import {
   gte,
   ilike,
   isNull,
+  ne,
   or,
   sql,
 } from 'drizzle-orm';
@@ -321,6 +322,69 @@ export class OrdersService {
       .execute();
     const stockHeld = !!heldRow;
 
+    // Stock held for this order away from where it ships from: the team
+    // brings it there before sending (an online order gathers what its
+    // location lacks, InventoryAvailabilityService.planHoldsAt).
+    const origin = order[0].originInventoryLocationId;
+    const awayRows = origin
+      ? await this.db
+          .select({
+            locationId: inventoryReservations.locationId,
+            locationName: inventoryLocations.name,
+            variantId: inventoryReservations.productVariantId,
+            product: products.name,
+            variant: productVariants.title,
+            quantity: inventoryReservations.quantity,
+          })
+          .from(inventoryReservations)
+          .leftJoin(
+            inventoryLocations,
+            eq(inventoryLocations.id, inventoryReservations.locationId),
+          )
+          .leftJoin(
+            productVariants,
+            eq(productVariants.id, inventoryReservations.productVariantId),
+          )
+          .leftJoin(products, eq(products.id, productVariants.productId))
+          .where(
+            and(
+              eq(inventoryReservations.companyId, companyId),
+              eq(inventoryReservations.orderId, orderId),
+              eq(inventoryReservations.status, 'reserved' as any),
+              ne(inventoryReservations.locationId, origin),
+            ),
+          )
+          .execute()
+      : [];
+    const gatherByLocation = new Map<
+      string,
+      {
+        locationId: string;
+        locationName: string;
+        items: { variantId: string; name: string; quantity: number }[];
+      }
+    >();
+    for (const r of awayRows) {
+      const g = gatherByLocation.get(r.locationId) ?? {
+        locationId: r.locationId,
+        locationName: (r.locationName ?? '').trim() || 'Another location',
+        items: [],
+      };
+      g.items.push({
+        variantId: r.variantId,
+        name:
+          [
+            r.product,
+            r.variant && r.variant !== 'Default Title' ? r.variant : null,
+          ]
+            .filter(Boolean)
+            .join(' – ') || 'Item',
+        quantity: Number(r.quantity ?? 0),
+      });
+      gatherByLocation.set(r.locationId, g);
+    }
+    const gather = [...gatherByLocation.values()];
+
     // Who the order is for, so every client can show them even when the
     // order itself has no address (in-store and till sales usually
     // don't). Read here rather than by each client from the customer
@@ -335,6 +399,8 @@ export class OrdersService {
       items: [...items, ...customItems],
       events,
       stockHeld,
+      /** Stock to bring to the shipping location, by where it's held. */
+      gather,
       customer,
     };
   }

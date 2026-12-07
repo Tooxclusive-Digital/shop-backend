@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
-import { BEST_SHOP_SELLABLE } from 'src/domains/commerce/inventory/best-shop-stock';
+import { ONLINE_SELLABLE } from 'src/domains/commerce/inventory/online-stock';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -454,7 +454,7 @@ export class BundleAvailabilityService {
     const rows = await this.db
       .select({
         variantId: inventoryItems.productVariantId,
-        stock: BEST_SHOP_SELLABLE,
+        stock: ONLINE_SELLABLE,
       })
       .from(inventoryItems)
       .where(
@@ -1057,9 +1057,14 @@ export class BundleAvailabilityService {
    * reserved − safetyStock formula used everywhere else. Returns the
    * checked picks.
    */
+  /**
+   * The picked items for `bundleQty` bundles are sellable at `locationId`,
+   * or at the locations given between them (an online order gathers its
+   * lines where it ships from, online-stock.ts).
+   */
   async assertSelectionAvailable(
     companyId: string,
-    locationId: string,
+    locationId: string | string[],
     bundleProductId: string,
     selections: BundleComponentSelection[],
     bundleQty: number,
@@ -1078,30 +1083,42 @@ export class BundleAvailabilityService {
       );
     }
 
-    const stockRows = await this.db
-      .select({
-        variantId: inventoryItems.productVariantId,
-        available: inventoryItems.available,
-        reserved: inventoryItems.reserved,
-        safetyStock: inventoryItems.safetyStock,
-      })
-      .from(inventoryItems)
-      .where(
-        and(
-          eq(inventoryItems.companyId, companyId),
-          eq(inventoryItems.locationId, locationId),
-          inArray(inventoryItems.productVariantId, [...required.keys()]),
-        ),
-      )
-      .execute();
-    const stockByVariant = new Map(stockRows.map((r) => [r.variantId, r]));
+    const locationIds = Array.isArray(locationId) ? locationId : [locationId];
+    const stockRows = locationIds.length
+      ? await this.db
+          .select({
+            variantId: inventoryItems.productVariantId,
+            available: inventoryItems.available,
+            reserved: inventoryItems.reserved,
+            safetyStock: inventoryItems.safetyStock,
+          })
+          .from(inventoryItems)
+          .where(
+            and(
+              eq(inventoryItems.companyId, companyId),
+              inArray(inventoryItems.locationId, locationIds),
+              inArray(inventoryItems.productVariantId, [...required.keys()]),
+            ),
+          )
+          .execute()
+      : [];
+    // Added up across the locations; one location's oversold count
+    // doesn't eat another's stock.
+    const sellableByVariant = new Map<string, number>();
+    for (const r of stockRows) {
+      const here =
+        Number(r.available ?? 0) -
+        Number(r.reserved ?? 0) -
+        Number(r.safetyStock ?? 0);
+      sellableByVariant.set(
+        r.variantId,
+        (sellableByVariant.get(r.variantId) ?? 0) +
+          (locationIds.length > 1 ? Math.max(0, here) : here),
+      );
+    }
 
     for (const [variantId, need] of required) {
-      const row = stockByVariant.get(variantId);
-      const sellable =
-        Number(row?.available ?? 0) -
-        Number(row?.reserved ?? 0) -
-        Number(row?.safetyStock ?? 0);
+      const sellable = sellableByVariant.get(variantId) ?? 0;
       if (sellable < need) {
         throw new BadRequestException(
           'Insufficient stock for one or more bundle selections',

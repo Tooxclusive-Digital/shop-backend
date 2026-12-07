@@ -288,30 +288,36 @@ export class FinanceReportService {
   // -------------------------------------------------------------- sales
 
   /**
-   * Totals per day, so a period can be read as a trend.
+   * Every sale in the period, oldest first: an issued invoice, or an
+   * order sold with no invoice. Each shows its invoice and its order,
+   * either of which can be missing, and links to them.
    *
    * A sale belongs to its location: an invoice's order's (else its
    * quote's), or the order's for an order with no invoice. Filtered to a
-   * location, only its sales count. The export keeps each day's
-   * locations apart (q.byLocation) to split the file by location; the
-   * screen adds them into one row a day.
+   * location, only its sales count.
    */
   async salesSummary(q: ReportQuery): Promise<ReportData> {
-    const rows = await this.drizzle
+    const invoiceSales = await this.drizzle
       .select({
+        at: invoices.issuedAt,
         day: sql<string>`${this.day(invoices.issuedAt, q)}`,
+        invoiceId: invoices.id,
+        invoiceNumber: invoices.number,
+        orderId: orders.id,
+        orderNumber: sql<
+          string | null
+        >`coalesce(${orders.orderNumber}, ${invoices.meta} ->> 'orderNumber')`,
         locationId: inventoryLocations.id,
         location: inventoryLocations.name,
-        count: sql<string>`count(*)`,
-        gross: sql<string>`sum(${invoices.subtotalMinor})`,
+        gross: sql<string>`${invoices.subtotalMinor}`,
         // Invoice-level discount, which is not the same thing as a
         // discount code redemption — an invoice can be discounted by
         // hand with no code involved. Shown as its own column so the
         // two are never conflated.
-        discount: sql<string>`sum(${invoices.discountMinor})`,
-        net: sql<string>`sum(${invoices.subtotalMinor} - ${invoices.discountMinor})`,
-        tax: sql<string>`sum(${invoices.taxMinor})`,
-        total: sql<string>`sum(${invoices.totalMinor})`,
+        discount: sql<string>`${invoices.discountMinor}`,
+        net: sql<string>`${invoices.subtotalMinor} - ${invoices.discountMinor}`,
+        tax: sql<string>`${invoices.taxMinor}`,
+        total: sql<string>`${invoices.totalMinor}`,
       })
       .from(invoices)
       .leftJoin(
@@ -335,25 +341,21 @@ export class FinanceReportService {
             ? sql`${INVOICE_LOCATION} = ${q.locationId}::uuid`
             : undefined,
         ),
-      )
-      .groupBy(
-        this.day(invoices.issuedAt, q),
-        inventoryLocations.id,
-        inventoryLocations.name,
-      )
-      .orderBy(this.day(invoices.issuedAt, q));
+      );
 
-    const orderRows = await this.drizzle
+    const orderSales = await this.drizzle
       .select({
+        at: orders.createdAt,
         day: sql<string>`${this.day(orders.createdAt, q)}`,
+        orderId: orders.id,
+        orderNumber: orders.orderNumber,
         locationId: inventoryLocations.id,
         location: inventoryLocations.name,
-        count: sql<string>`count(*)`,
-        gross: sql<string>`sum(${orderMinor(orders.subtotal)})`,
-        discount: sql<string>`sum(${orderMinor(orders.discountTotal)})`,
-        net: sql<string>`sum(${orderMinor(sql`${orders.subtotal} - ${orders.discountTotal}`)})`,
-        tax: sql<string>`sum(${orderMinor(orders.taxTotal)})`,
-        total: sql<string>`sum(${orderMinor(orders.total)})`,
+        gross: sql<string>`${orderMinor(orders.subtotal)}`,
+        discount: sql<string>`${orderMinor(orders.discountTotal)}`,
+        net: sql<string>`${orderMinor(sql`${orders.subtotal} - ${orders.discountTotal}`)}`,
+        tax: sql<string>`${orderMinor(orders.taxTotal)}`,
+        total: sql<string>`${orderMinor(orders.total)}`,
       })
       .from(orders)
       .leftJoin(
@@ -370,44 +372,57 @@ export class FinanceReportService {
             ? eq(orders.originInventoryLocationId, q.locationId)
             : undefined,
         ),
-      )
-      .groupBy(
-        this.day(orders.createdAt, q),
-        inventoryLocations.id,
-        inventoryLocations.name,
       );
 
-    const toRow = (r: (typeof rows)[number]) => ({
+    // An order sold with no invoice has no invoice id or number.
+    type Sale = {
+      at: Date | string | null;
+      day: string;
+      invoiceId?: string | null;
+      invoiceNumber?: string | null;
+      orderId: string | null;
+      orderNumber: string | null;
+      locationId: string | null;
+      location: string | null;
+      gross: string;
+      discount: string;
+      net: string;
+      tax: string;
+      total: string;
+    };
+    const toRow = (r: Sale) => ({
+      at: r.at ? new Date(r.at).getTime() : 0,
       day: String(r.day),
+      invoiceId: r.invoiceId ?? '',
+      invoiceNumber: r.invoiceNumber || '—',
+      orderId: r.orderId ?? '',
+      orderNumber: r.orderNumber || '—',
       locationId: r.locationId ?? '',
-      location: (r.location ?? '').trim(),
-      count: Number(r.count),
+      location: (r.location ?? '').trim() || '—',
       gross: toMajor(r.gross),
       discount: toMajor(r.discount),
       net: toMajor(r.net),
       tax: toMajor(r.tax),
       total: toMajor(r.total),
     });
-    const merged = mergeRows(
-      [...rows.map(toRow), ...orderRows.map(toRow)],
-      (r) => (q.byLocation ? `${r.day}|${r.locationId}` : r.day),
-      ['count', 'gross', 'discount', 'net', 'tax', 'total'],
-    ).sort(
-      (a, b) =>
-        a.day.localeCompare(b.day) || a.location.localeCompare(b.location),
-    );
-    // One row a day on screen, so the location of whichever sale came
-    // first that day means nothing there.
-    const mapped = q.byLocation
-      ? merged
-      : merged.map(({ locationId: _id, location: _name, ...r }) => r);
+    const mapped = [...invoiceSales.map(toRow), ...orderSales.map(toRow)]
+      .sort((a, b) => a.at - b.at)
+      .map(({ at: _at, ...r }) => r);
 
     return {
       columns: [
         { field: 'day', title: 'Date' },
-        ...(q.byLocation ? [{ field: 'location', title: 'Location' }] : []),
-        // Invoices, plus orders sold with no invoice.
-        { field: 'count', title: 'Sales', align: 'right' },
+        {
+          field: 'invoiceNumber',
+          title: 'Invoice',
+          linkTo: { hrefBase: '/sales/invoices', idField: 'invoiceId' },
+        },
+        {
+          field: 'orderNumber',
+          title: 'Order',
+          linkTo: { hrefBase: '/sales/orders', idField: 'orderId' },
+        },
+        { field: 'location', title: 'Location' },
         { field: 'gross', title: 'Gross', align: 'right', money: true },
         { field: 'discount', title: 'Discount', align: 'right', money: true },
         { field: 'net', title: 'Net', align: 'right', money: true },
@@ -417,13 +432,14 @@ export class FinanceReportService {
       rows: mapped,
       totals: {
         day: 'Total',
-        ...(q.byLocation ? { location: '' } : {}),
-        count: merged.reduce((s, r) => s + r.count, 0),
-        gross: merged.reduce((s, r) => s + r.gross, 0),
-        discount: merged.reduce((s, r) => s + r.discount, 0),
-        net: merged.reduce((s, r) => s + r.net, 0),
-        tax: merged.reduce((s, r) => s + r.tax, 0),
-        total: merged.reduce((s, r) => s + r.total, 0),
+        invoiceNumber: '',
+        orderNumber: '',
+        location: '',
+        gross: mapped.reduce((s, r) => s + r.gross, 0),
+        discount: mapped.reduce((s, r) => s + r.discount, 0),
+        net: mapped.reduce((s, r) => s + r.net, 0),
+        tax: mapped.reduce((s, r) => s + r.tax, 0),
+        total: mapped.reduce((s, r) => s + r.total, 0),
       },
       period: this.period(q),
       emptyMessage: q.locationId

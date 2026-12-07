@@ -1012,50 +1012,12 @@ export class ReturnsService {
     }
     const variantIds = [...need.keys()];
 
-    const rows = await tx
-      .select({
-        locationId: inventoryItems.locationId,
-        locationName: inventoryLocations.name,
-        variantId: inventoryItems.productVariantId,
-        sellable: sql<number>`(${inventoryItems.available} - ${inventoryItems.reserved} - ${inventoryItems.safetyStock})::int`,
-      })
-      .from(inventoryItems)
-      .innerJoin(
-        inventoryLocations,
-        and(
-          eq(inventoryLocations.id, inventoryItems.locationId),
-          isNull(inventoryLocations.deletedAt),
-        ),
-      )
-      .where(
-        and(
-          eq(inventoryItems.companyId, companyId),
-          inArray(inventoryItems.productVariantId, variantIds),
-          originalOrder.storeId
-            ? or(
-                eq(inventoryItems.storeId, originalOrder.storeId),
-                isNull(inventoryItems.storeId),
-              )
-            : undefined,
-        ),
-      )
-      .execute();
-
-    const places = new Map<
-      string,
-      { name: string; stock: Map<string, number> }
-    >();
-    for (const r of rows) {
-      const p = places.get(r.locationId) ?? {
-        name: (r.locationName ?? '').trim() || 'a location',
-        stock: new Map<string, number>(),
-      };
-      p.stock.set(
-        r.variantId,
-        (p.stock.get(r.variantId) ?? 0) + Number(r.sellable ?? 0),
-      );
-      places.set(r.locationId, p);
-    }
+    const { rows, places } = await this.stockAtLocations(
+      tx,
+      companyId,
+      originalOrder.storeId,
+      variantIds,
+    );
     const fits = (id: string | null | undefined) =>
       !!id &&
       variantIds.every(
@@ -1076,7 +1038,7 @@ export class ReturnsService {
         };
       }
       throw new BadRequestException(
-        `${places.get(hint.locationId)?.name ?? 'That location'} doesn’t have ${await this.itemsLabel(tx, variantIds)} in stock. Choose another location, or let it ship from wherever it’s in stock.`,
+        `${places.get(hint.locationId)?.name ?? 'That location'} doesn’t have ${await this.itemsLabel(tx, variantIds)} in stock. Choose a location that has it.`,
       );
     }
 
@@ -1096,6 +1058,122 @@ export class ReturnsService {
       );
     }
     return { id: pick, name: places.get(pick)?.name ?? null };
+  }
+
+  /**
+   * Each location's sellable stock of some variants (available less
+   * reserved and safety stock, as a stock hold needs), for the store.
+   */
+  private async stockAtLocations(
+    tx: TxOrDb,
+    companyId: string,
+    storeId: string | null,
+    variantIds: string[],
+  ) {
+    const rows = variantIds.length
+      ? await tx
+          .select({
+            locationId: inventoryItems.locationId,
+            locationName: inventoryLocations.name,
+            variantId: inventoryItems.productVariantId,
+            sellable: sql<number>`(${inventoryItems.available} - ${inventoryItems.reserved} - ${inventoryItems.safetyStock})::int`,
+          })
+          .from(inventoryItems)
+          .innerJoin(
+            inventoryLocations,
+            and(
+              eq(inventoryLocations.id, inventoryItems.locationId),
+              isNull(inventoryLocations.deletedAt),
+            ),
+          )
+          .where(
+            and(
+              eq(inventoryItems.companyId, companyId),
+              inArray(inventoryItems.productVariantId, variantIds),
+              storeId
+                ? or(
+                    eq(inventoryItems.storeId, storeId),
+                    isNull(inventoryItems.storeId),
+                  )
+                : undefined,
+            ),
+          )
+          .execute()
+      : [];
+
+    const places = new Map<
+      string,
+      { name: string; stock: Map<string, number> }
+    >();
+    for (const r of rows) {
+      const p = places.get(r.locationId) ?? {
+        name: (r.locationName ?? '').trim() || 'a location',
+        stock: new Map<string, number>(),
+      };
+      p.stock.set(
+        r.variantId,
+        (p.stock.get(r.variantId) ?? 0) + Number(r.sellable ?? 0),
+      );
+      places.set(r.locationId, p);
+    }
+    return { rows, places };
+  }
+
+  /**
+   * For the Process return page, before an exchange is confirmed: where
+   * the replacements are in stock, so the office chooses where they come
+   * from instead of finding out on confirm. The original order's
+   * location comes first, then the rest by how much they hold.
+   */
+  async exchangeStock(
+    companyId: string,
+    returnId: string,
+    items: { variantId: string; quantity: number }[],
+  ) {
+    const [row] = await this.db
+      .select({
+        storeId: orders.storeId,
+        originId: orders.originInventoryLocationId,
+      })
+      .from(returns)
+      .innerJoin(orders, eq(orders.id, returns.orderId))
+      .where(and(eq(returns.companyId, companyId), eq(returns.id, returnId)))
+      .execute();
+    if (!row) throw new NotFoundException('Return not found');
+
+    const need = new Map<string, number>();
+    for (const i of items) {
+      need.set(i.variantId, (need.get(i.variantId) ?? 0) + i.quantity);
+    }
+    const variantIds = [...need.keys()];
+    const { places } = await this.stockAtLocations(
+      this.db,
+      companyId,
+      row.storeId,
+      variantIds,
+    );
+
+    const locations = [...places.entries()].map(([id, p]) => {
+      const units = variantIds.map((v) => Math.max(0, p.stock.get(v) ?? 0));
+      return {
+        id,
+        name: p.name,
+        isOrderLocation: id === row.originId,
+        enough: variantIds.every(
+          (v) => (p.stock.get(v) ?? 0) >= (need.get(v) ?? 0),
+        ),
+        // With one replacement, how many of it; with several, the least.
+        units: units.length ? Math.min(...units) : 0,
+      };
+    });
+    locations.sort(
+      (a, b) =>
+        Number(b.isOrderLocation) - Number(a.isOrderLocation) ||
+        Number(b.enough) - Number(a.enough) ||
+        b.units - a.units ||
+        a.name.localeCompare(b.name),
+    );
+    return { orderLocationId: row.originId ?? null, locations };
   }
 
   /** "Down Alternative Pillows — Standard", for a message. */

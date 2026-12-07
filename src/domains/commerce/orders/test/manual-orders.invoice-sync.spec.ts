@@ -42,6 +42,7 @@ describe('ManualOrdersService.syncInvoiceAfterItems', () => {
       companySettings as any,
       {} as any,
       {} as any,
+      {} as any,
     );
     recalc = jest
       .spyOn(service as any, 'recalculateTotalsInTx')

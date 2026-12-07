@@ -170,6 +170,7 @@ export class InvoiceReportService {
     const invoiceRaw = await this.db
       .select({
         number: invoices.number,
+        type: invoices.type,
         issuedAt: invoices.issuedAt,
         dueAt: invoices.dueAt,
         status: invoices.status,
@@ -224,13 +225,15 @@ export class InvoiceReportService {
       const snapshot = (r.customerSnapshot ?? null) as {
         name?: string;
       } | null;
+      // A credit note (a return or refund) takes its amount off.
+      const credit = r.type === 'credit_note';
       return {
         number: r.number ?? '',
         issued_at: fmtDate(r.issuedAt),
         due_at: fmtDate(r.dueAt),
-        status: r.status ?? '',
+        status: credit ? 'credit note' : (r.status ?? ''),
         customer: snapshot?.name ?? '',
-        total: fmtMinor(Number(r.totalMinor ?? 0)),
+        total: fmtMinor((credit ? -1 : 1) * Number(r.totalMinor ?? 0)),
         balance: fmtMinor(Number(r.balanceMinor ?? 0)),
       };
     });

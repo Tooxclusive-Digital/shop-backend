@@ -214,7 +214,7 @@ export class CreditNotesService {
       orderId: input.orderId,
       type: 'credit_note_issued',
       actorUserId: input.userId ?? null,
-      message: `Credit note ${number} issued against invoice ${inv.number ?? ''}: ₦${(totalMinor / 100).toLocaleString('en-NG')}. ${settled}`,
+      message: `Credit note ${number} issued against invoice ${inv.number ?? ''}: ${new Intl.NumberFormat('en-NG', { style: 'currency', currency: inv.currency || 'NGN', currencyDisplay: 'narrowSymbol' }).format(totalMinor / 100)}. ${settled}`,
       meta: {
         creditNoteId: note.id,
         creditedInvoiceId: inv.id,

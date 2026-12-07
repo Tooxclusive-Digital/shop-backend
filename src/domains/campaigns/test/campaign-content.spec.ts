@@ -6,7 +6,11 @@ import {
 import { campaignLink } from '../render/campaign-links';
 import { emailFonts, storeFontStack } from '../render/campaign-fonts';
 import { cleanCampaignText } from '../render/campaign-text';
-import { renderCampaignEmail } from '../render/render-campaign-email';
+import {
+  buildCampaignMjml,
+  isLightColour,
+  renderCampaignEmail,
+} from '../render/render-campaign-email';
 
 describe('readCampaignContent', () => {
   it('reads image-only campaigns from before the builder', () => {
@@ -260,5 +264,58 @@ describe('renderCampaignEmail', () => {
     expect(html).toContain('family=Plus+Jakarta+Sans');
     expect(html).toContain('family=Cormorant+Garamond');
     expect(html).toMatch(/<h2 style="[^"]*Cormorant Garamond/);
+  });
+
+  describe('footer colour', () => {
+    const ctx = {
+      sender,
+      products: new Map(),
+      links: { storeHosts: new Set<string>(), campaignId: null },
+    };
+    const footer = (mjml: string) =>
+      mjml.slice(mjml.lastIndexOf('<mj-section'));
+
+    it('matches the email when none was picked, with a hairline above', () => {
+      const content = readCampaignContent({
+        version: 2,
+        settings: { contentBackground: '#fdfbf7' },
+        blocks: [],
+      });
+      expect(content.settings.footerBackground).toBe('#fdfbf7');
+
+      const f = footer(buildCampaignMjml(content, ctx));
+      expect(f).toContain('background-color="#fdfbf7"');
+      expect(f).toContain('border-top="1px solid');
+      expect(f).not.toContain('#111111');
+    });
+
+    it('uses light text on a dark footer, and no hairline', async () => {
+      const content = readCampaignContent({
+        version: 2,
+        settings: { footerBackground: '#0f2b20' },
+        blocks: [],
+      });
+      const f = footer(buildCampaignMjml(content, ctx));
+      expect(f).toContain('background-color="#0f2b20"');
+      expect(f).not.toContain('border-top');
+      // Every footer text colour is lighter than the background.
+      const colours = [
+        ...f.matchAll(/(?<!background-)color[=:]"?(#[0-9a-f]{6})/g),
+      ].map((m) => m[1]);
+      expect(colours.length).toBeGreaterThan(0);
+      colours.forEach((c) => expect(isLightColour(c)).toBe(true));
+
+      const { warnings } = await renderCampaignEmail(content, ctx);
+      expect(warnings).toEqual([]);
+    });
+
+    it('ignores a colour that is not hex', () => {
+      const content = readCampaignContent({
+        version: 2,
+        settings: { footerBackground: 'url(x)' },
+        blocks: [],
+      });
+      expect(content.settings.footerBackground).toBe('#ffffff');
+    });
   });
 });

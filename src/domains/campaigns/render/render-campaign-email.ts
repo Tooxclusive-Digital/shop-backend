@@ -99,6 +99,44 @@ const a = escapeHtml;
  */
 const PREVIEW_FILLER = '\u034F\u200C\u00A0'.repeat(80);
 
+/** #rgb or #rrggbb as [r, g, b], 0-255. */
+function rgb(hex: string): [number, number, number] {
+  let h = hex.replace('#', '');
+  if (h.length === 3) h = [...h].map((c) => c + c).join('');
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)) as [
+    number,
+    number,
+    number,
+  ];
+}
+
+/** Whether dark text reads better than white on this colour. */
+export function isLightColour(hex: string): boolean {
+  const [r, g, b] = rgb(hex).map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179;
+}
+
+/** The colour moved `amount` (0-1) of the way to black or white. */
+function towards(hex: string, to: 'black' | 'white', amount: number): string {
+  const end = to === 'black' ? 0 : 255;
+  return `#${rgb(hex)
+    .map((v) =>
+      Math.round(v + (end - v) * amount)
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`;
+}
+
+/** Behind the white social icons: dark on a light colour, a step lighter
+ * than a dark one. */
+function iconBackground(bg: string): string {
+  return isLightColour(bg) ? '#333333' : towards(bg, 'white', 0.2);
+}
+
 /**
  * Side inset by kind: edge-to-edge images and videos touch the sides;
  * grids leave 16px because their columns add 8px of gutter each.
@@ -345,7 +383,12 @@ function renderBlock(
       );
 
     case 'social': {
-      const social = renderSocial(ctx.sender, block.align, '0px');
+      const social = renderSocial(
+        ctx.sender,
+        block.align,
+        '0px',
+        iconBackground(block.background || settings.contentBackground),
+      );
       if (!social) return '';
       return section(block, settings, `<mj-column>${social}</mj-column>`);
     }
@@ -356,10 +399,11 @@ function renderSocial(
   sender: SenderBranding,
   align: string,
   padding: string,
+  iconBg = '#333333',
 ): string {
   const elements = SOCIAL_ORDER.filter((n) => sender.socialLinks[n]).map(
     (n) =>
-      `<mj-social-element href="${a(sender.socialLinks[n]!)}" src="${SOCIAL_ICONS[n]}" alt="${n}" background-color="#333333" border-radius="14px"></mj-social-element>`,
+      `<mj-social-element href="${a(sender.socialLinks[n]!)}" src="${SOCIAL_ICONS[n]}" alt="${n}" background-color="${iconBg}" border-radius="14px"></mj-social-element>`,
   );
   if (!elements.length) return '';
   return `<mj-social align="${align}" mode="horizontal" icon-size="28px" icon-padding="0px" inner-padding="6px" padding="${padding}">${elements.join('')}</mj-social>`;
@@ -373,14 +417,36 @@ function renderHeader(sender: SenderBranding): string {
   return `<mj-section background-color="${bg}" padding="24px"><mj-column><mj-text align="center" padding="0px">${logo}</mj-text></mj-column></mj-section>`;
 }
 
-function renderFooter(sender: SenderBranding): string {
+/**
+ * The footer, on the colour the merchant picked. Its text is that colour
+ * taken towards black (on a light footer) or white (on a dark one), so it
+ * stays readable and in the same family as the background.
+ */
+function renderFooter(sender: SenderBranding, s: CampaignSettings): string {
+  const bg = s.footerBackground;
+  const light = isLightColour(bg);
+  const ink = (amount: number) =>
+    towards(bg, light ? 'black' : 'white', amount);
+  const strong = ink(light ? 0.72 : 0.62);
+  const soft = ink(light ? 0.6 : 0.5);
+  const link = ink(light ? 0.8 : 0.72);
+  // A light footer the same colour as the email gets a hairline above it.
+  const rule =
+    light && bg.toLowerCase() === s.contentBackground.toLowerCase()
+      ? ` border-top="1px solid ${ink(0.1)}"`
+      : '';
   const year = new Date().getFullYear();
-  const social = renderSocial(sender, 'center', '0 0 16px 0');
+  const social = renderSocial(
+    sender,
+    'center',
+    '0 0 16px 0',
+    iconBackground(bg),
+  );
   const tagline = sender.footerTagline
-    ? `<mj-text align="center" color="#aaaaaa" font-size="12px" padding="0 0 8px 0">${a(sender.footerTagline)}</mj-text>`
+    ? `<mj-text align="center" color="${strong}" font-size="12px" padding="0 0 8px 0">${a(sender.footerTagline)}</mj-text>`
     : '';
   const address = sender.companyAddress ? ` | ${a(sender.companyAddress)}` : '';
-  return `<mj-section background-color="#111111" padding="32px 24px"><mj-column>${social}${tagline}<mj-text align="center" color="#999999" font-size="11px" line-height="1.5" padding="0 0 6px 0">${a(sender.fromName)}${address}</mj-text><mj-text align="center" color="#777777" font-size="11px" padding="0 0 6px 0">&copy; ${year} | All rights reserved.</mj-text><mj-text align="center" color="#777777" font-size="11px" padding="0px">No longer want to receive these emails? <a href="{{unsubscribeUrl}}" style="color:#aaaaaa;">Unsubscribe</a></mj-text></mj-column></mj-section>`;
+  return `<mj-section background-color="${bg}" padding="32px 24px"${rule}><mj-column>${social}${tagline}<mj-text align="center" color="${strong}" font-size="11px" line-height="1.5" padding="0 0 6px 0">${a(sender.fromName)}${address}</mj-text><mj-text align="center" color="${soft}" font-size="11px" padding="0 0 6px 0">&copy; ${year} | All rights reserved.</mj-text><mj-text align="center" color="${soft}" font-size="11px" padding="0px">No longer want to receive these emails? <a href="{{unsubscribeUrl}}" style="color:${link};">Unsubscribe</a></mj-text></mj-column></mj-section>`;
 }
 
 /** The MJML for a campaign. Exported for tests. */
@@ -417,7 +483,7 @@ ${ctx.previewText?.trim() ? `<mj-preview>${a(ctx.previewText.trim())}${PREVIEW_F
 <mj-body width="600px" background-color="${s.background}">
 ${renderHeader(ctx.sender)}
 ${body}
-${renderFooter(ctx.sender)}
+${renderFooter(ctx.sender, s)}
 </mj-body>
 </mjml>`;
 }

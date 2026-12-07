@@ -46,18 +46,20 @@ export class CartItemMutationService {
 
   /**
    * An online cart has no fixed location yet: checkout picks one once it
-   * knows the customer's state (see pickOnlineOrigin). Until then a line
-   * only needs one location that ships online orders to cover it. Tries
-   * them warehouse first and returns the first that passes `check`.
+   * knows the customer's state (see pickOnlineOrigin), and gathers there
+   * what it lacks from the other online locations (planHoldsAt). Tries
+   * them warehouse first and returns the first that covers the line on
+   * its own; failing that, the line passes when the online locations
+   * cover it between them, and the first is returned.
    *
-   * When none does: with `limit`, the refusal says the most one order can
+   * When they don't: with `limit`, the refusal says the most an order can
    * take of that variant (stockLimitError); otherwise the last refusal
    * is rethrown.
    */
   private async onlineOriginFor(
     companyId: string,
     storeId: string,
-    check: (locationId: string) => Promise<unknown>,
+    check: (location: string | string[]) => Promise<unknown>,
     limit?: { variantId: string; inCart: number },
   ): Promise<string> {
     const locationIds = await this.availability.getOnlineLocationIds(
@@ -75,6 +77,17 @@ export class CartItemMutationService {
       try {
         await check(locationId);
         return locationId;
+      } catch (err) {
+        if (!(err instanceof BadRequestException)) throw err;
+        refusal = err;
+      }
+    }
+    // No one location covers it: the online locations together, with the
+    // rest brought to wherever the order ships from.
+    if (locationIds.length > 1) {
+      try {
+        await check(locationIds);
+        return locationIds[0];
       } catch (err) {
         if (!(err instanceof BadRequestException)) throw err;
         refusal = err;
@@ -949,10 +962,10 @@ export class CartItemMutationService {
 }
 
 /**
- * No one online shop can send the quantity asked for. Says the most one
- * order can take (an order ships from one shop, best-shop-stock.ts), so
- * the shopper can take that many or ask the shop for more; `max` carries
- * the number for the website.
+ * The online locations can't send the quantity asked for between them.
+ * Says the most an order can take (online-stock.ts), so the shopper can
+ * take that many or ask the shop for more; `max` carries the number for
+ * the website.
  */
 export function stockLimitError(most: number, inCart = 0): BadRequestException {
   const already =
@@ -962,9 +975,7 @@ export function stockLimitError(most: number, inCart = 0): BadRequestException {
   return new BadRequestException({
     code: 'STOCK_LIMIT',
     message:
-      most > 0
-        ? `Only ${most} can be sent in one order${already}.`
-        : 'This is out of stock.',
+      most > 0 ? `Only ${most} available${already}.` : 'This is out of stock.',
     max: most,
   });
 }

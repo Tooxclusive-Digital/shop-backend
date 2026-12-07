@@ -715,8 +715,8 @@ function detailOf(d: Detail) {
       regular_price: v.regular_price,
       on_sale: v.on_sale,
       stock_status: v.stock_status,
-      // The best single online shop's sellable stock (best-shop-stock.ts):
-      // what one order can take.
+      // Sellable stock at the online locations added up (online-stock.ts):
+      // what an order can take.
       stock_quantity: v.stock_quantity,
     })),
     ...(d.bundle_components?.length

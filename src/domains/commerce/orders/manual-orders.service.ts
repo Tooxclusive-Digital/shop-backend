@@ -31,6 +31,7 @@ import {
   InventoryStockService,
   sumQtyByVariant,
 } from '../inventory/services/inventory-stock.service';
+import { InventoryAvailabilityService } from '../inventory/services/inventory-availability.service';
 import { CreateManualOrderInput } from './input/create-manual-order.type';
 import { AddManualOrderItemInput } from './input/add-manual-order-item.type';
 import { AddManualOrderServiceItemInput } from './input/add-manual-order-service-item.type';
@@ -69,6 +70,7 @@ export class ManualOrdersService {
     private readonly companySettings: CompanySettingsService,
     private readonly invoiceTotals: InvoiceTotalsService,
     private readonly bundles: BundleAvailabilityService,
+    private readonly availability: InventoryAvailabilityService,
   ) {}
 
   /** Whether new orders get an invoice — the Invoicing plugin, which
@@ -608,14 +610,32 @@ export class ManualOrdersService {
 
         await this.stock.releaseOrderReservationsInTx(tx, companyId, orderId);
 
-        for (const [variantId, qty] of sumQtyByVariant(items)) {
+        // The new location holds what it has; the rest is held at the
+        // store's other online locations, to be brought there, as checkout
+        // does for an online order.
+        const plan = await this.availability.planHoldsAt(
+          companyId,
+          ord.storeId,
+          newLocationId,
+          [...sumQtyByVariant(items)].map(([variantId, quantity]) => ({
+            variantId,
+            quantity,
+          })),
+          tx,
+        );
+        if (plan.short.length) {
+          throw new BadRequestException(
+            'There isn’t enough stock across your locations for this order.',
+          );
+        }
+        for (const hold of plan.holds) {
           await this.stock.reserveForOrderInTx(
             tx,
             companyId,
             orderId,
-            newLocationId,
-            variantId,
-            qty,
+            hold.locationId,
+            hold.variantId,
+            hold.quantity,
             `Reserved stock for order ${ord.orderNumber} (location change)`,
           );
         }

@@ -94,3 +94,31 @@ export function addressLine(address: Record<string, any> | null | undefined) {
     .filter(Boolean);
   return parts.length ? parts.join(', ') : null;
 }
+
+/**
+ * Who goes out with a delivery. A name (someone without an account) or a
+ * rider id chosen by the office wins; with neither, whoever has it keeps
+ * it, and a delivery nobody has goes to the person pressing the button.
+ * `forOther` is a step taken for someone else, which only managers may
+ * do; `heldByOther` says someone else already had it.
+ */
+export function whoTakesIt(input: {
+  actorId: string;
+  assignedUserId: string | null;
+  riderName: string | null;
+  riderId?: string | null;
+  named?: string | null;
+}) {
+  const heldByOther =
+    (!!input.assignedUserId && input.assignedUserId !== input.actorId) ||
+    !!input.riderName;
+  const named = input.named?.trim().slice(0, 80) || null;
+  const holder: { userId: string | null; name: string | null } = named
+    ? { userId: null, name: named }
+    : input.riderId
+      ? { userId: input.riderId, name: null }
+      : heldByOther
+        ? { userId: input.assignedUserId, name: input.riderName }
+        : { userId: input.actorId, name: null };
+  return { ...holder, forOther: holder.userId !== input.actorId, heldByOther };
+}

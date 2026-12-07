@@ -6,6 +6,7 @@ import {
   timestamp,
   uniqueIndex,
   index,
+  varchar,
 } from 'drizzle-orm/pg-core';
 import { companies } from '../../companies/companies.schema';
 import { defaultId } from 'src/infrastructure/drizzle/id';
@@ -50,6 +51,17 @@ export const stores = pgTable(
     directFulfilmentEnabled: boolean('direct_fulfilment_enabled')
       .notNull()
       .default(false),
+
+    /**
+     * How a rider confirms a delivery (docs/deliveries/plan.md): 'tap'
+     * (Delivered is one tap, a photo optional), 'photo' (a photo is
+     * needed) or 'code' (the 4-digit code sent to the customer). Tap by
+     * default: most customers won't see an emailed code.
+     */
+    deliveryProof: varchar('delivery_proof', { length: 16 })
+      .notNull()
+      .default('tap')
+      .$type<'tap' | 'photo' | 'code'>(),
 
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { mode: 'date' }).notNull().defaultNow(),

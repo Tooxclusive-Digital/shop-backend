@@ -980,6 +980,37 @@ export class StoresService {
     await this.cache.bumpCompanyVersion(companyId);
     return { storeId, enabled };
   }
+
+  /**
+   * How riders at this store confirm a delivery: 'tap', 'photo' or
+   * 'code' (docs/deliveries/plan.md). Read when a delivery goes out and
+   * when it's delivered, so a change applies to the next step.
+   */
+  async getDeliveryProof(companyId: string, storeId: string) {
+    const [store] = await this.db
+      .select({ mode: stores.deliveryProof })
+      .from(stores)
+      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+      .limit(1)
+      .execute();
+    if (!store) throw new NotFoundException('Store not found');
+    return { storeId, mode: store.mode ?? 'tap' };
+  }
+
+  async setDeliveryProof(
+    companyId: string,
+    storeId: string,
+    mode: 'tap' | 'photo' | 'code',
+  ) {
+    await this.getStoreById(companyId, storeId);
+    await this.db
+      .update(stores)
+      .set({ deliveryProof: mode, updatedAt: new Date() })
+      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+      .execute();
+    await this.cache.bumpCompanyVersion(companyId);
+    return { storeId, mode };
+  }
 }
 
 function bookingsInUseReason(count: number) {

@@ -23,6 +23,32 @@ export class ListDeliveriesQuery {
   riderId?: string;
 }
 
+/** Out for delivery. Managers may say who's taking it: a rider, or the
+ * name of someone without an account. */
+export class GoOutDto {
+  @IsOptional()
+  @IsUUID()
+  riderId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  riderName?: string | null;
+}
+
+/** Delivered without a code: a photo if the store asks for one. */
+export class DeliverDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(400)
+  photoKey?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  receiverName?: string | null;
+}
+
 export class DeliverWithCodeDto {
   @IsString()
   @Matches(/^\s*\d{4}\s*$/, { message: 'The code is 4 digits.' })
@@ -62,9 +88,15 @@ export class FailDeliveryDto {
 
 export class AssignDeliveryDto {
   /** null takes it off whoever has it. */
-  @ValidateIf((_, v) => v !== null)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsUUID()
   riderId!: string | null;
+
+  /** Someone without an account; wins over riderId. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  riderName?: string | null;
 }
 
 export class CancelDeliveryDto {

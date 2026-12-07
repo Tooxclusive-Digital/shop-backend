@@ -17,6 +17,7 @@ import { UpdateStoreDto } from './dto/update-store.dto';
 import { UpdateStoreDomainsDto } from './dto/update-store-domains.dto';
 import { SetStoreBookingsDto } from './dto/set-store-bookings.dto';
 import { SetStoreDirectFulfilmentDto } from './dto/set-store-direct-fulfilment.dto';
+import { SetStoreDeliveryProofDto } from './dto/set-store-delivery-proof.dto';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -127,6 +128,30 @@ export class StoresController extends BaseController {
       user.companyId,
       storeId,
       dto.enabled,
+    );
+  }
+
+  // How riders confirm a delivery at this store: tap, photo or code.
+  @Get(':storeId/delivery-proof')
+  @SetMetadata('permissions', ['stores.read'])
+  getStoreDeliveryProof(
+    @CurrentUser() user: User,
+    @Param('storeId') storeId: string,
+  ) {
+    return this.storesService.getDeliveryProof(user.companyId, storeId);
+  }
+
+  @Patch(':storeId/delivery-proof')
+  @SetMetadata('permissions', ['stores.update'])
+  setStoreDeliveryProof(
+    @CurrentUser() user: User,
+    @Param('storeId') storeId: string,
+    @Body() dto: SetStoreDeliveryProofDto,
+  ) {
+    return this.storesService.setDeliveryProof(
+      user.companyId,
+      storeId,
+      dto.mode,
     );
   }
 

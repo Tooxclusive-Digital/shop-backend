@@ -362,8 +362,9 @@ export class CartTotalsService {
 
   // -----------------------------
   // Where the cart would ship from before there's an address: the best
-  // online location that has everything (see pickOnlineOrigin). Checkout
-  // picks again once it knows the customer's state.
+  // online location (see pickOnlineOrigin), which holds what it has; the
+  // rest is gathered there from the others (planHoldsAt). Checkout picks
+  // again once it knows the customer's state.
   // -----------------------------
   private async resolveOriginInventoryLocationId(
     companyId: string,
@@ -394,7 +395,7 @@ export class CartTotalsService {
         'This store is not taking online orders right now.',
       );
     }
-    return choice.fillsAll ? choice.locationId : null;
+    return choice.locationId;
   }
 
   // -----------------------------

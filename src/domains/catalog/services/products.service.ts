@@ -9,10 +9,10 @@ import {
 import { and, eq, ilike, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import {
   ADDED_UP_SELLABLE,
-  BEST_SHOP_SELLABLE,
+  ONLINE_SELLABLE,
   productAddedUpSellable,
-  productBestShopSellable,
-} from 'src/domains/commerce/inventory/best-shop-stock';
+  productOnlineSellable,
+} from 'src/domains/commerce/inventory/online-stock';
 import { isUUID } from 'class-validator';
 import { DEFAULT_DIMENSION_UNIT } from '../dimension-units';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -1042,7 +1042,7 @@ export class ProductsService {
       [
         'catalog',
         'products',
-        'v9', // bump when the row shape/formula changes (v9: a shopper's stock is each variant's best single online shop)
+        'v10', // bump when the row shape/formula changes (v10: a shopper's stock is the online locations added up)
         JSON.stringify({
           storeId: storeId ?? null,
           search: search ?? null,
@@ -1148,8 +1148,8 @@ export class ProductsService {
         // offset-paged (admin/mobile) listings.
         //
         // Stock sorts by available at the online-fulfilment locations (a
-        // close enough order for sorting; the badge itself is each variant's
-        // best single shop, best-shop-stock.ts), as a
+        // close enough order for sorting; the badge itself is each variant
+        // at the online locations added up, online-stock.ts), as a
         // correlated scalar subquery so the DB sorts the full set — not
         // just the loaded page.
         let orderBy: any[];
@@ -1208,9 +1208,9 @@ export class ProductsService {
           storeId,
           query.locationId,
         );
-        // Shoppers (the website, Temi) see what one order can take: each
-        // variant's best single shop (best-shop-stock.ts). The admin's list
-        // keeps the merchant's own count, every shop added up.
+        // Shoppers (the website, Temi) see what an order can take: each
+        // variant at the online locations added up (online-stock.ts). The
+        // admin's list keeps the merchant's own count, every location.
         const forShoppers = query.channel === 'storefront';
 
         // 2) Stock + price aggregates per product (includes sale range).
@@ -1222,7 +1222,7 @@ export class ProductsService {
           .select({
             productId: productVariants.productId,
             stock: forShoppers
-              ? productBestShopSellable(onlineLocationIds)
+              ? productOnlineSellable(onlineLocationIds)
               : productAddedUpSellable(onlineLocationIds),
 
             minPrice: sql<
@@ -1495,7 +1495,7 @@ export class ProductsService {
             const variantStockRows = await this.db
               .select({
                 variantId: inventoryItems.productVariantId,
-                stock: forShoppers ? BEST_SHOP_SELLABLE : ADDED_UP_SELLABLE,
+                stock: forShoppers ? ONLINE_SELLABLE : ADDED_UP_SELLABLE,
               })
               .from(inventoryItems)
               .where(
@@ -1791,7 +1791,7 @@ export class ProductsService {
       const stockRows = await this.db
         .select({
           variantId: inventoryItems.productVariantId,
-          stock: BEST_SHOP_SELLABLE,
+          stock: ONLINE_SELLABLE,
         })
         .from(inventoryItems)
         .where(
@@ -3222,7 +3222,7 @@ export class ProductsService {
       'collections',
       'products',
       'byCategorySlug',
-      'v8', // bump when the row shape/formula changes (v8: stock is each variant's best single online shop)
+      'v9', // bump when the row shape/formula changes (v9: stock is the online locations added up)
       storeId,
       categorySlug,
       JSON.stringify({
@@ -3414,7 +3414,7 @@ export class ProductsService {
         const variantStockRows = await this.db
           .select({
             variantId: inventoryItems.productVariantId,
-            stock: BEST_SHOP_SELLABLE,
+            stock: ONLINE_SELLABLE,
           })
           .from(inventoryItems)
           .where(
@@ -3534,7 +3534,7 @@ export class ProductsService {
       const stockRows = await this.db
         .select({
           productId: productVariants.productId,
-          stock: productBestShopSellable(onlineLocationIds),
+          stock: productOnlineSellable(onlineLocationIds),
         })
         .from(productVariants)
         .where(
@@ -3863,7 +3863,7 @@ export class ProductsService {
     const stockPriceRows = await this.db
       .select({
         productId: productVariants.productId,
-        stock: productBestShopSellable(onlineLocationIds),
+        stock: productOnlineSellable(onlineLocationIds),
         minPrice: sql<
           string | null
         >`MIN(NULLIF(${productVariants.regularPrice}, 0))`,
@@ -4040,7 +4040,7 @@ export class ProductsService {
         const variantStockRows = await this.db
           .select({
             variantId: inventoryItems.productVariantId,
-            stock: BEST_SHOP_SELLABLE,
+            stock: ONLINE_SELLABLE,
           })
           .from(inventoryItems)
           .where(

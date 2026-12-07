@@ -31,6 +31,8 @@ export type IssueCreditNoteInput = {
   refundId?: string | null;
   returnId?: string | null;
   userId?: string | null;
+  /** When it was issued; now unless backfilling a past return. */
+  issuedAt?: Date;
 };
 
 const LIVE = ['issued', 'partially_paid', 'paid'] as const;
@@ -158,7 +160,7 @@ export class CreditNotesService {
         seriesId: series.id,
         sequenceNumber: sequence,
         number,
-        issuedAt: now,
+        issuedAt: input.issuedAt ?? now,
         currency: inv.currency,
         exchangeRate: inv.exchangeRate,
         subtotalMinor,

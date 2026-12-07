@@ -126,6 +126,8 @@ export type CampaignSettings = {
   textColor: string;
   linkColor: string;
   buttonColor: string;
+  /** Behind the footer: social icons, address, unsubscribe. */
+  footerBackground: string;
   font: FontChoice;
 };
 
@@ -318,6 +320,7 @@ export function defaultSettings(brandColor?: string | null): CampaignSettings {
     textColor: '#111111',
     linkColor: brand,
     buttonColor: brand,
+    footerBackground: '#ffffff',
     font: 'sans',
   };
 }
@@ -349,17 +352,21 @@ export function readCampaignContent(
   }
 
   const s = parsed.settings ?? {};
+  const contentBackground = colour(
+    s.contentBackground,
+    defaults.contentBackground,
+  );
   return {
     version: 2,
     settings: {
       background: colour(s.background, defaults.background),
-      contentBackground: colour(
-        s.contentBackground,
-        defaults.contentBackground,
-      ),
+      contentBackground,
       textColor: colour(s.textColor, defaults.textColor),
       linkColor: colour(s.linkColor, defaults.linkColor),
       buttonColor: colour(s.buttonColor, defaults.buttonColor),
+      // Campaigns saved before there was a choice: the footer matches the
+      // email rather than the old fixed black.
+      footerBackground: colour(s.footerBackground, contentBackground),
       font: s.font === 'serif' || s.font === 'store' ? s.font : 'sans',
     },
     blocks: blocks

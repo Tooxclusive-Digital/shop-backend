@@ -4,16 +4,20 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   checkouts,
   customers,
   exchangeItems,
+  inventoryItems,
+  inventoryLocations,
   orderEvents,
   orderItems,
   orders,
+  productVariants,
+  products,
   returnItems,
   returns,
   stores,
@@ -253,6 +257,9 @@ export class ReturnsService {
        * goes: the customer's store credit (default, when the order has a
        * customer) or a refund. */
       exchangeRemainder?: 'store_credit' | 'refund';
+      /** Where the replacement ships from. Without it, a location that
+       * has it in stock (see exchangeOriginInTx). */
+      exchangeLocationId?: string;
     },
     user?: User,
     ip?: string,
@@ -415,6 +422,9 @@ export class ReturnsService {
       let creditIssuedMinor = 0;
       let exchangeCreditMinor = 0;
       let exchangePaid = false;
+      // Set when the replacement ships from somewhere other than the
+      // original order's location (it had none in stock).
+      let exchangeShipsFrom: string | null = null;
 
       for (const [groupKey, items] of refundGroups) {
         if (items.length === 0) continue; // defensive — every group here holds only refund-resolution lines
@@ -577,12 +587,22 @@ export class ReturnsService {
           ret,
           exchangeLines,
           returnedValueMinor,
+          {
+            locationId: input.exchangeLocationId,
+            // Where the returned items are going back: the customer is
+            // likely there.
+            prefer: input.items
+              .filter((i) => i.disposition === 'restocked')
+              .map((i) => i.restockLocationId)
+              .filter((id): id is string => !!id),
+          },
           user,
           ip,
         );
         exchangeOrder = made.order;
         exchangeCreditMinor = made.creditMinor;
         exchangePaid = made.paid;
+        exchangeShipsFrom = made.shipsFrom;
 
         // The new items cost less than what came back: the rest goes on
         // the customer's store credit, or back to them as a refund.
@@ -671,7 +691,7 @@ export class ReturnsService {
             : ''
         }${
           exchangeOrder
-            ? `, exchange order ${exchangeOrder.orderNumber} created`
+            ? `, exchange order ${exchangeOrder.orderNumber} created${exchangeShipsFrom ? ` (ships from ${exchangeShipsFrom})` : ''}`
             : ''
         }`,
         meta: {
@@ -802,6 +822,7 @@ export class ReturnsService {
       exchangeQuantity: number;
     }[],
     returnedValueMinor: number,
+    origin: { locationId?: string; prefer: string[] },
     user?: User,
     ip?: string,
   ) {
@@ -813,6 +834,20 @@ export class ReturnsService {
 
     if (!originalOrder) throw new NotFoundException('Original order not found');
 
+    const shipFrom = await this.exchangeOriginInTx(
+      tx,
+      companyId,
+      originalOrder,
+      exchangeLines,
+      origin,
+    );
+    if (!shipFrom.id) {
+      throw new BadRequestException(
+        'Choose where the replacement ships from: this order has no location.',
+      );
+    }
+    const shipFromId = shipFrom.id;
+
     const created = await this.manualOrdersService.createManualOrder(
       companyId,
       {
@@ -820,8 +855,7 @@ export class ReturnsService {
         customerId: originalOrder.customerId ?? null,
         currency: originalOrder.currency,
         sourceType: 'manual',
-        originInventoryLocationId:
-          originalOrder.originInventoryLocationId ?? undefined,
+        originInventoryLocationId: shipFromId,
         shippingAddress: originalOrder.shippingAddress ?? null,
         billingAddress: originalOrder.billingAddress ?? null,
       },
@@ -946,7 +980,216 @@ export class ReturnsService {
       )
       .execute();
 
-    return { order: final ?? submitted, creditMinor, paid };
+    return {
+      order: final ?? submitted,
+      creditMinor,
+      paid,
+      shipsFrom:
+        shipFromId !== originalOrder.originInventoryLocationId
+          ? shipFrom.name
+          : null,
+    };
+  }
+
+  /**
+   * Where an exchange's replacement ships from: a location with every
+   * replacement in stock (available less reserved and safety stock), as
+   * the stock hold will need. The office's choice when it made one;
+   * otherwise the original order's location, then where the returned
+   * items are going back, then wherever has the most. Items with no
+   * stock records anywhere leave it at the original order's location.
+   */
+  private async exchangeOriginInTx(
+    tx: TxOrDb,
+    companyId: string,
+    originalOrder: typeof orders.$inferSelect,
+    lines: { variantId: string; exchangeQuantity: number }[],
+    hint: { locationId?: string; prefer: string[] },
+  ): Promise<{ id: string | null; name: string | null }> {
+    const need = new Map<string, number>();
+    for (const l of lines) {
+      need.set(l.variantId, (need.get(l.variantId) ?? 0) + l.exchangeQuantity);
+    }
+    const variantIds = [...need.keys()];
+
+    const { rows, places } = await this.stockAtLocations(
+      tx,
+      companyId,
+      originalOrder.storeId,
+      variantIds,
+    );
+    const fits = (id: string | null | undefined) =>
+      !!id &&
+      variantIds.every(
+        (v) => (places.get(id)?.stock.get(v) ?? 0) >= (need.get(v) ?? 0),
+      );
+    const original = originalOrder.originInventoryLocationId ?? null;
+
+    if (!rows.length && !hint.locationId) {
+      return { id: original, name: null };
+    }
+
+    // The office chose: that location, or say why not.
+    if (hint.locationId) {
+      if (fits(hint.locationId)) {
+        return {
+          id: hint.locationId,
+          name: places.get(hint.locationId)?.name ?? null,
+        };
+      }
+      throw new BadRequestException(
+        `${places.get(hint.locationId)?.name ?? 'That location'} doesn’t have ${await this.itemsLabel(tx, variantIds)} in stock. Choose a location that has it.`,
+      );
+    }
+
+    const most = (id: string) =>
+      variantIds.reduce(
+        (sum, v) => sum + Math.max(0, places.get(id)?.stock.get(v) ?? 0),
+        0,
+      );
+    const pick = [
+      original,
+      ...hint.prefer,
+      ...[...places.keys()].sort((a, b) => most(b) - most(a)),
+    ].find(fits);
+    if (!pick) {
+      throw new BadRequestException(
+        `No location has ${await this.itemsLabel(tx, variantIds)} in stock. Restock it, or pick another replacement.`,
+      );
+    }
+    return { id: pick, name: places.get(pick)?.name ?? null };
+  }
+
+  /**
+   * Each location's sellable stock of some variants (available less
+   * reserved and safety stock, as a stock hold needs), for the store.
+   */
+  private async stockAtLocations(
+    tx: TxOrDb,
+    companyId: string,
+    storeId: string | null,
+    variantIds: string[],
+  ) {
+    const rows = variantIds.length
+      ? await tx
+          .select({
+            locationId: inventoryItems.locationId,
+            locationName: inventoryLocations.name,
+            variantId: inventoryItems.productVariantId,
+            sellable: sql<number>`(${inventoryItems.available} - ${inventoryItems.reserved} - ${inventoryItems.safetyStock})::int`,
+          })
+          .from(inventoryItems)
+          .innerJoin(
+            inventoryLocations,
+            and(
+              eq(inventoryLocations.id, inventoryItems.locationId),
+              isNull(inventoryLocations.deletedAt),
+            ),
+          )
+          .where(
+            and(
+              eq(inventoryItems.companyId, companyId),
+              inArray(inventoryItems.productVariantId, variantIds),
+              storeId
+                ? or(
+                    eq(inventoryItems.storeId, storeId),
+                    isNull(inventoryItems.storeId),
+                  )
+                : undefined,
+            ),
+          )
+          .execute()
+      : [];
+
+    const places = new Map<
+      string,
+      { name: string; stock: Map<string, number> }
+    >();
+    for (const r of rows) {
+      const p = places.get(r.locationId) ?? {
+        name: (r.locationName ?? '').trim() || 'a location',
+        stock: new Map<string, number>(),
+      };
+      p.stock.set(
+        r.variantId,
+        (p.stock.get(r.variantId) ?? 0) + Number(r.sellable ?? 0),
+      );
+      places.set(r.locationId, p);
+    }
+    return { rows, places };
+  }
+
+  /**
+   * For the Process return page, before an exchange is confirmed: where
+   * the replacements are in stock, so the office chooses where they come
+   * from instead of finding out on confirm. The original order's
+   * location comes first, then the rest by how much they hold.
+   */
+  async exchangeStock(
+    companyId: string,
+    returnId: string,
+    items: { variantId: string; quantity: number }[],
+  ) {
+    const [row] = await this.db
+      .select({
+        storeId: orders.storeId,
+        originId: orders.originInventoryLocationId,
+      })
+      .from(returns)
+      .innerJoin(orders, eq(orders.id, returns.orderId))
+      .where(and(eq(returns.companyId, companyId), eq(returns.id, returnId)))
+      .execute();
+    if (!row) throw new NotFoundException('Return not found');
+
+    const need = new Map<string, number>();
+    for (const i of items) {
+      need.set(i.variantId, (need.get(i.variantId) ?? 0) + i.quantity);
+    }
+    const variantIds = [...need.keys()];
+    const { places } = await this.stockAtLocations(
+      this.db,
+      companyId,
+      row.storeId,
+      variantIds,
+    );
+
+    const locations = [...places.entries()].map(([id, p]) => {
+      const units = variantIds.map((v) => Math.max(0, p.stock.get(v) ?? 0));
+      return {
+        id,
+        name: p.name,
+        isOrderLocation: id === row.originId,
+        enough: variantIds.every(
+          (v) => (p.stock.get(v) ?? 0) >= (need.get(v) ?? 0),
+        ),
+        // With one replacement, how many of it; with several, the least.
+        units: units.length ? Math.min(...units) : 0,
+      };
+    });
+    locations.sort(
+      (a, b) =>
+        Number(b.isOrderLocation) - Number(a.isOrderLocation) ||
+        Number(b.enough) - Number(a.enough) ||
+        b.units - a.units ||
+        a.name.localeCompare(b.name),
+    );
+    return { orderLocationId: row.originId ?? null, locations };
+  }
+
+  /** "Down Alternative Pillows — Standard", for a message. */
+  private async itemsLabel(tx: TxOrDb, variantIds: string[]) {
+    const rows = await tx
+      .select({ product: products.name, variant: productVariants.title })
+      .from(productVariants)
+      .innerJoin(products, eq(products.id, productVariants.productId))
+      .where(inArray(productVariants.id, variantIds))
+      .execute();
+    const names = rows.map((r) =>
+      [r.product, r.variant && r.variant !== 'Default Title' ? r.variant : null]
+        .filter(Boolean)
+        .join(' — '),
+    );
+    return names.length ? names.join(', ') : 'the replacement';
   }
 
   // ── The customer's emails ──────────────────────────────────────────

@@ -56,4 +56,19 @@ export class ProcessReturnDto {
   @IsOptional()
   @IsIn(['store_credit', 'refund'])
   exchangeRemainder?: 'store_credit' | 'refund';
+
+  /** Where an exchange's replacement ships from. Left out: a location
+   * that has it in stock. */
+  @IsOptional()
+  @IsUUID()
+  exchangeLocationId?: string;
+}
+
+/** The replacements picked on Process return, to see where they're in
+ * stock before confirming. */
+export class ExchangeStockDto {
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ExchangeSelectionDto)
+  items!: ExchangeSelectionDto[];
 }

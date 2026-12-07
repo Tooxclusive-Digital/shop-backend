@@ -52,7 +52,7 @@ import { RefundsService } from 'src/domains/commerce/orders/refunds.service';
 import { CreateRefundDto } from './dto/create-refund.dto';
 import { ReturnsService } from 'src/domains/commerce/orders/returns.service';
 import { CreateReturnDto } from './dto/create-return.dto';
-import { ProcessReturnDto } from './dto/process-return.dto';
+import { ExchangeStockDto, ProcessReturnDto } from './dto/process-return.dto';
 
 /**
  * Which orders a request may see: people see their own locations' orders
@@ -176,6 +176,21 @@ export class OrdersController extends BaseController {
       body,
       user,
       ip,
+    );
+  }
+
+  // Where an exchange's replacements are in stock, before it's confirmed.
+  @Post('returns/:returnId/exchange-stock')
+  @SetMetadata('permissions', ['orders.refund'])
+  exchangeStock(
+    @CurrentUser() user: User,
+    @Param('returnId') returnId: string,
+    @Body() body: ExchangeStockDto,
+  ) {
+    return this.returnsService.exchangeStock(
+      user.companyId,
+      returnId,
+      body.items ?? [],
     );
   }
 

@@ -66,6 +66,10 @@ export const paymentMethodEnum = pgEnum('payment_method', [
   // Paid with the customer's store credit: not money coming in, so cash
   // reports leave it out (docs/store-credit/plan.md).
   'store_credit',
+  // Paid with items the customer returned, on an exchange's replacement
+  // order (its credit note, when the original was invoiced). Not money
+  // coming in either.
+  'exchange_credit',
 ]);
 
 export const paymentStatusEnum = pgEnum('payment_status', [

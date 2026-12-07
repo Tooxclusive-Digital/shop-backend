@@ -33,9 +33,11 @@ import { InventoryLedgerService } from '../inventory/services/inventory-ledger.s
 import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
 import { stockLinesOf } from 'src/domains/catalog/utils/bundle-selections';
 import { lineUnitMinor } from './order-line-money';
-import { DomainEvents } from 'src/infrastructure/events/domain-events';
 import { ReturnEmailsService } from 'src/domains/notification/email/services/return-emails.service';
 import { StoresService } from '../stores/stores.service';
+import { CreditNotesService } from 'src/domains/billing/invoice/credit-notes.service';
+import { InvoicePdfService } from 'src/domains/billing/invoice/invoice-templates/invoice-pdf.service';
+import { OrdersService } from './orders.service';
 
 // Local convention, matching manual-orders.service.ts and
 // refunds.service.ts — Drizzle's transaction callback type isn't
@@ -86,9 +88,11 @@ export class ReturnsService {
     private readonly stock: InventoryStockService,
     private readonly ledger: InventoryLedgerService,
     private readonly storeCredit: StoreCreditService,
-    private readonly events: DomainEvents,
     private readonly returnEmails: ReturnEmailsService,
     private readonly stores: StoresService,
+    private readonly creditNotes: CreditNotesService,
+    private readonly ordersService: OrdersService,
+    private readonly invoicePdf: InvoicePdfService,
   ) {}
 
   // ─────────────────────────────────────────────
@@ -421,10 +425,17 @@ export class ReturnsService {
       let refundedToCustomerMinor = 0;
       let creditIssuedMinor = 0;
       let exchangeCreditMinor = 0;
-      let exchangePaid = false;
+      // Credit notes against the original invoice, for the email.
+      const creditNotes: {
+        id: string;
+        number: string;
+        storeId: string | null;
+      }[] = [];
       // Set when the replacement ships from somewhere other than the
       // original order's location (it had none in stock).
       let exchangeShipsFrom: string | null = null;
+      // What the exchange credit payment names: the credit note.
+      let exchangeCreditReference: string | null = null;
 
       for (const [groupKey, items] of refundGroups) {
         if (items.length === 0) continue; // defensive — every group here holds only refund-resolution lines
@@ -453,6 +464,7 @@ export class ReturnsService {
         );
         combinedRefund = refundRun;
         totalRefundedMinor += refundRun.refund.amountMinor;
+        if (refundRun.creditNote) creditNotes.push(refundRun.creditNote);
         if (destination === 'store_credit') {
           creditIssuedMinor += refundRun.refund.amountMinor;
         } else {
@@ -601,8 +613,27 @@ export class ReturnsService {
         );
         exchangeOrder = made.order;
         exchangeCreditMinor = made.creditMinor;
-        exchangePaid = made.paid;
         exchangeShipsFrom = made.shipsFrom;
+
+        // The original invoice is never edited: a credit note records what
+        // came back, settled by the exchange (and any rest, below).
+        const exchangeNote = await this.creditNotes.issueForOrderInTx(tx, {
+          companyId,
+          orderId: ret.orderId,
+          lines: exchangeLines.map((l) => ({
+            orderItemId: l.orderItemId,
+            quantity: l.returnedQuantity,
+          })),
+          reason: ret.reason ?? 'Exchange',
+          settlement: 'exchange',
+          exchangeOrderNumber: exchangeOrder.orderNumber,
+          returnId: ret.id,
+          userId: user?.id ?? null,
+        });
+        if (exchangeNote) {
+          creditNotes.push(exchangeNote);
+          exchangeCreditReference = exchangeNote.number;
+        }
 
         // The new items cost less than what came back: the rest goes on
         // the customer's store credit, or back to them as a refund.
@@ -650,6 +681,8 @@ export class ReturnsService {
                   reason: 'Exchange price adjustment',
                   note: `Exchange order ${exchangeOrder.orderNumber} costs less than the returned item(s)`,
                   returnId: ret.id,
+                  // The exchange's credit note covers it.
+                  skipCreditNote: true,
                 },
                 user,
                 ip,
@@ -705,7 +738,8 @@ export class ReturnsService {
         return: updatedReturn,
         refund: combinedRefund,
         exchangeOrder,
-        exchangePaid,
+        exchangeCreditReference,
+        creditNotes,
         refundedToCustomerMinor,
         creditIssuedMinor,
         exchangeCreditMinor,
@@ -722,19 +756,24 @@ export class ReturnsService {
     // specific notification.
     const actualRefundMinor = refundResult.refund?.refund.amountMinor ?? 0;
 
-    // An exchange the return paid for in full is a paid order now: it
-    // may need delivery, like any other.
-    if (refundResult.exchangeOrder && refundResult.exchangePaid) {
-      this.events.emit('order.changed', {
+    // The replacement is paid with what came back: an "Exchange credit"
+    // payment, through its invoice when it has one. Paid in full, it's a
+    // paid order like any other (delivery, stock).
+    if (refundResult.exchangeOrder && refundResult.exchangeCreditMinor > 0) {
+      refundResult.exchangeOrder = await this.applyExchangeCredit(
         companyId,
-        orderId: refundResult.exchangeOrder.id,
-        actorId: user?.id ?? null,
-      });
+        refundResult.exchangeOrder,
+        refundResult.exchangeCreditMinor,
+        refundResult.exchangeCreditReference,
+        user,
+      );
     }
 
     // One email to the customer with everything: refund, store credit
     // (this replaces the separate credit email) and the exchange.
-    void this.emailProcessed(companyId, refundResult).catch(() => undefined);
+    void this.emailProcessed(companyId, refundResult, user).catch(
+      () => undefined,
+    );
 
     if (actualRefundMinor > 0) {
       await this.refundsService.afterRefund(
@@ -879,46 +918,6 @@ export class ReturnsService {
       );
     }
 
-    // The returned items pay for the new ones: their value comes off as
-    // an exchange credit, up to what the new items cost, so only the
-    // difference is due. Sales count once: the new order's revenue is
-    // just that difference.
-    const [priced] = await tx
-      .select({
-        subtotal: orders.subtotal,
-        subtotalMinor: orders.subtotalMinor,
-      })
-      .from(orders)
-      .where(and(eq(orders.companyId, companyId), eq(orders.id, created.id)))
-      .execute();
-    const subtotalMinor =
-      Number(priced?.subtotalMinor ?? 0) > 0
-        ? Number(priced!.subtotalMinor)
-        : Math.round(Number(priced?.subtotal ?? 0) * 100);
-    const creditMinor = Math.min(
-      Math.max(returnedValueMinor, 0),
-      subtotalMinor,
-    );
-    if (creditMinor > 0) {
-      await this.manualOrdersService.applyDiscount(
-        companyId,
-        created.id,
-        { type: 'flat', value: creditMinor / 100 },
-        user,
-        ip,
-        { tx },
-      );
-      await tx.insert(orderEvents).values({
-        companyId,
-        orderId: created.id,
-        type: 'exchange_credit',
-        actorUserId: user?.id ?? null,
-        ipAddress: ip ?? null,
-        message: `Exchange credit of ₦${(creditMinor / 100).toLocaleString('en-NG')} for the item(s) returned on ${originalOrder.orderNumber}`,
-        meta: { returnId: ret.id, amountMinor: creditMinor },
-      });
-    }
-
     const [submitted] = await tx
       .update(orders)
       .set({ originatingReturnId: ret.id })
@@ -934,37 +933,21 @@ export class ReturnsService {
       { tx },
     );
 
-    let [final] = await tx
+    const [final] = await tx
       .select()
       .from(orders)
       .where(and(eq(orders.companyId, companyId), eq(orders.id, created.id)))
       .execute();
 
-    // Covered in full by the return: nothing to pay, so it's paid now.
-    let paid = false;
-    if (
-      final &&
-      final.status === 'pending_payment' &&
-      Number(final.totalMinor ?? 0) <= 0
-    ) {
-      [final] = await tx
-        .update(orders)
-        .set({ status: 'paid', paidAt: new Date(), updatedAt: new Date() })
-        .where(and(eq(orders.companyId, companyId), eq(orders.id, created.id)))
-        .returning()
-        .execute();
-      await tx.insert(orderEvents).values({
-        companyId,
-        orderId: created.id,
-        type: 'marked_paid',
-        fromStatus: 'pending_payment',
-        toStatus: 'paid',
-        actorUserId: user?.id ?? null,
-        ipAddress: ip ?? null,
-        message: 'Paid in full by the item(s) returned',
-      });
-      paid = true;
-    }
+    // The returned items pay for the new ones, up to what they cost: the
+    // replacement is invoiced at its full price and paid with "Exchange
+    // credit" once the return is saved (applyExchangeCredit), so the
+    // original's credit note and this invoice tie out and sales count
+    // once.
+    const creditMinor = Math.min(
+      Math.max(returnedValueMinor, 0),
+      Math.max(Number(final?.totalMinor ?? 0), 0),
+    );
 
     // The exchange_items rows themselves were already inserted by
     // processReturn before this ran (recording intent even if order
@@ -983,7 +966,6 @@ export class ReturnsService {
     return {
       order: final ?? submitted,
       creditMinor,
-      paid,
       shipsFrom:
         shipFromId !== originalOrder.originInventoryLocationId
           ? shipFrom.name
@@ -1192,6 +1174,55 @@ export class ReturnsService {
     return names.length ? names.join(', ') : 'the replacement';
   }
 
+  /**
+   * Pays the replacement with the returned items' value: an "Exchange
+   * credit" payment (not money in; cash reports leave it out), naming the
+   * credit note when the original was invoiced. Failing that, the order
+   * says so for the team to record it by hand; the return stands.
+   */
+  private async applyExchangeCredit(
+    companyId: string,
+    exchangeOrder: typeof orders.$inferSelect,
+    creditMinor: number,
+    reference: string | null,
+    user?: User,
+  ) {
+    try {
+      if (!user?.id) throw new Error('No one to record it as');
+      await this.ordersService.recordPayment(
+        companyId,
+        exchangeOrder.id,
+        {
+          orderId: exchangeOrder.id,
+          amount: creditMinor / 100,
+          currency: exchangeOrder.currency,
+          method: 'exchange_credit',
+          reference: reference ?? undefined,
+        } as any,
+        user.id,
+      );
+    } catch (err: any) {
+      await this.db
+        .insert(orderEvents)
+        .values({
+          companyId,
+          orderId: exchangeOrder.id,
+          type: 'exchange_credit_failed',
+          actorUserId: user?.id ?? null,
+          message: `The exchange credit of ₦${(creditMinor / 100).toLocaleString('en-NG')} couldn't be applied${reference ? ` (credit note ${reference})` : ''}. Record it as an Exchange credit payment.`,
+        })
+        .catch(() => undefined);
+    }
+    const [fresh] = await this.db
+      .select()
+      .from(orders)
+      .where(
+        and(eq(orders.companyId, companyId), eq(orders.id, exchangeOrder.id)),
+      )
+      .execute();
+    return fresh ?? exchangeOrder;
+  }
+
   // ── The customer's emails ──────────────────────────────────────────
 
   /** Where the order's emails go, and the store they're from. */
@@ -1302,7 +1333,9 @@ export class ReturnsService {
       refundedToCustomerMinor: number;
       creditIssuedMinor: number;
       exchangeCreditMinor: number;
+      creditNotes: { id: string; number: string; storeId: string | null }[];
     },
+    user?: User,
   ) {
     const c = await this.customerContact(companyId, r.return.orderId);
     if (!c) return;
@@ -1362,14 +1395,38 @@ export class ReturnsService {
         dueMinor:
           r.exchangeOrder.status === 'paid'
             ? 0
-            : Math.max(0, Number(r.exchangeOrder.totalMinor ?? 0)),
+            : Math.max(
+                0,
+                Number(r.exchangeOrder.totalMinor ?? 0) - r.exchangeCreditMinor,
+              ),
         orderUrl: await this.orderUrl(companyId, c.storeId, r.exchangeOrder.id),
       };
+    }
+
+    // The credit notes go with it, as the customer's record.
+    const attachments: { filename: string; path: string }[] = [];
+    for (const note of r.creditNotes) {
+      if (!user?.id) break;
+      const pdf = await this.invoicePdf
+        .generateAndUploadPdf({
+          companyId,
+          generatedBy: user.id,
+          invoiceId: note.id,
+          storeId: note.storeId,
+        })
+        .catch(() => null);
+      if (pdf?.pdfUrl) {
+        attachments.push({
+          filename: `Credit note ${note.number}.pdf`,
+          path: pdf.pdfUrl,
+        });
+      }
     }
 
     await this.returnEmails.sendProcessed(
       { companyId, storeId: c.storeId, toEmail: c.email },
       {
+        creditNoteNumbers: r.creditNotes.map((n) => n.number),
         orderNumber: c.orderNumber,
         storeName: c.storeName,
         customerName: c.firstName,
@@ -1384,6 +1441,7 @@ export class ReturnsService {
         exchange,
         orderUrl: await this.orderUrl(companyId, c.storeId, r.return.orderId),
       },
+      attachments,
     );
   }
 

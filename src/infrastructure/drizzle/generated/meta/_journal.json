@@ -1352,6 +1352,13 @@
       "when": 1796648193444,
       "tag": "0192_delivery_proof",
       "breakpoints": true
+    },
+    {
+      "idx": 193,
+      "version": "7",
+      "when": 1796665778221,
+      "tag": "0193_credit_notes",
+      "breakpoints": true
     }
   ]
 }

@@ -242,18 +242,42 @@ export class FinanceReportService {
    * joining it would report zero VAT on invoices that plainly charged it.
    */
   async taxSummary(q: ReportQuery): Promise<ReportData> {
-    const rows = await this.drizzle
-      .select({
-        name: sql<string>`coalesce(nullif(${invoiceLines.taxName}, ''), 'Zero-rated')`,
-        rateBps: invoiceLines.taxRateBps,
-        base: sql<string>`sum(${invoiceLines.lineNetMinor})`,
-        amount: sql<string>`sum(${invoiceLines.taxMinor})`,
-      })
-      .from(invoiceLines)
-      .innerJoin(invoices, eq(invoiceLines.invoiceId, invoices.id))
-      .where(this.invoiceWindow(q, 'invoice'))
-      .groupBy(invoiceLines.taxName, invoiceLines.taxRateBps)
-      .orderBy(desc(invoiceLines.taxRateBps));
+    const byRate = (type: 'invoice' | 'credit_note') =>
+      this.drizzle
+        .select({
+          name: sql<string>`coalesce(nullif(${invoiceLines.taxName}, ''), 'Zero-rated')`,
+          rateBps: invoiceLines.taxRateBps,
+          base: sql<string>`sum(${invoiceLines.lineNetMinor})`,
+          amount: sql<string>`sum(${invoiceLines.taxMinor})`,
+        })
+        .from(invoiceLines)
+        .innerJoin(invoices, eq(invoiceLines.invoiceId, invoices.id))
+        .where(this.invoiceWindow(q, type))
+        .groupBy(invoiceLines.taxName, invoiceLines.taxRateBps)
+        .orderBy(desc(invoiceLines.taxRateBps));
+    const [sold, credited] = await Promise.all([
+      byRate('invoice'),
+      byRate('credit_note'),
+    ]);
+
+    // Credit notes (returns, refunds) take their VAT back in the period
+    // they're issued, even when the sale was in an earlier one.
+    const rows = sold.map((r) => ({ ...r }));
+    for (const c of credited) {
+      const row = rows.find(
+        (r) => r.name === c.name && r.rateBps === c.rateBps,
+      );
+      if (row) {
+        row.base = String(Number(row.base ?? 0) - Number(c.base ?? 0));
+        row.amount = String(Number(row.amount ?? 0) - Number(c.amount ?? 0));
+      } else {
+        rows.push({
+          ...c,
+          base: String(-Number(c.base ?? 0)),
+          amount: String(-Number(c.amount ?? 0)),
+        });
+      }
+    }
 
     // Orders with no invoice record a tax total but no rate, so they get
     // a row of their own rather than being guessed into one.
@@ -1332,7 +1356,8 @@ export class FinanceReportService {
       eq(payments.status, 'succeeded' as never),
       // Paid with store credit: the money came in when the credit was
       // first paid, so counting it again would double it.
-      sql`${payments.method}::text <> 'store_credit'`,
+      // Nor items returned on an exchange: no money came in.
+      sql`${payments.method}::text not in ('store_credit', 'exchange_credit')`,
     ];
     if (q.from) clauses.push(gte(payments.receivedAt, new Date(q.from)));
     if (q.to) clauses.push(lte(payments.receivedAt, new Date(q.to)));

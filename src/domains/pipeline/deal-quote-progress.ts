@@ -66,7 +66,10 @@ export async function quoteProgress(
             ? eq(invoices.id, q.convertedInvoiceId)
             : undefined,
           q.convertedOrderId
-            ? eq(invoices.orderId, q.convertedOrderId)
+            ? and(
+                eq(invoices.orderId, q.convertedOrderId),
+                eq(invoices.type, 'invoice'),
+              )
             : undefined,
         ),
       ),

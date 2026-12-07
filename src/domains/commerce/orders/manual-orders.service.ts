@@ -2441,6 +2441,7 @@ export class ManualOrdersService {
           and(
             eq(invoices.companyId, companyId),
             eq(invoices.orderId, orderId),
+            eq(invoices.type, 'invoice'),
             eq(invoices.status, 'draft'),
           ),
         )
@@ -2521,7 +2522,11 @@ export class ManualOrdersService {
       })
       .from(invoices)
       .where(
-        and(eq(invoices.companyId, companyId), eq(invoices.orderId, orderId)),
+        and(
+          eq(invoices.companyId, companyId),
+          eq(invoices.orderId, orderId),
+          eq(invoices.type, 'invoice'),
+        ),
       )
       .orderBy(sql`${invoices.createdAt} DESC` as any)
       .limit(1)
@@ -2656,7 +2661,11 @@ export class ManualOrdersService {
       .select({ id: invoices.id, status: invoices.status })
       .from(invoices)
       .where(
-        and(eq(invoices.companyId, companyId), eq(invoices.orderId, orderId)),
+        and(
+          eq(invoices.companyId, companyId),
+          eq(invoices.orderId, orderId),
+          eq(invoices.type, 'invoice'),
+        ),
       )
       .orderBy(sql`${invoices.createdAt} DESC` as any)
       .limit(1)
@@ -2767,6 +2776,7 @@ export class ManualOrdersService {
         and(
           eq(invoices.companyId, companyId),
           eq(invoices.orderId, orderId),
+          eq(invoices.type, 'invoice'),
           ne(invoices.status, 'void'),
         ),
       )

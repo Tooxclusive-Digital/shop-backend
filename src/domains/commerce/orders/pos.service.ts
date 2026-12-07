@@ -1080,7 +1080,11 @@ export class POSService {
       .select({ id: invoices.id })
       .from(invoices)
       .where(
-        and(eq(invoices.companyId, companyId), eq(invoices.orderId, order.id)),
+        and(
+          eq(invoices.companyId, companyId),
+          eq(invoices.orderId, order.id),
+          eq(invoices.type, 'invoice'),
+        ),
       )
       .limit(1)
       .execute();

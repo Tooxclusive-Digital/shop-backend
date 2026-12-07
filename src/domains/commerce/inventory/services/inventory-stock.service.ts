@@ -1380,6 +1380,7 @@ export class InventoryStockService {
         and(
           eq(invoices.companyId, companyId),
           eq(invoices.orderId, orderId),
+          eq(invoices.type, 'invoice'),
           sql`${invoices.paidMinor} > 0`,
         ),
       )

@@ -80,6 +80,7 @@ export class OrderEditsService {
         and(
           eq(invoices.companyId, companyId),
           eq(invoices.orderId, orderId),
+          eq(invoices.type, 'invoice'),
           ne(invoices.status, 'void'),
         ),
       )
@@ -146,6 +147,7 @@ export class OrderEditsService {
           and(
             eq(invoices.companyId, companyId),
             eq(invoices.orderId, orderId),
+            eq(invoices.type, 'invoice'),
             ne(invoices.status, 'void'),
           ),
         )

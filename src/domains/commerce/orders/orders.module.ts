@@ -9,6 +9,8 @@ import { AppointmentOrdersService } from './appointment-orders.service';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
 import { OrderEditsService } from './order-edits.service';
 import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
+import { CreditNotesService } from 'src/domains/billing/invoice/credit-notes.service';
+import { InvoicePdfService } from 'src/domains/billing/invoice/invoice-templates/invoice-pdf.service';
 import { StoresService } from '../stores/stores.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.service';
@@ -44,6 +46,8 @@ import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
     InvoiceService,
     OrderEditsService,
     InvoiceTotalsService,
+    CreditNotesService,
+    InvoicePdfService,
     StoresService,
     AwsService,
     ZohoBooksService,

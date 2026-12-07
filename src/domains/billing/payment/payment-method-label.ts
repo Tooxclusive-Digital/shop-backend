@@ -13,6 +13,7 @@ const LABELS: Record<string, string> = {
   card_manual: 'Card',
   other: 'Other',
   store_credit: 'Store credit',
+  exchange_credit: 'Exchange credit',
 };
 
 /** A customer paid by card, whichever way the store took it. */

@@ -15,6 +15,8 @@ export interface ReturnProcessedTemplateData {
   creditMinor: number;
   /** Their store credit balance afterwards. */
   creditBalanceMinor?: number | null;
+  /** Credit notes against the order's invoice (attached as PDFs). */
+  creditNoteNumbers?: string[];
   /** The replacement order, when something was exchanged. */
   exchange?: {
     orderNumber: string;
@@ -95,6 +97,16 @@ export const returnProcessedHtml = (d: ReturnProcessedTemplateData): string => {
               label: 'Your balance',
               value: esc(fmt(d.creditBalanceMinor)),
             },
+        ],
+      },
+      !!d.creditNoteNumbers?.length && {
+        type: 'facts',
+        rows: [
+          {
+            label:
+              d.creditNoteNumbers.length === 1 ? 'Credit note' : 'Credit notes',
+            value: esc(d.creditNoteNumbers.join(', ')),
+          },
         ],
       },
       d.creditMinor > 0 && {

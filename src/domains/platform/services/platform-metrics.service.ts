@@ -109,7 +109,7 @@ export class PlatformMetricsService {
         FROM payments p
         WHERE p.status = 'succeeded' AND p.company_id IN ${INCLUDED}
           AND ${NOT_IMPORTED_PAYMENT}
-          AND p.method::text <> 'store_credit'
+          AND p.method::text NOT IN ('store_credit', 'exchange_credit')
         GROUP BY 1, 2
       `),
       this.rows<{
@@ -156,7 +156,7 @@ export class PlatformMetricsService {
         FROM payments p
         WHERE p.status = 'succeeded' AND p.company_id IN ${INCLUDED}
           AND ${NOT_IMPORTED_PAYMENT}
-          AND p.method::text <> 'store_credit'
+          AND p.method::text NOT IN ('store_credit', 'exchange_credit')
         GROUP BY 1, 2
       `),
       this.rows<{

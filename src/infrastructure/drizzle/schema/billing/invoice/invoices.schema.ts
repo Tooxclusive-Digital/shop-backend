@@ -1,5 +1,6 @@
 // src/modules/billing/invoices/schema/invoices.schema.ts
 import {
+  type AnyPgColumn,
   pgTable,
   uuid,
   text,
@@ -11,6 +12,7 @@ import {
   index,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { invoiceStatusEnum, invoiceTypeEnum } from '../../enum.schema';
 import { orders } from '../../commerce/orders/orders.schema';
@@ -132,6 +134,13 @@ export const invoices = pgTable(
     // extra metadata: notes, terms, tax breakdown, etc.
     meta: jsonb('meta'),
 
+    // A credit note: the invoice it credits (part of, for returned items).
+    // The invoice itself is never edited once issued.
+    creditedInvoiceId: uuid('credited_invoice_id').references(
+      (): AnyPgColumn => invoices.id,
+      { onDelete: 'set null' },
+    ),
+
     // -----------------------------
     // Zoho Books integration fields
     // -----------------------------
@@ -170,11 +179,12 @@ export const invoices = pgTable(
 
     // enforce uniqueness of invoice number per company once present
     uniqueIndex('invoices_company_number_uq').on(t.companyId, t.number),
-    uniqueIndex('invoices_company_order_type_uq').on(
-      t.companyId,
-      t.orderId,
-      t.type,
-    ),
+    // One invoice per order; an order can have several credit notes (one
+    // per return or refund).
+    uniqueIndex('invoices_company_order_type_uq')
+      .on(t.companyId, t.orderId, t.type)
+      .where(sql`${t.type} = 'invoice'`),
+    index('invoices_credited_invoice_idx').on(t.creditedInvoiceId),
 
     // useful when you allocate sequences
     index('invoices_company_series_seq_idx').on(

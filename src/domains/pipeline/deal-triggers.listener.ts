@@ -223,7 +223,7 @@ export class DealTriggers {
           eq(invoices.status, 'paid'),
           invoiceId
             ? eq(invoices.id, invoiceId)
-            : eq(invoices.orderId, orderId!),
+            : and(eq(invoices.orderId, orderId!), eq(invoices.type, 'invoice')),
         ),
       )
       .limit(1)

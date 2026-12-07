@@ -149,6 +149,7 @@ describe('email templates', () => {
     ).text!;
     expect(credit).toContain('30,000');
     expect(credit).toContain('45,000');
+    expect(credit).toContain('CN-000004');
     expect(credit).not.toMatch(/refunded/i);
 
     const exchange = extractPlainText(

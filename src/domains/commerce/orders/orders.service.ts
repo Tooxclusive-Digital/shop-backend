@@ -1129,7 +1129,11 @@ export class OrdersService {
       })
       .from(invoices)
       .where(
-        and(eq(invoices.orderId, orderId), eq(invoices.companyId, companyId)),
+        and(
+          eq(invoices.orderId, orderId),
+          eq(invoices.type, 'invoice'),
+          eq(invoices.companyId, companyId),
+        ),
       )
       .limit(1)
       .execute();
@@ -1564,7 +1568,11 @@ export class OrdersService {
         .select({ id: invoices.id, paidMinor: invoices.paidMinor })
         .from(invoices)
         .where(
-          and(eq(invoices.companyId, companyId), eq(invoices.orderId, orderId)),
+          and(
+            eq(invoices.companyId, companyId),
+            eq(invoices.orderId, orderId),
+            eq(invoices.type, 'invoice'),
+          ),
         )
         .execute();
 
@@ -1616,7 +1624,11 @@ export class OrdersService {
         .select({ id: invoices.id, status: invoices.status })
         .from(invoices)
         .where(
-          and(eq(invoices.companyId, companyId), eq(invoices.orderId, orderId)),
+          and(
+            eq(invoices.companyId, companyId),
+            eq(invoices.orderId, orderId),
+            eq(invoices.type, 'invoice'),
+          ),
         )
         .execute();
 

@@ -55,6 +55,7 @@ export class PaymentReceiptService {
         and(
           eq(invoices.companyId, companyId),
           eq(invoices.orderId, orderId),
+          eq(invoices.type, 'invoice'),
           eq(payments.status, 'succeeded'),
         ),
       )

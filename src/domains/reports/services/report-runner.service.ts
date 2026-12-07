@@ -14,6 +14,7 @@ import { ExportUtil } from 'src/infrastructure/exports/export.util';
 import { InventoryReportService } from './inventory-report.service';
 import { InvoiceReportService } from './invoice-report.service';
 import { ReceivablesReportService } from './receivables-report.service';
+import { splitByLocation } from '../split-by-location';
 
 export type RunReportInput = {
   companyId: string;
@@ -111,6 +112,51 @@ export class ReportRunnerService {
   }
 
   /**
+   * Payments Received and Sales Summary, split by location the way
+   * Stock Valuation is: a section per location with its total, a total
+   * for all of them, and in Excel a Summary sheet and a sheet per
+   * location. A merchant with no locations gets the plain table.
+   */
+  private async exportByLocation(
+    input: RunReportInput,
+    reportKey: string,
+    format: 'csv' | 'excel',
+    opts: { countTitle?: string } = {},
+  ): Promise<{ url: string }> {
+    const data = await this.data(input, { byLocation: true });
+    if (!data.rows.length) {
+      throw new BadRequestException('No data available for this report');
+    }
+    const split = splitByLocation(data, opts);
+    if (!split) {
+      return this.exportFromData(
+        await this.data(input),
+        reportKey,
+        input.companyId,
+        format,
+      );
+    }
+
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const filenameBase = `${reportKey}_${stamp}`;
+    const filePath =
+      format === 'excel'
+        ? await ExportUtil.exportToExcelMultipleSheets(
+            split.sheets,
+            filenameBase,
+          )
+        : ExportUtil.exportToCSV(split.csvRows, split.columns, filenameBase);
+
+    const uploaded = await this.aws.uploadFilePath(
+      filePath,
+      input.companyId,
+      'report',
+      'reports',
+    );
+    return ReportRunnerService.url(uploaded);
+  }
+
+  /**
    * The on-screen table for a report.
    *
    * Separate from run(): a report is read first and exported second, and
@@ -118,7 +164,10 @@ export class ReportRunnerService {
    * a file. Dispatch lives here so neither the controller nor the
    * services need to know the full list.
    */
-  async data(input: RunReportInput): Promise<ReportData> {
+  async data(
+    input: RunReportInput,
+    opts: { byLocation?: boolean } = {},
+  ): Promise<ReportData> {
     const definition = findReport(input.reportKey);
     if (!definition) {
       throw new BadRequestException(`Unknown report: ${input.reportKey}`);
@@ -132,6 +181,7 @@ export class ReportRunnerService {
       storeId: input.storeId,
       customerId: input.customerId,
       locationId: input.locationId,
+      byLocation: opts.byLocation,
     };
 
     switch (definition.key) {
@@ -258,6 +308,15 @@ export class ReportRunnerService {
             format,
           }),
         );
+
+      // ---- payments and sales, split by location -----------------
+      case 'payments_received':
+        return this.exportByLocation(input, definition.key, format, {
+          countTitle: 'Payments',
+        });
+
+      case 'sales_summary':
+        return this.exportByLocation(input, definition.key, format);
 
       // ---- billing --------------------------------------------------
       case 'invoice_details':

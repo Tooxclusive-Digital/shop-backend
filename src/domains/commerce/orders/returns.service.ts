@@ -841,6 +841,12 @@ export class ReturnsService {
       exchangeLines,
       origin,
     );
+    if (!shipFrom.id) {
+      throw new BadRequestException(
+        'Choose where the replacement ships from: this order has no location.',
+      );
+    }
+    const shipFromId = shipFrom.id;
 
     const created = await this.manualOrdersService.createManualOrder(
       companyId,
@@ -849,7 +855,7 @@ export class ReturnsService {
         customerId: originalOrder.customerId ?? null,
         currency: originalOrder.currency,
         sourceType: 'manual',
-        originInventoryLocationId: shipFrom.id ?? undefined,
+        originInventoryLocationId: shipFromId,
         shippingAddress: originalOrder.shippingAddress ?? null,
         billingAddress: originalOrder.billingAddress ?? null,
       },
@@ -979,7 +985,7 @@ export class ReturnsService {
       creditMinor,
       paid,
       shipsFrom:
-        shipFrom.id && shipFrom.id !== originalOrder.originInventoryLocationId
+        shipFromId !== originalOrder.originInventoryLocationId
           ? shipFrom.name
           : null,
     };

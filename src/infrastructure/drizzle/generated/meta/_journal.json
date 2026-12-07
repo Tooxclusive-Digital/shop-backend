@@ -1345,6 +1345,13 @@
       "when": 1796573683465,
       "tag": "0191_order_deliveries",
       "breakpoints": true
+    },
+    {
+      "idx": 192,
+      "version": "7",
+      "when": 1796648193444,
+      "tag": "0192_delivery_proof",
+      "breakpoints": true
     }
   ]
 }

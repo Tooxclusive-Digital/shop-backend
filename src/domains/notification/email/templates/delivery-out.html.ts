@@ -7,8 +7,9 @@ export interface DeliveryOutTemplateData {
   customerName?: string | null;
   /** The rider's first name, so the customer knows who to expect. */
   riderName?: string | null;
-  /** The 4-digit code the customer gives the rider. */
-  code: string;
+  /** The 4-digit code the customer gives the rider. None when the store
+   * confirms deliveries without one: the email is just the news. */
+  code?: string | null;
   /** One line of the address, e.g. "12 Admiralty Way, Lekki". */
   address?: string | null;
   items?: {
@@ -30,25 +31,32 @@ export const deliveryOutSubject = (d: {
     : `Your order ${d.orderNumber} is on its way`;
 
 /**
- * To the customer when a rider takes the order out. Carries the code
- * that proves the handover: staff never see it, so it's only here.
+ * To the customer when a rider takes the order out. For stores that use
+ * codes it carries the code that proves the handover: staff never see
+ * it, so it's only here.
  */
 export const deliveryOutHtml = (d: DeliveryOutTemplateData): string => {
   const name = d.customerName?.trim();
   const rider = d.riderName?.trim();
   const items = d.items ?? [];
   const store = d.storeName ?? 'the store';
+  const code = d.code?.trim() || null;
+  const left = `${name ? `Hi ${esc(name)}, your` : 'Your'} order has left${d.storeName ? ` ${esc(d.storeName)}` : ''}${rider ? ` with ${esc(rider)}` : ''}.`;
 
   return renderEmail({
     brand: d.brand ?? storeBrand(d.storeName),
     title: 'Your order is on its way',
-    preheader: `Your delivery code is ${d.code}. Give it to the rider when your order arrives.`,
+    preheader: code
+      ? `Your delivery code is ${code}. Give it to the rider when your order arrives.`
+      : `Your order is on its way${rider ? ` with ${rider}` : ''}.`,
     eyebrow: `Order ${d.orderNumber}`,
     headline: 'Your order is on its way',
-    intro: `${name ? `Hi ${esc(name)}, your` : 'Your'} order has left${d.storeName ? ` ${esc(d.storeName)}` : ''}${rider ? ` with ${esc(rider)}` : ''}. When it arrives, give ${rider ? esc(rider) : 'the rider'} this code.`,
+    intro: code
+      ? `${left} When it arrives, give ${rider ? esc(rider) : 'the rider'} this code.`
+      : `${left} We’ll let you know when it’s been delivered.`,
     blocks: [
-      { type: 'code', value: d.code },
-      {
+      code && { type: 'code', value: code },
+      code && {
         type: 'note',
         html: 'Only share the code once you have your order in hand. Nobody from the store will ask you for it.',
       },

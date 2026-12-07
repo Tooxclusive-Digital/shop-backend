@@ -59,6 +59,7 @@ import {
   deliveryNeed,
   isFailedReason,
   isOpen,
+  whoTakesIt,
 } from './delivery-rules';
 import {
   deliveryCodeMatches,
@@ -77,6 +78,9 @@ export type DeliveryActor = {
 
 export type DeliveryTab = 'new' | 'mine' | 'riders' | 'done';
 
+/** How the store has riders confirm a delivery (stores.delivery_proof). */
+export type DeliveryProof = 'tap' | 'photo' | 'code';
+
 const defaultImages = aliasedTable(productImages, 'default_images');
 const riders = aliasedTable(users, 'riders');
 
@@ -91,6 +95,17 @@ const LOGISTICS_ROLE = 'logistics_officer';
 
 const nameOf = (u: { firstName?: string | null; lastName?: string | null }) =>
   [u.firstName, u.lastName].filter(Boolean).join(' ').trim() || null;
+
+/** Who has a delivery: a rider with an account, or one the office named. */
+const riderOf = (
+  d: { assignedUserId: string | null; riderName: string | null },
+  name: { firstName?: string | null; lastName?: string | null },
+) =>
+  d.assignedUserId
+    ? { id: d.assignedUserId, name: nameOf(name) }
+    : d.riderName
+      ? { id: null, name: d.riderName }
+      : null;
 
 /**
  * Deliveries by the company's own riders (docs/deliveries/plan.md). One
@@ -224,6 +239,7 @@ export class DeliveriesService {
           packedAt: need.packed ? new Date() : null,
           locationId: order.locationId ?? null,
           assignedUserId: null,
+          riderName: null,
           claimedAt: null,
           outAt: null,
           codeHash: null,
@@ -339,11 +355,15 @@ export class DeliveriesService {
     const open = inArray(orderDeliveries.status, OPEN_STATUSES);
     const since = new Date(Date.now() - 30 * 24 * 3600 * 1000);
     const tabWhere: Record<DeliveryTab, SQL | undefined> = {
-      new: and(open, isNull(orderDeliveries.assignedUserId)),
+      new: and(
+        open,
+        isNull(orderDeliveries.assignedUserId),
+        isNull(orderDeliveries.riderName),
+      ),
       mine: and(open, eq(orderDeliveries.assignedUserId, actor.id)),
       riders: and(
         open,
-        sql`${orderDeliveries.assignedUserId} is not null`,
+        sql`(${orderDeliveries.assignedUserId} is not null or ${orderDeliveries.riderName} is not null)`,
         opts.riderId
           ? eq(orderDeliveries.assignedUserId, opts.riderId)
           : undefined,
@@ -399,7 +419,7 @@ export class DeliveriesService {
       .select({
         new: sql<number>`count(*) filter (where ${tabWhere.new})`,
         mine: sql<number>`count(*) filter (where ${tabWhere.mine})`,
-        riders: sql<number>`count(*) filter (where ${and(open, sql`${orderDeliveries.assignedUserId} is not null`)})`,
+        riders: sql<number>`count(*) filter (where ${and(open, sql`(${orderDeliveries.assignedUserId} is not null or ${orderDeliveries.riderName} is not null)`)})`,
       })
       .from(orderDeliveries)
       .where(base)
@@ -423,15 +443,10 @@ export class DeliveriesService {
         area: areaOf(r.shippingAddress),
         itemCount: Number(r.itemCount ?? 0),
         locationName: r.locationName ?? null,
-        rider: r.delivery.assignedUserId
-          ? {
-              id: r.delivery.assignedUserId,
-              name: nameOf({
-                firstName: r.riderFirstName,
-                lastName: r.riderLastName,
-              }),
-            }
-          : null,
+        rider: riderOf(r.delivery, {
+          firstName: r.riderFirstName,
+          lastName: r.riderLastName,
+        }),
         isMine: r.delivery.assignedUserId === actor.id,
         failedReason: r.delivery.failedReason ?? null,
         failedCount: r.delivery.failedCount,
@@ -464,6 +479,7 @@ export class DeliveriesService {
         customerPhone: customers.phone,
         locationName: inventoryLocations.name,
         storeName: stores.name,
+        deliveryProof: stores.deliveryProof,
         riderFirstName: riders.firstName,
         riderLastName: riders.lastName,
       })
@@ -497,6 +513,7 @@ export class DeliveriesService {
 
     const isMine = d.assignedUserId === actor.id;
     const manager = can(actor, 'deliveries.manage');
+    const held = !!d.assignedUserId || !!d.riderName;
 
     return {
       id: d.id,
@@ -510,16 +527,15 @@ export class DeliveriesService {
       paid: !!row.paidAt,
       locationId: d.locationId,
       locationName: row.locationName ?? null,
-      rider: d.assignedUserId
-        ? {
-            id: d.assignedUserId,
-            name: nameOf({
-              firstName: row.riderFirstName,
-              lastName: row.riderLastName,
-            }),
-          }
-        : null,
+      rider: riderOf(d, {
+        firstName: row.riderFirstName,
+        lastName: row.riderLastName,
+      }),
       isMine,
+      // How the store confirms deliveries, and whether this one has a
+      // code (it went out while the store used codes).
+      proof: (row.deliveryProof ?? 'tap') as DeliveryProof,
+      hasCode: !!d.codeHash,
       customer: {
         name:
           nameOf({
@@ -562,15 +578,20 @@ export class DeliveriesService {
       can: {
         claim:
           can(actor, 'deliveries.take') &&
-          !d.assignedUserId &&
+          !held &&
           (d.status === 'waiting' || d.status === 'ready'),
         release:
           (isMine || manager) &&
-          !!d.assignedUserId &&
+          held &&
           (d.status === 'waiting' || d.status === 'ready'),
-        goOut: isMine && d.status === 'ready',
-        finish: isMine && d.status === 'out',
-        resendCode: (isMine || manager) && d.status === 'out',
+        // Yours, nobody's (taking it out claims it), or, for a manager,
+        // anyone's: the office can send it out for a rider.
+        goOut:
+          d.status === 'ready' &&
+          (isMine || manager || (can(actor, 'deliveries.take') && !held)),
+        // The rider who has it, or the office on their behalf.
+        finish: (isMine || manager) && d.status === 'out',
+        resendCode: (isMine || manager) && d.status === 'out' && !!d.codeHash,
         assign: manager && isOpen(d.status),
         cancel: manager && isOpen(d.status),
         review: manager && !!d.flaggedAt && !d.reviewedAt,
@@ -630,7 +651,7 @@ export class DeliveriesService {
   async claim(actor: DeliveryActor, deliveryId: string) {
     const d = await this.loadVisible(actor, deliveryId);
     if (d.assignedUserId === actor.id) return this.get(actor, deliveryId);
-    if (d.assignedUserId) {
+    if (d.assignedUserId || d.riderName) {
       throw new BadRequestException(
         'Someone else has already taken this delivery.',
       );
@@ -646,6 +667,7 @@ export class DeliveriesService {
         and(
           this.isAt(d.id, ['waiting', 'ready']),
           isNull(orderDeliveries.assignedUserId),
+          isNull(orderDeliveries.riderName),
         ),
       )
       .returning()
@@ -671,7 +693,12 @@ export class DeliveriesService {
     }
     const [updated] = await this.db
       .update(orderDeliveries)
-      .set({ assignedUserId: null, claimedAt: null, updatedAt: new Date() })
+      .set({
+        assignedUserId: null,
+        riderName: null,
+        claimedAt: null,
+        updatedAt: new Date(),
+      })
       .where(this.isAt(d.id, ['waiting', 'ready']))
       .returning()
       .execute();
@@ -695,40 +722,84 @@ export class DeliveriesService {
   }
 
   /**
-   * Out for delivery: makes the customer's code and emails it to them.
-   * Needs the order packed. Without an email for the customer there's no
-   * code, and the rider uses the photo and name at the door.
+   * Out for delivery. Who takes it:
+   * - the rider who has it, or a rider taking it from the queue (this
+   *   claims it, so a rider's whole job is "I'm taking it", then
+   *   "Delivered");
+   * - or, for a manager, anyone: a rider (riderId), someone without an
+   *   account (riderName), or whoever already has it. The office can run a
+   *   delivery for riders who never open the admin.
+   *
+   * Stores that confirm with the customer's code (delivery_proof 'code')
+   * get the code made and emailed here; without an email there's no
+   * code, and the rider uses the photo and name at the door. Other stores
+   * send no code, just the "on its way" email.
    */
-  async goOut(actor: DeliveryActor, deliveryId: string) {
+  async goOut(
+    actor: DeliveryActor,
+    deliveryId: string,
+    opts: { riderId?: string | null; riderName?: string | null } = {},
+  ) {
     const d = await this.loadVisible(actor, deliveryId);
-    if (d.assignedUserId !== actor.id) {
-      throw new ForbiddenException('Take the delivery first.');
-    }
     if (d.status === 'waiting') {
       throw new BadRequestException(
         'It isn’t packed yet. Go once the warehouse has confirmed it.',
       );
     }
+    const manager = can(actor, 'deliveries.manage');
 
-    const code = newDeliveryCode();
+    const { forOther, heldByOther, ...holder } = whoTakesIt({
+      actorId: actor.id,
+      assignedUserId: d.assignedUserId,
+      riderName: d.riderName,
+      riderId: opts.riderId,
+      named: opts.riderName,
+    });
+    if (forOther && !manager) {
+      throw new ForbiddenException(
+        heldByOther
+          ? 'Someone else has this delivery.'
+          : 'Only managers can send it out with someone else.',
+      );
+    }
+    if (!forOther && !can(actor, 'deliveries.take')) {
+      throw new ForbiddenException(
+        'Your role doesn’t take deliveries. Choose who’s taking it.',
+      );
+    }
+    if (
+      holder.userId &&
+      holder.userId !== actor.id &&
+      holder.userId !== d.assignedUserId
+    ) {
+      const allowed = await this.ridersFor(actor, deliveryId);
+      if (!allowed.some((r) => r.id === holder.userId)) {
+        throw new BadRequestException(
+          'They can’t deliver from this location. Give them the Logistics Officer or Warehouse Staff role and the location first.',
+        );
+      }
+    }
+
+    const proof = await this.proofFor(d.companyId, d.storeId);
+    const code = proof === 'code' ? newDeliveryCode() : null;
+    const sameHolder =
+      holder.userId === d.assignedUserId && holder.name === d.riderName;
     const now = new Date();
     const [updated] = await this.db
       .update(orderDeliveries)
       .set({
         status: 'out',
+        assignedUserId: holder.userId,
+        riderName: holder.name,
+        claimedAt: sameHolder ? (d.claimedAt ?? now) : now,
         outAt: now,
-        codeHash: hashDeliveryCode(d.id, code),
+        codeHash: code ? hashDeliveryCode(d.id, code) : null,
         codeAttempts: 0,
         codeSentAt: null,
         failedReason: null,
         updatedAt: now,
       })
-      .where(
-        and(
-          this.isAt(d.id, ['ready']),
-          eq(orderDeliveries.assignedUserId, actor.id),
-        ),
-      )
+      .where(and(this.isAt(d.id, ['ready']), this.heldAsRead(d)))
       .returning()
       .execute();
     if (!updated) {
@@ -737,20 +808,45 @@ export class DeliveriesService {
       );
     }
 
-    const sent = await this.sendCode(updated, code, actor);
+    const riderUser =
+      holder.userId && holder.userId !== actor.id
+        ? await this.userName(holder.userId)
+        : null;
+    const rider = holder.userId
+      ? holder.userId === actor.id
+        ? { firstName: actor.firstName, full: nameOf(actor) }
+        : { firstName: riderUser?.firstName, full: nameOf(riderUser ?? {}) }
+      : { firstName: holder.name?.split(/\s+/)[0], full: holder.name };
+
+    let sent: 'sent' | 'no_email' | 'failed' | null = null;
+    if (code) {
+      sent = await this.sendOutEmail(updated, code, rider);
+    } else {
+      void this.sendOutEmail(updated, null, rider).catch(() => undefined);
+    }
+
+    const withWho = forOther ? ` with ${rider.full ?? 'a rider'}` : '';
     await this.event(actor.companyId, d.orderId, 'delivery_out', actor.id, {
-      message:
-        sent === 'sent'
-          ? 'Out for delivery. Code sent to the customer'
+      message: !code
+        ? `Out for delivery${withWho}`
+        : sent === 'sent'
+          ? `Out for delivery${withWho}. Code sent to the customer`
           : sent === 'no_email'
-            ? 'Out for delivery. No code sent: the customer has no email'
-            : 'Out for delivery. The code email didn’t send',
+            ? `Out for delivery${withWho}. No code sent: the customer has no email`
+            : `Out for delivery${withWho}. The code email didn’t send`,
       deliveryId: d.id,
     });
+    if (
+      updated.assignedUserId &&
+      updated.assignedUserId !== actor.id &&
+      updated.assignedUserId !== d.assignedUserId
+    ) {
+      void this.alertAssigned(updated, actor);
+    }
     return {
       ...(await this.get(actor, deliveryId)),
       codeSent: sent === 'sent',
-      codeProblem: sent === 'sent' ? null : sent,
+      codeProblem: code && sent !== 'sent' ? sent : null,
     };
   }
 
@@ -764,6 +860,11 @@ export class DeliveriesService {
     if (d.status !== 'out') {
       throw new BadRequestException(
         'There’s a code only while it’s out for delivery.',
+      );
+    }
+    if (!d.codeHash) {
+      throw new BadRequestException(
+        'This delivery has no code: your store confirms deliveries without one.',
       );
     }
     if (
@@ -797,8 +898,10 @@ export class DeliveriesService {
 
     const rider = d.assignedUserId
       ? await this.userName(d.assignedUserId)
-      : null;
-    const sent = await this.sendCode(updated, code, rider ?? actor);
+      : d.riderName
+        ? { firstName: d.riderName.split(/\s+/)[0] }
+        : null;
+    const sent = await this.sendOutEmail(updated, code, rider ?? actor);
     if (sent === 'no_email') {
       throw new BadRequestException(
         'The customer has no email address, so there’s no code to send. Use the photo and their name instead.',
@@ -834,6 +937,11 @@ export class DeliveriesService {
   ) {
     const d = await this.loadVisible(actor, deliveryId);
     this.assertHoldingOut(actor, d);
+    if (!d.codeHash) {
+      throw new BadRequestException(
+        'There’s no code for this delivery. Mark it delivered instead.',
+      );
+    }
     if (d.codeAttempts >= MAX_CODE_ATTEMPTS) {
       throw new BadRequestException(
         'Too many wrong codes. Use “Customer doesn’t have the code” instead.',
@@ -885,27 +993,56 @@ export class DeliveriesService {
   ) {
     const d = await this.loadVisible(actor, deliveryId);
     this.assertHoldingOut(actor, d);
+    if (!d.codeHash) {
+      throw new BadRequestException(
+        'There’s no code for this delivery. Mark it delivered instead.',
+      );
+    }
     const receiverName = (input.receiverName ?? '').trim();
     if (!receiverName) {
       throw new BadRequestException('Add the name of the person who took it.');
     }
-    if (!input.photoKey?.startsWith(this.proofPrefix(actor.companyId, d.id))) {
-      throw new BadRequestException('Add a photo of the delivery.');
-    }
-    // The photo is the proof, so it must really be there.
-    const uploaded = await this.aws
-      .assertObjectExists(input.photoKey)
-      .catch(() => false);
-    if (!uploaded) {
-      throw new BadRequestException(
-        'The photo didn’t finish uploading. Take it again.',
-      );
-    }
+    await this.assertProofPhoto(actor.companyId, d.id, input.photoKey);
     return this.markDelivered(actor, d, {
       verifiedBy: 'fallback',
       receiverName: receiverName.slice(0, 120),
       photoKey: input.photoKey,
     });
+  }
+
+  /**
+   * Delivered, when the delivery has no code (the store confirms by tap
+   * or photo): one tap, with a photo if the store asks for one or the
+   * rider adds one, and who took it if they say. Not flagged: this is
+   * what the store chose. A store that has since switched to codes still
+   * wants proof, so it needs the photo.
+   */
+  async deliver(
+    actor: DeliveryActor,
+    deliveryId: string,
+    input: { photoKey?: string | null; receiverName?: string | null },
+  ) {
+    const d = await this.loadVisible(actor, deliveryId);
+    this.assertHoldingOut(actor, d);
+    if (d.codeHash) {
+      throw new BadRequestException(
+        'This delivery has a code. Ask the customer for it, or use “Customer doesn’t have the code”.',
+      );
+    }
+    const proof = await this.proofFor(d.companyId, d.storeId);
+    const photoKey = input.photoKey?.trim() || null;
+    const receiverName = input.receiverName?.trim().slice(0, 120) || null;
+    if (!photoKey && proof !== 'tap') {
+      throw new BadRequestException('Add a photo of the delivery.');
+    }
+    if (photoKey) await this.assertProofPhoto(actor.companyId, d.id, photoKey);
+    return this.markDelivered(
+      actor,
+      d,
+      photoKey
+        ? { verifiedBy: 'photo', receiverName, photoKey }
+        : { verifiedBy: 'tap', receiverName },
+    );
   }
 
   /** Where the proof photo goes: a presigned PUT, private. */
@@ -954,6 +1091,7 @@ export class DeliveriesService {
       .set({
         status: 'ready',
         assignedUserId: null,
+        riderName: null,
         claimedAt: null,
         outAt: null,
         codeHash: null,
@@ -1005,26 +1143,34 @@ export class DeliveriesService {
   // A manager's steps
   // ───────────────────────────────────────────────────────────────────
 
-  /** Give it to a rider, or take it off them (riderId null). */
+  /**
+   * Give it to a rider, to someone without an account (riderName: the
+   * office runs it for them), or take it off whoever has it (both null).
+   */
   async assign(
     actor: DeliveryActor,
     deliveryId: string,
     riderId: string | null,
+    riderName?: string | null,
   ) {
     this.assertManager(actor);
     const d = await this.loadVisible(actor, deliveryId);
     if (!isOpen(d.status)) {
       throw new BadRequestException('This delivery is finished.');
     }
-    if (riderId === d.assignedUserId) return this.get(actor, deliveryId);
-    if (d.status === 'out' && !riderId) {
+    const named = riderName?.trim().slice(0, 80) || null;
+    const toUser = named ? null : riderId;
+    if (toUser === d.assignedUserId && named === d.riderName) {
+      return this.get(actor, deliveryId);
+    }
+    if (d.status === 'out' && !toUser && !named) {
       throw new BadRequestException(
         'It’s out with a rider. Give it to someone else, or wait for them to finish.',
       );
     }
-    if (riderId) {
+    if (toUser) {
       const allowed = await this.ridersFor(actor, deliveryId);
-      if (!allowed.some((r) => r.id === riderId)) {
+      if (!allowed.some((r) => r.id === toUser)) {
         throw new BadRequestException(
           'They can’t deliver from this location. Give them the Logistics Officer or Warehouse Staff role and the location first.',
         );
@@ -1034,11 +1180,12 @@ export class DeliveriesService {
     const [updated] = await this.db
       .update(orderDeliveries)
       .set({
-        assignedUserId: riderId,
-        claimedAt: riderId ? new Date() : null,
+        assignedUserId: toUser,
+        riderName: named,
+        claimedAt: toUser || named ? new Date() : null,
         updatedAt: new Date(),
       })
-      .where(this.isAt(d.id, [d.status]))
+      .where(and(this.isAt(d.id, [d.status]), this.heldAsRead(d)))
       .returning()
       .execute();
     if (!updated) {
@@ -1047,23 +1194,24 @@ export class DeliveriesService {
       );
     }
 
-    const riderName = riderId ? await this.userName(riderId) : null;
+    const userName = toUser ? await this.userName(toUser) : null;
+    const givenTo = toUser ? (nameOf(userName ?? {}) ?? 'a rider') : named;
     await this.event(
       actor.companyId,
       d.orderId,
       'delivery_assigned',
       actor.id,
       {
-        message: riderId
-          ? `Delivery given to ${nameOf(riderName ?? {}) ?? 'a rider'}`
+        message: givenTo
+          ? `Delivery given to ${givenTo}`
           : 'Delivery taken off the rider and put back in the queue',
         deliveryId: d.id,
-        riderId,
+        riderId: toUser,
+        riderName: named,
       },
     );
 
-    if (riderId && riderId !== actor.id)
-      void this.alertAssigned(updated, actor);
+    if (toUser && toUser !== actor.id) void this.alertAssigned(updated, actor);
     if (d.assignedUserId && d.assignedUserId !== actor.id) {
       this.notify(
         actor.companyId,
@@ -1071,11 +1219,11 @@ export class DeliveriesService {
         d.storeId,
         'delivery_assigned',
         `Delivery ${await this.orderNumber(d.orderId)} moved`,
-        `${nameOf(actor) ?? 'A manager'} gave it to ${riderId ? (nameOf(riderName ?? {}) ?? 'someone else') : 'the queue'}.`,
+        `${nameOf(actor) ?? 'A manager'} gave it to ${givenTo ?? 'the queue'}.`,
         d,
       );
     }
-    if (!riderId) void this.alertNew(d.id, actor.id);
+    if (!toUser && !named) void this.alertNew(d.id, actor.id);
     return this.get(actor, deliveryId);
   }
 
@@ -1157,9 +1305,27 @@ export class DeliveriesService {
     d: typeof orderDeliveries.$inferSelect,
     how:
       | { verifiedBy: 'code' }
-      | { verifiedBy: 'fallback'; receiverName: string; photoKey: string },
+      | { verifiedBy: 'fallback'; receiverName: string; photoKey: string }
+      | { verifiedBy: 'photo'; receiverName: string | null; photoKey: string }
+      | { verifiedBy: 'tap'; receiverName: string | null },
   ) {
     const now = new Date();
+    const receiverName = 'receiverName' in how ? how.receiverName : null;
+    // The office confirming for a rider: the history says who rode it.
+    const byRider = d.assignedUserId
+      ? d.assignedUserId === actor.id
+        ? null
+        : nameOf((await this.userName(d.assignedUserId)) ?? {})
+      : d.riderName;
+    const by = byRider ? ` by ${byRider}` : '';
+    const message =
+      how.verifiedBy === 'code'
+        ? `Delivered${by}. Customer’s code checked`
+        : how.verifiedBy === 'fallback'
+          ? `Delivered${by} without the code. Received by ${how.receiverName}, photo taken`
+          : how.verifiedBy === 'photo'
+            ? `Delivered${by}. Photo taken${receiverName ? `, received by ${receiverName}` : ''}`
+            : `Delivered${by}${receiverName ? `. Received by ${receiverName}` : ''}`;
     const result = await this.db.transaction(async (tx) => {
       const [updated] = await tx
         .update(orderDeliveries)
@@ -1169,18 +1335,14 @@ export class DeliveriesService {
           deliveredByUserId: actor.id,
           verifiedBy: how.verifiedBy,
           codeHash: null,
-          receiverName: how.verifiedBy === 'fallback' ? how.receiverName : null,
-          proofPhotoKey: how.verifiedBy === 'fallback' ? how.photoKey : null,
+          receiverName,
+          proofPhotoKey: 'photoKey' in how ? how.photoKey : null,
+          // Only a delivery without the code the store asked for.
           flaggedAt: how.verifiedBy === 'fallback' ? now : null,
           failedReason: null,
           updatedAt: now,
         })
-        .where(
-          and(
-            this.isAt(d.id, ['out']),
-            eq(orderDeliveries.assignedUserId, actor.id),
-          ),
-        )
+        .where(and(this.isAt(d.id, ['out']), this.heldAsRead(d)))
         .returning()
         .execute();
       if (!updated) return null;
@@ -1190,10 +1352,7 @@ export class DeliveriesService {
         orderId: d.orderId,
         type: 'delivery_delivered',
         actorUserId: actor.id,
-        message:
-          how.verifiedBy === 'code'
-            ? 'Delivered. Customer’s code checked'
-            : `Delivered without the code. Received by ${how.receiverName}, photo taken`,
+        message,
         meta: { deliveryId: d.id, verifiedBy: how.verifiedBy },
       });
 
@@ -1265,15 +1424,61 @@ export class DeliveriesService {
     return this.get(actor, d.id);
   }
 
+  /** The rider who has it, or a manager finishing it for them. */
   private assertHoldingOut(
     actor: DeliveryActor,
     d: typeof orderDeliveries.$inferSelect,
   ) {
-    if (d.assignedUserId !== actor.id) {
+    if (d.assignedUserId !== actor.id && !can(actor, 'deliveries.manage')) {
       throw new ForbiddenException('This delivery isn’t yours.');
     }
     if (d.status !== 'out') {
       throw new BadRequestException('It isn’t out for delivery.');
+    }
+  }
+
+  /** Still held as it was read: nobody took it over in between. */
+  private heldAsRead(d: typeof orderDeliveries.$inferSelect) {
+    return and(
+      d.assignedUserId
+        ? eq(orderDeliveries.assignedUserId, d.assignedUserId)
+        : isNull(orderDeliveries.assignedUserId),
+      d.riderName
+        ? eq(orderDeliveries.riderName, d.riderName)
+        : isNull(orderDeliveries.riderName),
+    );
+  }
+
+  /** How the delivery's store confirms deliveries. */
+  private async proofFor(
+    companyId: string,
+    storeId: string,
+  ): Promise<DeliveryProof> {
+    const [row] = await this.db
+      .select({ mode: stores.deliveryProof })
+      .from(stores)
+      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+      .limit(1)
+      .execute();
+    return (row?.mode ?? 'tap') as DeliveryProof;
+  }
+
+  /** A proof photo uploaded for this delivery, and really there. */
+  private async assertProofPhoto(
+    companyId: string,
+    deliveryId: string,
+    photoKey: string | null | undefined,
+  ) {
+    if (!photoKey?.startsWith(this.proofPrefix(companyId, deliveryId))) {
+      throw new BadRequestException('Add a photo of the delivery.');
+    }
+    const uploaded = await this.aws
+      .assertObjectExists(photoKey)
+      .catch(() => false);
+    if (!uploaded) {
+      throw new BadRequestException(
+        'The photo didn’t finish uploading. Take it again.',
+      );
     }
   }
 
@@ -1592,10 +1797,13 @@ export class DeliveriesService {
       : null;
   }
 
-  /** Emails the code to the customer. */
-  private async sendCode(
+  /**
+   * "On its way" to the customer, with the code when the store uses
+   * codes (code null: no code, just the news).
+   */
+  private async sendOutEmail(
     d: typeof orderDeliveries.$inferSelect,
-    code: string,
+    code: string | null,
     rider: { firstName?: string | null },
   ): Promise<'sent' | 'no_email' | 'failed'> {
     try {
@@ -1623,14 +1831,16 @@ export class DeliveriesService {
           orderUrl,
         },
       );
-      await this.db
-        .update(orderDeliveries)
-        .set({ codeSentAt: new Date() })
-        .where(eq(orderDeliveries.id, d.id))
-        .execute();
+      if (code) {
+        await this.db
+          .update(orderDeliveries)
+          .set({ codeSentAt: new Date() })
+          .where(eq(orderDeliveries.id, d.id))
+          .execute();
+      }
       return 'sent';
     } catch (err: any) {
-      this.logger.warn(`Delivery code email failed: ${err?.message ?? err}`);
+      this.logger.warn(`Out for delivery email failed: ${err?.message ?? err}`);
       return 'failed';
     }
   }
@@ -1649,7 +1859,7 @@ export class DeliveriesService {
         storeName: c.storeName,
         customerName: c.firstName,
         deliveredAt: (d.deliveredAt ?? new Date()).toISOString(),
-        receiverName: d.verifiedBy === 'fallback' ? d.receiverName : null,
+        receiverName: d.receiverName ?? null,
         items: items.map((i) => ({
           name: i.name,
           variant: i.detail,
@@ -1793,7 +2003,8 @@ export class DeliveriesService {
   private async alertNew(deliveryId: string, actorId: string | null) {
     try {
       const f = await this.alertFacts(deliveryId);
-      if (!f || f.d.assignedUserId || !isOpen(f.d.status)) return;
+      if (!f || f.d.assignedUserId || f.d.riderName || !isOpen(f.d.status))
+        return;
       const people = await this.overseersAt(
         f.d.companyId,
         f.d.locationId,
@@ -1870,7 +2081,7 @@ export class DeliveriesService {
         d.storeId,
         'delivery_ready',
         `${f.orderNumber} is packed`,
-        `Ready to go${f.area ? ` to ${f.area}` : ''}. Nobody has taken it yet.`,
+        `Ready to go${f.area ? ` to ${f.area}` : ''}. ${d.riderName ? `${d.riderName} has it.` : 'Nobody has taken it yet.'}`,
         d,
       );
     } catch (err: any) {

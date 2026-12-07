@@ -59,6 +59,7 @@ import { InventoryStockService } from 'src/domains/commerce/inventory/services/i
 import { BarcodeService } from './barcode.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { BundleAvailabilityService } from './bundle-availability.service';
+import { shopperSearchSql } from './shopper-search-sql';
 import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
 import { trackVariantsAtLocations } from 'src/domains/commerce/inventory/stock-rows';
 import {
@@ -1042,7 +1043,7 @@ export class ProductsService {
       [
         'catalog',
         'products',
-        'v10', // bump when the row shape/formula changes (v10: a shopper's stock is the online locations added up)
+        'v11', // bump when the row shape/formula changes (v11: a shopper's search matches words, synonyms and more than the name)
         JSON.stringify({
           storeId: storeId ?? null,
           search: search ?? null,
@@ -1093,7 +1094,16 @@ export class ProductsService {
           whereClauses.push(sql`${products.deletedAt} IS NULL`);
         }
 
-        if (search) whereClauses.push(ilike(products.name, `%${search}%`));
+        // A shopper's search reads words, synonyms and more than the
+        // name (shopper-search-sql.ts). Admin and POS keep matching the
+        // name as typed, which is what a merchant looking up their own
+        // product expects.
+        const shopperSearch =
+          search && query.channel === 'storefront'
+            ? shopperSearchSql({ companyId, storeId, search })
+            : null;
+        if (shopperSearch) whereClauses.push(shopperSearch.where);
+        else if (search) whereClauses.push(ilike(products.name, `%${search}%`));
         if (query.categoryIds?.length) {
           whereClauses.push(inAnyCategory(query.categoryIds));
         }
@@ -1153,7 +1163,14 @@ export class ProductsService {
         // correlated scalar subquery so the DB sorts the full set — not
         // just the loaded page.
         let orderBy: any[];
-        if (keyset || !sort || sort === 'newest') {
+        if (shopperSearch && !keyset && !sort) {
+          // Best match first; the storefront sends no sort with a search.
+          orderBy = [
+            ...shopperSearch.orderBy,
+            sql`${products.createdAt} DESC`,
+            sql`${products.id} DESC`,
+          ];
+        } else if (keyset || !sort || sort === 'newest') {
           orderBy = [sql`${products.createdAt} DESC`, sql`${products.id} DESC`];
         } else if (sort === 'oldest') {
           orderBy = [sql`${products.createdAt} ASC`, sql`${products.id} ASC`];

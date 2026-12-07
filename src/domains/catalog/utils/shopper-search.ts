@@ -60,8 +60,7 @@ export function searchWords(text: string): string[] {
  */
 export function singularOf(word: string): string | null {
   if (word.length <= 3 || /\d/.test(word)) return null;
-  if (word.endsWith('ies') && word.length > 4)
-    return `${word.slice(0, -3)}y`;
+  if (word.endsWith('ies') && word.length > 4) return `${word.slice(0, -3)}y`;
   if (/(?:ss|x|z|ch|sh)es$/.test(word)) return word.slice(0, -2);
   if (word.endsWith('s') && !/(?:ss|us|is)$/.test(word))
     return word.slice(0, -1);
@@ -77,7 +76,9 @@ export function buildSynonymIndex(
     const members = group.map((m) => searchWords(m).join(' ')).filter(Boolean);
     for (const member of members) {
       const others = members.filter((o) => o !== member);
-      index.set(member, [...new Set([...(index.get(member) ?? []), ...others])]);
+      index.set(member, [
+        ...new Set([...(index.get(member) ?? []), ...others]),
+      ]);
     }
   }
   return index;

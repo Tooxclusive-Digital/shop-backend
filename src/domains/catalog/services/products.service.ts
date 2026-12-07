@@ -1103,8 +1103,7 @@ export class ProductsService {
             ? shopperSearchSql({ companyId, storeId, search })
             : null;
         if (shopperSearch) whereClauses.push(shopperSearch.where);
-        else if (search)
-          whereClauses.push(ilike(products.name, `%${search}%`));
+        else if (search) whereClauses.push(ilike(products.name, `%${search}%`));
         if (query.categoryIds?.length) {
           whereClauses.push(inAnyCategory(query.categoryIds));
         }

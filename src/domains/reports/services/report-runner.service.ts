@@ -207,6 +207,10 @@ export class ReportRunnerService {
         return this.finance.salesByCustomer(q);
       case 'discount_usage':
         return this.finance.discountUsage(q);
+      case 'returns_summary':
+        return this.finance.returnsSummary(q);
+      case 'return_reasons':
+        return this.finance.returnReasons(q);
 
       // ---- expenses -------------------------------------------------
       case 'profit_and_loss':

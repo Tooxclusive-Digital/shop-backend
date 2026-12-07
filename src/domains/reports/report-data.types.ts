@@ -70,10 +70,4 @@ export type ReportQuery = {
   storeId?: string;
   customerId?: string;
   locationId?: string;
-  /**
-   * Keep each location's rows apart, for an export split by location.
-   * Only reports whose rows add up across locations (Sales Summary's
-   * days) read it; the screen leaves it off and gets one row a day.
-   */
-  byLocation?: boolean;
 };

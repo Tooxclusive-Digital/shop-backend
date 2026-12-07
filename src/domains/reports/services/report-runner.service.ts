@@ -123,18 +123,13 @@ export class ReportRunnerService {
     format: 'csv' | 'excel',
     opts: { countTitle?: string } = {},
   ): Promise<{ url: string }> {
-    const data = await this.data(input, { byLocation: true });
+    const data = await this.data(input);
     if (!data.rows.length) {
       throw new BadRequestException('No data available for this report');
     }
     const split = splitByLocation(data, opts);
     if (!split) {
-      return this.exportFromData(
-        await this.data(input),
-        reportKey,
-        input.companyId,
-        format,
-      );
+      return this.exportFromData(data, reportKey, input.companyId, format);
     }
 
     const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
@@ -164,10 +159,7 @@ export class ReportRunnerService {
    * a file. Dispatch lives here so neither the controller nor the
    * services need to know the full list.
    */
-  async data(
-    input: RunReportInput,
-    opts: { byLocation?: boolean } = {},
-  ): Promise<ReportData> {
+  async data(input: RunReportInput): Promise<ReportData> {
     const definition = findReport(input.reportKey);
     if (!definition) {
       throw new BadRequestException(`Unknown report: ${input.reportKey}`);
@@ -181,7 +173,6 @@ export class ReportRunnerService {
       storeId: input.storeId,
       customerId: input.customerId,
       locationId: input.locationId,
-      byLocation: opts.byLocation,
     };
 
     switch (definition.key) {
@@ -316,7 +307,9 @@ export class ReportRunnerService {
         });
 
       case 'sales_summary':
-        return this.exportByLocation(input, definition.key, format);
+        return this.exportByLocation(input, definition.key, format, {
+          countTitle: 'Sales',
+        });
 
       // ---- billing --------------------------------------------------
       case 'invoice_details':

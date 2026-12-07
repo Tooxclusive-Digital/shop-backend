@@ -93,6 +93,13 @@ const can = (actor: DeliveryActor, permission: string) =>
 /** The role that looks after deliveries at its locations. */
 const LOGISTICS_ROLE = 'logistics_officer';
 
+/**
+ * Roles offered when the office gives a delivery to someone. Logistics
+ * Officers only for now, not every owner and manager who could take one;
+ * a dedicated rider role would join this list.
+ */
+const RIDER_ROLES = [LOGISTICS_ROLE];
+
 const nameOf = (u: { firstName?: string | null; lastName?: string | null }) =>
   [u.firstName, u.lastName].filter(Boolean).join(' ').trim() || null;
 
@@ -612,24 +619,37 @@ export class DeliveriesService {
     );
   }
 
-  /** Who can be given this delivery: people who deliver from its location. */
+  /**
+   * Who the office can give this delivery to: Logistics Officers
+   * (RIDER_ROLES) who work at its location, plus whoever has it now, so
+   * the picker can show them.
+   */
   async ridersFor(actor: DeliveryActor, deliveryId: string) {
     const d = await this.loadVisible(actor, deliveryId);
     const rows = await this.db.execute(sql`
       select distinct u.id, u.first_name, u.last_name
         from users u
-        join company_role_permissions crp on crp.company_role_id = u.company_role_id
-        join permissions p on p.id = crp.permission_id and p.key = 'deliveries.take'
+        join company_roles r on r.id = u.company_role_id
+                            and r.company_id = u.company_id
        where u.company_id = ${actor.companyId}
          and u.is_active
          and (
-           ${d.locationId}::uuid is null
-           or exists (select 1 from user_locations ul
-                       where ul.user_id = u.id and ul.location_id = ${d.locationId})
-           or exists (select 1 from company_role_permissions crp2
-                        join permissions p2 on p2.id = crp2.permission_id
-                       where crp2.company_role_id = u.company_role_id
-                         and p2.key = ${ALL_LOCATIONS_PERMISSION})
+           u.id = ${d.assignedUserId}::uuid
+           or (
+             r.name in (${sql.join(
+               RIDER_ROLES.map((role) => sql`${role}`),
+               sql`, `,
+             )})
+             and (
+               ${d.locationId}::uuid is null
+               or exists (select 1 from user_locations ul
+                           where ul.user_id = u.id and ul.location_id = ${d.locationId})
+               or exists (select 1 from company_role_permissions crp2
+                            join permissions p2 on p2.id = crp2.permission_id
+                           where crp2.company_role_id = u.company_role_id
+                             and p2.key = ${ALL_LOCATIONS_PERMISSION})
+             )
+           )
          )
        order by u.first_name, u.last_name`);
     const list = ((rows as any).rows ?? rows) as {
@@ -775,7 +795,7 @@ export class DeliveriesService {
       const allowed = await this.ridersFor(actor, deliveryId);
       if (!allowed.some((r) => r.id === holder.userId)) {
         throw new BadRequestException(
-          'They can’t deliver from this location. Give them the Logistics Officer or Warehouse Staff role and the location first.',
+          'They can’t deliver from this location. Give them the Logistics Officer role and the location first.',
         );
       }
     }
@@ -1172,7 +1192,7 @@ export class DeliveriesService {
       const allowed = await this.ridersFor(actor, deliveryId);
       if (!allowed.some((r) => r.id === toUser)) {
         throw new BadRequestException(
-          'They can’t deliver from this location. Give them the Logistics Officer or Warehouse Staff role and the location first.',
+          'They can’t deliver from this location. Give them the Logistics Officer role and the location first.',
         );
       }
     }

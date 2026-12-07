@@ -146,3 +146,11 @@ export function termPattern(term: ShopperSearchTerm): string {
   ];
   return `\\m(?:${alternatives.join('|')})`;
 }
+
+/**
+ * The term as typed, without its synonyms: a name with the shopper's own
+ * word ranks above one with another word for it.
+ */
+export function typedPattern(term: ShopperSearchTerm): string {
+  return `\\m(?:${term.typed.map(phrasePattern).join('|')})`;
+}

@@ -4,6 +4,7 @@ import {
   searchWords,
   singularOf,
   termPattern,
+  typedPattern,
 } from '../shopper-search';
 import { SEARCH_SYNONYM_GROUPS } from '../search-synonyms';
 
@@ -109,6 +110,13 @@ describe('shopper search', () => {
     expect(termPattern(term)).toBe(
       '\\m(?:bedsheet|bed[[:space:]-]*sheet(?:e?s)?\\M|sheet(?:e?s)?\\M)',
     );
+  });
+
+  it('ranks the word as typed apart from its synonyms', () => {
+    const [term] = parseShopperSearch('duvets');
+    expect(matches(termPattern(term), 'Charis Quilt Set')).toBe(true);
+    expect(matches(typedPattern(term), 'Charis Quilt Set')).toBe(false);
+    expect(matches(typedPattern(term), 'Lightweight Duvet')).toBe(true);
   });
 
   it('keeps synonym entries to plain words', () => {

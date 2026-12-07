@@ -56,4 +56,10 @@ export class ProcessReturnDto {
   @IsOptional()
   @IsIn(['store_credit', 'refund'])
   exchangeRemainder?: 'store_credit' | 'refund';
+
+  /** Where an exchange's replacement ships from. Left out: a location
+   * that has it in stock. */
+  @IsOptional()
+  @IsUUID()
+  exchangeLocationId?: string;
 }

@@ -63,3 +63,12 @@ export class ProcessReturnDto {
   @IsUUID()
   exchangeLocationId?: string;
 }
+
+/** The replacements picked on Process return, to see where they're in
+ * stock before confirming. */
+export class ExchangeStockDto {
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ExchangeSelectionDto)
+  items!: ExchangeSelectionDto[];
+}

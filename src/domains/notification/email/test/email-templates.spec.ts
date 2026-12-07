@@ -136,6 +136,30 @@ describe('email templates', () => {
     expect(text).not.toMatch(/code/i);
   });
 
+  it('the return received email lists what is coming back', () => {
+    const { text } = extractPlainText(EMAIL_FIXTURES.returnReceived());
+    expect(text).toContain('Silk pillowcase, Ivory');
+    expect(text).toContain('Wrong colour');
+    expect(text).toMatch(/email you again once it’s done/i);
+  });
+
+  it('the return processed email says what the customer got', () => {
+    const credit = extractPlainText(
+      EMAIL_FIXTURES.returnProcessedCredit(),
+    ).text!;
+    expect(credit).toContain('30,000');
+    expect(credit).toContain('45,000');
+    expect(credit).not.toMatch(/refunded/i);
+
+    const exchange = extractPlainText(
+      EMAIL_FIXTURES.returnProcessedExchange(),
+    ).text!;
+    expect(exchange).toContain('ORD-000302');
+    expect(exchange).toMatch(/covered by your return/i);
+    expect(exchange).toContain('2,500');
+    expect(exchange).toMatch(/pay for your exchange/i);
+  });
+
   it('the delivered email names who took it in only without the code', () => {
     const withCode = extractPlainText(EMAIL_FIXTURES.deliveryDone()).text!;
     expect(withCode).not.toMatch(/received by/i);

@@ -52,6 +52,11 @@ export class CartItemMutationService {
    * its own; failing that, the line passes when the online locations
    * cover it between them, and the first is returned.
    *
+   * `stockAt` is where the line was found: that one location, or all of
+   * them. A caller checking the line again must check it there, not at
+   * `originId` alone, or a line spread over locations passes here and is
+   * refused there.
+   *
    * When they don't: with `limit`, the refusal says the most an order can
    * take of that variant (stockLimitError); otherwise the last refusal
    * is rethrown.
@@ -61,7 +66,7 @@ export class CartItemMutationService {
     storeId: string,
     check: (location: string | string[]) => Promise<unknown>,
     limit?: { variantId: string; inCart: number },
-  ): Promise<string> {
+  ): Promise<{ originId: string; stockAt: string | string[] }> {
     const locationIds = await this.availability.getOnlineLocationIds(
       companyId,
       storeId,
@@ -76,7 +81,7 @@ export class CartItemMutationService {
     for (const locationId of locationIds) {
       try {
         await check(locationId);
-        return locationId;
+        return { originId: locationId, stockAt: locationId };
       } catch (err) {
         if (!(err instanceof BadRequestException)) throw err;
         refusal = err;
@@ -87,7 +92,7 @@ export class CartItemMutationService {
     if (locationIds.length > 1) {
       try {
         await check(locationIds);
-        return locationIds[0];
+        return { originId: locationIds[0], stockAt: locationIds };
       } catch (err) {
         if (!(err instanceof BadRequestException)) throw err;
         refusal = err;
@@ -289,9 +294,10 @@ export class CartItemMutationService {
 
     // Resolve origin
     let originLocationId = cart.originInventoryLocationId;
+    let stockAt: string | string[] | null = originLocationId;
 
     if (cart.channel === 'online') {
-      originLocationId = await this.onlineOriginFor(
+      ({ originId: originLocationId, stockAt } = await this.onlineOriginFor(
         companyId,
         storeId,
         async (locationId) => {
@@ -306,7 +312,7 @@ export class CartItemMutationService {
         dto.variantId
           ? { variantId: dto.variantId, inCart: existingQty }
           : undefined,
-      );
+      ));
 
       if (!cart.originInventoryLocationId) {
         await this.db
@@ -326,11 +332,13 @@ export class CartItemMutationService {
       }
     }
 
-    // ✅ FIX: ALWAYS check against resolved originLocationId + desiredQty
-    if (dto.variantId && originLocationId) {
+    // Always check desiredQty where the stock was found: the till's
+    // location, or for an online cart the location(s) onlineOriginFor
+    // found it at.
+    if (dto.variantId && stockAt) {
       await this.availability.assertAvailable(
         companyId,
-        originLocationId,
+        stockAt,
         dto.variantId,
         desiredQty,
       );
@@ -549,8 +557,9 @@ export class CartItemMutationService {
     const desiredQty = existingQty + incomingQty;
 
     let originLocationId = cart.originInventoryLocationId;
+    let stockAt: string | string[] | null = originLocationId;
     if (cart.channel === 'online') {
-      originLocationId = await this.onlineOriginFor(
+      ({ originId: originLocationId, stockAt } = await this.onlineOriginFor(
         companyId,
         storeId,
         (locationId) =>
@@ -561,7 +570,7 @@ export class CartItemMutationService {
             dto.selections,
             desiredQty,
           ),
-      );
+      ));
       if (!cart.originInventoryLocationId) {
         await this.db
           .update(carts)
@@ -570,13 +579,15 @@ export class CartItemMutationService {
           .execute();
       }
     }
-    if (!originLocationId) {
+    if (!originLocationId || !stockAt) {
       throw new BadRequestException('Cart has no origin location configured');
     }
 
+    // Where onlineOriginFor found the picks: a box whose items sit in
+    // different locations is gathered at checkout (planHoldsAt).
     const picks = await this.bundleAvailability.assertSelectionAvailable(
       companyId,
-      originLocationId,
+      stockAt,
       dto.bundleProductId,
       dto.selections,
       desiredQty,
@@ -736,12 +747,13 @@ export class CartItemMutationService {
     }
 
     let originLocationId = cart.originInventoryLocationId;
+    let stockAt: string | string[] | null = originLocationId;
 
     const bundleSelections = (existing.metadata as any)?.bundleSelections;
 
     if (cart.channel === 'online') {
       const variantId = existing.variantId;
-      originLocationId = await this.onlineOriginFor(
+      ({ originId: originLocationId, stockAt } = await this.onlineOriginFor(
         companyId,
         storeId,
         (locationId) =>
@@ -760,7 +772,7 @@ export class CartItemMutationService {
                 dto.quantity,
               ),
         Array.isArray(bundleSelections) ? undefined : { variantId, inCart: 0 },
-      );
+      ));
 
       if (!cart.originInventoryLocationId) {
         await this.db
@@ -778,22 +790,22 @@ export class CartItemMutationService {
         throw new BadRequestException('POS cart requires an origin location');
     }
 
-    if (originLocationId && Array.isArray(bundleSelections)) {
+    if (stockAt && Array.isArray(bundleSelections)) {
       // Premium bundle row — its own variantId is just a price-less
       // placeholder (see addBundleItem), so the generic assertAvailable
       // would wrongly route into the legacy bundle_items check. Validate
       // against the real component selections instead.
       await this.bundleAvailability.assertSelectionAvailable(
         companyId,
-        originLocationId,
+        stockAt,
         existing.productId,
         bundleSelections,
         dto.quantity,
       );
-    } else if (originLocationId) {
+    } else if (stockAt) {
       await this.availability.assertAvailable(
         companyId,
-        originLocationId,
+        stockAt,
         existing.variantId,
         dto.quantity, // final qty
       );

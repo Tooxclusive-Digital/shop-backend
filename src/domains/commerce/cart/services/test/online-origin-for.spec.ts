@@ -41,13 +41,16 @@ describe('CartItemMutationService.onlineOriginFor', () => {
         'store-1',
         check,
       ),
-    ).resolves.toBe('lekki');
+    ).resolves.toEqual({ originId: 'lekki', stockAt: 'lekki' });
     expect(check).toHaveBeenCalledTimes(2);
   });
 
   it('takes the locations together when no one of them covers it', async () => {
     // Each refuses alone; the warehouse and Lekki between them have it,
-    // and the rest is brought to wherever the order ships from.
+    // and the rest is brought to wherever the order ships from. stockAt
+    // says so, so the cart checks the line again across both (a gift box
+    // whose items sit in different shops was refused when the second
+    // check looked at the warehouse alone).
     const check = jest.fn(async (location: string | string[]) => {
       if (!Array.isArray(location)) {
         throw new BadRequestException('Insufficient stock for selected item');
@@ -61,7 +64,10 @@ describe('CartItemMutationService.onlineOriginFor', () => {
         'store-1',
         check,
       ),
-    ).resolves.toBe('warehouse');
+    ).resolves.toEqual({
+      originId: 'warehouse',
+      stockAt: ['warehouse', 'lekki'],
+    });
     expect(check).toHaveBeenLastCalledWith(['warehouse', 'lekki']);
   });
 

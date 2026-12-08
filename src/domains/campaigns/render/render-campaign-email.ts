@@ -185,6 +185,8 @@ function productColumn(
     buttonLabel: string;
     buttonStyle: ProductButtonStyle;
     buttonColor: string;
+    /** '' = dark or white, whichever reads on the button. */
+    buttonTextColor: string;
     textColor: string;
     linkColor: string;
     links: LinkContext;
@@ -217,8 +219,11 @@ function productColumn(
       `<mj-text align="center" font-size="12px" line-height="1.4" font-weight="600" letter-spacing="0.14em" padding="4px 0 0 0"><a href="${a(url)}" target="_blank" style="color:${a(opts.linkColor)};text-decoration:underline;text-underline-offset:4px;">${a(opts.buttonLabel.toUpperCase())}</a></mj-text>`,
     );
   } else if (opts.buttonLabel) {
+    const label =
+      opts.buttonTextColor ||
+      (isLightColour(opts.buttonColor) ? '#1a1a1a' : '#ffffff');
     parts.push(
-      `<mj-button href="${a(url)}" background-color="${a(opts.buttonColor)}" color="#ffffff" border-radius="6px" font-size="14px" font-weight="600" inner-padding="10px 20px" padding="4px 0 0 0">${a(opts.buttonLabel)}</mj-button>`,
+      `<mj-button href="${a(url)}" background-color="${a(opts.buttonColor)}" color="${a(label)}" border-radius="6px" font-size="14px" font-weight="600" inner-padding="10px 20px" padding="4px 0 0 0">${a(opts.buttonLabel)}</mj-button>`,
     );
   }
   return `<mj-column padding="${opts.columnPadding}" vertical-align="top">${parts.join('')}</mj-column>`;
@@ -296,9 +301,12 @@ function renderBlock(
           showPrice: block.showPrice,
           buttonLabel: block.buttonLabel,
           buttonStyle: block.buttonStyle,
-          buttonColor: settings.buttonColor,
+          buttonColor: block.buttonColor || settings.buttonColor,
+          buttonTextColor: block.buttonTextColor,
           textColor: settings.textColor,
-          linkColor: settings.linkColor,
+          // The product name's colour, which reads on the block: the
+          // email's link colour can be the (light) brand colour.
+          linkColor: block.buttonColor || settings.textColor,
           links,
           imageWidth: '400px',
           columnPadding: '0px',
@@ -321,9 +329,12 @@ function renderBlock(
             showPrice: block.showPrice,
             buttonLabel: block.buttonLabel,
             buttonStyle: block.buttonStyle,
-            buttonColor: settings.buttonColor,
+            buttonColor: block.buttonColor || settings.buttonColor,
+            buttonTextColor: block.buttonTextColor,
             textColor: settings.textColor,
-            linkColor: settings.linkColor,
+            // The product name's colour, which reads on the block: the
+            // email's link colour can be the (light) brand colour.
+            linkColor: block.buttonColor || settings.textColor,
             links,
             columnPadding: last ? '0 8px' : '0 8px 20px 8px',
           }),

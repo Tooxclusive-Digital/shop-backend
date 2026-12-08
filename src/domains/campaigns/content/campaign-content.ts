@@ -67,6 +67,11 @@ export type ProductBlock = BlockBase & {
   showPrice: boolean;
   buttonLabel: string;
   buttonStyle: ProductButtonStyle;
+  /** The button's fill, or the link's colour. '' = the email's button
+   * colour for a button, its text colour for a link. */
+  buttonColor: string;
+  /** The button's text. '' = dark or white, whichever reads on the fill. */
+  buttonTextColor: string;
 };
 
 export type ProductsBlock = BlockBase & {
@@ -76,6 +81,11 @@ export type ProductsBlock = BlockBase & {
   showPrice: boolean;
   buttonLabel: string;
   buttonStyle: ProductButtonStyle;
+  /** The button's fill, or the link's colour. '' = the email's button
+   * colour for a button, its text colour for a link. */
+  buttonColor: string;
+  /** The button's text. '' = dark or white, whichever reads on the fill. */
+  buttonTextColor: string;
 };
 
 export type ImageTextBlock = BlockBase & {
@@ -235,6 +245,8 @@ function readBlock(v: any, i: number): CampaignBlock | null {
         showPrice: bool(v.showPrice, true),
         buttonLabel: str(v.buttonLabel, 60),
         buttonStyle: oneOf(v.buttonStyle, PRODUCT_BUTTON_STYLES, 'button'),
+        buttonColor: colour(v.buttonColor, ''),
+        buttonTextColor: colour(v.buttonTextColor, ''),
       };
     case 'products':
       return {
@@ -248,6 +260,8 @@ function readBlock(v: any, i: number): CampaignBlock | null {
         showPrice: bool(v.showPrice, true),
         buttonLabel: str(v.buttonLabel, 60),
         buttonStyle: oneOf(v.buttonStyle, PRODUCT_BUTTON_STYLES, 'button'),
+        buttonColor: colour(v.buttonColor, ''),
+        buttonTextColor: colour(v.buttonTextColor, ''),
       };
     case 'imageText':
       return {

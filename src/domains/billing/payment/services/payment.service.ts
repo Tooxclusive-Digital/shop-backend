@@ -37,6 +37,11 @@ import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { OrderPaymentConfirmedNotificationService } from 'src/domains/notification/email/services/order-payment-confirmed.service';
 import { PaymentReceiptService } from './payment-receipt.service';
 import { paymentMethodInSentence } from '../payment-method-label';
+import {
+  applyOrderPaymentsToInvoiceTx,
+  applyOrderPaymentsToOpenInvoiceTx,
+  describeAppliedOrderPayments,
+} from '../order-payments-to-invoice';
 import { humanLabel } from 'src/domains/reports/report-labels';
 import {
   nextReceiptNumberTx,
@@ -697,6 +702,37 @@ export class PaymentService {
     companyId: string,
     userId: string,
   ) {
+    // The order's own payments go to the invoice first (a transfer
+    // confirmed on the order before the invoice was issued), committed on
+    // their own: if they cover it, the same money isn't recorded again.
+    const fromOrder = await this.db.transaction((tx) =>
+      applyOrderPaymentsToInvoiceTx(tx, {
+        companyId,
+        invoiceId: dto.invoiceId,
+        userId,
+      }),
+    );
+    if (fromOrder.appliedMinor > 0) {
+      const [after] = await this.db
+        .select({
+          totalMinor: invoices.totalMinor,
+          paidMinor: invoices.paidMinor,
+        })
+        .from(invoices)
+        .where(
+          and(
+            eq(invoices.companyId, companyId),
+            eq(invoices.id, dto.invoiceId),
+          ),
+        )
+        .execute();
+      if (after && Number(after.paidMinor) >= Number(after.totalMinor)) {
+        throw new BadRequestException(
+          `This invoice is already paid by ${describeAppliedOrderPayments(fromOrder.applied, fromOrder.currency)} on the order. That payment now settles it, so nothing more was recorded.`,
+        );
+      }
+    }
+
     let afterCommit = () => undefined as void;
     const result = await this.db.transaction(async (tx) => {
       // 1) Lock invoice
@@ -1883,6 +1919,14 @@ export class PaymentService {
         message: `Bank transfer payment confirmed${dto.reference ? ` (ref: ${dto.reference})` : ''}${isOrderNowFullyPaid ? '' : ' — deposit received'}`,
       });
 
+      // An invoice already out for this order is paid by it, so staff
+      // don't record the transfer again on the invoice.
+      await applyOrderPaymentsToOpenInvoiceTx(tx, {
+        companyId,
+        orderId: order.id,
+        userId,
+      });
+
       // 6) create receipt
       const receipt = await this.createReceiptForPaymentTx(tx, {
         companyId,
@@ -2254,6 +2298,13 @@ export class PaymentService {
         toStatus: isOrderNowFullyPaid ? 'paid' : (order.status ?? null),
         actorUserId: confirmedByUserId ?? null,
         message: `${humanLabel(provider)} payment confirmed (ref: ${providerRef})${isOrderNowFullyPaid ? ' — order fully paid' : ' — deposit received'}`,
+      });
+
+      // An invoice already out for this order is paid by it.
+      await applyOrderPaymentsToOpenInvoiceTx(tx, {
+        companyId,
+        orderId,
+        userId: confirmedByUserId ?? null,
       });
 
       // 7) create receipt (idempotent)
@@ -2825,6 +2876,13 @@ export class PaymentService {
         toStatus: fullyPaid ? 'paid' : ((order as any).status ?? null),
         actorUserId: userId,
         message: `Recorded ${paymentMethodInSentence(dto.method)} payment of ${(requestedMinor / 100).toFixed(2)} ${currency}${fullyPaid ? ' — order fully paid' : ''}${extraMinor > 0 ? ` — ${(extraMinor / 100).toFixed(2)} ${currency} kept as store credit` : ''}`,
+      });
+
+      // An invoice already out for this order is paid by it.
+      await applyOrderPaymentsToOpenInvoiceTx(tx, {
+        companyId,
+        orderId: dto.orderId,
+        userId,
       });
 
       await this.auditService.logAction({

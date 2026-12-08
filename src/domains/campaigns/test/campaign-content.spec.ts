@@ -287,6 +287,70 @@ describe('renderCampaignEmail', () => {
     }
   });
 
+  it('keeps product links and buttons readable, and takes their colours', async () => {
+    const product = {
+      id: 'p1',
+      name: 'Box',
+      url: 'https://shop.example/products/box',
+      image: null,
+      price: '₦145,000',
+    };
+    const render = (block: Record<string, unknown>) =>
+      renderCampaignEmail(
+        readCampaignContent({
+          version: 2,
+          // A white brand: links and buttons default to it.
+          settings: {
+            linkColor: '#ffffff',
+            buttonColor: '#ffffff',
+            textColor: '#16332a',
+          },
+          blocks: [
+            {
+              type: 'products',
+              productIds: ['p1'],
+              buttonLabel: 'Shop now',
+              ...block,
+            },
+          ],
+        }),
+        {
+          subject: 'Hi',
+          previewText: '',
+          sender,
+          products: new Map([['p1', product]]),
+          links: { storeHosts: new Set(['shop.example']), campaignId: 'c1' },
+        },
+      );
+    const linkColourOf = (html: string) =>
+      /style="color:(#[0-9a-f]{3,6});text-decoration:underline;text-underline-offset:4px;">SHOP NOW/i.exec(
+        html,
+      )?.[1];
+
+    // The caps link takes the text colour, not the white link colour...
+    expect(linkColourOf((await render({ buttonStyle: 'link' })).html)).toBe(
+      '#16332a',
+    );
+    // ...or its own.
+    expect(
+      linkColourOf(
+        (await render({ buttonStyle: 'link', buttonColor: '#a3262a' })).html,
+      ),
+    ).toBe('#a3262a');
+
+    // A white button gets dark text; a chosen text colour wins.
+    expect((await render({})).html).toMatch(
+      /background:#ffffff[^>]*>[\s\S]{0,400}color:#1a1a1a/i,
+    );
+    const own = await render({
+      buttonColor: '#16332a',
+      buttonTextColor: '#f5e6c8',
+    });
+    expect(own.html).toContain('#16332a');
+    expect(own.html).toContain('#f5e6c8');
+    expect(own.warnings).toEqual([]);
+  });
+
   it("loads the store's fonts and puts the heading font on headings", async () => {
     const content = readCampaignContent({
       version: 2,

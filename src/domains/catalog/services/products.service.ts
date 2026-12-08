@@ -3183,6 +3183,13 @@ export class ProductsService {
 
   // ----------------Helper of Collections and Pages --------------
 
+  /**
+   * The collection itself plus every active collection under it. The
+   * collection asked for counts even when hidden, so an old link to it
+   * still lists its products. A hidden collection lower down is left out
+   * with its branch, matching the storefront's collection list. UNION
+   * rather than UNION ALL, so a parent loop set in the admin can't spin.
+   */
   private async getCategoryAndDescendantIds(
     companyId: string,
     storeId: string,
@@ -3197,7 +3204,7 @@ export class ProductsService {
         AND id = ${categoryId}
         AND deleted_at IS NULL
 
-      UNION ALL
+      UNION
 
       SELECT c.id
       FROM ${categories} c
@@ -3205,6 +3212,7 @@ export class ProductsService {
       WHERE c.company_id = ${companyId}
         AND c.store_id = ${storeId}
         AND c.deleted_at IS NULL
+        AND c.is_active = true
     )
     SELECT id FROM subcats
   `);
@@ -3698,9 +3706,12 @@ export class ProductsService {
           eq(categories.storeId, storeId),
           eq(categories.parentId, parentCategoryId),
           sql`${categories.deletedAt} IS NULL`,
+          // a hidden collection gets no group on the hub
+          eq(categories.isActive, true),
         ),
       )
-      .orderBy(categories.name)
+      // the admin's order first, as the collection list uses it
+      .orderBy(categories.position, categories.name)
       .execute();
 
     // If parent has no children, still return parent + exploreMore
@@ -3728,6 +3739,7 @@ export class ProductsService {
           eq(categories.companyId, companyId),
           eq(categories.storeId, storeId),
           sql`${categories.deletedAt} IS NULL`,
+          eq(categories.isActive, true),
 
           // ✅ require image
           isNotNull(media.url),
@@ -3756,26 +3768,51 @@ export class ProductsService {
       return { parent, groups: [], exploreMore };
     }
 
-    // 2) pick products for those categories with per-category pagination
+    // 2) pick products for those categories with per-category pagination.
+    // A group holds the products of its collection and of every active
+    // collection under it. With three levels (Sleep > Bed Linen >
+    // Pillowcases) products sit on the bottom level, so counting only
+    // direct links left a top-level hub's groups empty. A product in two
+    // collections of the same group shows once. UNION stops a parent loop.
     const productRows = await this.db.execute(sql`
-    WITH ranked AS (
+    WITH RECURSIVE bucket_tree AS (
+      SELECT c.id AS category_id, c.id AS bucket_id
+      FROM ${categories} c
+      WHERE c.id IN (${sql.join(
+        childCatIds.map((id) => sql`${id}`),
+        sql`, `,
+      )})
+
+      UNION
+
+      SELECT c.id, t.bucket_id
+      FROM ${categories} c
+      JOIN bucket_tree t ON c.parent_id = t.category_id
+      WHERE c.company_id = ${companyId}
+        AND c.store_id = ${storeId}
+        AND c.deleted_at IS NULL
+        AND c.is_active = true
+    ),
+    bucket_products AS (
+      SELECT DISTINCT t.bucket_id, pc.product_id
+      FROM bucket_tree t
+      JOIN ${productCategories} pc
+        ON pc.category_id = t.category_id
+       AND pc.company_id = ${companyId}
+    ),
+    ranked AS (
       SELECT
-        pc.category_id AS category_id,
-        p.id           AS product_id,
+        bp.bucket_id AS category_id,
+        p.id         AS product_id,
         ROW_NUMBER() OVER (
-          PARTITION BY pc.category_id
+          PARTITION BY bp.bucket_id
           ORDER BY p.created_at DESC
         ) AS rn
-      FROM ${productCategories} pc
+      FROM bucket_products bp
       JOIN ${products} p
-        ON p.company_id = pc.company_id
-       AND p.id = pc.product_id
-      WHERE pc.company_id = ${companyId}
-        AND pc.category_id IN (${sql.join(
-          childCatIds.map((id) => sql`${id}`),
-          sql`, `,
-        )})
-        AND p.store_id = ${storeId}
+        ON p.company_id = ${companyId}
+       AND p.id = bp.product_id
+      WHERE p.store_id = ${storeId}
         AND p.status = ${effectiveStatus}
         AND p.deleted_at IS NULL
         AND EXISTS (

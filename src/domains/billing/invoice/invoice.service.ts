@@ -38,6 +38,7 @@ import { User } from 'src/domains/iam/types/user.type';
 import { ZohoInvoicesService } from 'src/domains/integration/zoho/zoho-invoices.service';
 import { ZohoService } from 'src/domains/integration/zoho/zoho.service';
 import { describeBundlePicks } from 'src/domains/catalog/utils/bundle-selections';
+import { applyOrderPaymentsToInvoiceTx } from '../payment/order-payments-to-invoice';
 
 type TxOrDb = DbType | any;
 
@@ -1170,7 +1171,28 @@ export class InvoiceService {
         .returning()
         .execute();
 
-      const updated = updatedRows[0];
+      const updatedRow = updatedRows[0];
+
+      // Payments already on the order (a transfer confirmed on it, a card
+      // payment at checkout) pay the invoice now, so the same money isn't
+      // recorded again on it.
+      const fromOrder = updatedRow
+        ? await applyOrderPaymentsToInvoiceTx(tx, {
+            companyId,
+            invoiceId,
+            userId: userId ?? null,
+          })
+        : { appliedMinor: 0 };
+      const updated =
+        fromOrder.appliedMinor > 0
+          ? ((
+              await tx
+                .select()
+                .from(invoices)
+                .where(eq(invoices.id, invoiceId))
+                .execute()
+            )[0] ?? updatedRow)
+          : updatedRow;
 
       if (userId && updated) {
         await this.auditService.logAction({
@@ -1190,6 +1212,7 @@ export class InvoiceService {
             issuedAt: issuedAt.toISOString(),
             dueAt: dueAt ? dueAt.toISOString() : null,
             totals: { subtotalMinor, taxMinor, totalMinor },
+            paidFromOrderPaymentsMinor: fromOrder.appliedMinor,
           },
         });
       }

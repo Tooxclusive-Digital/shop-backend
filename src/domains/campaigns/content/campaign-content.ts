@@ -57,11 +57,16 @@ export type ButtonBlock = BlockBase & {
   fullWidth: boolean;
 };
 
+/** Under a product: a filled button, or a small caps link ("SHOP NOW"). */
+export type ProductButtonStyle = 'button' | 'link';
+export const PRODUCT_BUTTON_STYLES: ProductButtonStyle[] = ['button', 'link'];
+
 export type ProductBlock = BlockBase & {
   type: 'product';
   productId: string;
   showPrice: boolean;
   buttonLabel: string;
+  buttonStyle: ProductButtonStyle;
 };
 
 export type ProductsBlock = BlockBase & {
@@ -70,6 +75,7 @@ export type ProductsBlock = BlockBase & {
   columns: 2 | 3;
   showPrice: boolean;
   buttonLabel: string;
+  buttonStyle: ProductButtonStyle;
 };
 
 export type ImageTextBlock = BlockBase & {
@@ -228,6 +234,7 @@ function readBlock(v: any, i: number): CampaignBlock | null {
         productId: str(v.productId, 64),
         showPrice: bool(v.showPrice, true),
         buttonLabel: str(v.buttonLabel, 60),
+        buttonStyle: oneOf(v.buttonStyle, PRODUCT_BUTTON_STYLES, 'button'),
       };
     case 'products':
       return {
@@ -240,6 +247,7 @@ function readBlock(v: any, i: number): CampaignBlock | null {
         columns: v.columns === 3 ? 3 : 2,
         showPrice: bool(v.showPrice, true),
         buttonLabel: str(v.buttonLabel, 60),
+        buttonStyle: oneOf(v.buttonStyle, PRODUCT_BUTTON_STYLES, 'button'),
       };
     case 'imageText':
       return {

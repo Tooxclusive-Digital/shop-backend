@@ -5,6 +5,7 @@ import {
   type CampaignBlock,
   type CampaignContent,
   type CampaignSettings,
+  type ProductButtonStyle,
   type LinkedImage,
   type Padding,
 } from '../content/campaign-content';
@@ -182,8 +183,10 @@ function productColumn(
   opts: {
     showPrice: boolean;
     buttonLabel: string;
+    buttonStyle: ProductButtonStyle;
     buttonColor: string;
     textColor: string;
+    linkColor: string;
     links: LinkContext;
     imageWidth?: string;
     columnPadding: string;
@@ -208,7 +211,12 @@ function productColumn(
       `<mj-text align="center" font-size="14px" line-height="1.4" color="#555555" padding="0 0 12px 0">${a(product.price)}</mj-text>`,
     );
   }
-  if (opts.buttonLabel) {
+  if (opts.buttonLabel && opts.buttonStyle === 'link') {
+    // Capitals written out, not text-transform, which some clients drop.
+    parts.push(
+      `<mj-text align="center" font-size="12px" line-height="1.4" font-weight="600" letter-spacing="0.14em" padding="4px 0 0 0"><a href="${a(url)}" target="_blank" style="color:${a(opts.linkColor)};text-decoration:underline;text-underline-offset:4px;">${a(opts.buttonLabel.toUpperCase())}</a></mj-text>`,
+    );
+  } else if (opts.buttonLabel) {
     parts.push(
       `<mj-button href="${a(url)}" background-color="${a(opts.buttonColor)}" color="#ffffff" border-radius="6px" font-size="14px" font-weight="600" inner-padding="10px 20px" padding="4px 0 0 0">${a(opts.buttonLabel)}</mj-button>`,
     );
@@ -287,8 +295,10 @@ function renderBlock(
         productColumn(product, {
           showPrice: block.showPrice,
           buttonLabel: block.buttonLabel,
+          buttonStyle: block.buttonStyle,
           buttonColor: settings.buttonColor,
           textColor: settings.textColor,
+          linkColor: settings.linkColor,
           links,
           imageWidth: '400px',
           columnPadding: '0px',
@@ -310,8 +320,10 @@ function renderBlock(
           productColumn(p, {
             showPrice: block.showPrice,
             buttonLabel: block.buttonLabel,
+            buttonStyle: block.buttonStyle,
             buttonColor: settings.buttonColor,
             textColor: settings.textColor,
+            linkColor: settings.linkColor,
             links,
             columnPadding: last ? '0 8px' : '0 8px 20px 8px',
           }),

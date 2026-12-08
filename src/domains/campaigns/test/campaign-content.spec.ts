@@ -242,6 +242,51 @@ describe('renderCampaignEmail', () => {
     expect(html).toContain('utm_campaign=c1');
   });
 
+  it('puts a caps link under the price when the grid asks for one', async () => {
+    const product = {
+      id: 'p1',
+      name: 'Box',
+      url: 'https://shop.example/products/box',
+      image: null,
+      price: '₦145,000',
+    };
+    const render = (buttonStyle?: string) =>
+      renderCampaignEmail(
+        readCampaignContent({
+          version: 2,
+          blocks: [
+            {
+              type: 'products',
+              productIds: ['p1'],
+              buttonLabel: 'Shop now',
+              ...(buttonStyle ? { buttonStyle } : {}),
+            },
+          ],
+        }),
+        {
+          subject: 'Hi',
+          previewText: '',
+          sender,
+          products: new Map([['p1', product]]),
+          links: { storeHosts: new Set(['shop.example']), campaignId: 'c1' },
+        },
+      );
+
+    const link = await render('link');
+    expect(link.warnings).toEqual([]);
+    expect(link.html).toContain('SHOP NOW');
+    expect(link.html).not.toContain('Shop now');
+    expect(link.html.indexOf('₦145,000')).toBeLessThan(
+      link.html.indexOf('SHOP NOW'),
+    );
+
+    // Grids saved before the choice, and anything unknown, keep the button.
+    for (const b of [await render(), await render('neon')]) {
+      expect(b.html).toContain('Shop now');
+      expect(b.html).not.toContain('SHOP NOW');
+    }
+  });
+
   it("loads the store's fonts and puts the heading font on headings", async () => {
     const content = readCampaignContent({
       version: 2,

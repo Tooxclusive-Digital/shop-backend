@@ -24,6 +24,7 @@ import { CreateCategoryInput } from '../input/categories/create-category.type';
 import { UpdateCategoryInput } from '../input/categories/update-category.type';
 import { AssignCategoriesInput } from '../input/categories/assign-categories.type';
 import { slugify } from '../utils/slugify';
+import { visibleStorefrontCategories } from './storefront-category-visibility';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { defaultId } from 'src/infrastructure/drizzle/id';
 import { MediaService } from 'src/domains/media/media.service';
@@ -592,7 +593,9 @@ export class CategoriesService {
       companyId,
       ['catalog', 'categories', storeId, 'limit', (limit ?? 'all').toString()],
       async () => {
-        const baseQuery = this.db
+        // Every live row, hidden ones included: whether a collection shows
+        // depends on its ancestors, and the limit counts only what shows.
+        const rows = await this.db
           .select({
             id: categories.id,
             name: categories.name,
@@ -600,15 +603,7 @@ export class CategoriesService {
             imageUrl: media.url,
             imageAltText: media.altText,
             parentId: categories.parentId,
-            hasChildren: sql<boolean>`exists (
-            select 1
-            from ${categories} as child
-            where
-              child.company_id = ${companyId}
-              and child.store_id = ${storeId}
-              and child.parent_id = ${categories.id}
-              and child.deleted_at is null
-          )`.as('hasChildren'),
+            isActive: categories.isActive,
           })
           .from(categories)
           .leftJoin(
@@ -627,15 +622,15 @@ export class CategoriesService {
               isNull(categories.deletedAt),
             ),
           )
-          .orderBy(categories.position);
+          .orderBy(categories.position)
+          .execute();
 
-        const rows =
-          typeof limit === 'number'
-            ? await baseQuery.limit(limit).execute()
-            : await baseQuery.execute();
+        const visible = visibleStorefrontCategories(rows);
+        const shown =
+          typeof limit === 'number' ? visible.slice(0, limit) : visible;
 
         // ✅ rewrite to CDN
-        return rows.map((r) => ({
+        return shown.map((r) => ({
           ...r,
           imageUrl: r.imageUrl ?? '',
         }));

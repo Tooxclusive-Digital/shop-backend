@@ -53,7 +53,6 @@ import { verifyLoginHtml } from '../templates/verify-login.html';
 const STORE: EmailBrand = {
   kind: 'store',
   name: 'Ivory Lane',
-  accent: '#2f5d50',
   address: '12 Admiralty Way, Lekki, Lagos',
 };
 

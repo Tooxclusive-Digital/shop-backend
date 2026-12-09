@@ -8,7 +8,9 @@
  * - platform mail (sign-in, billing, staff alerts) carries the SalesCenta
  *   logo and blue;
  * - store mail (receipts, bookings, cart reminders) carries the store's
- *   logo and brand colour, with "Sent with SalesCenta" in the footer.
+ *   logo, with "Powered by" and the SalesCenta logo in the footer.
+ * Buttons are SalesCenta blue in both. These are the regular emails; a
+ * store's marketing campaigns have their own look (campaigns/render).
  *
  * Templates describe an email as an EmailSpec and call renderEmail(). The
  * plain-text version is built from the same spec and travels inside the
@@ -61,14 +63,12 @@ export type EmailBrand =
       kind: 'store';
       name: string;
       logoUrl?: string | null;
-      /** The store's brand colour, as #rgb or #rrggbb. */
-      accent?: string | null;
       address?: string | null;
     };
 
 export const PLATFORM_BRAND: EmailBrand = { kind: 'platform' };
 
-/** A store brand with only a name: the wordmark and a neutral button. */
+/** A store brand with only a name: the wordmark in place of a logo. */
 export function storeBrand(
   name: string | null | undefined,
   extra: Partial<Omit<Extract<EmailBrand, { kind: 'store' }>, 'kind'>> = {},
@@ -173,34 +173,13 @@ export function tel(phone: string): string {
 /* Colour                                                              */
 /* ------------------------------------------------------------------ */
 
-function normalizeHex(value: string | null | undefined): string | null {
-  const v = value?.trim().toLowerCase();
-  if (!v) return null;
-  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/.exec(v);
-  if (short)
-    return `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}`;
-  return /^#[0-9a-f]{6}$/.test(v) ? v : null;
-}
-
-function luminance(hex: string): number {
-  const channel = (i: number) => {
-    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
-}
-
-/** White text on the accent when it reads, ink when the accent is light. */
-function textOn(hex: string): string {
-  const contrastWithWhite = 1.05 / (luminance(hex) + 0.05);
-  return contrastWithWhite >= 3 ? '#ffffff' : INK;
-}
-
-function accentOf(brand: EmailBrand): string {
-  if (brand.kind === 'platform') return EMAIL_COLORS.platformAccent;
-  // A store with no brand colour gets a neutral button, not SalesCenta blue.
-  return normalizeHex(brand.accent) ?? INK;
-}
+/**
+ * Buttons and step numbers are SalesCenta blue in every email, store mail
+ * included. (A store's own colour in Settings › Email is for its campaigns,
+ * and is often white, which made buttons vanish into the page.)
+ */
+const BUTTON_BG = EMAIL_COLORS.platformAccent;
+const BUTTON_TEXT = '#ffffff';
 
 /* ------------------------------------------------------------------ */
 /* Blocks                                                              */
@@ -227,7 +206,8 @@ function factRows(rows: FactRow[]): string {
 const table = (inner: string) =>
   `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">${inner}</table>`;
 
-function renderBlock(block: EmailBlock, accent: string): Rendered {
+function renderBlock(block: EmailBlock): Rendered {
+  const accent = BUTTON_BG;
   switch (block.type) {
     case 'text':
       return { html: p(block.html), text: htmlToText(block.html) };
@@ -303,7 +283,7 @@ function renderBlock(block: EmailBlock, accent: string): Rendered {
       };
 
     case 'button': {
-      const fg = textOn(accent);
+      const fg = BUTTON_TEXT;
       const button = `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
 <td bgcolor="${accent}" style="border-radius:8px;background:${accent};mso-padding-alt:14px 24px"><a href="${esc(block.href)}" target="_blank" style="display:inline-block;padding:14px 24px;font-family:${EMAIL_FONT};font-size:15px;line-height:20px;font-weight:700;color:${fg};text-decoration:none;border-radius:8px">${esc(block.label)}</a></td></tr></table>`;
       const fallback = block.showLink
@@ -449,15 +429,20 @@ function footer(spec: EmailSpec): Rendered {
   const who = [esc(brand.name), brand.address ? esc(brand.address) : '']
     .filter(Boolean)
     .join(' &nbsp;&middot;&nbsp; ');
+  // "Powered by" and the SalesCenta logo (448×98), linking to the site.
+  const poweredBy = `<a href="${SITE_URL}" target="_blank" style="text-decoration:none"><img src="${PLATFORM_LOGO_URL}" width="74" height="16" alt="SalesCenta" style="display:inline-block;vertical-align:middle;width:74px;height:16px;border:0"></a>`;
   return {
     html:
       note +
       small(who, top) +
-      small(`Sent with ${a('SalesCenta', SITE_URL)}`, 4),
+      small(
+        `<span style="vertical-align:middle">Powered by</span>&nbsp;&nbsp;${poweredBy}`,
+        12,
+      ),
     text: [
       spec.footerNote ? htmlToText(spec.footerNote) : '',
       [brand.name, brand.address].filter(Boolean).join(' · '),
-      'Sent with SalesCenta',
+      'Powered by SalesCenta',
     ]
       .filter(Boolean)
       .join('\n'),
@@ -469,14 +454,13 @@ function footer(spec: EmailSpec): Rendered {
 /* ------------------------------------------------------------------ */
 
 export function renderEmail(spec: EmailSpec): string {
-  const accent = accentOf(spec.brand);
   const blocks = (spec.blocks?.filter(Boolean) ?? []) as EmailBlock[];
 
   let prev: EmailBlock | null = null;
   const body: string[] = [];
   const text: string[] = [];
   for (const block of blocks) {
-    const r = renderBlock(block, accent);
+    const r = renderBlock(block);
     body.push(pad(gapBefore(block, prev), r.html));
     if (r.text) text.push(r.text);
     prev = block;

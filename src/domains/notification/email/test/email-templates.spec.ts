@@ -37,11 +37,11 @@ describe('email templates', () => {
   it('store mail is signed off by the store, platform mail by SalesCenta', () => {
     const store = extractPlainText(EMAIL_FIXTURES.bookingConfirmed()).text!;
     expect(store).toContain('Ivory Lane · 12 Admiralty Way, Lekki, Lagos');
-    expect(store).toContain('Sent with SalesCenta');
+    expect(store).toContain('Powered by SalesCenta');
 
     const platform = extractPlainText(EMAIL_FIXTURES.verifyLogin()).text!;
     expect(platform).toContain('SalesCenta · Help centre');
-    expect(platform).not.toContain('Sent with SalesCenta');
+    expect(platform).not.toContain('Powered by SalesCenta');
   });
 
   it('the AI Assistant review lists the cards and each flagged conversation', () => {

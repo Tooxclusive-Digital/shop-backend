@@ -35,7 +35,6 @@ export class EmailBrandingService {
         this.db
           .select({
             logoUrl: emailSenderConfig.logoUrl,
-            brandColor: emailSenderConfig.brandColor,
             companyAddress: emailSenderConfig.companyAddress,
           })
           .from(emailSenderConfig)
@@ -56,7 +55,6 @@ export class EmailBrandingService {
       const theme = resolved?.theme ?? {};
       return storeBrand(fallbackName || store?.name, {
         logoUrl: sender?.logoUrl || theme?.assets?.logoUrl || null,
-        accent: sender?.brandColor || theme?.colors?.light?.primary || null,
         address: sender?.companyAddress || null,
       });
     } catch (err: any) {

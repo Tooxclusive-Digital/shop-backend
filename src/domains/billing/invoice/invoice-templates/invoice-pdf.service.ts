@@ -20,6 +20,7 @@ import {
 } from 'src/infrastructure/utils/renderOfferLetter';
 import { buildSalesCentaPoweredByFooter } from 'src/infrastructure/utils/salescenta-footer';
 import { footerNoteForRender } from './footer-note';
+import { noteForPdf } from '../invoice-notes';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 
 function remapEachLineVars(template: string, vars: string[]) {
@@ -502,14 +503,21 @@ export class InvoicePdfService {
           bankName: '',
           accountName: '',
           accountNumber: '',
+          // Older snapshots predate it; templates may print it.
+          sortCode: '',
           tin: '',
           label: '',
           ...((inv.supplierSnapshot as any)?.bankDetails ??
             branding?.bankDetails ??
             {}),
         },
+        // The invoice's own note, else the store's.
         footerNote: footerNoteForRender(
-          (inv.supplierSnapshot as any)?.footerNote ?? branding?.footerNote,
+          noteForPdf(
+            inv.meta,
+            (inv.supplierSnapshot as any)?.footerNote,
+            branding?.footerNote,
+          ),
         ),
       },
       lines: lines
@@ -575,6 +583,9 @@ export class InvoicePdfService {
       },
       customer: {
         name: 'Sample Customer',
+        // Every field a template may print, or the preview fails its
+        // variable check (Modern prints the company name).
+        companyName: 'Sample Company Ltd',
         attention: 'Accounts Payable',
         address: 'Customer Address',
         taxId: '',

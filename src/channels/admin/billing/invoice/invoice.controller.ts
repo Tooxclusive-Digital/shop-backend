@@ -21,6 +21,7 @@ import { InvoiceLineIdParamDto } from './dto/invoice-line-id.param.dto';
 import { UpdateInvoiceLineDto } from './dto/update-invoice-line.dto';
 import { ListInvoicesQueryDto } from './dto/list-invoices.query.dto';
 import { UpdateInvoiceDraftDto } from './dto/update-invoice-draft.dto';
+import { UpdateInvoiceNotesDto } from './dto/update-invoice-notes.dto';
 import { RecordInvoicePaymentDto } from '../payment/dto/record-invoice-payment.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PlanGuard } from '../../common/guards/plan.guard';
@@ -142,6 +143,23 @@ export class AdminInvoiceController extends BaseController {
       { userId: user.id, ip },
     );
 
+    return { data };
+  }
+
+  @Patch(':invoiceId/notes')
+  @SetMetadata('permissions', ['billing.invoices.updateDraft'])
+  async updateInvoiceNotes(
+    @Param() params: InvoiceIdParamDto,
+    @Body() dto: UpdateInvoiceNotesDto,
+    @CurrentUser() user: User,
+    @Ip() ip: string,
+  ) {
+    const data = await this.invoiceService.updateInvoiceNotes(
+      user.companyId,
+      params.invoiceId,
+      dto.notes ?? null,
+      { userId: user.id, ip },
+    );
     return { data };
   }
 

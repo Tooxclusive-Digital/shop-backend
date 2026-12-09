@@ -12,6 +12,7 @@ import {
   eq,
   gte,
   ilike,
+  inArray,
   isNull,
   ne,
   or,
@@ -36,6 +37,7 @@ import {
   payments,
   paymentFiles,
   customers,
+  orderDeliveries,
   customerAddresses,
   orderDispatches,
   companySubscriptions,
@@ -974,10 +976,31 @@ export class OrdersService {
       }
     }
 
+    // Each order's delivery, if it has one: the list shows "Delivered" for
+    // a fulfilled order whose delivery has been handed over.
+    const deliveryStatusMap = new Map<string, string>();
+    if (orderIds.length > 0) {
+      const deliveryRows = await this.db
+        .select({
+          orderId: orderDeliveries.orderId,
+          status: orderDeliveries.status,
+        })
+        .from(orderDeliveries)
+        .where(
+          and(
+            eq(orderDeliveries.companyId, companyId),
+            inArray(orderDeliveries.orderId, orderIds),
+          ),
+        )
+        .execute();
+      for (const d of deliveryRows) deliveryStatusMap.set(d.orderId, d.status);
+    }
+
     return rows.map((order) => {
       const summary = itemSummaryMap.get(order.id);
       return {
         ...order,
+        deliveryStatus: deliveryStatusMap.get(order.id) ?? null,
         itemCount: summary?.itemCount ?? 0,
         firstItemName: summary?.firstItemName ?? null,
         firstItemImageUrl: summary?.firstItemImageUrl ?? null, // ← add

@@ -1376,39 +1376,9 @@ export class DeliveriesService {
         meta: { deliveryId: d.id, verifiedBy: how.verifiedBy },
       });
 
-      // Delivered closes the order.
-      const [order] = await tx
-        .select({ status: orders.status })
-        .from(orders)
-        .where(
-          and(eq(orders.companyId, actor.companyId), eq(orders.id, d.orderId)),
-        )
-        .for('update')
-        .execute();
-      if (
-        order &&
-        (order.status === 'fulfilled' || order.status === 'dispatched')
-      ) {
-        await tx
-          .update(orders)
-          .set({ status: 'completed', updatedAt: now })
-          .where(
-            and(
-              eq(orders.companyId, actor.companyId),
-              eq(orders.id, d.orderId),
-            ),
-          )
-          .execute();
-        await tx.insert(orderEvents).values({
-          companyId: actor.companyId,
-          orderId: d.orderId,
-          type: 'completed',
-          fromStatus: order.status,
-          toStatus: 'completed',
-          actorUserId: actor.id,
-          message: 'Order completed: delivered to the customer',
-        });
-      }
+      // The order stays Fulfilled. "Delivered" is the delivery's status,
+      // shown on the order, so sales, customer totals, returns and refunds,
+      // which all count Fulfilled orders, keep counting it.
       return updated;
     });
     if (!result) {

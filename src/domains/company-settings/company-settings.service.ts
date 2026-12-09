@@ -14,10 +14,11 @@ import {
   companies,
   companySettings,
   companySubscriptions,
+  stores,
   subscriptionAddons,
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
-import { eq, sql, and, gte, isNotNull, lte } from 'drizzle-orm';
+import { eq, sql, and, gte, isNotNull, isNull, lte } from 'drizzle-orm';
 import {
   PLUGIN_KEYS,
   PLUGIN_REGISTRY,
@@ -185,6 +186,32 @@ export class CompanySettingsService {
     };
   }
 
+  /**
+   * Whether the company takes bookings: any of its stores does.
+   *
+   * Read from the stores themselves rather than the copy on
+   * company_subscriptions, which can drift from them (a store switched
+   * off with the copy left on kept a checklist asking for services).
+   * Before the company has a store the copy is all there is: it carries
+   * the use case picked at signup, so pass it as signupFlag.
+   */
+  async takesBookings(
+    companyId: string,
+    signupFlag: boolean | null | undefined,
+  ): Promise<boolean> {
+    const [row] = await this.db
+      .select({
+        hasStore: sql<boolean>`count(*) > 0`,
+        anyBookings: sql<boolean>`coalesce(bool_or(${stores.bookingsEnabled}), false)`,
+      })
+      .from(stores)
+      .where(and(eq(stores.companyId, companyId), isNull(stores.deletedAt)))
+      .execute();
+
+    if (row?.hasStore) return row.anyBookings === true;
+    return signupFlag === true;
+  }
+
   // -----------------------------
   // Onboarding helpers
   // -----------------------------
@@ -196,7 +223,7 @@ export class CompanySettingsService {
    * wrong and discouraging — the banner would never reach 5 of 5. They
    * get services and availability in place of those two instead.
    *
-   * Keyed on the same bookings entitlement the admin nav reads, so the
+   * Keyed on takesBookings, as the nav's bookingsEnabled is, so the
    * checklist and the sidebar agree about what kind of business this is.
    */
   async getOnboardingChecklist(companyId: string) {
@@ -207,6 +234,7 @@ export class CompanySettingsService {
         where: eq(companySubscriptions.companyId, companyId),
       }),
     ]);
+    const bookings = await this.takesBookings(companyId, sub?.bookingsEnabled);
 
     const common = {
       payment_setup: !!settings['onboarding.payment_setup_complete'],
@@ -215,7 +243,7 @@ export class CompanySettingsService {
       tax_review: !!settings['onboarding.tax_review_complete'],
     };
 
-    if (sub?.bookingsEnabled === true) {
+    if (bookings) {
       return {
         ...common,
         services_added: !!settings['onboarding.services_added_complete'],

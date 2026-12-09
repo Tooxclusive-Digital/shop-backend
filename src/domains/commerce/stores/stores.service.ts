@@ -909,8 +909,10 @@ export class StoresService {
   /**
    * Turn bookings on or off for one store. Off is refused while customers
    * have appointments still to come there. Services and past appointments
-   * are kept either way. The company-wide flag follows as "any store takes
-   * bookings", for the mobile app and setup checklist that read it.
+   * are kept either way. The company-wide copy follows as "any store takes
+   * bookings"; the setup checklist and nav read the stores themselves
+   * (CompanySettingsService.takesBookings) and use the copy only before a
+   * company has a store.
    */
   async setBookingsEnabled(
     companyId: string,
@@ -926,25 +928,40 @@ export class StoresService {
       }
     }
 
-    await this.db
-      .update(stores)
-      .set({ bookingsEnabled: enabled, updatedAt: new Date() })
-      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
-      .execute();
+    // The store and the company copy change together or not at all: a
+    // store switched off with the copy left on kept the setup checklist
+    // asking for services.
+    await this.db.transaction(async (tx) => {
+      // One switch at a time per company. A second toggle waits here for
+      // the first to commit, so its recount below sees the first's store
+      // change rather than racing it.
+      await tx
+        .select({ id: companySubscriptions.id })
+        .from(companySubscriptions)
+        .where(eq(companySubscriptions.companyId, companyId))
+        .for('update')
+        .execute();
 
-    await this.db
-      .update(companySubscriptions)
-      .set({
-        bookingsEnabled: sql`exists (
-          select 1 from ${stores}
-          where ${stores.companyId} = ${companyId}
-            and ${stores.bookingsEnabled}
-            and ${stores.deletedAt} is null
-        )`,
-        updatedAt: new Date(),
-      })
-      .where(eq(companySubscriptions.companyId, companyId))
-      .execute();
+      await tx
+        .update(stores)
+        .set({ bookingsEnabled: enabled, updatedAt: new Date() })
+        .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+        .execute();
+
+      await tx
+        .update(companySubscriptions)
+        .set({
+          bookingsEnabled: sql`exists (
+            select 1 from ${stores}
+            where ${stores.companyId} = ${companyId}
+              and ${stores.bookingsEnabled}
+              and ${stores.deletedAt} is null
+          )`,
+          updatedAt: new Date(),
+        })
+        .where(eq(companySubscriptions.companyId, companyId))
+        .execute();
+    });
 
     await this.cache.bumpCompanyVersion(companyId);
     return { storeId, bookingsEnabled: enabled };

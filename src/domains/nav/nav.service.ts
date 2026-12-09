@@ -17,7 +17,7 @@ export type NavContext = {
     trialEndsAt: string | null;
     currentPeriodEnd: string | null;
   };
-  /** A per-company entitlement on top of the plan tier. */
+  /** Any of the company's stores takes bookings (see takesBookings). */
   bookingsEnabled: boolean;
   /** Opt-in features, keyed as in plugins.registry.ts. */
   plugins: Record<PluginKey, boolean>;
@@ -90,10 +90,10 @@ export class NavService {
     // Sequenced after the subscription rather than alongside it: some
     // plugins are on outright for a plan regardless of their setting
     // (invoicing on Enterprise), and resolving that needs the plan name.
-    const plugins = await this.settings.getPlugins(
-      companyId,
-      subscription?.plan?.name ?? null,
-    );
+    const [plugins, bookingsEnabled] = await Promise.all([
+      this.settings.getPlugins(companyId, subscription?.plan?.name ?? null),
+      this.settings.takesBookings(companyId, subscription?.bookingsEnabled),
+    ]);
 
     return {
       plan: {
@@ -106,7 +106,7 @@ export class NavService {
           ? new Date(subscription.currentPeriodEnd).toISOString()
           : null,
       },
-      bookingsEnabled: subscription?.bookingsEnabled === true,
+      bookingsEnabled,
       plugins,
       capabilities: { hasProducts, hasMultipleLocations, hasPosSales },
     };

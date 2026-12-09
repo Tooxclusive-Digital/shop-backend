@@ -53,7 +53,9 @@ describe('renderEmail', () => {
     expect(html).toContain('Ivory &amp; Co');
     // The SalesCenta logo appears once, in the "Powered by" footer, not the header.
     expect(html.split('salescenta-logo.png').length - 1).toBe(1);
-    expect(html.indexOf('salescenta-logo.png')).toBeGreaterThan(html.indexOf('Powered by'));
+    expect(html.indexOf('salescenta-logo.png')).toBeGreaterThan(
+      html.indexOf('Powered by'),
+    );
   });
 });
 

@@ -13,6 +13,7 @@ import { CampaignService } from './campaigns.service';
 import { CampaignAudienceService } from './campaign-audience.service';
 import { EmailSenderConfigService } from './email-sender-config.service';
 import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
+import { EMAIL_CREDIT_COST } from 'src/domains/subscriptions/credits/inputs/credits.types';
 import { ResendProvider } from 'src/domains/notification/email/resend.provider';
 import { CampaignUnsubscribeService } from './campaign-unsubscribe.service';
 import { CampaignRenderService } from './campaign-render.service';
@@ -161,10 +162,11 @@ export class CampaignSendService {
     }
 
     // ── Credit check + debit (atomic) ───────────────────────
+    const creditCost = count * EMAIL_CREDIT_COST;
     try {
       await this.credits.debit(
         companyId,
-        count,
+        creditCost,
         'email',
         'campaign',
         campaignId,
@@ -244,13 +246,13 @@ export class CampaignSendService {
       return { success: true, sentCount: count };
     } catch (err) {
       this.logger.error(
-        `Campaign ${campaignId} send failed — refunding ${count} credits`,
+        `Campaign ${campaignId} send failed — refunding ${creditCost} credits`,
         err,
       );
 
       await this.credits.refund(
         companyId,
-        count,
+        creditCost,
         'email',
         'campaign',
         campaignId,

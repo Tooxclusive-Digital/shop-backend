@@ -30,6 +30,11 @@ import { InvoiceCustomerSnapshot } from './invoice-customer-snapshot';
 import { loadCustomerBillTo } from './load-customer-bill-to';
 import { resolveInvoiceBankAccount } from './invoice-bank-account';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
+import {
+  cleanInvoiceNotes,
+  invoiceNotes,
+  withInvoiceNotes,
+} from './invoice-notes';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { CreateInvoiceFromOrderInput } from './inputs/create-invoice-from-order.input';
 import { ListInvoicesQueryInput } from './inputs/list-invoices.query.input';
@@ -1735,6 +1740,56 @@ export class InvoiceService {
     return `${prefix}${padded}`;
   }
 
+  /**
+   * The note printed under Notes on the invoice PDF, like a Zoho invoice's
+   * customer notes. Unlike the draft's header it can change on an issued
+   * or paid invoice too, since it moves no money; only a void invoice is
+   * left as it is. Empty takes the note off, and the PDF falls back to the
+   * store's note from Settings.
+   */
+  async updateInvoiceNotes(
+    companyId: string,
+    invoiceId: string,
+    notes: unknown,
+    audit?: { userId?: string; ip?: string },
+  ) {
+    const [inv] = await this.db
+      .select({ id: invoices.id, status: invoices.status, meta: invoices.meta })
+      .from(invoices)
+      .where(and(eq(invoices.companyId, companyId), eq(invoices.id, invoiceId)))
+      .execute();
+    if (!inv) throw new NotFoundException('Invoice not found');
+    if (inv.status === 'void') {
+      throw new BadRequestException('A void invoice can no longer be changed');
+    }
+
+    const next = cleanInvoiceNotes(notes);
+    if (next === invoiceNotes(inv.meta)) return { id: inv.id, notes: next };
+
+    await this.db
+      .update(invoices)
+      .set({
+        meta: withInvoiceNotes(inv.meta, next) as any,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(invoices.companyId, companyId), eq(invoices.id, invoiceId)))
+      .execute();
+
+    if (audit?.userId) {
+      await this.auditService.logAction({
+        action: 'update',
+        entity: 'invoice',
+        entityId: inv.id,
+        userId: audit.userId,
+        ipAddress: audit.ip,
+        details: next ? 'Updated invoice notes' : 'Removed invoice notes',
+        changes: { companyId, invoiceId: inv.id, notes: next },
+      });
+    }
+
+    return { id: inv.id, notes: next };
+  }
+
   async updateDraftInvoice(
     companyId: string,
     invoiceId: string,
@@ -1774,7 +1829,9 @@ export class InvoiceService {
 
         const patch: any = {
           ...(dto.storeId !== undefined ? { storeId: dto.storeId } : {}),
-          ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+          ...(dto.notes !== undefined
+            ? { meta: withInvoiceNotes(inv.meta, cleanInvoiceNotes(dto.notes)) }
+            : {}),
           ...(dto.customerSnapshot !== undefined
             ? { customerSnapshot: dto.customerSnapshot }
             : {}),
@@ -1847,7 +1904,9 @@ export class InvoiceService {
 
         const patch: any = {
           ...(dto.storeId !== undefined ? { storeId: dto.storeId } : {}),
-          ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+          ...(dto.notes !== undefined
+            ? { meta: withInvoiceNotes(inv.meta, cleanInvoiceNotes(dto.notes)) }
+            : {}),
           ...(dto.customerSnapshot !== undefined
             ? { customerSnapshot: dto.customerSnapshot }
             : {}),

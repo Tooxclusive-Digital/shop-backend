@@ -12,7 +12,9 @@ import {
  */
 describe('StoresService: bookings per store', () => {
   const make = (opts: { store?: boolean | null; upcoming?: number }) => {
-    const updates: Array<{ table: unknown; values: any }> = [];
+    const updates: Array<{ table: unknown; values: any; inTx: boolean }> = [];
+    // Every step in order, to show the lock comes before the writes.
+    const steps: string[] = [];
     // Selects in order: the store row (or the existence check), then the
     // upcoming-appointments count.
     const selects: unknown[][] = [
@@ -22,17 +24,27 @@ describe('StoresService: bookings per store', () => {
     const chain = (rows: unknown[]) => {
       const c: Record<string, unknown> = {};
       for (const m of ['from', 'where', 'limit']) c[m] = () => c;
+      c.for = (strength: string) => {
+        steps.push(`lock for ${strength}`);
+        return c;
+      };
       c.execute = async () => rows;
       return c;
     };
-    const db = {
-      select: () => chain(selects.shift() ?? []),
+    const handle = (inTx: boolean) => ({
+      select: () => chain(inTx ? [] : (selects.shift() ?? [])),
       update: (table: unknown) => ({
         set: (values: any) => {
-          updates.push({ table, values });
+          updates.push({ table, values, inTx });
+          steps.push(table === stores ? 'update store' : 'update company');
           return { where: () => ({ execute: async () => [] }) };
         },
       }),
+    });
+    const db = {
+      ...handle(false),
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn(handle(true)),
     };
     const cache = { bumpCompanyVersion: jest.fn() };
     const svc = Object.create(StoresService.prototype) as StoresService;
@@ -42,7 +54,7 @@ describe('StoresService: bookings per store', () => {
       if (opts.store === null) throw new NotFoundException('Store not found');
       return { id: 'store-1' };
     });
-    return { svc, updates, cache };
+    return { svc, updates, steps, cache };
   };
 
   it('turns bookings on for the store and keeps the company flag in step', async () => {
@@ -53,6 +65,30 @@ describe('StoresService: bookings per store', () => {
     expect(updates.map((u) => u.table)).toEqual([stores, companySubscriptions]);
     expect(updates[0].values).toMatchObject({ bookingsEnabled: true });
     expect(cache.bumpCompanyVersion).toHaveBeenCalledWith('co-1');
+  });
+
+  it('turns bookings off with the company copy in one locked transaction', async () => {
+    // Off once left the store off and the company copy on, so the setup
+    // checklist kept asking for services. Both writes now commit
+    // together, after a lock that queues a second toggle behind this one.
+    const { svc, updates, steps } = make({ store: true, upcoming: 0 });
+    // Ownership passes via getStoreById, so the first select is the count.
+    (svc as any).db.select = () => {
+      const c: Record<string, unknown> = {};
+      for (const m of ['from', 'where', 'limit']) c[m] = () => c;
+      c.execute = async () => [{ count: 0 }];
+      return c;
+    };
+
+    await svc.setBookingsEnabled('co-1', 'store-1', false);
+
+    expect(steps).toEqual([
+      'lock for update',
+      'update store',
+      'update company',
+    ]);
+    expect(updates.every((u) => u.inTx)).toBe(true);
+    expect(updates[0].values).toMatchObject({ bookingsEnabled: false });
   });
 
   it('refuses to turn bookings off while appointments are still to come there', async () => {

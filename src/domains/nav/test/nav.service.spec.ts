@@ -17,6 +17,7 @@ function makeService(
     hasProducts?: boolean;
     hasMultipleLocations?: boolean;
     hasPosSales?: boolean;
+    takesBookings?: boolean;
   } = {},
 ) {
   // The till-sales check: select … from orders … limit 1.
@@ -33,6 +34,9 @@ function makeService(
   const getPlugins = jest
     .fn()
     .mockResolvedValue(over.plugins ?? { barcodes: false });
+  const takesBookings = jest
+    .fn()
+    .mockResolvedValue(over.takesBookings ?? false);
 
   const service = new NavService(
     {
@@ -42,7 +46,7 @@ function makeService(
           over.subscription === undefined ? null : over.subscription,
         ),
     } as never,
-    { getPlugins } as never,
+    { getPlugins, takesBookings } as never,
     {
       hasAnyProduct: jest.fn().mockResolvedValue(over.hasProducts ?? false),
     } as never,
@@ -54,7 +58,7 @@ function makeService(
     db as never,
   );
 
-  return { service, getPlugins };
+  return { service, getPlugins, takesBookings };
 }
 
 describe('NavService', () => {
@@ -84,14 +88,18 @@ describe('NavService', () => {
     expect(getPlugins).toHaveBeenCalledWith(COMPANY, 'Enterprise');
   });
 
-  it('treats a missing bookings entitlement as off', async () => {
-    // The column is nullable, and null is not the same as true.
-    const { service } = makeService({
-      subscription: { plan: { name: 'Growth' }, bookingsEnabled: null },
+  it('reads bookings from the stores, not the company copy', async () => {
+    // The copy on the subscription can be left on after every store has
+    // switched bookings off; the stores decide. The copy goes along only
+    // for a company with no store yet (the use case picked at signup).
+    const { service, takesBookings } = makeService({
+      subscription: { plan: { name: 'Growth' }, bookingsEnabled: true },
+      takesBookings: false,
     });
 
     const ctx = await service.getContext(COMPANY);
 
+    expect(takesBookings).toHaveBeenCalledWith(COMPANY, true);
     expect(ctx.bookingsEnabled).toBe(false);
   });
 

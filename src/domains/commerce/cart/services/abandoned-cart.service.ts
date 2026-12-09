@@ -20,6 +20,7 @@ import { AbandonedCartNotificationService } from 'src/domains/notification/email
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
+import { EMAIL_CREDIT_COST } from 'src/domains/subscriptions/credits/inputs/credits.types';
 import { DiscountValidationService } from '../../discounts/services/discount-validation.service';
 import { CartTotalsService } from './cart-totals.service';
 import { CART_LIFETIME_DAYS } from './cart-token.service';
@@ -438,8 +439,14 @@ export class AbandonedCartService {
       return;
     }
 
-    // Debit 1 email credit — throws BadRequestException if insufficient
-    await this.credits.debit(companyId, 1, 'email', 'abandoned-cart', cartId);
+    // Debit one email's credits — throws BadRequestException if insufficient
+    await this.credits.debit(
+      companyId,
+      EMAIL_CREDIT_COST,
+      'email',
+      'abandoned-cart',
+      cartId,
+    );
 
     // Generate / refresh recovery token
     const token = randomBytes(32).toString('hex');
@@ -485,10 +492,10 @@ export class AbandonedCartService {
         abandonedAt: detail.abandonedAt?.toISOString() ?? null,
       });
     } catch (err: any) {
-      // Refund the credit if the email provider failed
+      // Refund the credits if the email provider failed
       await this.credits.refund(
         companyId,
-        1,
+        EMAIL_CREDIT_COST,
         'email',
         'abandoned-cart',
         cartId,

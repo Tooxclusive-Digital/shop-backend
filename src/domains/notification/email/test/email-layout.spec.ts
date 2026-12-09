@@ -35,22 +35,17 @@ describe('renderEmail', () => {
     expect(html).toContain('bgcolor="#0050a3"');
   });
 
-  it("uses the store's colour, with dark text on a light one", () => {
-    const dark = render({
-      brand: storeBrand('Ivory Lane', { accent: '#2f5d50' }),
-    });
-    expect(dark).toContain('bgcolor="#2f5d50"');
-    expect(dark).toMatch(/color:#ffffff;text-decoration:none/);
-
-    const light = render({
-      brand: storeBrand('Ivory Lane', { accent: '#ffd400' }),
-    });
-    expect(light).toMatch(/color:#0a1424;text-decoration:none/);
+  it('makes store mail buttons SalesCenta blue too, with white text', () => {
+    const html = render({ brand: storeBrand('Ivory Lane') });
+    expect(html).toContain('bgcolor="#0050a3"');
+    expect(html).toMatch(/color:#ffffff;text-decoration:none/);
   });
 
-  it('falls back to a neutral button when the store colour is not a hex', () => {
-    const html = render({ brand: storeBrand('Ivory Lane', { accent: 'red' }) });
-    expect(html).toContain('bgcolor="#0a1424"');
+  it('signs store mail off with "Powered by" and the SalesCenta logo', () => {
+    const html = render({ brand: storeBrand('Ivory Lane') });
+    expect(html).toContain('Powered by');
+    expect(html).toContain('alt="SalesCenta"');
+    expect(html).not.toContain('Sent with');
   });
 
   it('shows the store wordmark when there is no logo', () => {

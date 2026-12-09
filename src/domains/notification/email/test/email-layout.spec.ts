@@ -51,7 +51,9 @@ describe('renderEmail', () => {
   it('shows the store wordmark when there is no logo', () => {
     const html = render({ brand: storeBrand('Ivory & Co') });
     expect(html).toContain('Ivory &amp; Co');
-    expect(html).not.toContain('salescenta-logo.png');
+    // The SalesCenta logo appears once, in the "Powered by" footer, not the header.
+    expect(html.split('salescenta-logo.png').length - 1).toBe(1);
+    expect(html.indexOf('salescenta-logo.png')).toBeGreaterThan(html.indexOf('Powered by'));
   });
 });
 

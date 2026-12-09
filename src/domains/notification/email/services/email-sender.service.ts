@@ -112,12 +112,14 @@ export class EmailSenderService {
   ) {}
 
   /**
-   * @param localPart mailbox to send as, e.g. "booking" or "orders".
+   * @param localPart mailbox to send as. Everything a store sends goes out
+   * as hello@, so opens and clicks are tracked on one address; only the
+   * booking emails use booking@.
    */
   async resolveFrom(
     companyId: string | null | undefined,
     storeId: string | null | undefined,
-    localPart: string,
+    localPart: 'hello' | 'booking',
     displayName?: string | null,
   ): Promise<ResolvedFrom> {
     // Keeps the same mailbox on the platform domain (booking@salescenta.com

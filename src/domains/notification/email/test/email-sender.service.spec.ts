@@ -41,12 +41,12 @@ describe('EmailSenderService.resolveFrom', () => {
   it('sends as any store domain Resend has verified', async () => {
     const res = await withPrimaryDomain('lsahome.co', [
       'lsahome.co',
-    ]).resolveFrom('co-1', 'store-1', 'orders', 'LSA Home');
+    ]).resolveFrom('co-1', 'store-1', 'hello', 'LSA Home');
 
     expect(res).toEqual({
-      from: '"LSA Home" <orders@lsahome.co>',
+      from: '"LSA Home" <hello@lsahome.co>',
       isCustomDomain: true,
-      fallback: '"LSA Home" <orders@salescenta.com>',
+      fallback: '"LSA Home" <hello@salescenta.com>',
     });
   });
 

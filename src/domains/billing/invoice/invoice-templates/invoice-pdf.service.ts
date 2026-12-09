@@ -19,6 +19,7 @@ import {
   wrapInHtml,
 } from 'src/infrastructure/utils/renderOfferLetter';
 import { buildSalesCentaPoweredByFooter } from 'src/infrastructure/utils/salescenta-footer';
+import { footerNoteForRender } from './footer-note';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 
 function remapEachLineVars(template: string, vars: string[]) {
@@ -507,8 +508,9 @@ export class InvoicePdfService {
             branding?.bankDetails ??
             {}),
         },
-        footerNote:
+        footerNote: footerNoteForRender(
           (inv.supplierSnapshot as any)?.footerNote ?? branding?.footerNote,
+        ),
       },
       lines: lines
         .sort((a: any, b: any) => (a.position ?? 0) - (b.position ?? 0))
@@ -585,7 +587,9 @@ export class InvoicePdfService {
           accountName: 'Your Company Ltd',
           accountNumber: '0000000000',
         },
-        footerNote: branding?.footerNote ?? 'Thank you for your business.',
+        footerNote: footerNoteForRender(
+          branding?.footerNote ?? 'Thank you for your business.',
+        ),
       },
       lines: [
         {

@@ -12,6 +12,7 @@ import { CampaignUnsubscribeService } from './services/campaign-unsubscribe.serv
 import { CampaignReportPdfService } from './services/campaign-report-pdf.service';
 import { CampaignReportCsvService } from './services/campaign-report-csv.service';
 import { ResendProvider } from '../notification/email/resend.provider';
+import { SendingDomainsService } from '../notification/email/services/sending-domains.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { CatalogModule } from '../catalog/catalog.module';
 import { StoresModule } from '../commerce/stores/stores.module';
@@ -32,6 +33,7 @@ import { CampaignVideoStillService } from './services/campaign-video-still.servi
   ],
   providers: [
     ResendProvider,
+    SendingDomainsService,
     EmailSenderConfigService,
     CampaignService,
     CampaignAudienceService,

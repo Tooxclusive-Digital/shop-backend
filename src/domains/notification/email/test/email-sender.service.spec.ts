@@ -9,16 +9,22 @@ import {
 import { goodsHandedOver } from '../services/order-payment-confirmed.service';
 
 /**
- * Stores send from salescenta.com under their own name. Only a domain
- * verified in our Resend account (Emilia's) sends as the store itself.
+ * Stores send from salescenta.com under their own name. A store whose
+ * domain is verified for sending in our Resend account sends as itself.
  */
 describe('EmailSenderService.resolveFrom', () => {
-  const withPrimaryDomain = (domain: string | null) =>
-    new EmailSenderService({
-      getStoreDomains: jest.fn(async () =>
-        domain ? [{ domain, isPrimary: true, deletedAt: null }] : [],
-      ),
-    } as any);
+  const withPrimaryDomain = (
+    domain: string | null,
+    verified: string[] = ['emiliaduncan.co.uk'],
+  ) =>
+    new EmailSenderService(
+      {
+        getStoreDomains: jest.fn(async () =>
+          domain ? [{ domain, isPrimary: true, deletedAt: null }] : [],
+        ),
+      } as any,
+      { isVerified: jest.fn(async (h: string) => verified.includes(h)) } as any,
+    );
 
   it("sends as Emilia's verified domain, with ours to retry on", async () => {
     const res = await withPrimaryDomain(
@@ -32,7 +38,19 @@ describe('EmailSenderService.resolveFrom', () => {
     });
   });
 
-  it("keeps any other store's own domain off the From", async () => {
+  it('sends as any store domain Resend has verified', async () => {
+    const res = await withPrimaryDomain('lsahome.co', [
+      'lsahome.co',
+    ]).resolveFrom('co-1', 'store-1', 'hello', 'LSA Home');
+
+    expect(res).toEqual({
+      from: '"LSA Home" <hello@lsahome.co>',
+      isCustomDomain: true,
+      fallback: '"LSA Home" <hello@salescenta.com>',
+    });
+  });
+
+  it('keeps an unverified store domain off the From', async () => {
     const res = await withPrimaryDomain('lsahome.co').resolveFrom(
       'co-1',
       'store-1',

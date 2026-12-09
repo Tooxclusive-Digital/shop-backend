@@ -19,6 +19,11 @@ import { CampaignUnsubscribeService } from './campaign-unsubscribe.service';
 import { CampaignRenderService } from './campaign-render.service';
 import { hasContent, readCampaignContent } from '../content/campaign-content';
 import { storeReplyTo } from 'src/domains/notification/email/store-reply-to';
+import { SendingDomainsService } from 'src/domains/notification/email/services/sending-domains.service';
+import {
+  formatFrom,
+  storeFrom,
+} from 'src/domains/notification/email/services/email-sender.service';
 
 @Injectable()
 export class CampaignSendService {
@@ -33,7 +38,26 @@ export class CampaignSendService {
     private readonly credits: CreditService,
     private readonly unsubscribe: CampaignUnsubscribeService,
     private readonly renderer: CampaignRenderService,
+    private readonly domains: SendingDomainsService,
   ) {}
+
+  /**
+   * The campaign's From: the address in Settings › Email when its domain is
+   * verified for sending, else the same name on hello@salescenta.com, so a
+   * domain that has lost its verification doesn't fail the whole send.
+   */
+  private async campaignFrom(config: {
+    fromName: string;
+    fromEmail: string;
+  }): Promise<string> {
+    if (await this.domains.canSendFrom(config.fromEmail)) {
+      return formatFrom(config.fromName, config.fromEmail);
+    }
+    this.logger.warn(
+      `${config.fromEmail} isn't verified for sending; sending from salescenta.com instead`,
+    );
+    return storeFrom(config.fromName);
+  }
 
   /** The email as sent, with {{unsubscribeUrl}} left to fill per person. */
   private async renderForSend(campaign: {
@@ -76,10 +100,11 @@ export class CampaignSendService {
     );
 
     const html = fillUnsubscribe(await this.renderForSend(campaign), '#');
+    const from = await this.campaignFrom(config);
 
     try {
       const result = await this.resend.client.emails.send({
-        from: `${config.fromName} <${config.fromEmail}>`,
+        from,
         replyTo,
         to: [toEmail],
         subject: `[TEST] ${campaign.subject}`,
@@ -181,6 +206,7 @@ export class CampaignSendService {
     }
 
     // ── Batch send via Resend ───────────────────────────────
+    const from = await this.campaignFrom(config);
     try {
       const BATCH_SIZE = 100;
       const chunks = chunkArray(emails, BATCH_SIZE);
@@ -194,7 +220,7 @@ export class CampaignSendService {
           );
 
           return {
-            from: `${config.fromName} <${config.fromEmail}>`,
+            from,
             replyTo,
             to: [email],
             subject: campaign.subject,

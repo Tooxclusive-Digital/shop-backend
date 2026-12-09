@@ -1,17 +1,28 @@
 // src/domains/campaigns/services/email-sender-config.service.ts
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { emailSenderConfig } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { UpsertEmailSenderConfigInput } from '../inputs/email-sender.type';
+import {
+  emailDomain,
+  PLATFORM_SENDING_DOMAIN,
+  SendingDomainsService,
+} from 'src/domains/notification/email/services/sending-domains.service';
 
 @Injectable()
 export class EmailSenderConfigService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
+    private readonly domains: SendingDomainsService,
   ) {}
 
   // -----------------------
@@ -73,6 +84,16 @@ export class EmailSenderConfigService {
     storeId: string,
     dto: UpsertEmailSenderConfigInput,
   ) {
+    // Mail can only go out from salescenta.com or a domain verified for
+    // sending in our Resend account. Refuse any other here, rather than
+    // let a campaign find out on the day it sends.
+    if (!(await this.domains.canSendFrom(dto.fromEmail))) {
+      const domain = emailDomain(dto.fromEmail) ?? 'That domain';
+      throw new BadRequestException(
+        `${domain} isn't set up for sending yet. Use an address on ${PLATFORM_SENDING_DOMAIN}, or ask SalesCenta to verify ${domain} for you.`,
+      );
+    }
+
     const [existing] = await this.db
       .select()
       .from(emailSenderConfig)

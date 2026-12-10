@@ -12,6 +12,7 @@ import {
   UseGuards,
   Query,
   Headers,
+  BadRequestException,
   ForbiddenException,
   HttpCode,
   HttpStatus,
@@ -221,6 +222,27 @@ export class InventoryController extends BaseController {
       storeId,
     });
     return stock;
+  }
+
+  /**
+   * How many variants are low at a location: what the Stock list's low
+   * filter shows there (the default warehouse when none is given). The
+   * app's Home "Low on stock" row.
+   */
+  @Get('overview/low-stock-count')
+  @SetMetadata('permissions', ['inventory.read'])
+  async countLowStock(
+    @CurrentUser() user: User,
+    @Query('storeId') storeId?: string,
+    @Query('locationId') locationId?: string,
+  ) {
+    if (!storeId) throw new BadRequestException('storeId is required');
+    const count = await this.stockService.countLowStock(
+      user.companyId,
+      storeId,
+      locationId,
+    );
+    return { count };
   }
 
   // ----------------- Transfers -----------------

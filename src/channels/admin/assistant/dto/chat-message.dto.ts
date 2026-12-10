@@ -101,4 +101,12 @@ export class ChatMessageDto {
   @IsOptional()
   @IsUUID()
   locationId?: string;
+
+  /**
+   * This client shows change cards with Confirm (the app from 2.0.2), so
+   * the assistant may prepare changes though `channel` is 'mobile'.
+   */
+  @IsOptional()
+  @IsBoolean()
+  cards?: boolean;
 }

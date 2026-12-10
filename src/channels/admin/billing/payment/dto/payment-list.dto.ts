@@ -1,5 +1,6 @@
 import {
   IsBoolean,
+  IsIn,
   IsOptional,
   IsString,
   IsInt,
@@ -8,6 +9,10 @@ import {
   MaxLength,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
+import { paymentMethodEnum } from 'src/infrastructure/drizzle/schema/enum.schema';
+
+const PAYMENT_METHODS = paymentMethodEnum.enumValues;
+type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export class ListPaymentsQueryDto {
   @IsOptional()
@@ -54,4 +59,20 @@ export class ListPaymentsQueryDto {
   @IsOptional()
   @IsUUID()
   locationId?: string;
+
+  /**
+   * Only payments made this way, one or more, comma-separated ("pos,
+   * card_manual" for card). The app's Payments method filter.
+   */
+  @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string'
+      ? value
+          .split(',')
+          .map((m: string) => m.trim())
+          .filter(Boolean)
+      : value,
+  )
+  @IsIn(PAYMENT_METHODS, { each: true })
+  method?: PaymentMethod[];
 }

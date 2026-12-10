@@ -5,7 +5,7 @@ import {
   Inject,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, sql, desc, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, sql, desc, type SQL } from 'drizzle-orm';
 import { STATUSES_KEPT_ON_FULL_PAYMENT } from 'src/domains/commerce/orders/order-status-rules';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
@@ -564,6 +564,13 @@ export class PaymentService {
     if (filter.invoiceId)
       conditions.push(eq(payments.invoiceId, filter.invoiceId));
     if (filter.orderId) conditions.push(eq(payments.orderId, filter.orderId));
+    if (filter.method?.length)
+      conditions.push(
+        inArray(
+          payments.method,
+          filter.method as (typeof payments.method.enumValues)[number][],
+        ),
+      );
     if (filter.storeId)
       conditions.push(
         sql`coalesce(${orders.storeId}, ${invoices.storeId}) = ${filter.storeId}`,

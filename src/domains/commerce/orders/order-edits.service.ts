@@ -32,7 +32,34 @@ export type EditWithinPaidOptions = {
   /** A paid order may grow: it goes back to awaiting payment for the
    * difference, instead of the edit being refused. */
   acceptOwing?: boolean;
+  /** What changed, for the store credit entry's note. Items by default. */
+  change?: 'items' | 'discount' | 'shipping';
 };
+
+/** The store credit entry's kind and note, by what changed. */
+export function creditFor(
+  change: EditWithinPaidOptions['change'],
+  paid: boolean,
+) {
+  if (change === 'discount') {
+    return {
+      kind: 'order_reduced' as const,
+      note: 'Discount given after payment',
+    };
+  }
+  if (change === 'shipping') {
+    return {
+      kind: 'order_reduced' as const,
+      note: 'Shipping lowered after payment',
+    };
+  }
+  return paid
+    ? { kind: 'dropped_item' as const, note: 'Items removed from a paid order' }
+    : {
+        kind: 'order_reduced' as const,
+        note: 'Order reduced below what was paid',
+      };
+}
 
 /**
  * Edits to an order's items or discount, held to what has been paid
@@ -49,6 +76,10 @@ export type EditWithinPaidOptions = {
  *
  * This is also how an item comes off a paid order: removing it there is
  * only allowed with keepExtraAsCredit.
+ *
+ * Discount and shipping changes on a paid order go the same way (Tyler,
+ * 2026-12-10): less goes on store credit, never back as money; more is
+ * owed.
  *
  * A paid order can also grow (more of an item, or a new one), as long as
  * it hasn't been sent for dispatch. That's refused (ORDER_WILL_OWE) unless
@@ -195,6 +226,30 @@ export class OrderEditsService {
         });
       }
 
+      // A paid order whose total came out the same (a fee or discount set
+      // back to what it was): the sync reset its invoice to a draft, so it
+      // goes back out, paid as before.
+      if (extraMinor === 0 && before.status === 'paid' && invoiceWasOut) {
+        await this.invoiceService.issueInvoice(
+          invBefore.id,
+          {},
+          companyId,
+          actor.id,
+          { tx },
+          { autoSyncZoho: false },
+        );
+        await tx
+          .update(invoices)
+          .set({
+            paidMinor: totalMinor,
+            balanceMinor: 0,
+            status: 'paid' as any,
+            updatedAt: new Date(),
+          })
+          .where(eq(invoices.id, invBefore.id))
+          .execute();
+      }
+
       if (extraMinor <= 0) {
         return {
           result,
@@ -207,7 +262,7 @@ export class OrderEditsService {
         throw new BadRequestException({
           statusCode: 400,
           code: 'ORDER_BELOW_PAID',
-          message: `That takes the order to ${naira(totalMinor)}, below the ${naira(paidBefore)} already paid. Keep the ${naira(extraMinor)} difference as the customer's store credit, or record a refund instead.`,
+          message: `That takes the order to ${naira(totalMinor)}, below the ${naira(paidBefore)} already paid. The ${naira(extraMinor)} difference goes on the customer's store credit.`,
           paidMinor: paidBefore,
           totalMinor,
           extraMinor,
@@ -219,17 +274,15 @@ export class OrderEditsService {
         );
       }
 
+      const credit = creditFor(opts.change, before.status === 'paid');
       const issued = await this.storeCredit.issueInTx(tx, {
         companyId,
         customerId: before.customerId,
         amountMinor: extraMinor,
-        kind: before.status === 'paid' ? 'dropped_item' : 'order_reduced',
+        kind: credit.kind,
         currency: before.currency,
         orderId,
-        note:
-          before.status === 'paid'
-            ? 'Items removed from a paid order'
-            : 'Order reduced below what was paid',
+        note: credit.note,
         createdByUserId: actor.id,
       });
 

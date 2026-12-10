@@ -2180,8 +2180,9 @@ export class OrdersService {
     shippingAmount: number,
     user?: User,
     ip?: string,
+    ctx?: { tx?: db; allowPaid?: boolean },
   ) {
-    const result = await this.db.transaction(async (tx) => {
+    const run = async (tx: db) => {
       const [order] = await tx
         .select()
         .from(orders)
@@ -2196,7 +2197,11 @@ export class OrdersService {
           `Cannot update shipping on a ${order.status} order`,
         );
       }
-      assertOrderTotalsEditable(order.status);
+      // A paid order's fee changes only through OrderEditsService: less
+      // goes on store credit, more is owed.
+      if (!(ctx?.allowPaid && order.status === 'paid')) {
+        assertOrderTotalsEditable(order.status);
+      }
 
       if (shippingAmount < 0) {
         throw new BadRequestException('Shipping amount cannot be negative');
@@ -2239,10 +2244,33 @@ export class OrdersService {
         .execute();
 
       return updated;
-    });
+    };
 
+    const result = ctx?.tx ? await run(ctx.tx) : await this.db.transaction(run);
     await this.cache.bumpCompanyVersion(companyId);
     return result;
+  }
+
+  /**
+   * Whether setDelivery would change a paid order's fee (Pickup or In
+   * store drop it to nothing, a new fee raises or lowers it). Such a change
+   * goes through OrderEditsService, like any change to what it costs.
+   */
+  async deliveryChangesPaidFee(
+    companyId: string,
+    orderId: string,
+    input: SetOrderDeliveryInput,
+  ): Promise<boolean> {
+    const [order] = await this.db
+      .select({ status: orders.status, shippingTotal: orders.shippingTotal })
+      .from(orders)
+      .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+      .limit(1)
+      .execute();
+    if (!order || order.status !== 'paid') return false;
+    const currentFee = Number(order.shippingTotal ?? 0);
+    const fee = input.type === 'shipping' ? (input.fee ?? currentFee) : 0;
+    return fee !== currentFee;
   }
 
   /**
@@ -2259,8 +2287,9 @@ export class OrdersService {
     input: SetOrderDeliveryInput,
     user?: User,
     ip?: string,
+    ctx?: { tx?: db; allowPaid?: boolean },
   ) {
-    const result = await this.db.transaction(async (tx) => {
+    const run = async (tx: db) => {
       const [order] = await tx
         .select()
         .from(orders)
@@ -2289,7 +2318,10 @@ export class OrdersService {
             `The delivery fee cannot change on a ${order.status.replace('_', ' ')} order`,
           );
         }
-        assertOrderTotalsEditable(order.status);
+        // Paid: through OrderEditsService (see updateShippingFee).
+        if (!(ctx?.allowPaid && order.status === 'paid')) {
+          assertOrderTotalsEditable(order.status);
+        }
       }
 
       let pickupLocationId: string | null = null;
@@ -2352,8 +2384,9 @@ export class OrdersService {
       });
 
       return { order: updated, feeChanged };
-    });
+    };
 
+    const result = ctx?.tx ? await run(ctx.tx) : await this.db.transaction(run);
     await this.cache.bumpCompanyVersion(companyId);
     this.events.emit('order.changed', {
       companyId,

@@ -124,7 +124,8 @@ export class AssistantChatService {
       userId,
       CONTINUE_WITHIN_HOURS,
     );
-    return latest ? this.sessions.turns(latest.id) : [];
+    // With its cards, as a saved chat comes: the app (2.0.2) shows them.
+    return latest ? this.withCards(await this.sessions.turns(latest.id)) : [];
   }
 
   /** This person's chats in this store, newest first. */

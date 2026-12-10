@@ -55,6 +55,12 @@ export type ChatChoice = {
   person?: AssistantPerson;
   /** The location the admin is showing, if one is picked. */
   locationId?: string;
+  /**
+   * The client shows change cards with Confirm. The web admin always does;
+   * the app does from 2.0.2 and says so here, keeping `channel: 'mobile'`
+   * for its own how-to answers.
+   */
+  cards?: boolean;
 };
 
 /**
@@ -118,7 +124,8 @@ export class AssistantChatService {
       userId,
       CONTINUE_WITHIN_HOURS,
     );
-    return latest ? this.sessions.turns(latest.id) : [];
+    // With its cards, as a saved chat comes: the app (2.0.2) shows them.
+    return latest ? this.withCards(await this.sessions.turns(latest.id)) : [];
   }
 
   /** This person's chats in this store, newest first. */
@@ -251,12 +258,14 @@ export class AssistantChatService {
     // The Bookings tools only where the store takes bookings, as its
     // Bookings pages only show there.
     const bookings = await this.bookings.takesBookings({ companyId, storeId });
-    // Changes come back as cards with Confirm, which only the web admin
-    // shows: the app gets the reading tools.
+    // Changes come back as cards with Confirm: the web admin shows them,
+    // and the app from 2.0.2 (it sends `cards`). Older apps get the
+    // reading tools only.
+    const showsCards = channel === 'web' || choice.cards === true;
     const allowedTools = permitted.filter(
       (name) =>
         (bookings || !BOOKING_TOOLS.has(name)) &&
-        (channel === 'web' || !ACTION_TOOL_NAMES.includes(name)),
+        (showsCards || !ACTION_TOOL_NAMES.includes(name)),
     );
 
     // Good examples are real past replies with real figures in them, so

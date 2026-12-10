@@ -172,6 +172,7 @@ export class AssistantController extends BaseController {
       {
         sessionId: dto.sessionId,
         newSession: dto.newSession,
+        cards: dto.cards,
         person: { firstName: user.firstName, role: user.role },
         locationId: dto.locationId,
       },
@@ -230,6 +231,7 @@ export class AssistantController extends BaseController {
         {
           sessionId: dto.sessionId,
           newSession: dto.newSession,
+          cards: dto.cards,
           person: { firstName: user.firstName, role: user.role },
           locationId: dto.locationId,
         },

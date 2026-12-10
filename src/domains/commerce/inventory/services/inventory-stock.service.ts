@@ -99,6 +99,9 @@ export function sumQtyByVariant(
   return totals;
 }
 
+/** Enough for any store's Home figure; beyond it the row reads "1000+". */
+const LOW_STOCK_COUNT_CAP = 1000;
+
 @Injectable()
 export class InventoryStockService {
   constructor(
@@ -637,6 +640,21 @@ export class InventoryStockService {
   // itself, so the limit counts low rows rather than cutting the list off
   // by name first. Same query and caching as the admin inventory page, so
   // a chat/assistant tool gets the numbers that page shows.
+  /**
+   * How many rows the low-stock list has at a location, by the same query
+   * and cache as the inventory page's low filter, so the number on Home
+   * matches the list it opens.
+   */
+  async countLowStock(companyId: string, storeId: string, locationId?: string) {
+    const rows = await this.getInventoryOverview(companyId, {
+      storeId,
+      locationId,
+      lowStockOnly: true,
+      limit: LOW_STOCK_COUNT_CAP,
+    });
+    return rows.length;
+  }
+
   async getLowStockItems(
     companyId: string,
     storeId: string,

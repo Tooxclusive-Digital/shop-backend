@@ -448,6 +448,9 @@ export class OrdersController extends BaseController {
     return result;
   }
 
+  // Held to what's been paid, like items: on a paid order a lower fee
+  // needs keepExtraAsCredit (the difference goes on store credit), a
+  // higher one acceptOwing (it goes back to awaiting payment).
   @Patch(':id/shipping-fee')
   @SetMetadata('permissions', ['orders.update'])
   async updateShippingFee(
@@ -455,16 +458,32 @@ export class OrdersController extends BaseController {
     @Param('id') id: string,
     @Body() body: { amount: number },
     @Ip() ip: string,
+    @Query('keepExtraAsCredit') keepExtraAsCredit?: string,
+    @Query('acceptOwing') acceptOwing?: string,
   ) {
-    const result = await this.orders.updateShippingFee(
+    const { result, creditedMinor } = await this.orderEdits.editWithinPaid(
       user.companyId,
       id,
-      body.amount,
       user,
-      ip,
+      (tx, ctx) =>
+        this.orders.updateShippingFee(
+          user.companyId,
+          id,
+          body.amount,
+          user,
+          ip,
+          {
+            tx,
+            ...ctx,
+          },
+        ),
+      {
+        keepExtraAsCredit: keepExtraAsCredit === 'true',
+        acceptOwing: acceptOwing === 'true',
+        change: 'shipping',
+      },
     );
-    await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
-    return result;
+    return { ...result, creditedMinor };
   }
 
   @Patch(':id/delivery')
@@ -474,7 +493,30 @@ export class OrdersController extends BaseController {
     @Param('id') id: string,
     @Body() body: SetOrderDeliveryDto,
     @Ip() ip: string,
+    @Query('keepExtraAsCredit') keepExtraAsCredit?: string,
+    @Query('acceptOwing') acceptOwing?: string,
   ) {
+    // A paid order whose fee changes (Pickup drops it, a new fee raises
+    // it) is held to what's been paid, as the shipping-fee editor is.
+    if (await this.orders.deliveryChangesPaidFee(user.companyId, id, body)) {
+      const { result, creditedMinor } = await this.orderEdits.editWithinPaid(
+        user.companyId,
+        id,
+        user,
+        (tx, ctx) =>
+          this.orders.setDelivery(user.companyId, id, body, user, ip, {
+            tx,
+            ...ctx,
+          }),
+        {
+          keepExtraAsCredit: keepExtraAsCredit === 'true',
+          acceptOwing: acceptOwing === 'true',
+          change: 'shipping',
+        },
+      );
+      return { ...result.order, creditedMinor };
+    }
+
     const { order, feeChanged } = await this.orders.setDelivery(
       user.companyId,
       id,
@@ -700,25 +742,29 @@ export class OrdersController extends BaseController {
     @Body() body: { type: 'flat' | 'percent'; value: number },
     @Ip() ip: string,
     @Query('keepExtraAsCredit') keepExtraAsCredit?: string,
+    @Query('acceptOwing') acceptOwing?: string,
   ) {
-    // Held to what's been paid: a discount can't take a part-paid order
-    // below it unless the difference is kept as store credit.
+    // Held to what's been paid: a bigger discount on a paid (or part-paid)
+    // order puts the difference on store credit; a smaller one on a paid
+    // order has it owe the difference.
     const { result, creditedMinor } = await this.orderEdits.editWithinPaid(
       user.companyId,
       id,
       user,
-      (tx) =>
+      (tx, ctx) =>
         this.manualOrdersService.applyDiscount(
           user.companyId,
           id,
           body,
           user,
           ip,
-          {
-            tx,
-          },
+          { tx, ...ctx },
         ),
-      { keepExtraAsCredit: keepExtraAsCredit === 'true' },
+      {
+        keepExtraAsCredit: keepExtraAsCredit === 'true',
+        acceptOwing: acceptOwing === 'true',
+        change: 'discount',
+      },
     );
     return { ...result, creditedMinor };
   }
@@ -729,14 +775,21 @@ export class OrdersController extends BaseController {
     @CurrentUser() user: User,
     @Param('id') id: string,
     @Ip() ip: string,
+    @Query('acceptOwing') acceptOwing?: string,
   ) {
-    const result = await this.manualOrdersService.removeDiscount(
+    // On a paid order, only with acceptOwing: it owes what the discount
+    // took off.
+    const { result } = await this.orderEdits.editWithinPaid(
       user.companyId,
       id,
       user,
-      ip,
+      (tx, ctx) =>
+        this.manualOrdersService.removeDiscount(user.companyId, id, user, ip, {
+          tx,
+          ...ctx,
+        }),
+      { acceptOwing: acceptOwing === 'true', change: 'discount' },
     );
-    await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
     return result;
   }
 

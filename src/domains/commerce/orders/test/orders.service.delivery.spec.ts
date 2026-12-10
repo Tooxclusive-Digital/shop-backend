@@ -253,4 +253,62 @@ describe('OrdersService delivery', () => {
       expect(initialDeliveryMethod('whatsapp', false, true)).toBe('shipping');
     });
   });
+
+  describe('a paid order whose fee changes', () => {
+    const paidWithFee = {
+      status: 'paid',
+      deliveryMethodType: 'shipping',
+      shippingTotal: '3500.00',
+      shippingTotalMinor: 350000,
+      total: '23500.00',
+      totalMinor: 2350000,
+    };
+
+    it('drops the fee inside the edit that holds it to what was paid', async () => {
+      // OrderEditsService passes allowPaid; it then puts the difference
+      // on store credit.
+      const { svc, updates } = make(paidWithFee);
+
+      const res = await svc.setDelivery(
+        'co-1',
+        'order-1',
+        { type: 'in_store' },
+        undefined,
+        undefined,
+        { tx: undefined, allowPaid: true },
+      );
+
+      expect(res.feeChanged).toBe(true);
+      expect(updates[0]).toMatchObject({
+        deliveryMethodType: 'in_store',
+        shippingTotalMinor: 0,
+        totalMinor: 2000000,
+      });
+    });
+
+    it('is sent through that edit only when the fee would change', async () => {
+      const { svc } = make(paidWithFee);
+
+      await expect(
+        svc.deliveryChangesPaidFee('co-1', 'order-1', {
+          type: 'pickup',
+          pickupLocationId: 'pickup-1',
+        }),
+      ).resolves.toBe(true);
+      await expect(
+        svc.deliveryChangesPaidFee('co-1', 'order-1', {
+          type: 'shipping',
+          methodLabel: 'GIG',
+        }),
+      ).resolves.toBe(false);
+    });
+
+    it('leaves an unpaid order to the usual path', async () => {
+      const { svc } = make({ ...paidWithFee, status: 'pending_payment' });
+
+      await expect(
+        svc.deliveryChangesPaidFee('co-1', 'order-1', { type: 'in_store' }),
+      ).resolves.toBe(false);
+    });
+  });
 });

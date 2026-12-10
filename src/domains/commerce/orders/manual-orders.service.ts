@@ -413,7 +413,7 @@ export class ManualOrdersService {
     discount: { type: 'flat' | 'percent'; value: number },
     actor?: User,
     ip?: string,
-    ctx?: { tx?: TxOrDb },
+    ctx?: { tx?: TxOrDb; allowPaid?: boolean },
   ) {
     const run = async (tx: TxOrDb) => {
       const [ord] = await tx
@@ -429,7 +429,11 @@ export class ManualOrdersService {
           `Cannot apply discount to a ${ord.status} order`,
         );
       }
-      assertOrderTotalsEditable(ord.status);
+      // A paid order's discount changes only through OrderEditsService:
+      // what comes off goes on store credit, what goes back on is owed.
+      if (!(ctx?.allowPaid && ord.status === 'paid')) {
+        assertOrderTotalsEditable(ord.status);
+      }
 
       const subtotal = Number(ord.subtotal ?? 0);
 
@@ -485,8 +489,9 @@ export class ManualOrdersService {
     orderId: string,
     actor?: User,
     ip?: string,
+    ctx?: { tx?: TxOrDb; allowPaid?: boolean },
   ) {
-    const result = await this.db.transaction(async (tx) => {
+    const run = async (tx: TxOrDb) => {
       const [ord] = await tx
         .select()
         .from(orders)
@@ -498,7 +503,10 @@ export class ManualOrdersService {
       if (this.isLockedStatus(ord.status)) {
         throw new BadRequestException(`Cannot modify a ${ord.status} order`);
       }
-      assertOrderTotalsEditable(ord.status);
+      // Paid: through OrderEditsService, which has it owe the difference.
+      if (!(ctx?.allowPaid && ord.status === 'paid')) {
+        assertOrderTotalsEditable(ord.status);
+      }
 
       await tx
         .update(orders)
@@ -528,8 +536,9 @@ export class ManualOrdersService {
         .execute();
 
       return updated;
-    });
+    };
 
+    const result = ctx?.tx ? await run(ctx.tx) : await this.db.transaction(run);
     await this.cache.bumpCompanyVersion(companyId);
     return result;
   }

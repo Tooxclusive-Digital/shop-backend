@@ -3,6 +3,7 @@ import {
   GoneException,
   Inject,
   Injectable,
+  Logger,
   MethodNotAllowedException,
   NotFoundException,
 } from '@nestjs/common';
@@ -55,6 +56,7 @@ import { CompanySettingsService } from 'src/domains/company-settings/company-set
 import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
 import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
 import { normalizeGuestPhone } from 'src/domains/customers/guest-phone';
+import { guestContactFromCheckout } from './helpers/guest-contact.helper';
 import {
   buildWhatsAppCheckoutUrl,
   buildWhatsAppOrderMessage,
@@ -105,6 +107,8 @@ function isCardCheckout(dto: CompleteCheckoutInput | undefined) {
 
 @Injectable()
 export class CheckoutService {
+  private readonly logger = new Logger(CheckoutService.name);
+
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
@@ -1969,6 +1973,33 @@ export class CheckoutService {
               { name, phone: whatsappPhone, email: co.email ?? null },
             );
           customerId = customer.id;
+        }
+      }
+
+      // A guest's online order keeps a customer too, matched on email the
+      // way a booking's is, so a repeat guest builds up a history and shows
+      // in the customer list. In a savepoint: a customer that can't be
+      // saved never costs the order, which for a card is already paid.
+      if (!customerId && channel === 'online') {
+        const contact = guestContactFromCheckout(co);
+        if (contact) {
+          customerId = await tx
+            .transaction((sp) =>
+              this.adminCustomers.findOrCreateByEmailInTx(
+                sp,
+                companyId,
+                co.storeId,
+                contact,
+              ),
+            )
+            .then((customer) => customer.id)
+            .catch((err) => {
+              this.logger.error(
+                `Could not keep the guest as a customer for checkout ${co.id}`,
+                err instanceof Error ? err.stack : String(err),
+              );
+              return null;
+            });
         }
       }
 

@@ -236,7 +236,9 @@ export class ReportRunnerService {
       case 'dead_stock':
         return this.operations.deadStockData(q);
       case 'stock_period':
-        return this.operations.stockPeriodData(q);
+        return this.operations.stockMovementSummaryData(q);
+      case 'stock_in_transit':
+        return this.operations.stockInTransitData(q);
       case 'transfer_summary':
         return this.operations.transferSummaryData(q);
       case 'dispatch_summary':
@@ -367,23 +369,9 @@ export class ReportRunnerService {
           await this.inventory.exportDeadStock(companyId, { storeId, format }),
         );
 
-      case 'stock_period':
-        return ReportRunnerService.url(
-          await this.inventory.exportStockPeriod(companyId, {
-            from: range!.from.toISOString(),
-            to: range!.to.toISOString(),
-            format,
-          }),
-        );
-
-      case 'transfer_summary':
-        return ReportRunnerService.url(
-          await this.inventory.exportTransferSummary(companyId, {
-            from: range!.from.toISOString(),
-            to: range!.to.toISOString(),
-            format,
-          }),
-        );
+      // Stock Movement Summary, Stock in Transit and Transfer Summary
+      // export from their on-screen data (default below), so the file is
+      // the table.
 
       case 'dispatch_summary':
         return ReportRunnerService.url(

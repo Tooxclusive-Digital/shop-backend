@@ -7,13 +7,18 @@ import { InventoryReportService } from '../services/inventory-report.service';
  * with a sheet per location.
  */
 describe('InventoryReportService.exportValuation', () => {
-  /** A select chain that resolves to the rows wherever it's awaited. */
-  function dbReturning(rows: unknown[]) {
+  /**
+   * A select chain that resolves to the rows wherever it's awaited. A raw
+   * query (db.execute(sql), the stock in transit) finds nothing unless
+   * given lines.
+   */
+  function dbReturning(rows: unknown[], inTransit: unknown[] = []) {
     const chain: any = {};
     for (const m of ['select', 'from', 'innerJoin', 'where', 'orderBy']) {
       chain[m] = () => chain;
     }
-    chain.execute = async () => rows;
+    chain.execute = async (query?: unknown) =>
+      query ? { rows: inTransit } : rows;
     return chain;
   }
 
@@ -42,10 +47,13 @@ describe('InventoryReportService.exportValuation', () => {
     line('Lekki Store', 'lek', 'Towel', 4, '25000'),
   ];
 
-  function make(data = rows) {
+  function make(data = rows, inTransit: unknown[] = []) {
     const aws = { uploadFilePath: jest.fn(async () => 'https://file') };
     return {
-      service: new InventoryReportService(dbReturning(data), aws as any),
+      service: new InventoryReportService(
+        dbReturning(data, inTransit),
+        aws as any,
+      ),
       aws,
     };
   }
@@ -169,5 +177,78 @@ describe('InventoryReportService.exportValuation', () => {
     await expect(
       make([]).service.exportValuation('co', { format: 'csv' }),
     ).rejects.toThrow('No stock on hand to value');
+  });
+  it('values stock in transit as its own section, in the total for all', async () => {
+    const csv = jest
+      .spyOn(ExportUtil, 'exportToCSV')
+      .mockReturnValue('/tmp/x.csv');
+    await make(rows, [
+      {
+        transfer_id: 't1',
+        reference: 'TRF-1',
+        from_location: 'Lekki Store',
+        to_location: 'Abuja Store',
+        dispatched_at: null,
+        product: 'Towel',
+        variant: '',
+        sku: '',
+        sent: 3,
+        received: 1,
+        damaged: 0,
+        outstanding: 2,
+        unit_price: '25000',
+        unit_cost: null,
+      },
+    ]).service.exportValuation('co', { format: 'csv' });
+
+    const written = csv.mock.calls[0][0] as any[];
+    expect(written.map((r) => r.product ?? '')).toEqual([
+      'Duvet',
+      'Total: Abuja Store',
+      '',
+      'Duvet',
+      'Towel',
+      'Total: Lekki Store',
+      '',
+      'Towel',
+      'Total: In transit',
+      '',
+      'Total: All locations',
+    ]);
+    expect(written[7].location).toBe('In transit: Lekki Store → Abuja Store');
+    expect(written[7].on_hand).toBe('2');
+    // 2 + 1 + 4 on hand, and 2 on the road.
+    expect(written[written.length - 1].on_hand).toBe('9');
+  });
+
+  it('leaves stock in transit out when one location is asked for', async () => {
+    const csv = jest
+      .spyOn(ExportUtil, 'exportToCSV')
+      .mockReturnValue('/tmp/x.csv');
+    await make(rows.slice(1), [
+      {
+        transfer_id: 't1',
+        reference: 'TRF-1',
+        from_location: 'Lekki Store',
+        to_location: 'Abuja Store',
+        dispatched_at: null,
+        product: 'Towel',
+        variant: '',
+        sku: '',
+        sent: 3,
+        received: 1,
+        damaged: 0,
+        outstanding: 2,
+        unit_price: '25000',
+        unit_cost: null,
+      },
+    ]).service.exportValuation('co', { format: 'csv', locationId: 'lek' });
+
+    const written = csv.mock.calls[0][0] as any[];
+    expect(written.map((r) => r.product ?? '')).toEqual([
+      'Duvet',
+      'Towel',
+      'Total: Lekki Store',
+    ]);
   });
 });

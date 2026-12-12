@@ -46,3 +46,19 @@ export function dispatchDestination(
   if (delivery === 'in_store') return 'In store';
   return [city, state].filter((p) => p?.trim()).join(', ') || '—';
 }
+
+// A transfer's status as the admin's Transfers page names it: the
+// backend's names are from before the steps, so pending is a draft and
+// completed is received (admin status-variants.ts).
+const TRANSFER_STATUS: Record<string, string> = {
+  requested: 'Requested',
+  pending: 'Draft',
+  in_transit: 'In transit',
+  partially_received: 'Partly received',
+  completed: 'Received',
+  cancelled: 'Cancelled',
+};
+
+export function transferStatusLabel(status: string | null | undefined): string {
+  return TRANSFER_STATUS[status ?? ''] ?? humanLabel(status);
+}

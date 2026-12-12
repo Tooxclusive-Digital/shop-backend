@@ -258,7 +258,8 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     key: 'stock_snapshot',
     basis: 'Current Stock on Hand',
     title: 'Stock on Hand',
-    description: 'Current quantity and value per variant and location.',
+    description:
+      'Current quantity per variant and location, and what is in transit.',
     group: 'inventory',
     kind: 'snapshot',
     filters: ['locationId'],
@@ -286,7 +287,7 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     basis: 'Current Stock on Hand',
     title: 'Stock Valuation',
     description:
-      'What your stock is worth — both what it would sell for and what it cost you.',
+      'What your stock is worth, in transit included: what it would sell for and what it cost you.',
     group: 'inventory',
     kind: 'snapshot',
     filters: ['locationId'],
@@ -300,20 +301,36 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     kind: 'snapshot',
   },
   {
+    // Keyed stock_period from when it was the Stock Period Summary, so
+    // links to it keep working.
     key: 'stock_period',
     basis: 'Movement Date',
-    title: 'Stock Period Summary',
-    description: 'Opening and closing stock either side of a period.',
+    title: 'Stock Movement Summary',
+    description:
+      'Opening and closing stock, and what changed it: sales, returns, transfers and adjustments.',
     group: 'inventory',
     kind: 'period',
+    filters: ['locationId'],
+  },
+  {
+    key: 'stock_in_transit',
+    basis: 'Dispatched, Not Yet Received',
+    title: 'Stock in Transit',
+    description:
+      'Stock on the road between locations: how much, for how long, and its value.',
+    group: 'inventory',
+    kind: 'snapshot',
+    filters: ['locationId'],
   },
   {
     key: 'transfer_summary',
     basis: 'Transfer Created Date',
     title: 'Transfer Summary',
-    description: 'Stock transfers between locations and their status.',
+    description:
+      'Each transfer line: asked for, sent, received, damaged and settled, and how long it took.',
     group: 'inventory',
     kind: 'period',
+    filters: ['locationId'],
   },
   {
     key: 'dispatch_summary',

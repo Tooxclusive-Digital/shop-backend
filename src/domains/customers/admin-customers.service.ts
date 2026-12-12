@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
-import { and, asc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import { normalizeGuestPhone } from './guest-phone';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -594,52 +594,93 @@ export class AdminCustomersService {
   }
 
   /**
-   * Find-or-create keyed on email alone — for guest flows (bookings,
-   * eventually checkout) where there's no admin operator picking an
-   * existing customer, just a name/email/phone the guest typed in.
-   * Unlike createWalkInCustomer, this never matches on phone (a guest
-   * booking always has an email; phone is optional and less reliable as
-   * a dedupe key on its own).
+   * Find-or-create keyed on email alone, for a guest booking: there's no
+   * operator picking an existing customer, just the name, email and phone
+   * the guest typed. Never matches on phone (a booking always has an
+   * email; a phone on its own is a weaker key). Same matching as an
+   * online order's guest (findOrCreateByEmailInTx).
    */
   async findOrCreateByEmail(
     companyId: string,
     storeId: string,
     input: { email: string; guestName: string; phone?: string | null },
   ) {
+    const [firstName, ...rest] = input.guestName.trim().split(/\s+/);
+    const { id, created } = await this.findOrCreateByEmailInTx(
+      this.db,
+      companyId,
+      storeId,
+      {
+        email: input.email,
+        firstName: firstName || null,
+        lastName: rest.length ? rest.join(' ') : null,
+        phone: input.phone,
+      },
+    );
+    if (created) await this.cache.bumpCompanyVersion(companyId);
+    return id;
+  }
+
+  /**
+   * Find-or-create keyed on email, so a guest who comes back isn't a new
+   * customer each time: this store's customer with that email first (any
+   * case), then the shopper's storefront account, which has no store (see
+   * CustomerAuthService.register), else a new customer at this store.
+   *
+   * Scoped by store otherwise: a customer is a per-store record (see
+   * uq_customers_company_store_billing_email and the "customer does not
+   * belong to this store" check in orders.service.ts), so the same guest
+   * at two stores of one company is two customers.
+   *
+   * Runs in the caller's transaction; the caller busts the cache.
+   */
+  async findOrCreateByEmailInTx(
+    tx: db | any,
+    companyId: string,
+    storeId: string,
+    input: {
+      email: string;
+      firstName?: string | null;
+      lastName?: string | null;
+      phone?: string | null;
+    },
+  ): Promise<{ id: string; created: boolean }> {
     const email = input.email.trim().toLowerCase();
+    const firstName = input.firstName?.trim() || null;
+    const lastName = input.lastName?.trim() || null;
     const phone = input.phone?.trim() || null;
 
-    // Scoped by storeId too — a customer is a per-store record (see
-    // uq_customers_company_store_billing_email and the hard
-    // "customer does not belong to this store" check in
-    // orders.service.ts). The same guest booking at two different
-    // stores under one company gets two separate customer rows, one
-    // per store, rather than one row that appears to "jump" stores.
-    const [existing] = await this.db
-      .select({ id: customers.id })
-      .from(customers)
-      .where(
-        and(
-          eq(customers.companyId, companyId),
-          eq(customers.storeId, storeId),
-          eq(customers.billingEmail, email),
-        ),
-      )
-      .limit(1)
-      .execute();
+    const findOne = (where: ReturnType<typeof and>) =>
+      tx
+        .select({ id: customers.id })
+        .from(customers)
+        .where(
+          and(
+            eq(customers.companyId, companyId),
+            sql`lower(${customers.billingEmail}) = ${email}`,
+            where,
+          ),
+        )
+        .orderBy(asc(customers.createdAt))
+        .limit(1)
+        .execute()
+        .then((rows: { id: string }[]) => rows[0]);
 
-    if (existing) return existing.id;
+    const atStore = () => findOne(eq(customers.storeId, storeId));
+    const existing =
+      (await atStore()) ?? (await findOne(isNull(customers.storeId)));
+    if (existing) return { id: existing.id, created: false };
 
-    const nameParts = input.guestName.trim().split(/\s+/);
-    const firstName = nameParts[0] || input.guestName.trim();
-    const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : null;
+    const name = [firstName, lastName].filter(Boolean).join(' ');
 
-    const [created] = await this.db
+    // Only the per-store email index can collide, if the same email was
+    // saved since the lookup above.
+    const [created] = await tx
       .insert(customers)
       .values({
         companyId,
         storeId,
-        displayName: input.guestName.trim(),
+        displayName: (name || email).slice(0, 255),
         type: 'individual',
         firstName,
         lastName,
@@ -648,11 +689,17 @@ export class AdminCustomersService {
         marketingOptIn: false,
         isActive: true,
       } as any)
+      .onConflictDoNothing()
       .returning({ id: customers.id })
       .execute();
 
-    await this.cache.bumpCompanyVersion(companyId);
-    return created.id;
+    if (created) return { id: created.id, created: true };
+
+    const raced = await atStore();
+    if (!raced) {
+      throw new BadRequestException('Could not save the customer details');
+    }
+    return { id: raced.id, created: false };
   }
 
   // WhatsApp guest checkout: match by phone, then email, else create. Runs in the caller's transaction, which busts the cache.

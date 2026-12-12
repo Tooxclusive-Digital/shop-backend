@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, gte, lt, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -11,6 +11,14 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { DashboardRangeArgs } from '../inputs/analytics.input';
+import { channelsKey } from '../inputs/channel-filter';
+
+type HomeSummaryArgs = DashboardRangeArgs & {
+  storeId: string;
+  /** Only orders from these channels. Undefined: every channel. The
+   * website figures don't change with it. */
+  channels?: string[];
+};
 
 type PeriodOrderStats = {
   grossSalesMinor: number;
@@ -35,8 +43,8 @@ export class DashboardHomeSummaryService {
     private readonly cache: CacheService,
   ) {}
 
-  private keySuffix(args: DashboardRangeArgs & { storeId: string }) {
-    return `store:${args.storeId}:from:${args.from.toISOString()}:to:${args.to.toISOString()}`;
+  private keySuffix(args: HomeSummaryArgs) {
+    return `store:${args.storeId}:from:${args.from.toISOString()}:to:${args.to.toISOString()}:ch:${channelsKey(args.channels)}`;
   }
 
   private previousRange(from: Date, to: Date) {
@@ -70,6 +78,7 @@ export class DashboardHomeSummaryService {
     storeId: string,
     from: Date,
     to: Date,
+    channels?: string[],
   ): Promise<PeriodOrderStats> {
     // Bucket by fulfilledAt, falling back to createdAt for orders that
     // predate the column — the same expression the commerce analytics
@@ -88,6 +97,7 @@ export class DashboardHomeSummaryService {
       eq(orders.storeId, storeId),
       gte(orderTs, from),
       lt(orderTs, to),
+      channels?.length ? inArray(orders.channel, channels) : undefined,
     );
 
     const [row] = await this.db
@@ -155,8 +165,8 @@ export class DashboardHomeSummaryService {
     };
   }
 
-  async homeSummary(args: DashboardRangeArgs & { storeId: string }) {
-    const { companyId, storeId, from, to } = args;
+  async homeSummary(args: HomeSummaryArgs) {
+    const { companyId, storeId, from, to, channels } = args;
 
     const cacheKeyParts = [
       'analytics',
@@ -178,8 +188,8 @@ export class DashboardHomeSummaryService {
         newQuoteCount,
       ] = await Promise.all([
         this.getStoreCurrency(companyId, storeId),
-        this.orderStats(companyId, storeId, from, to),
-        this.orderStats(companyId, storeId, prevFrom, prevTo),
+        this.orderStats(companyId, storeId, from, to, channels),
+        this.orderStats(companyId, storeId, prevFrom, prevTo, channels),
         this.websiteStats(companyId, storeId, from, to),
         this.websiteStats(companyId, storeId, prevFrom, prevTo),
 

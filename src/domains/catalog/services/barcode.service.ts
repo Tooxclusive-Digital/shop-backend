@@ -568,47 +568,52 @@ export class BarcodeService {
       args: ['--no-sandbox', '--disable-setuid-sandbox'],
     });
 
-    const context = await browser.newContext();
-    const page = await context.newPage();
+    // Closed even when the PDF fails: a browser left open holds its memory
+    // until the server restarts.
+    try {
+      const context = await browser.newContext();
+      const page = await context.newPage();
 
-    await page.setContent(html, { waitUntil: 'networkidle' });
+      await page.setContent(html, { waitUntil: 'networkidle' });
 
-    // wait for barcode images
-    await page.evaluate(async () => {
-      const imgs = Array.from(document.images);
-      await Promise.all(
-        imgs.map((img) =>
-          img.complete
-            ? Promise.resolve(true)
-            : new Promise((res) => {
-                img.addEventListener('load', () => res(true));
-                img.addEventListener('error', () => res(true));
-              }),
-        ),
-      );
-    });
+      // wait for barcode images
+      await page.evaluate(async () => {
+        const imgs = Array.from(document.images);
+        await Promise.all(
+          imgs.map((img) =>
+            img.complete
+              ? Promise.resolve(true)
+              : new Promise((res) => {
+                  img.addEventListener('load', () => res(true));
+                  img.addEventListener('error', () => res(true));
+                }),
+          ),
+        );
+      });
 
-    // The thermal layout sets its own @page size (40x30mm, one label per
-    // page) in the HTML itself — passing a `format`/`width`/`height` here
-    // too would conflict with it, so only the A4 sheet gets explicit
-    // dimensions from Playwright.
-    const pdfBuffer = await page.pdf(
-      layout === 'thermal_40x30'
-        ? { printBackground: true, preferCSSPageSize: true }
-        : {
-            format: 'A4',
-            margin: {
-              top: '10mm',
-              bottom: '10mm',
-              left: '10mm',
-              right: '10mm',
+      // The thermal layout sets its own @page size (40x30mm, one label per
+      // page) in the HTML itself — passing a `format`/`width`/`height` here
+      // too would conflict with it, so only the A4 sheet gets explicit
+      // dimensions from Playwright.
+      const pdfBuffer = await page.pdf(
+        layout === 'thermal_40x30'
+          ? { printBackground: true, preferCSSPageSize: true }
+          : {
+              format: 'A4',
+              margin: {
+                top: '10mm',
+                bottom: '10mm',
+                left: '10mm',
+                right: '10mm',
+              },
+              printBackground: true,
             },
-            printBackground: true,
-          },
-    );
+      );
 
-    await browser.close();
-    return pdfBuffer;
+      return pdfBuffer;
+    } finally {
+      await browser.close();
+    }
   }
 
   // ─────────────────────────────────────────────────────────────

@@ -389,37 +389,42 @@ export class QuotePdfService {
       args: ['--no-sandbox', '--disable-setuid-sandbox'],
     });
 
-    const context = await browser.newContext();
-    const page = await context.newPage();
-    await page.setContent(html, { waitUntil: 'networkidle' });
+    // Closed even when the PDF fails: a browser left open holds its memory
+    // until the server restarts.
+    try {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      await page.setContent(html, { waitUntil: 'networkidle' });
 
-    await page.evaluate(async () => {
-      const imgs = Array.from(document.images);
-      await Promise.all(
-        imgs.map((img) =>
-          img.complete
-            ? Promise.resolve(true)
-            : new Promise((res) => {
-                img.addEventListener('load', () => res(true));
-                img.addEventListener('error', () => res(true));
-              }),
-        ),
-      );
-    });
+      await page.evaluate(async () => {
+        const imgs = Array.from(document.images);
+        await Promise.all(
+          imgs.map((img) =>
+            img.complete
+              ? Promise.resolve(true)
+              : new Promise((res) => {
+                  img.addEventListener('load', () => res(true));
+                  img.addEventListener('error', () => res(true));
+                }),
+          ),
+        );
+      });
 
-    const pdfBuffer = await page.pdf({
-      format: 'A4',
-      margin: { top: '14mm', bottom: '20mm', left: '14mm', right: '14mm' },
-      printBackground: true,
-      displayHeaderFooter: true,
-      headerTemplate: '<div></div>',
-      footerTemplate: await buildSalesCentaPoweredByFooter({
-        ...footer,
-        sidePadding: '14mm',
-      }),
-    });
+      const pdfBuffer = await page.pdf({
+        format: 'A4',
+        margin: { top: '14mm', bottom: '20mm', left: '14mm', right: '14mm' },
+        printBackground: true,
+        displayHeaderFooter: true,
+        headerTemplate: '<div></div>',
+        footerTemplate: await buildSalesCentaPoweredByFooter({
+          ...footer,
+          sidePadding: '14mm',
+        }),
+      });
 
-    await browser.close();
-    return pdfBuffer;
+      return pdfBuffer;
+    } finally {
+      await browser.close();
+    }
   }
 }

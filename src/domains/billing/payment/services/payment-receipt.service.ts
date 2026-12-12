@@ -424,38 +424,43 @@ export class PaymentReceiptService {
         args: ['--no-sandbox', '--disable-setuid-sandbox'],
       });
 
-      const context = await browser.newContext();
-      const page = await context.newPage();
+      // Closed even when the PDF fails: a browser left open holds its memory
+      // until the server restarts.
+      try {
+        const context = await browser.newContext();
+        const page = await context.newPage();
 
-      await page.setContent(html, { waitUntil: 'networkidle' });
+        await page.setContent(html, { waitUntil: 'networkidle' });
 
-      await page.evaluate(async () => {
-        const imgs = Array.from(document.images);
-        await Promise.all(
-          imgs.map((img) =>
-            img.complete
-              ? Promise.resolve(true)
-              : new Promise((res) => {
-                  img.addEventListener('load', () => res(true));
-                  img.addEventListener('error', () => res(true));
-                }),
-          ),
-        );
-      });
+        await page.evaluate(async () => {
+          const imgs = Array.from(document.images);
+          await Promise.all(
+            imgs.map((img) =>
+              img.complete
+                ? Promise.resolve(true)
+                : new Promise((res) => {
+                    img.addEventListener('load', () => res(true));
+                    img.addEventListener('error', () => res(true));
+                  }),
+            ),
+          );
+        });
 
-      const height = await page.evaluate(() => {
-        const el = document.querySelector('.rct') as HTMLElement;
-        return el ? el.offsetHeight + 100 : document.body.scrollHeight + 100;
-      });
+        const height = await page.evaluate(() => {
+          const el = document.querySelector('.rct') as HTMLElement;
+          return el ? el.offsetHeight + 100 : document.body.scrollHeight + 100;
+        });
 
-      const pdfBuffer = await page.pdf({
-        width: '80mm',
-        height: `${height}px`,
-        printBackground: true,
-      });
+        const pdfBuffer = await page.pdf({
+          width: '80mm',
+          height: `${height}px`,
+          printBackground: true,
+        });
 
-      await browser.close();
-      return pdfBuffer;
+        return pdfBuffer;
+      } finally {
+        await browser.close();
+      }
     } catch (e: any) {
       throw new BadRequestException(
         'Failed to generate PDF receipt: ' + (e.message ?? String(e)),

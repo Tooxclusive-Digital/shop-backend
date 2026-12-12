@@ -333,12 +333,52 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     filters: ['locationId'],
   },
   {
+    key: 'stock_losses',
+    basis: 'Removed or Written-off Date',
+    title: 'Stock Losses',
+    description:
+      'Stock removed by hand or written off in transit, by reason: damaged, lost or stolen, own use and count corrections, with what it cost.',
+    group: 'inventory',
+    kind: 'period',
+    filters: ['locationId'],
+  },
+  {
+    key: 'oversold_stock',
+    basis: 'Sale Synced Date',
+    title: 'Oversold Stock',
+    description:
+      'Till sales made offline that went through after the stock had run out, and what each location is short now.',
+    group: 'inventory',
+    kind: 'period',
+    filters: ['locationId'],
+  },
+  {
     key: 'dispatch_summary',
     basis: 'Dispatch Date',
     title: 'Dispatch Summary',
     description: 'Orders dispatched in the period and where they went.',
     group: 'inventory',
     kind: 'period',
+  },
+  {
+    key: 'delivery_details',
+    basis: 'Delivery Created Date',
+    title: 'Delivery Details',
+    description:
+      'Each delivery by your riders: who took it, how long it took, how it was confirmed and any failed attempts.',
+    group: 'inventory',
+    kind: 'period',
+    filters: ['locationId'],
+  },
+  {
+    key: 'delivery_riders',
+    basis: 'Delivered or Failed Date',
+    title: 'Deliveries by Rider',
+    description:
+      'Per rider: deliveries made, failed attempts, delivered first time and how long deliveries took.',
+    group: 'inventory',
+    kind: 'period',
+    filters: ['locationId'],
   },
   {
     key: 'products_export',

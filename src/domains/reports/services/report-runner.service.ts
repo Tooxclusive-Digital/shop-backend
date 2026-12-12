@@ -4,6 +4,7 @@ import { resolveDateRange, type ReportDatePreset } from '../report-date-range';
 import { ProductsReportService } from './products-report.service';
 import { FinanceReportService } from './finance-report.service';
 import { OperationsReportService } from './operations-report.service';
+import { DeliveryReportService } from './delivery-report.service';
 import type { ReportData, ReportQuery } from '../report-data.types';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
@@ -48,6 +49,7 @@ export class ReportRunnerService {
     private readonly receivables: ReceivablesReportService,
     private readonly finance: FinanceReportService,
     private readonly operations: OperationsReportService,
+    private readonly deliveries: DeliveryReportService,
     private readonly aws: AwsService,
     @Inject(DRIZZLE) private readonly drizzle: db,
   ) {}
@@ -241,8 +243,18 @@ export class ReportRunnerService {
         return this.operations.stockInTransitData(q);
       case 'transfer_summary':
         return this.operations.transferSummaryData(q);
+      case 'stock_losses':
+        return this.operations.stockLossesData(q);
+      case 'oversold_stock':
+        return this.operations.oversoldStockData(q);
       case 'dispatch_summary':
         return this.operations.dispatchSummaryData(q);
+
+      // ---- deliveries -----------------------------------------------
+      case 'delivery_details':
+        return this.deliveries.deliveryDetailsData(q);
+      case 'delivery_riders':
+        return this.deliveries.deliveryRidersData(q);
 
       // ---- catalog --------------------------------------------------
       case 'products_export':
@@ -369,9 +381,9 @@ export class ReportRunnerService {
           await this.inventory.exportDeadStock(companyId, { storeId, format }),
         );
 
-      // Stock Movement Summary, Stock in Transit and Transfer Summary
-      // export from their on-screen data (default below), so the file is
-      // the table.
+      // Stock Movement Summary, Stock in Transit, Transfer Summary, Stock
+      // Losses, Oversold Stock and the delivery reports export from their
+      // on-screen data (default below), so the file is the table.
 
       case 'dispatch_summary':
         return ReportRunnerService.url(

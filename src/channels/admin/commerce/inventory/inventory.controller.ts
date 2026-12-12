@@ -199,6 +199,7 @@ export class InventoryController extends BaseController {
       dto.delta,
       user,
       ip,
+      { reason: dto.reason, note: dto.notes },
     );
   }
 

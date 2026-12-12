@@ -140,6 +140,17 @@ export class ReviewRequestsService {
     const subject = input.orderId
       ? await this.orderSubject(companyId, input.orderId)
       : await this.appointmentSubject(companyId, input.appointmentId!);
+    if (
+      !(await this.companySettings.isPluginOnForStore(
+        companyId,
+        'reviews',
+        subject.storeId,
+      ))
+    ) {
+      throw new BadRequestException(
+        'Reviews is off for this store. Turn it on for the store in Plugins → Reviews.',
+      );
+    }
 
     const storeUrl = await this.storeUrl(companyId, subject.storeId);
     if (!storeUrl) {
@@ -369,6 +380,16 @@ export class ReviewRequestsService {
     if (!due.length) return;
 
     for (const d of due) {
+      // Reviews switched off at this store: no email for its orders.
+      if (
+        !(await this.companySettings.isPluginOnForStore(
+          companyId,
+          'reviews',
+          d.storeId,
+        ))
+      ) {
+        continue;
+      }
       const storeUrl = await this.storeUrl(companyId, d.storeId);
       if (!storeUrl) continue; // nowhere to send them; nothing spent
 
@@ -455,7 +476,13 @@ export class ReviewRequestsService {
       ),
     });
     if (!request) throw new NotFoundException('This review link is not valid.');
-    if (!(await this.companySettings.isPluginEnabled(companyId, 'reviews'))) {
+    if (
+      !(await this.companySettings.isPluginOnForStore(
+        companyId,
+        'reviews',
+        request.storeId,
+      ))
+    ) {
       throw new NotFoundException('This store is not taking reviews.');
     }
     return request;

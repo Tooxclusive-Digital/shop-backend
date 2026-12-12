@@ -34,9 +34,16 @@ export class ReviewsService {
     private readonly companySettings: CompanySettingsService,
   ) {}
 
-  /** Reviews is a plugin: off, the storefront neither shows nor takes them. */
-  private reviewsOn(companyId: string) {
-    return this.companySettings.isPluginEnabled(companyId, 'reviews');
+  /**
+   * Reviews is a plugin, and can be switched off store by store: off, the
+   * store's site neither shows nor takes them.
+   */
+  private reviewsOn(companyId: string, storeId: string) {
+    return this.companySettings.isPluginOnForStore(
+      companyId,
+      'reviews',
+      storeId,
+    );
   }
 
   // ------------- helpers -------------
@@ -383,7 +390,7 @@ export class ReviewsService {
     productId: string,
     dto: CreateStorefrontReviewInput,
   ) {
-    if (!(await this.reviewsOn(companyId))) {
+    if (!(await this.reviewsOn(companyId, storeId))) {
       throw new NotFoundException('This store is not taking reviews.');
     }
     await this.assertProductBelongsToCompany(companyId, productId);
@@ -462,20 +469,22 @@ export class ReviewsService {
   // =====================================================================
   async listStorefrontReviewsByProduct(
     companyId: string,
+    storeId: string,
     productId: string,
     query: StorefrontReviewQueryInput,
   ) {
-    if (!(await this.reviewsOn(companyId))) return [];
+    if (!(await this.reviewsOn(companyId, storeId))) return [];
     await this.assertProductBelongsToCompany(companyId, productId);
     return this.listStorefront(companyId, { productId }, query);
   }
 
   async listStorefrontReviewsByService(
     companyId: string,
+    storeId: string,
     serviceId: string,
     query: StorefrontReviewQueryInput,
   ) {
-    if (!(await this.reviewsOn(companyId))) return [];
+    if (!(await this.reviewsOn(companyId, storeId))) return [];
     const service = await this.db.query.services.findFirst({
       where: and(eq(services.companyId, companyId), eq(services.id, serviceId)),
       columns: { id: true },

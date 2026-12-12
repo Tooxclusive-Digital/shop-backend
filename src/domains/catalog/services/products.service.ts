@@ -1949,7 +1949,11 @@ export class ProductsService {
       rating_count: Number(r?.ratingCount ?? 0),
       average_rating: Number(r?.averageRating ?? 0),
       // "Bought by 120+ customers" (Bought by plugin), or null.
-      bought_by: await this.boughtBy.forProduct(companyId, product.id),
+      bought_by: await this.boughtBy.forProduct(
+        companyId,
+        product.id,
+        product.storeId,
+      ),
       bundleComponents,
     };
   }

@@ -509,10 +509,12 @@ export class StorefrontConfigService {
         // Whether the store sells anything, so a booking theme can leave
         // out links to an empty shop.
         hasProducts: await this.storeHasProducts(store.id),
-        // The Reviews plugin: off, themes hide stars and review forms.
-        reviews: await this.companySettings.isPluginEnabled(
+        // The Reviews plugin at this store: off, themes hide stars and
+        // review forms.
+        reviews: await this.companySettings.isPluginOnForStore(
           store.companyId,
           'reviews',
+          store.id,
         ),
       },
     };

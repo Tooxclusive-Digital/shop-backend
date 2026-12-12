@@ -8,14 +8,21 @@ import {
   Patch,
   Query,
   Headers,
+  Param,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { MarkOnboardingStepDto } from './dto/mark-onboarding-step.dto';
 import { SetPluginDto } from './dto/set-plugin.dto';
+import { SetPluginStoreDto } from './dto/set-plugin-store.dto';
 import { User } from 'src/domains/iam/types/user.type';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
-import { pluginsForClient } from 'src/domains/company-settings/plugins.registry';
+import {
+  isPluginKey,
+  pluginsForClient,
+  type PluginKey,
+} from 'src/domains/company-settings/plugins.registry';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 
 @Controller('company-settings')
@@ -133,5 +140,35 @@ export class CompanySettingsController extends BaseController {
     );
 
     return { success: true };
+  }
+
+  /** A plugin turned on store by store: each store and its choices. */
+  @Get('plugins/:key/stores')
+  getPluginStores(@CurrentUser() user: User, @Param('key') key: string) {
+    return this.companySettingsService.getPluginStores(
+      user.companyId,
+      this.pluginKey(key),
+    );
+  }
+
+  /** Switch it on or off at one store, or set the store's minimum. */
+  @Patch('plugins/:key/stores/:storeId')
+  setPluginStore(
+    @CurrentUser() user: User,
+    @Param('key') key: string,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
+    @Body() body: SetPluginStoreDto,
+  ) {
+    return this.companySettingsService.setPluginStore(
+      user.companyId,
+      this.pluginKey(key),
+      storeId,
+      body,
+    );
+  }
+
+  private pluginKey(key: string): PluginKey {
+    if (!isPluginKey(key)) throw new BadRequestException('Unknown plugin.');
+    return key;
   }
 }

@@ -104,6 +104,22 @@ export type PluginDefinition = {
     db: NodePgDatabase<typeof schema>,
     companyId: string,
   ) => Promise<number>;
+  /**
+   * Also switched on and off store by store, on the plugin's page: a
+   * company with two shops may want reviews on one and not the other.
+   * Every store has it until switched off there (pluginStoresSettingKey).
+   */
+  perStore?: boolean;
+  /**
+   * A number each store picks, as Bought by's fewest buyers before the
+   * line shows. legacyKey is the company-wide setting it replaced, read
+   * for a store that hasn't picked one yet.
+   */
+  storeMinimum?: {
+    options: readonly number[];
+    default: number;
+    legacyKey?: string;
+  };
 };
 
 /** Shared shape for the count queries below. */
@@ -313,6 +329,7 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     // Off for new companies; the 0195 migration turned it on for every
     // company that already had a review, so none vanished from a site.
     default: false,
+    perStore: true,
     // No guard: turning it off hides reviews from the site and stops
     // requests. The reviews are kept and come back when it is turned on.
     inUseReason: () => '',
@@ -325,6 +342,12 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     description:
       'Shows how many customers have bought a product on its page, such as "Bought by 120+ customers", beside its rating. The count is real: every customer who has paid for it, each counted once, rounded down. It only shows once a product reaches the minimum you choose, so a product two people have bought never looks unpopular.',
     default: false,
+    perStore: true,
+    storeMinimum: {
+      options: [10, 25, 50, 100],
+      default: 10,
+      legacyKey: 'bought_by.min_buyers',
+    },
     // No guard: turning it off just hides the line.
     inUseReason: () => '',
     countInUse: async () => 0,
@@ -345,6 +368,15 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
 };
 
 export const PLUGIN_KEYS = Object.keys(PLUGIN_REGISTRY) as PluginKey[];
+
+/**
+ * Where a perStore plugin keeps its per-store choices: one setting,
+ * `{ [storeId]: { enabled?, minimum? } }`. Under plugins.*, so the generic
+ * settings endpoint can't write it.
+ */
+export function pluginStoresSettingKey(key: PluginKey): string {
+  return `plugins.${key}.stores`;
+}
 
 /** The `company_settings.key` a plugin's state is stored under. */
 export function pluginSettingKey(key: PluginKey): string {

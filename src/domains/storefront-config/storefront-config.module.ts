@@ -9,9 +9,11 @@ import { BaseThemeAdminService } from './services/base-theme-admin.service';
 import { StorefrontRevalidateService } from './services/storefront-revalidate.service';
 import { StorefrontPreviewTokenService } from './services/storefront-preview-token.service';
 import { AnnouncementResultsService } from './services/announcement-results.service';
+import { CompanySettingsModule } from '../company-settings/company-settings.module';
 
 @Module({
   imports: [
+    CompanySettingsModule,
     JwtModule.registerAsync({
       useFactory: async (configService: ConfigService) => ({
         secret: configService.get<string>('JWT_SECRET'),

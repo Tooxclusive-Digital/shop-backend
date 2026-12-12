@@ -167,6 +167,7 @@ export class ProductsReportService {
     >();
 
     for (const r of ratingRows) {
+      if (!r.productId) continue; // service reviews
       ratingsByProduct.set(r.productId, {
         rating_count: Number(r.ratingCount ?? 0),
         average_rating: Number(r.averageRating ?? 0),

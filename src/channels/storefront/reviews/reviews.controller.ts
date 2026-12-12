@@ -1,62 +1,95 @@
-// src/modules/catalog/controllers/reviews.controller.ts
 import {
+  Body,
   Controller,
   Get,
-  Ip,
   Param,
-  Query,
-  Body,
-  UseGuards,
+  ParseUUIDPipe,
   Post,
+  Query,
+  UseGuards,
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { StorefrontReviewQueryDto } from './dto/storefront-review-query.dto';
 import { CreateStorefrontReviewDto } from './dto/create-storefront-review.dto';
+import { SubmitRequestReviewsDto } from './dto/submit-request-reviews.dto';
 import { ReviewsService } from 'src/domains/reviews/reviews.service';
+import { ReviewRequestsService } from 'src/domains/reviews/review-requests.service';
 import { StorefrontGuard } from '../common/guard/storefront.guard';
 import { CurrentCompanyId } from '../common/decorators/current-company-id.decorator';
 import { CurrentStoreId } from '../common/decorators/current-store.decorator';
-import { UserAgent } from '../common/decorators/user-agent';
 
 @Controller('catalog/reviews')
+@UseGuards(StorefrontGuard)
 export class ReviewsController extends BaseController {
-  constructor(private readonly reviewsService: ReviewsService) {
+  constructor(
+    private readonly reviewsService: ReviewsService,
+    private readonly requests: ReviewRequestsService,
+  ) {
     super();
   }
 
-  @Get('storefront/:productId')
-  @UseGuards(StorefrontGuard)
-  async listStorefrontReviews(
+  // ── A review link (from the email, or copied by the merchant) ──────────
+  // The token is 24 random bytes, so it can't be guessed.
+
+  @Get('request/:token')
+  getRequest(
     @CurrentCompanyId() companyId: string,
-    @Param('productId') productId: string,
+    @Param('token') token: string,
+  ) {
+    return this.requests.getForCustomer(companyId, token);
+  }
+
+  @Post('request/:token')
+  submitRequest(
+    @CurrentCompanyId() companyId: string,
+    @Param('token') token: string,
+    @Body() dto: SubmitRequestReviewsDto,
+  ) {
+    return this.requests.submit(companyId, token, dto);
+  }
+
+  // ── Approved reviews ───────────────────────────────────────────────────
+
+  @Get('storefront/service/:serviceId')
+  listServiceReviews(
+    @CurrentCompanyId() companyId: string,
+    @Param('serviceId', ParseUUIDPipe) serviceId: string,
     @Query() query: StorefrontReviewQueryDto,
   ) {
-    const reviews = await this.reviewsService.listStorefrontReviewsByProduct(
+    return this.reviewsService.listStorefrontReviewsByService(
+      companyId,
+      serviceId,
+      query,
+    );
+  }
+
+  @Get('storefront/:productId')
+  listStorefrontReviews(
+    @CurrentCompanyId() companyId: string,
+    @Param('productId', ParseUUIDPipe) productId: string,
+    @Query() query: StorefrontReviewQueryDto,
+  ) {
+    return this.reviewsService.listStorefrontReviewsByProduct(
       companyId,
       productId,
       query,
     );
-    return reviews;
   }
 
-  // ✅ STOREFRONT: Create review for product (no login)
+  // ── The open "Write a review" form: held for the merchant ──────────────
+
   @Post('storefront/:productId')
-  @UseGuards(StorefrontGuard)
-  async createStorefrontReview(
+  createStorefrontReview(
     @CurrentCompanyId() companyId: string,
     @CurrentStoreId() storeId: string,
-    @Param('productId') productId: string,
+    @Param('productId', ParseUUIDPipe) productId: string,
     @Body() dto: CreateStorefrontReviewDto,
-    @Ip() ip: string,
-    @UserAgent() userAgent: string,
   ) {
     return this.reviewsService.createStorefrontReview(
       companyId,
       storeId,
       productId,
       dto,
-      ip,
-      userAgent,
     );
   }
 }

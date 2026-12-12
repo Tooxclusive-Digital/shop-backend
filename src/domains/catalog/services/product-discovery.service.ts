@@ -1,4 +1,5 @@
 // src/modules/catalog/product-discovery.service.ts
+import { reviewsPluginOn } from 'src/domains/reviews/reviews-plugin.sql';
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { productOnlineSellable } from 'src/domains/commerce/inventory/online-stock';
@@ -503,6 +504,7 @@ export class ProductDiscoveryService {
       .where(
         and(
           eq(productReviews.companyId, companyId),
+          reviewsPluginOn(),
           inArray(productReviews.productId, productIds),
           eq(productReviews.isApproved, true),
           sql`${productReviews.deletedAt} IS NULL`,
@@ -516,6 +518,7 @@ export class ProductDiscoveryService {
       { ratingCount: number; averageRating: number }
     >();
     for (const r of ratingRows) {
+      if (!r.productId) continue; // service reviews
       ratingsByProductId.set(r.productId, {
         ratingCount: Number(r.ratingCount ?? 0),
         averageRating: Number(r.averageRating ?? 0),

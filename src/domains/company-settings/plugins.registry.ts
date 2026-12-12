@@ -29,7 +29,8 @@ export type PluginKey =
   | 'blog'
   | 'invoicing'
   | 'abandoned_carts'
-  | 'follow_ups';
+  | 'follow_ups'
+  | 'reviews';
 
 export type PluginDefinition = {
   key: PluginKey;
@@ -296,6 +297,20 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     // No guard: turning it off hides the pipeline and stops reminders.
     // Deals are kept and come back when it is turned on again, and nothing
     // a customer sees depends on it.
+    inUseReason: () => '',
+    countInUse: async () => 0,
+  },
+
+  reviews: {
+    key: 'reviews',
+    label: 'Reviews',
+    description:
+      'Customers rate and review what they bought, and the reviews show on your product pages (and service pages, if you take bookings). Turn on review requests and each customer gets an email a couple of days after their order arrives or their appointment ends, with a link to review it: those reviews are marked Verified buyer and go up straight away. Anyone else can still write one on your site, but it waits for you to approve it.',
+    // Off for new companies; the 0195 migration turned it on for every
+    // company that already had a review, so none vanished from a site.
+    default: false,
+    // No guard: turning it off hides reviews from the site and stops
+    // requests. The reviews are kept and come back when it is turned on.
     inUseReason: () => '',
     countInUse: async () => 0,
   },

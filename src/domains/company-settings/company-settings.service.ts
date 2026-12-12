@@ -4,6 +4,7 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import { allCompanySettings } from './settings';
 import type { CompanySettingSeed } from './settings/types';
@@ -18,14 +19,27 @@ import {
   subscriptionAddons,
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
-import { eq, sql, and, gte, isNotNull, isNull, lte } from 'drizzle-orm';
+import { asc, eq, sql, and, gte, isNotNull, isNull, lte } from 'drizzle-orm';
 import {
   PLUGIN_KEYS,
   PLUGIN_REGISTRY,
   isPluginKey,
   pluginSettingKey,
+  pluginStoresSettingKey,
   type PluginKey,
 } from './plugins.registry';
+
+/** One store's choices for a perStore plugin, as stored. */
+type PluginStoreEntry = { enabled?: boolean; minimum?: number };
+
+/** A store's row on a perStore plugin's page. */
+export type PluginStore = {
+  storeId: string;
+  name: string;
+  enabled: boolean;
+  /** The store's minimum, for a plugin with storeMinimum; else null. */
+  minimum: number | null;
+};
 
 @Injectable()
 export class CompanySettingsService {
@@ -552,5 +566,160 @@ export class CompanySettingsService {
     }
 
     await this.setSetting(companyId, pluginSettingKey(key), enabled);
+  }
+
+  // ── Plugins store by store (PluginDefinition.perStore) ────────────────
+
+  private async pluginStoreMap(
+    companyId: string,
+    key: PluginKey,
+  ): Promise<Record<string, PluginStoreEntry>> {
+    if (!PLUGIN_REGISTRY[key].perStore) return {};
+    const value = await this.getSetting(companyId, pluginStoresSettingKey(key));
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, PluginStoreEntry>)
+      : {};
+  }
+
+  /** The store's pick, else the company-wide one it replaced, else the default. */
+  private async storeMinimum(
+    companyId: string,
+    key: PluginKey,
+    entry: PluginStoreEntry | undefined,
+  ): Promise<number | null> {
+    const rule = PLUGIN_REGISTRY[key].storeMinimum;
+    if (!rule) return null;
+    if (entry?.minimum !== undefined && rule.options.includes(entry.minimum)) {
+      return entry.minimum;
+    }
+    if (rule.legacyKey) {
+      const legacy = Number(await this.getSetting(companyId, rule.legacyKey));
+      if (rule.options.includes(legacy)) return legacy;
+    }
+    return rule.default;
+  }
+
+  /**
+   * A plugin's state at one store: on for the company and not switched
+   * off there. A store with no choice saved has it, so a new shop does
+   * too. With no store to hand, the company's state.
+   */
+  async pluginForStore(
+    companyId: string,
+    key: PluginKey,
+    storeId: string | null | undefined,
+  ): Promise<{ enabled: boolean; minimum: number | null }> {
+    if (!(await this.isPluginEnabled(companyId, key))) {
+      return { enabled: false, minimum: null };
+    }
+    const entry = storeId
+      ? (await this.pluginStoreMap(companyId, key))[storeId]
+      : undefined;
+    return {
+      enabled: entry?.enabled !== false,
+      minimum: await this.storeMinimum(companyId, key, entry),
+    };
+  }
+
+  async isPluginOnForStore(
+    companyId: string,
+    key: PluginKey,
+    storeId: string | null | undefined,
+  ): Promise<boolean> {
+    return (await this.pluginForStore(companyId, key, storeId)).enabled;
+  }
+
+  private assertPerStore(key: PluginKey) {
+    if (!PLUGIN_REGISTRY[key].perStore) {
+      throw new BadRequestException(
+        `${PLUGIN_REGISTRY[key].label} is the same for every store.`,
+      );
+    }
+  }
+
+  /** Every store with its choices, for the plugin's page. */
+  async getPluginStores(
+    companyId: string,
+    key: PluginKey,
+  ): Promise<PluginStore[]> {
+    this.assertPerStore(key);
+    const [rows, map] = await Promise.all([
+      this.db
+        .select({ id: stores.id, name: stores.name })
+        .from(stores)
+        .where(and(eq(stores.companyId, companyId), isNull(stores.deletedAt)))
+        .orderBy(asc(stores.createdAt))
+        .execute(),
+      this.pluginStoreMap(companyId, key),
+    ]);
+    return Promise.all(
+      rows.map(async (store) => ({
+        storeId: store.id,
+        name: store.name,
+        enabled: map[store.id]?.enabled !== false,
+        minimum: await this.storeMinimum(companyId, key, map[store.id]),
+      })),
+    );
+  }
+
+  /**
+   * Switch a plugin on or off at one store, or set its minimum there.
+   * Merged into the stored map in one statement, so two stores changed at
+   * once don't overwrite each other.
+   */
+  async setPluginStore(
+    companyId: string,
+    key: PluginKey,
+    storeId: string,
+    patch: PluginStoreEntry,
+  ): Promise<PluginStore[]> {
+    this.assertPerStore(key);
+    const rule = PLUGIN_REGISTRY[key].storeMinimum;
+    if (
+      patch.minimum !== undefined &&
+      !(rule && rule.options.includes(patch.minimum))
+    ) {
+      throw new BadRequestException(
+        rule
+          ? `Pick one of ${rule.options.join(', ')}.`
+          : `${PLUGIN_REGISTRY[key].label} has no minimum.`,
+      );
+    }
+    const [store] = await this.db
+      .select({ id: stores.id })
+      .from(stores)
+      .where(
+        and(
+          eq(stores.companyId, companyId),
+          eq(stores.id, storeId),
+          isNull(stores.deletedAt),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!store) throw new NotFoundException('Store not found');
+
+    const change: PluginStoreEntry = {};
+    if (patch.enabled !== undefined) change.enabled = patch.enabled;
+    if (patch.minimum !== undefined) change.minimum = patch.minimum;
+    const changeJson = JSON.stringify(change);
+
+    await this.db
+      .insert(companySettings)
+      .values({
+        companyId,
+        key: pluginStoresSettingKey(key),
+        value: { [storeId]: change },
+      })
+      .onConflictDoUpdate({
+        target: [companySettings.companyId, companySettings.key],
+        set: {
+          value: sql`coalesce(${companySettings.value}, '{}'::jsonb) || jsonb_build_object(${storeId}::text, coalesce(${companySettings.value} -> ${storeId}::text, '{}'::jsonb) || ${changeJson}::jsonb)`,
+        },
+      })
+      .execute();
+    await this.cache.bumpCompanyVersion(companyId);
+
+    return this.getPluginStores(companyId, key);
   }
 }

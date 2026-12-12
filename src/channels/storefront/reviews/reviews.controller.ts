@@ -53,11 +53,13 @@ export class ReviewsController extends BaseController {
   @Get('storefront/service/:serviceId')
   listServiceReviews(
     @CurrentCompanyId() companyId: string,
+    @CurrentStoreId() storeId: string,
     @Param('serviceId', ParseUUIDPipe) serviceId: string,
     @Query() query: StorefrontReviewQueryDto,
   ) {
     return this.reviewsService.listStorefrontReviewsByService(
       companyId,
+      storeId,
       serviceId,
       query,
     );
@@ -66,11 +68,13 @@ export class ReviewsController extends BaseController {
   @Get('storefront/:productId')
   listStorefrontReviews(
     @CurrentCompanyId() companyId: string,
+    @CurrentStoreId() storeId: string,
     @Param('productId', ParseUUIDPipe) productId: string,
     @Query() query: StorefrontReviewQueryDto,
   ) {
     return this.reviewsService.listStorefrontReviewsByProduct(
       companyId,
+      storeId,
       productId,
       query,
     );

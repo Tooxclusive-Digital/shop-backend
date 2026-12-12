@@ -3,7 +3,9 @@ import { CompanySettingsService } from '../company-settings.service';
 import {
   PLUGIN_REGISTRY,
   PLUGIN_KEYS,
+  pluginMapForClient,
   pluginsForClient,
+  type PluginKey,
 } from '../plugins.registry';
 import { runWithAppVersion } from 'src/infrastructure/app-version/app-version';
 
@@ -349,6 +351,18 @@ describe('plugins', () => {
   });
 });
 
+// The eight plugins every version of the app knows.
+const APP_KNOWS = [
+  'abandoned_carts',
+  'barcodes',
+  'blog',
+  'bundles',
+  'campaigns',
+  'invoicing',
+  'loyalty',
+  'payment_links',
+];
+
 describe('pluginsForClient', () => {
   const rows = PLUGIN_KEYS.map((key) => ({ key }));
   const keys = (ua: string | undefined) =>
@@ -377,27 +391,43 @@ describe('pluginsForClient', () => {
   // plugin never reaches it: it gets the eight it shipped with, however
   // many are added later.
   it('gives 1.1.1 only the plugins it knows', () => {
-    expect([...keys('okhttp/4.12.0')].sort()).toEqual(
-      [
-        'abandoned_carts',
-        'barcodes',
-        'blog',
-        'bundles',
-        'campaigns',
-        'invoicing',
-        'loyalty',
-        'payment_links',
-      ].sort(),
-    );
+    expect([...keys('okhttp/4.12.0')].sort()).toEqual(APP_KNOWS);
   });
 
-  // From 2.0.0 the app skips keys it doesn't know and sends X-App-Version.
-  it('gives the app every plugin once it sends its version', () => {
+  // 2.0.x skips unknown keys on its Plugins screen but counts every plugin
+  // that's off for its Plugins badge, so it gets only what it can list.
+  it('gives 2.0.x only the plugins it knows', () => {
     for (const ua of [
       'okhttp/4.12.0',
       'SalesCenta/14 CFNetwork/3826.600.41 Darwin/25.0.0',
     ]) {
-      expect(runWithAppVersion('2.0.0', () => keys(ua))).toEqual(PLUGIN_KEYS);
+      for (const version of ['2.0.0', '2.0.2']) {
+        expect(runWithAppVersion(version, () => [...keys(ua)].sort())).toEqual(
+          APP_KNOWS,
+        );
+      }
     }
+  });
+});
+
+describe('pluginMapForClient', () => {
+  const map = Object.fromEntries(
+    PLUGIN_KEYS.map((key) => [key, false]),
+  ) as Record<PluginKey, boolean>;
+
+  it('gives the admin every plugin', () => {
+    expect(
+      Object.keys(pluginMapForClient(map, 'Mozilla/5.0 (Macintosh)')),
+    ).toEqual(PLUGIN_KEYS);
+  });
+
+  it("drops the plugins the app can't show, so its badge counts only what it lists", () => {
+    const forApp = runWithAppVersion('2.0.2', () =>
+      pluginMapForClient(map, 'okhttp/4.12.0'),
+    );
+    expect(Object.keys(forApp).sort()).toEqual(APP_KNOWS);
+    expect(forApp).not.toHaveProperty('reviews');
+    expect(forApp).not.toHaveProperty('bought_by');
+    expect(forApp).not.toHaveProperty('follow_ups');
   });
 });

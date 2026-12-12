@@ -374,10 +374,20 @@ describe('pluginsForClient', () => {
   });
 
   // 1.1.1's Plugins screen crashes on a key it doesn't know, so a new
-  // plugin never reaches it.
-  it('keeps every plugin but follow_ups for 1.1.1', () => {
-    expect(keys('okhttp/4.12.0')).toEqual(
-      PLUGIN_KEYS.filter((k) => k !== 'follow_ups'),
+  // plugin never reaches it: it gets the eight it shipped with, however
+  // many are added later.
+  it('gives 1.1.1 only the plugins it knows', () => {
+    expect([...keys('okhttp/4.12.0')].sort()).toEqual(
+      [
+        'abandoned_carts',
+        'barcodes',
+        'blog',
+        'bundles',
+        'campaigns',
+        'invoicing',
+        'loyalty',
+        'payment_links',
+      ].sort(),
     );
   });
 

@@ -33,6 +33,17 @@ import { MarketingOptInService } from './marketing-opt-in.service';
 import { MarketingOptInNotificationService } from '../notification/email/services/marketing-opt-in-notification.service';
 import { storeReplyTo } from '../notification/email/store-reply-to';
 
+/**
+ * A store's customers: its own, plus storefront accounts, which have no
+ * store (CustomerAuthService.register) and belong to the whole company.
+ * Without them a shopper who signed up on the storefront showed in no
+ * store's customer list, though their orders were linked to them.
+ */
+const atStore = (storeId: string) =>
+  or(eq(customers.storeId, storeId), isNull(customers.storeId));
+const atStoreSql = (storeId: string) =>
+  sql`AND (${customers.storeId} = ${storeId} OR ${customers.storeId} IS NULL)`;
+
 type Derived = {
   canLogin: boolean;
   loginEmail: string | null; // real or temp
@@ -666,9 +677,9 @@ export class AdminCustomersService {
         .execute()
         .then((rows: { id: string }[]) => rows[0]);
 
-    const atStore = () => findOne(eq(customers.storeId, storeId));
+    const thisStore = () => findOne(eq(customers.storeId, storeId));
     const existing =
-      (await atStore()) ?? (await findOne(isNull(customers.storeId)));
+      (await thisStore()) ?? (await findOne(isNull(customers.storeId)));
     if (existing) return { id: existing.id, created: false };
 
     const name = [firstName, lastName].filter(Boolean).join(' ');
@@ -695,7 +706,7 @@ export class AdminCustomersService {
 
     if (created) return { id: created.id, created: true };
 
-    const raced = await atStore();
+    const raced = await thisStore();
     if (!raced) {
       throw new BadRequestException('Could not save the customer details');
     }
@@ -1057,7 +1068,7 @@ export class AdminCustomersService {
       .where(
         and(
           eq(customers.companyId, companyId),
-          opts.storeId ? eq(customers.storeId, opts.storeId) : undefined,
+          opts.storeId ? atStore(opts.storeId) : undefined,
           ...(opts.includeInactive ? [] : [eq(customers.isActive, true)]),
           ...(s
             ? [
@@ -1129,7 +1140,7 @@ export class AdminCustomersService {
         and(
           eq(customers.companyId, companyId),
           eq(customers.isActive, true),
-          opts.storeId ? eq(customers.storeId, opts.storeId) : undefined,
+          opts.storeId ? atStore(opts.storeId) : undefined,
         ),
       )
       .orderBy(sql`${totalSpendMinor} DESC`)
@@ -1182,7 +1193,7 @@ export class AdminCustomersService {
               ON ${customerCredentials.companyId} = ${customers.companyId}
              AND ${customerCredentials.customerId} = ${customers.id}
             WHERE ${customers.companyId} = ${companyId}
-              ${opts.storeId ? sql`AND ${customers.storeId} = ${opts.storeId}` : sql``}
+              ${opts.storeId ? atStoreSql(opts.storeId) : sql``}
               ${opts.includeInactive ? sql`` : sql`AND ${customers.isActive} = true`}
               ${
                 s
@@ -1337,7 +1348,7 @@ export class AdminCustomersService {
            ON ${customerCredentials.companyId} = ${customers.companyId}
           AND ${customerCredentials.customerId} = ${customers.id}
          WHERE ${customers.companyId} = ${companyId}
-           ${opts.storeId ? sql`AND ${customers.storeId} = ${opts.storeId}` : sql``}
+           ${opts.storeId ? atStoreSql(opts.storeId) : sql``}
            ${opts.includeInactive ? sql`` : sql`AND ${customers.isActive} = true`}
            ${
              s
@@ -1362,7 +1373,7 @@ export class AdminCustomersService {
          FROM ${customers}
          WHERE ${customers.companyId} = ${companyId}
            AND ${customers.marketingOptIn} = true
-           ${opts.storeId ? sql`AND ${customers.storeId} = ${opts.storeId}` : sql``}
+           ${opts.storeId ? atStoreSql(opts.storeId) : sql``}
            ${opts.includeInactive ? sql`` : sql`AND ${customers.isActive} = true`}
         )::int AS "subscribedCustomers",
         (SELECT COUNT(*)
@@ -1375,7 +1386,7 @@ export class AdminCustomersService {
          FROM ${customers}
          WHERE ${customers.companyId} = ${companyId}
            AND ${customers.isActive} = false
-           ${opts.storeId ? sql`AND ${customers.storeId} = ${opts.storeId}` : sql``}
+           ${opts.storeId ? atStoreSql(opts.storeId) : sql``}
         )::int AS "inactive";
     `);
 

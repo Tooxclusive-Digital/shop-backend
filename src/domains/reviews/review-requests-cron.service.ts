@@ -8,7 +8,8 @@ export class ReviewRequestsCronService {
 
   constructor(private readonly requests: ReviewRequestsService) {}
 
-  // Hourly, off the half-hour slots the cart reminders use.
+  // Hourly, off the half-hour slots the cart reminders use. Each company
+  // is only emailed in its own sending hours (review-email-hours.ts).
   @Cron('15 * * * *')
   async run(): Promise<void> {
     try {

@@ -12,6 +12,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   appointments,
+  companies,
   companySettings,
   customers,
   orderItems,
@@ -29,6 +30,8 @@ import { CreditService } from 'src/domains/subscriptions/credits/credits.service
 import { EMAIL_CREDIT_COST } from 'src/domains/subscriptions/credits/inputs/credits.types';
 import { ReviewRequestNotificationService } from 'src/domains/notification/email/services/review-request-notification.service';
 import { SubmitRequestReviewsInput } from './input/submit-request-reviews.type';
+import { isReviewEmailHour } from './review-email-hours';
+import { reviewsOnAtStore } from './reviews-plugin.sql';
 
 /** company_settings key: `{ enabled, since }` for the review request emails. */
 export const REVIEW_REQUEST_SETTING = 'reviews.request_emails';
@@ -270,14 +273,18 @@ export class ReviewRequestsService {
    * Emails a review request for each order and appointment that
    * finished a little while ago, for companies with Reviews on and
    * request emails turned on. One email per order or appointment, ever.
+   * Only in the company's sending hours (review-email-hours.ts); what
+   * falls due outside them goes out in the next one.
    */
-  async sendDue(): Promise<void> {
+  async sendDue(now: Date = new Date()): Promise<void> {
     const rows = await this.db
       .select({
         companyId: companySettings.companyId,
         value: companySettings.value,
+        timezone: companies.timezone,
       })
       .from(companySettings)
+      .innerJoin(companies, eq(companies.id, companySettings.companyId))
       .where(eq(companySettings.key, REVIEW_REQUEST_SETTING));
 
     for (const row of rows) {
@@ -285,6 +292,7 @@ export class ReviewRequestsService {
       if (setting?.enabled !== true || typeof setting.since !== 'string') {
         continue;
       }
+      if (!isReviewEmailHour(row.timezone, now)) continue;
       try {
         if (
           !(await this.companySettings.isPluginEnabled(
@@ -303,6 +311,9 @@ export class ReviewRequestsService {
     }
   }
 
+  // Stores with Reviews switched off are left out in the queries rather
+  // than skipped after: their orders never get a request, so they would
+  // fill the limit on every sweep and hold up the other stores.
   private async sendDueForCompany(companyId: string, since: Date) {
     const dueOrders = await this.db.execute<{
       id: string;
@@ -322,6 +333,7 @@ export class ReviewRequestsService {
         AND o.status = 'fulfilled'
         AND o.fulfilled_at >= ${since.toISOString()}
         AND rr.id IS NULL
+        AND ${reviewsOnAtStore(sql`o.company_id`, sql`o.store_id`)}
         AND coalesce(c.billing_email, '') <> ''
         AND c.email_bounced = false
         AND EXISTS (
@@ -352,6 +364,7 @@ export class ReviewRequestsService {
         AND a.status IN ('confirmed', 'completed')
         AND a.end_at >= ${since.toISOString()}
         AND rr.id IS NULL
+        AND ${reviewsOnAtStore(sql`a.company_id`, sql`a.store_id`)}
         AND coalesce(a.guest_email, '') <> ''
         AND a.end_at + ${APPOINTMENT_WAIT}::interval
             BETWEEN now() - ${LOOKBACK}::interval AND now()
@@ -380,16 +393,6 @@ export class ReviewRequestsService {
     if (!due.length) return;
 
     for (const d of due) {
-      // Reviews switched off at this store: no email for its orders.
-      if (
-        !(await this.companySettings.isPluginOnForStore(
-          companyId,
-          'reviews',
-          d.storeId,
-        ))
-      ) {
-        continue;
-      }
       const storeUrl = await this.storeUrl(companyId, d.storeId);
       if (!storeUrl) continue; // nowhere to send them; nothing spent
 

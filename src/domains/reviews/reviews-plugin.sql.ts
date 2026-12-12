@@ -21,3 +21,18 @@ export const reviewsPluginOn = (): SQL => sql`(EXISTS (
     AND css.key = 'plugins.reviews.stores'
     AND css.value -> (p.store_id::text) ->> 'enabled' = 'false'
 ))`;
+
+/**
+ * True when Reviews isn't switched off at a store, for a query that
+ * already knows the company has the plugin on. Pass the row's company and
+ * store columns.
+ */
+export const reviewsOnAtStore = (
+  companyId: SQL,
+  storeId: SQL,
+): SQL => sql`NOT EXISTS (
+  SELECT 1 FROM company_settings css
+  WHERE css.company_id = ${companyId}
+    AND css.key = 'plugins.reviews.stores'
+    AND css.value -> (${storeId}::text) ->> 'enabled' = 'false'
+)`;

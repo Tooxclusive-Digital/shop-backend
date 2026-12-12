@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ProductsService } from './services/products.service';
+import { BoughtByService } from './services/bought-by.service';
 import { VariantsService } from './services/variants.service';
 import { ProductImportService } from './import/product-import.service';
 import { ProductColorsService } from './services/product-colors.service';
@@ -29,6 +30,7 @@ import { InventoryAvailabilityService } from '../commerce/inventory/services/inv
     ProductSpecsService,
     OptionValueImagesService,
     ProductsService,
+    BoughtByService,
     InventoryAvailabilityService,
     VariantsService,
     BarcodeService,

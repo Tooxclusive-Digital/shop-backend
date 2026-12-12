@@ -1,4 +1,5 @@
 // src/modules/catalog/products.service.ts
+import { BoughtByService } from './bought-by.service';
 import { reviewsPluginOn } from 'src/domains/reviews/reviews-plugin.sql';
 import {
   BadRequestException,
@@ -119,6 +120,7 @@ export class ProductsService {
     private readonly inventoryService: InventoryStockService,
     private readonly barcodeService: BarcodeService,
     private readonly companySettings: CompanySettingsService,
+    private readonly boughtBy: BoughtByService,
     private readonly bundleAvailabilityService: BundleAvailabilityService,
     private readonly inventoryAvailability: InventoryAvailabilityService,
   ) {}
@@ -1946,6 +1948,8 @@ export class ProductsService {
       ...product,
       rating_count: Number(r?.ratingCount ?? 0),
       average_rating: Number(r?.averageRating ?? 0),
+      // "Bought by 120+ customers" (Bought by plugin), or null.
+      bought_by: await this.boughtBy.forProduct(companyId, product.id),
       bundleComponents,
     };
   }

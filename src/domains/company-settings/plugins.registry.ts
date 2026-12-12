@@ -30,7 +30,8 @@ export type PluginKey =
   | 'invoicing'
   | 'abandoned_carts'
   | 'follow_ups'
-  | 'reviews';
+  | 'reviews'
+  | 'bought_by';
 
 export type PluginDefinition = {
   key: PluginKey;
@@ -311,6 +312,17 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     default: false,
     // No guard: turning it off hides reviews from the site and stops
     // requests. The reviews are kept and come back when it is turned on.
+    inUseReason: () => '',
+    countInUse: async () => 0,
+  },
+
+  bought_by: {
+    key: 'bought_by',
+    label: 'Bought by',
+    description:
+      'Shows how many customers have bought a product on its page, such as "Bought by 120+ customers", beside its rating. The count is real: every customer who has paid for it, each counted once, rounded down. It only shows once a product reaches the minimum you choose, so a product two people have bought never looks unpopular.',
+    default: false,
+    // No guard: turning it off just hides the line.
     inUseReason: () => '',
     countInUse: async () => 0,
   },

@@ -28,6 +28,7 @@ import {
   stores,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { channelsKey } from '../inputs/channel-filter';
 import {
   CardsResult,
   DashboardRangeArgs,
@@ -679,6 +680,8 @@ export class DashboardCommerceAnalyticsService {
     from: Date;
     to: Date;
     bucket: '15m' | 'day' | 'month';
+    /** Only orders from these channels. Undefined: every channel. */
+    channels?: string[];
   }) {
     const bucket = args.bucket ?? 'day';
 
@@ -688,6 +691,7 @@ export class DashboardCommerceAnalyticsService {
       'sales-timeseries',
       `bucket:${bucket}`,
       this.keySuffix(args),
+      `ch:${channelsKey(args.channels)}`,
     ];
 
     return this.cache.getOrSetVersioned(
@@ -757,6 +761,7 @@ export class DashboardCommerceAnalyticsService {
       and ${lt(effectiveTs, args.to)}
       and ${inArray(orders.status, [...this.SALE_STATUSES])}
       and ${args.storeId ? eq(orders.storeId, args.storeId) : sql`true`}
+      and ${args.channels?.length ? inArray(orders.channel, args.channels) : sql`true`}
     group by 1
   )
   select

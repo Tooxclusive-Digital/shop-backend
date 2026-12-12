@@ -4,7 +4,9 @@ import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { DashboardCommerceAnalyticsService } from 'src/domains/analytics/services/dashboard-commerce-analytics.service';
-import { Preset, resolvePreset } from 'src/infrastructure/utils/resolve-preset';
+import { Preset } from 'src/infrastructure/utils/resolve-preset';
+import { parseChannels } from 'src/domains/analytics/inputs/channel-filter';
+import { salesRange } from 'src/domains/analytics/inputs/sales-range';
 
 @Controller('analytics/commerce')
 @UseGuards(JwtAuthGuard)
@@ -42,25 +44,33 @@ export class DashboardCommerceAnalyticsController extends BaseController {
   }
 
   /**
-   * Sales timeseries:
-   * - bucket=day|month
+   * Sales timeseries, by a named range or by dates:
    *
-   * GET /api/analytics/commerce/admin/sales-timeseries?from=...&to=...&bucket=month
+   * GET /api/analytics/commerce/admin/sales-timeseries?preset=30d
+   * GET /api/analytics/commerce/admin/sales-timeseries?from=...&to=...&bucket=day
+   *
+   * Dates win when both are given; they let a caller draw a custom range,
+   * or the period before one to compare against. `bucket` (15m, day or
+   * month) defaults by length: 15 minutes for a day or less, else days.
+   * `channel` (comma-separated) keeps only those order channels.
    */
   @Get('admin/sales-timeseries')
   async salesTimeseries(
     @CurrentUser() user: User,
-    @Query('preset') preset: Preset,
+    @Query('preset') preset?: Preset,
     @Query('storeId') storeId?: string,
+    @Query('from') fromRaw?: string,
+    @Query('to') toRaw?: string,
+    @Query('bucket') bucketRaw?: string,
+    @Query('channel') channel?: string,
   ) {
-    const { from, to, bucket } = resolvePreset(preset);
+    const range = salesRange({ preset, fromRaw, toRaw, bucketRaw });
 
     return this.commerce.salesTimeseries({
       companyId: user.companyId,
       storeId: storeId ?? null,
-      from,
-      to,
-      bucket,
+      ...range,
+      channels: parseChannels(channel),
     });
   }
 

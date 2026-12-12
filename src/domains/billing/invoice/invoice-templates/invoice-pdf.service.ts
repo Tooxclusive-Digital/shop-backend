@@ -649,45 +649,50 @@ export class InvoicePdfService {
       args: ['--no-sandbox', '--disable-setuid-sandbox'],
     });
 
-    const context = await browser.newContext();
-    const page = await context.newPage();
+    // Closed even when the PDF fails: a browser left open holds its memory
+    // until the server restarts.
+    try {
+      const context = await browser.newContext();
+      const page = await context.newPage();
 
-    // networkidle is better for external images/fonts
-    await page.setContent(html, { waitUntil: 'networkidle' });
+      // networkidle is better for external images/fonts
+      await page.setContent(html, { waitUntil: 'networkidle' });
 
-    // wait for images explicitly
-    await page.evaluate(async () => {
-      const imgs = Array.from(document.images);
-      await Promise.all(
-        imgs.map((img) =>
-          img.complete
-            ? Promise.resolve(true)
-            : new Promise((res) => {
-                img.addEventListener('load', () => res(true));
-                img.addEventListener('error', () => res(true)); // don't block forever
-              }),
-        ),
-      );
-    });
+      // wait for images explicitly
+      await page.evaluate(async () => {
+        const imgs = Array.from(document.images);
+        await Promise.all(
+          imgs.map((img) =>
+            img.complete
+              ? Promise.resolve(true)
+              : new Promise((res) => {
+                  img.addEventListener('load', () => res(true));
+                  img.addEventListener('error', () => res(true)); // don't block forever
+                }),
+          ),
+        );
+      });
 
-    const format = meta?.page?.format ?? 'A4';
-    const margin = meta?.margin ?? {
-      top: '10mm',
-      bottom: '20mm',
-      left: '12mm',
-      right: '12mm',
-    };
+      const format = meta?.page?.format ?? 'A4';
+      const margin = meta?.margin ?? {
+        top: '10mm',
+        bottom: '20mm',
+        left: '12mm',
+        right: '12mm',
+      };
 
-    const pdfBuffer = await page.pdf({
-      format,
-      margin,
-      printBackground: true,
-      displayHeaderFooter: true,
-      headerTemplate: '<div></div>',
-      footerTemplate: await buildSalesCentaPoweredByFooter(),
-    });
+      const pdfBuffer = await page.pdf({
+        format,
+        margin,
+        printBackground: true,
+        displayHeaderFooter: true,
+        headerTemplate: '<div></div>',
+        footerTemplate: await buildSalesCentaPoweredByFooter(),
+      });
 
-    await browser.close();
-    return pdfBuffer;
+      return pdfBuffer;
+    } finally {
+      await browser.close();
+    }
   }
 }

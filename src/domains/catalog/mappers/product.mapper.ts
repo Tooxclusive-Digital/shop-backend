@@ -74,6 +74,8 @@ export type ProductDetailResponse = {
 
   average_rating: string;
   rating_count: number;
+  /** "Bought by 120+ customers": a rounded count, or null (Bought by plugin). */
+  bought_by: number | null;
 
   images: { id: string; src: string; alt: string | null }[];
   /**
@@ -718,6 +720,7 @@ export function mapProductToDetailResponse(
 
     average_rating: Number((product as any).average_rating ?? 0).toFixed(2),
     rating_count: Number((product as any).rating_count ?? 0),
+    bought_by: (product as any).bought_by ?? null,
 
     images,
     video,

@@ -1,4 +1,16 @@
-import { IsInt, IsOptional, IsUUID, Min } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  Min,
+} from 'class-validator';
+import {
+  ADJUSTMENT_REASON_KEYS,
+  type AdjustmentReason,
+} from 'src/domains/commerce/inventory/adjustment-reasons';
 
 export class SetInventoryLevelDto {
   @IsUUID()
@@ -29,4 +41,15 @@ export class AdjustInventoryLevelDto {
   @IsInt()
   // can be negative (e.g. -5), so no @Min here
   delta: number;
+
+  /** Why: the admin asks for one. Optional so older app versions, which
+   * don't send it, keep working. */
+  @IsOptional()
+  @IsIn(ADJUSTMENT_REASON_KEYS)
+  reason?: AdjustmentReason;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  notes?: string;
 }

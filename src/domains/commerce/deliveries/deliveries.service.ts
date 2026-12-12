@@ -1137,6 +1137,11 @@ export class DeliveriesService {
       message: `Couldn’t deliver: ${label}${note ? `. ${note}` : ''}`,
       deliveryId: d.id,
       reason: input.reason,
+      // Who rode it, which the delivery forgets as it goes back in the
+      // queue: for the Deliveries by Rider report. The office may be
+      // recording it for a rider, so the actor isn't always them.
+      riderId: d.assignedUserId,
+      riderName: d.riderName,
     });
 
     void (async () => {

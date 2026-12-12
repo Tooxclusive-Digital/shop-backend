@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq, gte, inArray, lte, not, sql } from 'drizzle-orm';
 import { neverStockedHere } from 'src/domains/commerce/inventory/stock-rows';
+import { ADJUSTMENT_REASONS } from 'src/domains/commerce/inventory/adjustment-reasons';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -16,6 +17,7 @@ import {
   productVariants,
 } from 'src/infrastructure/drizzle/schema';
 import type { ReportData, ReportQuery } from '../report-data.types';
+import { safeZone } from '../report-zone';
 import {
   dispatchDestination,
   humanLabel,
@@ -41,21 +43,39 @@ import {
 
 const toMajor = (minor: unknown): number => Number(minor ?? 0) / 100;
 
-/**
- * The timezone, safe to inline into SQL.
- *
- * Inlined rather than bound as a parameter because Postgres matches
- * GROUP BY against SELECT by expression text, and a bound value produces
- * a different placeholder in each. Inlining means validating — anything
- * that is not an IANA-shaped zone falls back to UTC.
- */
-function safeZone(zone: string | undefined): string {
-  if (!zone || !/^[A-Za-z0-9/_+-]{1,64}$/.test(zone)) return 'UTC';
-  return zone;
-}
-
 /** Variant label: the product name, plus the variant when it adds anything. */
 const ITEM_LABEL = sql<string>`concat_ws(' — ', ${products.name}, nullif(${productVariants.title}, ''))`;
+
+/** A Stock Losses row as the queries return it. */
+type LossRow = {
+  reason: string;
+  item: string | null;
+  sku: string | null;
+  location: string | null;
+  unit_price: string | null;
+  unit_cost: string | null;
+  qty: string | number;
+};
+
+/** Stock Losses reasons, in the order the report lists them. */
+const LOSS_REASONS: ReadonlyArray<[string, string]> = [
+  ['damaged', ADJUSTMENT_REASONS.damaged.label],
+  ['lost', ADJUSTMENT_REASONS.lost.label],
+  ['own_use', ADJUSTMENT_REASONS.own_use.label],
+  ['count_correction', ADJUSTMENT_REASONS.count_correction.label],
+  ['written_off', 'Written off in transit'],
+  ['other', ADJUSTMENT_REASONS.other.label],
+  ['', 'No reason given'],
+];
+
+function lossReasonLabel(reason: string): string {
+  return LOSS_REASONS.find(([k]) => k === reason)?.[1] ?? humanLabel(reason);
+}
+
+function lossReasonOrder(reason: string): number {
+  const i = LOSS_REASONS.findIndex(([k]) => k === reason);
+  return i === -1 ? LOSS_REASONS.length : i;
+}
 
 /**
  * Inventory, catalogue and invoice tables.
@@ -1153,6 +1173,268 @@ export class OperationsReportService {
         : null,
       period: q.from && q.to ? { from: q.from, to: q.to } : null,
       emptyMessage: 'Nothing was dispatched in this period.',
+    };
+  }
+
+  /**
+   * Stock lost, by reason: removed by hand (damaged, lost or stolen, own
+   * use, a count that came up short) and written off on a transfer. One
+   * row per reason, item and location, valued at today's prices since a
+   * movement doesn't keep what the stock cost then.
+   *
+   * Stock set to a lower figure, as a stock count does, is a count
+   * correction. Removals from before reasons were asked for, or from an
+   * app that doesn't ask, have none.
+   */
+  async stockLossesData(q: ReportQuery): Promise<ReportData> {
+    const from = q.from ? new Date(q.from).toISOString() : null;
+    const to = q.to ? new Date(q.to).toISOString() : null;
+
+    const removed = await this.drizzle.execute<LossRow>(sql`
+      SELECT CASE
+               WHEN im.meta ->> 'reason' = 'stock_level_set' THEN 'count_correction'
+               ELSE coalesce(im.meta ->> 'reason', '')
+             END AS reason,
+             concat_ws(' — ', p.name, nullif(pv.title, '')) AS item,
+             pv.sku,
+             l.name AS location,
+             pv.regular_price AS unit_price,
+             pv.cost_price AS unit_cost,
+             -sum(im.delta_available) AS qty
+      FROM inventory_movements im
+      LEFT JOIN product_variants pv ON pv.id = im.product_variant_id
+      LEFT JOIN products p ON p.id = pv.product_id
+      LEFT JOIN inventory_locations l ON l.id = im.location_id
+      WHERE im.company_id = ${q.companyId}
+        AND im.type = 'adjustment'
+        AND im.delta_available < 0
+        ${from ? sql`AND im.created_at >= ${from}::timestamptz` : sql``}
+        ${to ? sql`AND im.created_at <= ${to}::timestamptz` : sql``}
+        ${q.storeId ? sql`AND im.store_id = ${q.storeId}` : sql``}
+        ${q.locationId ? sql`AND im.location_id = ${q.locationId}` : sql``}
+      GROUP BY 1, 2, 3, 4, 5, 6
+    `);
+
+    // Written off on a transfer: lost on the way. Dated when the transfer
+    // was settled, which closes it; transfer times are stored without a
+    // zone, in UTC.
+    const writtenOff = await this.drizzle.execute<LossRow>(sql`
+      SELECT 'written_off' AS reason,
+             concat_ws(' — ', p.name, nullif(pv.title, '')) AS item,
+             pv.sku,
+             concat(coalesce(fl.name, '—'), ' → ', coalesce(tl.name, '—')) AS location,
+             pv.regular_price AS unit_price,
+             pv.cost_price AS unit_cost,
+             sum(ti.quantity_written_off) AS qty
+      FROM inventory_transfer_items ti
+      JOIN inventory_transfers t ON t.id = ti.transfer_id
+      LEFT JOIN inventory_locations fl ON fl.id = t.from_location_id
+      LEFT JOIN inventory_locations tl ON tl.id = t.to_location_id
+      LEFT JOIN product_variants pv ON pv.id = ti.product_variant_id
+      LEFT JOIN products p ON p.id = pv.product_id
+      WHERE t.company_id = ${q.companyId}
+        AND ti.quantity_written_off > 0
+        ${from ? sql`AND coalesce(t.completed_at, t.updated_at) >= (${from}::timestamptz at time zone 'UTC')` : sql``}
+        ${to ? sql`AND coalesce(t.completed_at, t.updated_at) <= (${to}::timestamptz at time zone 'UTC')` : sql``}
+        ${q.storeId ? sql`AND (fl.store_id = ${q.storeId} OR tl.store_id = ${q.storeId})` : sql``}
+        ${q.locationId ? sql`AND (t.from_location_id = ${q.locationId} OR t.to_location_id = ${q.locationId})` : sql``}
+      GROUP BY 1, 2, 3, 4, 5, 6
+    `);
+
+    let missingCost = 0;
+    const rows = [...removed.rows, ...writtenOff.rows]
+      .map((r) => {
+        const qty = Number(r.qty ?? 0);
+        const cost = r.unit_cost == null ? null : Number(r.unit_cost);
+        if (cost == null && qty > 0) missingCost += 1;
+        return {
+          rank: lossReasonOrder(r.reason),
+          row: {
+            reason: lossReasonLabel(r.reason),
+            item: (r.item ?? '').trim() || '—',
+            sku: r.sku ?? '',
+            location: (r.location ?? '').trim() || '—',
+            qty,
+            costValue: cost == null ? null : qty * cost,
+            value: qty * Number(r.unit_price ?? 0),
+          },
+        };
+      })
+      .filter(({ row }) => row.qty > 0)
+      // By reason, then the costliest first.
+      .sort(
+        (a, b) =>
+          a.rank - b.rank ||
+          (b.row.costValue ?? -1) - (a.row.costValue ?? -1) ||
+          a.row.item.localeCompare(b.row.item),
+      )
+      .map(({ row }) => row);
+
+    const reasons = new Set(rows.map((r) => r.reason));
+    const sum = (f: 'qty' | 'costValue' | 'value') =>
+      rows.reduce((t, r) => t + Number(r[f] ?? 0), 0);
+
+    return {
+      columns: [
+        { field: 'reason', title: 'Reason' },
+        { field: 'item', title: 'Item' },
+        { field: 'sku', title: 'SKU' },
+        { field: 'location', title: 'Location' },
+        { field: 'qty', title: 'Qty', align: 'right' },
+        {
+          field: 'costValue',
+          title: 'Cost value',
+          align: 'right',
+          money: true,
+        },
+        { field: 'value', title: 'Retail value', align: 'right', money: true },
+      ],
+      rows,
+      totals: rows.length
+        ? {
+            reason: 'Total',
+            item: '',
+            sku: '',
+            location: '',
+            qty: sum('qty'),
+            costValue: sum('costValue'),
+            value: sum('value'),
+          }
+        : null,
+      period: q.from && q.to ? { from: q.from, to: q.to } : null,
+      emptyMessage: 'No stock was removed or written off in this period.',
+      note: rows.length
+        ? [
+            "Valued at today's cost and selling prices.",
+            reasons.has(lossReasonLabel('count_correction'))
+              ? 'Count corrections include stock set to a lower figure, as a stock count does; stock found and added back isn’t taken off.'
+              : '',
+            reasons.has(lossReasonLabel('written_off'))
+              ? 'Transfer write-offs are dated when the transfer was settled, and show the route.'
+              : '',
+            reasons.has(lossReasonLabel(''))
+              ? `"${lossReasonLabel('')}" is stock removed before a reason was asked for, or from the app.`
+              : '',
+            missingCost
+              ? `${missingCost} line${missingCost === 1 ? ' has' : 's have'} no cost price, so ${missingCost === 1 ? "it isn't" : "they aren't"} in the cost value.`
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' ')
+        : undefined,
+    };
+  }
+
+  /**
+   * Till sales that went through with no stock to sell: made offline, and
+   * synced after the stock had run out, so the till couldn't stop them
+   * (pos_deduct_forced). Every item in such a sale is moved that way, so
+   * only those that were short are shown, with what the location holds
+   * now: below zero still needs a count or a restock.
+   */
+  async oversoldStockData(q: ReportQuery): Promise<ReportData> {
+    const zone = safeZone(q.timezone);
+    const sold = sql`coalesce((im.meta ->> 'requestedQty')::numeric, -im.delta_available)`;
+    const before = sql`(im.meta ->> 'availableBefore')::numeric`;
+
+    const result = await this.drizzle.execute<{
+      day: string;
+      order_id: string | null;
+      order_number: string | null;
+      item: string | null;
+      sku: string | null;
+      location: string | null;
+      sold: string | number;
+      before: string | number | null;
+      now: number | null;
+    }>(sql`
+      SELECT ${sql.raw(`date(im.created_at at time zone '${zone}')`)} AS day,
+             o.id AS order_id,
+             o.order_number,
+             concat_ws(' — ', p.name, nullif(pv.title, '')) AS item,
+             pv.sku,
+             l.name AS location,
+             ${sold} AS sold,
+             ${before} AS before,
+             ii.available AS now
+      FROM inventory_movements im
+      LEFT JOIN orders o
+             ON o.id = im.ref_id
+            AND im.ref_type = 'order'
+      LEFT JOIN product_variants pv ON pv.id = im.product_variant_id
+      LEFT JOIN products p ON p.id = pv.product_id
+      LEFT JOIN inventory_locations l ON l.id = im.location_id
+      LEFT JOIN inventory_items ii
+             ON ii.company_id = im.company_id
+            AND ii.product_variant_id = im.product_variant_id
+            AND ii.location_id = im.location_id
+      WHERE im.company_id = ${q.companyId}
+        AND im.type = 'pos_deduct_forced'
+        AND (${before} IS NULL OR ${before} < ${sold})
+        ${q.from ? sql`AND im.created_at >= ${new Date(q.from).toISOString()}::timestamptz` : sql``}
+        ${q.to ? sql`AND im.created_at <= ${new Date(q.to).toISOString()}::timestamptz` : sql``}
+        ${q.storeId ? sql`AND im.store_id = ${q.storeId}` : sql``}
+        ${q.locationId ? sql`AND im.location_id = ${q.locationId}` : sql``}
+      ORDER BY im.created_at DESC, p.name, pv.title
+    `);
+
+    const rows = result.rows.map((r) => {
+      const qty = Number(r.sold ?? 0);
+      const then = r.before == null ? null : Number(r.before);
+      return {
+        orderId: r.order_id ?? '',
+        date: String(r.day ?? ''),
+        order: r.order_number ?? '—',
+        item: (r.item ?? '').trim() || '—',
+        sku: r.sku ?? '',
+        location: (r.location ?? '').trim() || '—',
+        sold: qty,
+        before: then ?? '',
+        // What the sale took that wasn't there: all of it once the
+        // location was already at or below zero.
+        short: then == null ? '' : Math.min(qty, qty - then),
+        now: r.now == null ? '' : Number(r.now),
+      };
+    });
+    const orders = new Set(rows.map((r) => r.orderId || r.order)).size;
+    const sum = (f: 'sold' | 'short') =>
+      rows.reduce((t, r) => t + Number(r[f] || 0), 0);
+
+    return {
+      columns: [
+        { field: 'date', title: 'Date' },
+        {
+          field: 'order',
+          title: 'Order',
+          linkTo: { hrefBase: '/sales/orders', idField: 'orderId' },
+        },
+        { field: 'item', title: 'Item' },
+        { field: 'sku', title: 'SKU' },
+        { field: 'location', title: 'Location' },
+        { field: 'sold', title: 'Sold', align: 'right' },
+        { field: 'before', title: 'In stock then', align: 'right' },
+        { field: 'short', title: 'Short by', align: 'right' },
+        { field: 'now', title: 'In stock now', align: 'right' },
+      ],
+      rows,
+      totals: rows.length
+        ? {
+            date: 'Total',
+            order: `${orders} ${orders === 1 ? 'sale' : 'sales'}`,
+            item: '',
+            sku: '',
+            location: '',
+            sold: sum('sold'),
+            before: '',
+            short: sum('short'),
+            now: '',
+          }
+        : null,
+      period: q.from && q.to ? { from: q.from, to: q.to } : null,
+      emptyMessage: 'No sale went through without the stock in this period.',
+      note: rows.length
+        ? "These till sales were made offline and synced after the stock had run out, so the till couldn't stop them. In stock now below zero means the location still needs a count or a restock."
+        : undefined,
     };
   }
 }

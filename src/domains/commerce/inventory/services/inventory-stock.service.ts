@@ -36,6 +36,11 @@ import { User } from 'src/domains/iam/types/user.type';
 import { InventoryLocationsService } from './inventory-locations.service';
 import { InventoryLedgerService } from './inventory-ledger.service';
 import { neverStockedHere } from '../stock-rows';
+import {
+  adjustmentNote,
+  adjustmentReasonProblem,
+  type AdjustmentReason,
+} from '../adjustment-reasons';
 import { stockLinesOf } from 'src/domains/catalog/utils/bundle-selections';
 
 /**
@@ -371,9 +376,18 @@ export class InventoryStockService {
     delta: number,
     user?: User,
     ip?: string,
-    /** The movement's note, e.g. the reason an AI Assistant change gave. */
-    opts?: { note?: string },
+    /**
+     * Why (see ADJUSTMENT_REASONS), kept on the movement for the Stock
+     * Losses report, and the movement's note: what the person wrote, or
+     * the reason an AI Assistant change gave.
+     */
+    opts?: { note?: string; reason?: AdjustmentReason },
   ) {
+    const reason = opts?.reason;
+    if (reason) {
+      const problem = adjustmentReasonProblem(reason, delta, opts?.note);
+      if (problem) throw new BadRequestException(problem);
+    }
     await this.locationsService.findLocationByIdOrThrow(companyId, locationId);
 
     const result = await this.db.transaction(async (tx) => {
@@ -392,12 +406,10 @@ export class InventoryStockService {
         type: 'adjustment',
         deltaAvailable: delta,
         ref: null,
-        note:
-          opts?.note ??
-          (delta > 0 ? `Stock added (+${delta})` : `Stock removed (${delta})`),
+        note: adjustmentNote(reason, opts?.note, delta),
         actorUserId: user?.id ?? null,
         ipAddress: ip ?? null,
-        meta: { delta },
+        meta: reason ? { delta, reason } : { delta },
       });
 
       const updated = await tx.query.inventoryItems.findFirst({
@@ -426,6 +438,7 @@ export class InventoryStockService {
           productVariantId,
           locationId,
           delta,
+          ...(reason ? { reason } : {}),
         },
       });
     }

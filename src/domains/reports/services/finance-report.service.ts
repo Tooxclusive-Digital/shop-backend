@@ -20,6 +20,7 @@ import {
   suppliers,
 } from 'src/infrastructure/drizzle/schema';
 import type { ReportData, ReportQuery, ReportRow } from '../report-data.types';
+import { safeZone } from '../report-zone';
 import { humanLabel } from '../report-labels';
 
 /** Money is stored in minor units; reports present major units. */
@@ -45,21 +46,6 @@ const bpsToPercent = (bps: unknown): string =>
  * Analytics resolves names the same way, so the two agree.
  */
 const CUSTOMER_LABEL = sql<string>`coalesce(nullif(trim(${invoices.customerSnapshot} ->> 'name'), ''), nullif(trim(${invoices.customerSnapshot} ->> 'companyName'), ''), nullif(trim(${customers.displayName}), ''), nullif(trim(${customers.companyName}), ''), nullif(trim(concat_ws(' ', ${customers.firstName}, ${customers.lastName})), ''), 'Unknown customer')`;
-
-/**
- * The timezone, safe to inline into SQL.
- *
- * It has to be inlined rather than bound as a parameter: Postgres matches
- * GROUP BY against SELECT by expression text, and a bound value produces
- * $1 in one and $2 in the other, so it rejects them as different
- * expressions. Inlining means validating — an IANA zone is letters,
- * digits and /+_- only, and anything else falls back to UTC rather than
- * reaching the query.
- */
-function safeZone(zone: string | undefined): string {
-  if (!zone || !/^[A-Za-z0-9/_+-]{1,64}$/.test(zone)) return 'UTC';
-  return zone;
-}
 
 /**
  * The customer column, linking to the customer record.

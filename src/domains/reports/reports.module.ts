@@ -6,6 +6,7 @@ import { InvoiceReportService } from './services/invoice-report.service';
 import { ReceivablesReportService } from './services/receivables-report.service';
 import { FinanceReportService } from './services/finance-report.service';
 import { OperationsReportService } from './services/operations-report.service';
+import { DeliveryReportService } from './services/delivery-report.service';
 import { ReportRunnerService } from './services/report-runner.service';
 
 /**
@@ -30,6 +31,7 @@ import { ReportRunnerService } from './services/report-runner.service';
     ReceivablesReportService,
     FinanceReportService,
     OperationsReportService,
+    DeliveryReportService,
     ReportRunnerService,
   ],
   exports: [
@@ -39,6 +41,7 @@ import { ReportRunnerService } from './services/report-runner.service';
     ReceivablesReportService,
     FinanceReportService,
     OperationsReportService,
+    DeliveryReportService,
     ReportRunnerService,
   ],
 })

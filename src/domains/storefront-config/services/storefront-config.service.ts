@@ -12,6 +12,7 @@ import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { ExchangeRatesService } from 'src/domains/fx/exchange-rates.service';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import {
   displayCurrencyCodes,
   withDisplayMargin,
@@ -81,6 +82,7 @@ export class StorefrontConfigService {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
     private readonly exchangeRates: ExchangeRatesService,
+    private readonly companySettings: CompanySettingsService,
   ) {}
 
   private normalizeHost(host?: string | null): string {
@@ -507,6 +509,11 @@ export class StorefrontConfigService {
         // Whether the store sells anything, so a booking theme can leave
         // out links to an empty shop.
         hasProducts: await this.storeHasProducts(store.id),
+        // The Reviews plugin: off, themes hide stars and review forms.
+        reviews: await this.companySettings.isPluginEnabled(
+          store.companyId,
+          'reviews',
+        ),
       },
     };
 

@@ -42,6 +42,7 @@ import { passwordResetHtml } from '../templates/password-reset.html';
 import { quoteNotificationHtml } from '../templates/quote-notification.html';
 import { quoteSentHtml } from '../templates/quote-sent.html';
 import { requestDispatchHtml } from '../templates/request-dispatch.html';
+import { reviewRequestHtml } from '../templates/review-request.html';
 import { subscriptionInvoiceHtml } from '../templates/subscription-invoice.html';
 import { subscriptionPastDueHtml } from '../templates/subscription-past-due.html';
 import { subscriptionTrialEndedHtml } from '../templates/subscription-trial-ended.html';
@@ -388,6 +389,31 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
         { name: 'Silk pillowcase, Ivory', quantity: 2 },
         { name: 'Satin bonnet, Black', quantity: 1 },
       ],
+    }),
+
+  reviewRequest: () =>
+    reviewRequestHtml({
+      storeName: 'Ivory Lane',
+      customerName: 'Adaeze',
+      kind: 'order',
+      reference: 'ORD-000214',
+      brand: STORE,
+      reviewUrl: 'https://ivorylane.example/review/abc123',
+      items: [
+        { name: 'Silk pillowcase, Ivory' },
+        { name: 'Satin bonnet, Black' },
+      ],
+    }),
+
+  reviewRequestBooking: () =>
+    reviewRequestHtml({
+      storeName: 'Ivory Lane',
+      customerName: 'Tolu',
+      kind: 'appointment',
+      reference: 'Bed styling consultation',
+      brand: STORE,
+      reviewUrl: 'https://ivorylane.example/review/def456',
+      items: [{ name: 'Bed styling consultation' }],
     }),
 
   deliveryDoneWithoutCode: () =>

@@ -5,6 +5,7 @@ import {
   IsOptional,
   IsString,
   Max,
+  MaxLength,
   Min,
 } from 'class-validator';
 
@@ -15,10 +16,12 @@ export class CreateStorefrontReviewDto {
   rating!: number;
 
   @IsString()
+  @MaxLength(2000)
   review!: string;
 
   // Guest allowed
   @IsString()
+  @MaxLength(80)
   name!: string;
 
   @IsEmail()

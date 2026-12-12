@@ -65,6 +65,7 @@ export * from './schema/catalogs/bundle-components.schema';
 export * from './schema/catalogs/bundle-settings.schema';
 export * from './schema/catalogs/catalog.relations';
 export * from './schema/catalogs/product-reviews.schema';
+export * from './schema/catalogs/review-requests.schema';
 
 // BOOKING (services catalog + staff availability + appointments)
 export * from './schema/booking/booking.enums';

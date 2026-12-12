@@ -1,4 +1,5 @@
 // src/modules/catalog/products.service.ts
+import { reviewsPluginOn } from 'src/domains/reviews/reviews-plugin.sql';
 import {
   BadRequestException,
   ConflictException,
@@ -1326,6 +1327,7 @@ export class ProductsService {
           .where(
             and(
               eq(productReviews.companyId, companyId),
+              reviewsPluginOn(),
               inArray(productReviews.productId, productIds),
               eq(productReviews.isApproved, true),
               sql`${productReviews.deletedAt} IS NULL`,
@@ -1339,6 +1341,7 @@ export class ProductsService {
           { ratingCount: number; averageRating: number }
         >();
         for (const r of ratingRows) {
+          if (!r.productId) continue; // service reviews
           ratingsByProduct.set(r.productId, {
             ratingCount: Number(r.ratingCount ?? 0),
             averageRating: Number(r.averageRating ?? 0),
@@ -1931,6 +1934,7 @@ export class ProductsService {
       .where(
         and(
           eq(productReviews.companyId, companyId),
+          reviewsPluginOn(),
           eq(productReviews.productId, product.id),
           eq(productReviews.isApproved, true),
           sql`${productReviews.deletedAt} IS NULL`,
@@ -3480,6 +3484,7 @@ export class ProductsService {
         .where(
           and(
             eq(productReviews.companyId, companyId),
+            reviewsPluginOn(),
             inArray(productReviews.productId, productIds),
             eq(productReviews.isApproved, true),
             sql`${productReviews.deletedAt} IS NULL`,
@@ -3494,6 +3499,7 @@ export class ProductsService {
       >();
 
       for (const r of ratingRows) {
+        if (!r.productId) continue; // service reviews
         ratingsByProduct.set(r.productId, {
           rating_count: Number(r.ratingCount ?? 0),
           average_rating: Number(r.averageRating ?? 0),
@@ -3993,6 +3999,7 @@ export class ProductsService {
       .where(
         and(
           eq(productReviews.companyId, companyId),
+          reviewsPluginOn(),
           inArray(productReviews.productId, productIds),
           eq(productReviews.isApproved, true),
           sql`${productReviews.deletedAt} IS NULL`,
@@ -4006,6 +4013,7 @@ export class ProductsService {
       { ratingCount: number; averageRating: number }
     >();
     for (const r of ratingRows) {
+      if (!r.productId) continue; // service reviews
       ratingsByProduct.set(r.productId, {
         ratingCount: Number(r.ratingCount ?? 0),
         averageRating: Number(r.averageRating ?? 0),

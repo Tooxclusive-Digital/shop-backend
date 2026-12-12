@@ -36,6 +36,7 @@ import { sheetNames } from '../sheet-names';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { ExportUtil } from 'src/infrastructure/exports/export.util';
 import * as Handlebars from 'handlebars';
+import { IN_TRANSIT_LOCATION, loadInTransitLines } from '../in-transit';
 
 type Col = { field: string; title: string };
 type Format = 'csv' | 'excel' | 'pdf';
@@ -318,7 +319,17 @@ export class InventoryReportService {
       .orderBy(products.name, productVariants.title, inventoryLocations.name)
       .execute();
 
-    if (!raw.length) throw new BadRequestException('No stock data available');
+    // Stock on the road between locations, so the file holds all of it
+    // (as the table does). Left out for one location: it isn't at any.
+    const inTransit = opts?.locationId
+      ? []
+      : await loadInTransitLines(this.db, {
+          companyId,
+          storeId: opts?.storeId,
+        });
+
+    if (!raw.length && !inTransit.length)
+      throw new BadRequestException('No stock data available');
 
     const cols: Col[] = [
       { field: 'product', title: 'Product' },
@@ -356,6 +367,20 @@ export class InventoryReportService {
         status: r.status ?? '',
       };
     });
+    for (const l of inTransit) {
+      rows.push({
+        product: l.product,
+        variant: l.variant,
+        sku: l.sku,
+        location: IN_TRANSIT_LOCATION,
+        location_type: `${l.fromLocation} → ${l.toLocation}`,
+        on_hand: String(l.outstanding),
+        reserved: '0',
+        available: '0',
+        safety_stock: '0',
+        status: '',
+      });
+    }
 
     const filename = this.name('stock-snapshot');
 
@@ -814,12 +839,25 @@ export class InventoryReportService {
       .orderBy(inventoryLocations.name, products.name, productVariants.title)
       .execute();
 
-    if (!raw.length) throw new BadRequestException('No stock on hand to value');
+    // Stock on the road between locations is valued too, as its own
+    // "In transit" section after the locations. Left out for one
+    // location: it isn't at any.
+    const inTransit = opts?.locationId
+      ? []
+      : await loadInTransitLines(this.db, {
+          companyId,
+          storeId: opts?.storeId,
+        });
+
+    if (!raw.length && !inTransit.length)
+      throw new BadRequestException('No stock on hand to value');
 
     const currency = raw.find((r) => r.currency)?.currency || 'NGN';
     const money = (n: number) =>
       n.toLocaleString('en-NG', { style: 'currency', currency });
-    const withCost = raw.some((r) => r.unitCost != null);
+    const withCost =
+      raw.some((r) => r.unitCost != null) ||
+      inTransit.some((l) => l.unitCost != null);
 
     // One group per location, in name order. Names are trimmed: a stray
     // space shouldn't make a location sort on its own or look different.
@@ -879,6 +917,35 @@ export class InventoryReportService {
     const sections = [...groups.values()].sort((a, b) =>
       a.name.localeCompare(b.name),
     );
+    if (inTransit.length) {
+      const g = {
+        name: IN_TRANSIT_LOCATION,
+        lines: [] as Line[],
+        units: 0,
+        value: 0,
+        costValue: 0,
+        missingCost: 0,
+      };
+      for (const l of inTransit) {
+        const line: Line = {
+          product: l.product,
+          variant: l.variant,
+          sku: l.sku,
+          location: `${IN_TRANSIT_LOCATION}: ${l.fromLocation} → ${l.toLocation}`,
+          onHand: l.outstanding,
+          price: l.unitPrice,
+          value: l.outstanding * l.unitPrice,
+          cost: l.unitCost,
+          costValue: l.unitCost == null ? null : l.outstanding * l.unitCost,
+        };
+        g.lines.push(line);
+        g.units += line.onHand;
+        g.value += line.value;
+        if (line.costValue == null) g.missingCost += 1;
+        else g.costValue += line.costValue;
+      }
+      sections.push(g);
+    }
     const all = sections.reduce(
       (t, g) => ({
         units: t.units + g.units,
@@ -1017,7 +1084,11 @@ export class InventoryReportService {
                 columns: summaryCols,
                 rows: [
                   ...sections.map((g) => summaryRow(g.name, g.lines.length, g)),
-                  summaryRow('All locations', raw.length, all),
+                  summaryRow(
+                    'All locations',
+                    raw.length + inTransit.length,
+                    all,
+                  ),
                 ],
               },
             ]

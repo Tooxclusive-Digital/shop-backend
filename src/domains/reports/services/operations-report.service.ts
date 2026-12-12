@@ -1,7 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq, gte, inArray, lte, not, sql } from 'drizzle-orm';
 import { neverStockedHere } from 'src/domains/commerce/inventory/stock-rows';
-import { alias } from 'drizzle-orm/pg-core';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -9,8 +8,6 @@ import {
   inventoryItems,
   inventoryLocations,
   inventoryMovements,
-  inventoryTransferItems,
-  inventoryTransfers,
   orderDispatches,
   orderItems,
   orders,
@@ -19,7 +16,23 @@ import {
   productVariants,
 } from 'src/infrastructure/drizzle/schema';
 import type { ReportData, ReportQuery } from '../report-data.types';
-import { dispatchDestination, humanLabel } from '../report-labels';
+import {
+  dispatchDestination,
+  humanLabel,
+  transferStatusLabel,
+} from '../report-labels';
+import {
+  IN_TRANSIT_LOCATION,
+  daysBetween,
+  loadInTransitLines,
+  type InTransitLine,
+} from '../in-transit';
+import {
+  MOVEMENT_BUCKETS,
+  WALK_IN_CHANNELS,
+  movementBucket,
+  type MovementBucket,
+} from '../movement-buckets';
 import {
   CHANGES_ON_HAND,
   MOVEMENT_REFERENCE,
@@ -43,9 +56,6 @@ function safeZone(zone: string | undefined): string {
 
 /** Variant label: the product name, plus the variant when it adds anything. */
 const ITEM_LABEL = sql<string>`concat_ws(' — ', ${products.name}, nullif(${productVariants.title}, ''))`;
-
-/** A record with no reference of its own, named by the start of its id. */
-const shortId = (id: string) => id.slice(0, 8).toUpperCase();
 
 /**
  * Inventory, catalogue and invoice tables.
@@ -113,6 +123,20 @@ export class OperationsReportService {
       sellable: Number(r.available ?? 0) - Number(r.reserved ?? 0),
     }));
 
+    // Stock on the road between locations, so the total is all of it.
+    // Left out when one location is asked for: it isn't at any.
+    const inTransit = q.locationId ? [] : await this.inTransitByItem(q);
+    mapped.push(
+      ...inTransit.map((l) => ({
+        item: l.item,
+        sku: l.sku || '—',
+        location: IN_TRANSIT_LOCATION,
+        available: l.outstanding,
+        reserved: 0,
+        sellable: 0,
+      })),
+    );
+
     return {
       columns: [
         { field: 'item', title: 'Item' },
@@ -134,7 +158,25 @@ export class OperationsReportService {
       period: null,
       asOf: new Date().toISOString().slice(0, 10),
       emptyMessage: 'No stock is being tracked yet.',
+      note: inTransit.length
+        ? `"${IN_TRANSIT_LOCATION}" lines are on the road between locations: counted in the total, not sellable until they arrive.`
+        : undefined,
     };
+  }
+
+  /**
+   * Stock in transit summed per item across transfers, for the stock
+   * reports' "In transit" lines.
+   */
+  private async inTransitByItem(q: ReportQuery) {
+    const byItem = new Map<string, InTransitLine>();
+    for (const l of await loadInTransitLines(this.drizzle, q)) {
+      const key = `${l.item}|${l.sku}`;
+      const seen = byItem.get(key);
+      if (seen) seen.outstanding += l.outstanding;
+      else byItem.set(key, { ...l });
+    }
+    return [...byItem.values()].sort((a, b) => a.item.localeCompare(b.item));
   }
 
   /** Items at or below their safety stock — the reorder list. */
@@ -451,23 +493,40 @@ export class OperationsReportService {
 
     let missingCost = 0;
 
-    const mapped = rows.map((r) => {
-      const qty = Number(r.available ?? 0);
-      const price = Number(r.unitPrice ?? 0);
-      const hasCost = r.unitCost != null;
-      const cost = hasCost ? Number(r.unitCost) : null;
+    // Stock on the road between locations is stock the business holds,
+    // so it's valued too, under its own "In transit" lines. Left out when
+    // one location is asked for: it isn't at any.
+    const inTransit = q.locationId ? [] : await this.inTransitByItem(q);
 
-      if (!hasCost && qty > 0) missingCost += 1;
-
-      return {
+    const mapped = [
+      ...rows.map((r) => ({
         item: r.item ?? '—',
         sku: r.sku ?? '—',
         location: r.location ?? '—',
-        available: qty,
-        unitPrice: price,
-        value: qty * price,
-        unitCost: cost,
-        costValue: cost == null ? null : qty * cost,
+        qty: Number(r.available ?? 0),
+        price: Number(r.unitPrice ?? 0),
+        cost: r.unitCost == null ? null : Number(r.unitCost),
+      })),
+      ...inTransit.map((l) => ({
+        item: l.item,
+        sku: l.sku || '—',
+        location: IN_TRANSIT_LOCATION,
+        qty: l.outstanding,
+        price: l.unitPrice,
+        cost: l.unitCost,
+      })),
+    ].map((r) => {
+      if (r.cost == null && r.qty > 0) missingCost += 1;
+
+      return {
+        item: r.item,
+        sku: r.sku,
+        location: r.location,
+        available: r.qty,
+        unitPrice: r.price,
+        value: r.qty * r.price,
+        unitCost: r.cost,
+        costValue: r.cost == null ? null : r.qty * r.cost,
       };
     });
 
@@ -513,9 +572,17 @@ export class OperationsReportService {
       period: null,
       asOf: new Date().toISOString().slice(0, 10),
       emptyMessage: 'No stock on hand here.',
-      note: missingCost
-        ? `${missingCost} item${missingCost === 1 ? '' : 's'} in stock have no cost price, so they are not counted in the cost value.`
-        : undefined,
+      note:
+        [
+          inTransit.length
+            ? `"${IN_TRANSIT_LOCATION}" lines are on the road between locations, valued with the rest.`
+            : '',
+          missingCost
+            ? `${missingCost} item${missingCost === 1 ? '' : 's'} in stock have no cost price, so they are not counted in the cost value.`
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' ') || undefined,
     };
   }
 
@@ -598,148 +665,414 @@ export class OperationsReportService {
     };
   }
 
-  /** Net stock change per item across the period. */
-  async stockPeriodData(q: ReportQuery): Promise<ReportData> {
-    const clauses = [eq(inventoryMovements.companyId, q.companyId)];
-    if (q.from)
-      clauses.push(gte(inventoryMovements.createdAt, new Date(q.from)));
-    if (q.to) clauses.push(lte(inventoryMovements.createdAt, new Date(q.to)));
-    if (q.storeId) clauses.push(eq(inventoryMovements.storeId, q.storeId));
+  /**
+   * Why stock on hand changed over the period, per item per location:
+   * opening stock, a column per cause (see MOVEMENT_BUCKETS), and
+   * closing stock. Each row adds up, so it can be checked line by line.
+   *
+   * Closing is today's stock walked back through every movement since
+   * the period ended; opening is closing less the period's movements.
+   * Negative stock is shown as it is, since it means something was sold
+   * that wasn't there.
+   */
+  async stockMovementSummaryData(q: ReportQuery): Promise<ReportData> {
+    const from = q.from ? new Date(q.from) : null;
+    const to = q.to ? new Date(q.to) : null;
+    const walkIn = sql.join(
+      WALK_IN_CHANNELS.map((c) => sql`${c}`),
+      sql`, `,
+    );
 
-    const rows = await this.drizzle
+    // Every movement since the start of the period, summed by what it
+    // was. Those after the period only walk today's stock back to the
+    // closing figure.
+    const moved = await this.drizzle.execute<{
+      variant_id: string;
+      location_id: string;
+      type: string;
+      up: boolean;
+      walk_in: boolean;
+      after: boolean;
+      delta: string;
+    }>(sql`
+      SELECT im.product_variant_id AS variant_id,
+             im.location_id,
+             im.type,
+             im.delta_available > 0 AS up,
+             coalesce(o.channel IN (${walkIn}), false) AS walk_in,
+             ${to ? sql`im.created_at > ${to.toISOString()}::timestamptz` : sql`false`} AS after,
+             sum(im.delta_available) AS delta
+      FROM inventory_movements im
+      LEFT JOIN orders o
+             ON o.id = im.ref_id
+            AND im.ref_type IN ('order', 'pos')
+      WHERE im.company_id = ${q.companyId}
+        AND im.delta_available <> 0
+        ${from ? sql`AND im.created_at >= ${from.toISOString()}::timestamptz` : sql``}
+        ${q.storeId ? sql`AND im.store_id = ${q.storeId}` : sql``}
+        ${q.locationId ? sql`AND im.location_id = ${q.locationId}` : sql``}
+      GROUP BY 1, 2, 3, 4, 5, 6
+    `);
+
+    type Sums = Record<MovementBucket, number> & { after: number };
+    const empty = (): Sums => ({
+      after: 0,
+      ...(Object.fromEntries(MOVEMENT_BUCKETS.map((b) => [b.key, 0])) as Record<
+        MovementBucket,
+        number
+      >),
+    });
+    const sums = new Map<string, Sums>();
+    for (const m of moved.rows) {
+      const key = `${m.variant_id}|${m.location_id}`;
+      const row = sums.get(key) ?? empty();
+      const delta = Number(m.delta ?? 0);
+      if (m.after) row.after += delta;
+      else row[movementBucket(m.type, m.up ? 1 : -1, m.walk_in)] += delta;
+      sums.set(key, row);
+    }
+
+    const clauses = [eq(inventoryItems.companyId, q.companyId)];
+    if (q.storeId) clauses.push(eq(inventoryItems.storeId, q.storeId));
+    if (q.locationId) clauses.push(eq(inventoryItems.locationId, q.locationId));
+
+    const stock = await this.drizzle
       .select({
+        variantId: inventoryItems.productVariantId,
+        locationId: inventoryItems.locationId,
         item: ITEM_LABEL,
         sku: productVariants.sku,
-        moves: sql<string>`count(*)`,
-        inQty: sql<string>`sum(case when ${inventoryMovements.deltaAvailable} > 0 then ${inventoryMovements.deltaAvailable} else 0 end)`,
-        outQty: sql<string>`sum(case when ${inventoryMovements.deltaAvailable} < 0 then -${inventoryMovements.deltaAvailable} else 0 end)`,
-        net: sql<string>`sum(${inventoryMovements.deltaAvailable})`,
+        location: inventoryLocations.name,
+        current: inventoryItems.available,
       })
-      .from(inventoryMovements)
+      .from(inventoryItems)
       .leftJoin(
         productVariants,
-        eq(inventoryMovements.productVariantId, productVariants.id),
+        eq(inventoryItems.productVariantId, productVariants.id),
       )
       .leftJoin(products, eq(productVariants.productId, products.id))
+      .leftJoin(
+        inventoryLocations,
+        eq(inventoryItems.locationId, inventoryLocations.id),
+      )
       .where(and(...clauses))
-      .groupBy(ITEM_LABEL, productVariants.sku)
-      .orderBy(ITEM_LABEL);
+      .orderBy(ITEM_LABEL, inventoryLocations.name);
 
-    const mapped = rows.map((r) => ({
-      item: r.item ?? '—',
-      sku: r.sku ?? '—',
-      moves: Number(r.moves ?? 0),
-      inQty: Number(r.inQty ?? 0),
-      outQty: Number(r.outQty ?? 0),
-      net: Number(r.net ?? 0),
-    }));
+    const rows = stock
+      .map((r) => {
+        const moves = sums.get(`${r.variantId}|${r.locationId}`) ?? empty();
+        const closing = Number(r.current ?? 0) - moves.after;
+        const net = MOVEMENT_BUCKETS.reduce((t, b) => t + moves[b.key], 0);
+        return {
+          item: r.item ?? '—',
+          sku: r.sku ?? '—',
+          location: r.location ?? '—',
+          opening: closing - net,
+          ...Object.fromEntries(
+            MOVEMENT_BUCKETS.map((b) => [b.key, moves[b.key]]),
+          ),
+          closing,
+        } as Record<string, string | number> & {
+          opening: number;
+          closing: number;
+        };
+      })
+      // Lines with stock either side of the period, or that moved in it.
+      .filter(
+        (r) =>
+          r.opening !== 0 ||
+          r.closing !== 0 ||
+          MOVEMENT_BUCKETS.some((b) => r[b.key] !== 0),
+      );
+
+    const total = (field: string) =>
+      rows.reduce((t, r) => t + Number(r[field] ?? 0), 0);
+    // Other is for movement types added later: shown only once one is.
+    const buckets = MOVEMENT_BUCKETS.filter(
+      (b) => b.key !== 'other' || total('other') !== 0,
+    );
 
     return {
       columns: [
         { field: 'item', title: 'Item' },
         { field: 'sku', title: 'SKU' },
-        { field: 'moves', title: 'Movements', align: 'right' },
-        { field: 'inQty', title: 'In', align: 'right' },
-        { field: 'outQty', title: 'Out', align: 'right' },
-        { field: 'net', title: 'Net change', align: 'right' },
+        { field: 'location', title: 'Location' },
+        { field: 'opening', title: 'Opening', align: 'right' },
+        ...buckets.map((b) => ({
+          field: b.key,
+          title: b.title,
+          align: 'right' as const,
+        })),
+        { field: 'closing', title: 'Closing', align: 'right' },
       ],
-      rows: mapped,
-      totals: {
-        item: 'Total',
-        sku: '',
-        moves: mapped.reduce((s, r) => s + r.moves, 0),
-        inQty: mapped.reduce((s, r) => s + r.inQty, 0),
-        outQty: mapped.reduce((s, r) => s + r.outQty, 0),
-        net: mapped.reduce((s, r) => s + r.net, 0),
-      },
+      rows,
+      totals: rows.length
+        ? {
+            item: 'Total',
+            sku: '',
+            location: '',
+            opening: total('opening'),
+            ...Object.fromEntries(buckets.map((b) => [b.key, total(b.key)])),
+            closing: total('closing'),
+          }
+        : null,
       period: q.from && q.to ? { from: q.from, to: q.to } : null,
-      emptyMessage: 'No stock moved in this period.',
+      emptyMessage: 'Nothing was in stock or moved in this period.',
+      note: rows.length
+        ? 'Each line adds up: opening plus the changes gives closing. Sales, transfers out and stock removed are minus figures.' +
+          (q.locationId
+            ? ''
+            : ' Across all locations, transfers out less transfers in is stock in transit, or written off on the way.')
+        : undefined,
     };
   }
 
   /**
-   * Stock transfers between locations, one row per item moved, so the
-   * report says what went where rather than only that a transfer happened.
-   * A transfer saved with no items still gets a row, so it isn't hidden.
+   * Stock on the road between locations, one row per transfer line still
+   * open (see loadInTransitLines), longest on the road first. It has left
+   * the sending location and isn't in the receiving one's stock yet.
    */
-  async transferSummaryData(q: ReportQuery): Promise<ReportData> {
-    const clauses = [eq(inventoryTransfers.companyId, q.companyId)];
-    if (q.from)
-      clauses.push(gte(inventoryTransfers.createdAt, new Date(q.from)));
-    if (q.to) clauses.push(lte(inventoryTransfers.createdAt, new Date(q.to)));
+  async stockInTransitData(q: ReportQuery): Promise<ReportData> {
+    const lines = await loadInTransitLines(this.drizzle, q);
+    const now = new Date();
+    const zone = safeZone(q.timezone);
+    const date = (d: Date | null) =>
+      d ? d.toLocaleDateString('en-CA', { timeZone: zone }) : '';
 
-    const from = alias(inventoryLocations, 'from_location');
-    const to = alias(inventoryLocations, 'to_location');
-
-    const rows = await this.drizzle
-      .select({
-        transferId: inventoryTransfers.id,
-        created: this.day(inventoryTransfers.createdAt, q),
-        reference: inventoryTransfers.reference,
-        fromLocation: from.name,
-        toLocation: to.name,
-        status: inventoryTransfers.status,
-        item: ITEM_LABEL,
-        sku: productVariants.sku,
-        qty: inventoryTransferItems.quantity,
-      })
-      .from(inventoryTransfers)
-      .leftJoin(from, eq(inventoryTransfers.fromLocationId, from.id))
-      .leftJoin(to, eq(inventoryTransfers.toLocationId, to.id))
-      .leftJoin(
-        inventoryTransferItems,
-        eq(inventoryTransferItems.transferId, inventoryTransfers.id),
-      )
-      .leftJoin(
-        productVariants,
-        eq(productVariants.id, inventoryTransferItems.productVariantId),
-      )
-      .leftJoin(products, eq(products.id, productVariants.productId))
-      .where(and(...clauses))
-      .orderBy(
-        desc(inventoryTransfers.createdAt),
-        inventoryTransfers.id,
-        ITEM_LABEL,
-      );
-
-    const mapped = rows.map((r) => ({
-      created: String(r.created ?? ''),
-      reference: r.reference || shortId(r.transferId),
-      fromLocation: r.fromLocation ?? '—',
-      toLocation: r.toLocation ?? '—',
-      item: r.item || '—',
-      sku: r.sku ?? '',
-      qty: Number(r.qty ?? 0),
-      status: humanLabel(r.status),
-    }));
+    let missingCost = 0;
+    const rows = lines.map((l) => {
+      if (l.unitCost == null) missingCost += 1;
+      return {
+        transferId: l.transferId,
+        dispatched: date(l.dispatchedAt),
+        reference: l.reference,
+        fromLocation: l.fromLocation,
+        toLocation: l.toLocation,
+        item: l.item,
+        sku: l.sku || '—',
+        sent: l.sent,
+        received: l.received,
+        damaged: l.damaged,
+        outstanding: l.outstanding,
+        days: daysBetween(l.dispatchedAt, now),
+        value: l.outstanding * l.unitPrice,
+        costValue: l.unitCost == null ? null : l.outstanding * l.unitCost,
+      };
+    });
     const transfers = new Set(rows.map((r) => r.transferId)).size;
+    const sum = (f: 'outstanding' | 'value' | 'costValue') =>
+      rows.reduce((t, r) => t + Number(r[f] ?? 0), 0);
 
     return {
       columns: [
-        { field: 'created', title: 'Date' },
-        { field: 'reference', title: 'Reference' },
+        { field: 'dispatched', title: 'Dispatched' },
+        {
+          field: 'reference',
+          title: 'Transfer',
+          linkTo: { hrefBase: '/inventory/transfers', idField: 'transferId' },
+        },
         { field: 'fromLocation', title: 'From' },
         { field: 'toLocation', title: 'To' },
         { field: 'item', title: 'Item' },
         { field: 'sku', title: 'SKU' },
-        { field: 'qty', title: 'Qty', align: 'right' },
-        { field: 'status', title: 'Status' },
+        { field: 'sent', title: 'Sent', align: 'right' },
+        { field: 'received', title: 'Received', align: 'right' },
+        { field: 'damaged', title: 'Damaged', align: 'right' },
+        { field: 'outstanding', title: 'Outstanding', align: 'right' },
+        { field: 'days', title: 'Days on the road', align: 'right' },
+        { field: 'value', title: 'Retail value', align: 'right', money: true },
+        {
+          field: 'costValue',
+          title: 'Cost value',
+          align: 'right',
+          money: true,
+        },
       ],
-      rows: mapped,
-      totals: mapped.length
+      rows,
+      totals: rows.length
         ? {
-            created: 'Total',
+            dispatched: 'Total',
             reference: `${transfers} ${transfers === 1 ? 'transfer' : 'transfers'}`,
             fromLocation: '',
             toLocation: '',
             item: '',
             sku: '',
-            qty: mapped.reduce((sum, r) => sum + r.qty, 0),
+            sent: '',
+            received: '',
+            damaged: '',
+            outstanding: sum('outstanding'),
+            days: '',
+            value: sum('value'),
+            costValue: sum('costValue'),
+          }
+        : null,
+      period: null,
+      asOf: new Date().toISOString().slice(0, 10),
+      emptyMessage: 'Nothing is in transit.',
+      note: rows.length
+        ? "Outstanding is what was sent and hasn't been received, written off or returned, damaged units waiting for a decision included. It has left the sending location and isn't in anyone's stock on hand." +
+          (missingCost
+            ? ` ${missingCost} line${missingCost === 1 ? ' has' : 's have'} no cost price, so ${missingCost === 1 ? "it isn't" : "they aren't"} in the cost value.`
+            : '')
+        : undefined,
+    };
+  }
+
+  /**
+   * Transfers between locations, one row per line: what was asked for,
+   * sent, received, damaged and settled, how long it took and who sent
+   * and received it. A transfer saved with no items still gets a row, so
+   * it isn't hidden. Dated by when the transfer was created.
+   */
+  async transferSummaryData(q: ReportQuery): Promise<ReportData> {
+    // The day in the report's zone. Transfer times are stored without a
+    // zone, in UTC, so they're read as UTC first.
+    const localDate = (column: string) =>
+      sql.raw(
+        `date((${column} at time zone 'UTC') at time zone '${safeZone(q.timezone)}')`,
+      );
+
+    const result = await this.drizzle.execute<{
+      transfer_id: string;
+      created: string;
+      reference: string;
+      from_location: string | null;
+      to_location: string | null;
+      status: string;
+      item: string | null;
+      sku: string | null;
+      requested: number | null;
+      sent: number | null;
+      received: number | null;
+      damaged: number | null;
+      written_off: number | null;
+      returned: number | null;
+      days: number | null;
+      sent_by: string | null;
+      received_by: string | null;
+    }>(sql`
+      SELECT t.id AS transfer_id,
+             ${localDate('t.created_at')} AS created,
+             coalesce(nullif(t.reference, ''), upper(left(t.id::text, 8))) AS reference,
+             fl.name AS from_location,
+             tl.name AS to_location,
+             t.status,
+             concat_ws(' — ', p.name, nullif(pv.title, '')) AS item,
+             pv.sku,
+             ti.quantity AS requested,
+             ti.quantity_dispatched AS sent,
+             ti.quantity_received AS received,
+             ti.quantity_damaged AS damaged,
+             ti.quantity_written_off AS written_off,
+             ti.quantity_returned AS returned,
+             -- From dispatch to the receipt that settled it, or to now
+             -- while it's open. None for a draft, or a transfer recalled.
+             CASE
+               WHEN t.dispatched_at IS NULL OR t.status = 'cancelled' THEN NULL
+               ELSE floor(extract(epoch FROM (coalesce(t.completed_at, now() at time zone 'UTC') - t.dispatched_at)) / 86400)::int
+             END AS days,
+             nullif(trim(concat_ws(' ', sender.first_name, sender.last_name)), '') AS sent_by,
+             nullif(trim(concat_ws(' ', receiver.first_name, receiver.last_name)), '') AS received_by
+      FROM inventory_transfers t
+      LEFT JOIN inventory_locations fl ON fl.id = t.from_location_id
+      LEFT JOIN inventory_locations tl ON tl.id = t.to_location_id
+      LEFT JOIN inventory_transfer_items ti ON ti.transfer_id = t.id
+      LEFT JOIN product_variants pv ON pv.id = ti.product_variant_id
+      LEFT JOIN products p ON p.id = pv.product_id
+      LEFT JOIN users sender ON sender.id = t.dispatched_by
+      LEFT JOIN users receiver ON receiver.id = t.received_by
+      WHERE t.company_id = ${q.companyId}
+        ${q.from ? sql`AND t.created_at >= (${new Date(q.from).toISOString()}::timestamptz at time zone 'UTC')` : sql``}
+        ${q.to ? sql`AND t.created_at <= (${new Date(q.to).toISOString()}::timestamptz at time zone 'UTC')` : sql``}
+        ${q.storeId ? sql`AND (fl.store_id = ${q.storeId} OR tl.store_id = ${q.storeId})` : sql``}
+        ${q.locationId ? sql`AND (t.from_location_id = ${q.locationId} OR t.to_location_id = ${q.locationId})` : sql``}
+      ORDER BY t.created_at DESC, t.id, p.name, pv.title
+    `);
+
+    const n = (v: number | null) => Number(v ?? 0);
+    const rows = result.rows.map((r) => {
+      const sent = n(r.sent);
+      const outstanding =
+        r.status === 'cancelled'
+          ? 0
+          : sent - n(r.received) - n(r.written_off) - n(r.returned);
+      return {
+        transferId: r.transfer_id,
+        created: String(r.created ?? ''),
+        reference: r.reference,
+        fromLocation: (r.from_location ?? '').trim() || '—',
+        toLocation: (r.to_location ?? '').trim() || '—',
+        status: transferStatusLabel(r.status),
+        item: r.item || '—',
+        sku: r.sku ?? '',
+        requested: n(r.requested),
+        sent,
+        received: n(r.received),
+        damaged: n(r.damaged),
+        writtenOff: n(r.written_off),
+        returned: n(r.returned),
+        outstanding: Math.max(0, outstanding),
+        days: r.days == null ? '' : Number(r.days),
+        sentBy: r.sent_by ?? '',
+        receivedBy: r.received_by ?? '',
+      };
+    });
+    const transfers = new Set(rows.map((r) => r.transferId)).size;
+    const sum = (f: keyof (typeof rows)[number]) =>
+      rows.reduce((t, r) => t + Number(r[f] || 0), 0);
+    const qty = [
+      ['requested', 'Requested'],
+      ['sent', 'Sent'],
+      ['received', 'Received'],
+      ['damaged', 'Damaged'],
+      ['writtenOff', 'Written off'],
+      ['returned', 'Returned'],
+      ['outstanding', 'Outstanding'],
+    ] as const;
+
+    return {
+      columns: [
+        { field: 'created', title: 'Date' },
+        {
+          field: 'reference',
+          title: 'Transfer',
+          linkTo: { hrefBase: '/inventory/transfers', idField: 'transferId' },
+        },
+        { field: 'fromLocation', title: 'From' },
+        { field: 'toLocation', title: 'To' },
+        { field: 'status', title: 'Status' },
+        { field: 'item', title: 'Item' },
+        { field: 'sku', title: 'SKU' },
+        ...qty.map(([field, title]) => ({
+          field,
+          title,
+          align: 'right' as const,
+        })),
+        { field: 'days', title: 'Days in transit', align: 'right' },
+        { field: 'sentBy', title: 'Sent by' },
+        { field: 'receivedBy', title: 'Received by' },
+      ],
+      rows,
+      totals: rows.length
+        ? {
+            created: 'Total',
+            reference: `${transfers} ${transfers === 1 ? 'transfer' : 'transfers'}`,
+            fromLocation: '',
+            toLocation: '',
             status: '',
+            item: '',
+            sku: '',
+            ...Object.fromEntries(qty.map(([field]) => [field, sum(field)])),
+            days: '',
+            sentBy: '',
+            receivedBy: '',
           }
         : null,
       period: q.from && q.to ? { from: q.from, to: q.to } : null,
       emptyMessage: 'No transfers were created in this period.',
+      note: rows.length
+        ? "Outstanding is sent but not yet received, written off or returned. Days in transit run from dispatch to the receipt that settled it, or to today while it's open."
+        : undefined,
     };
   }
 

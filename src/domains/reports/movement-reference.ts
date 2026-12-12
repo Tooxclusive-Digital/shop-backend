@@ -3,10 +3,12 @@ import {
   inventoryMovements,
   inventoryTransfers,
   orders,
+  stockCounts,
 } from 'src/infrastructure/drizzle/schema';
 
 /**
- * The order number or transfer reference a stock movement belongs to.
+ * The order number, transfer or stock count reference a stock movement
+ * belongs to.
  *
  * A movement stores only a type and an id (`ref_type`, `ref_id`), so a
  * report printing those shows "order", not which one. This names the
@@ -18,6 +20,8 @@ export const MOVEMENT_REFERENCE = sql<string | null>`case
   when ${inventoryMovements.refType} = 'transfer' then
     (select coalesce(${inventoryTransfers.reference}, upper(left(${inventoryTransfers.id}::text, 8)))
        from ${inventoryTransfers} where ${inventoryTransfers.id} = ${inventoryMovements.refId})
+  when ${inventoryMovements.refType} = 'stock_count' then
+    (select ${stockCounts.reference} from ${stockCounts} where ${stockCounts.id} = ${inventoryMovements.refId})
 end`;
 
 /**

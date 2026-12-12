@@ -5,6 +5,7 @@ import { ProductsReportService } from './products-report.service';
 import { FinanceReportService } from './finance-report.service';
 import { OperationsReportService } from './operations-report.service';
 import { DeliveryReportService } from './delivery-report.service';
+import { StockPlanningReportService } from './stock-planning-report.service';
 import type { ReportData, ReportQuery } from '../report-data.types';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
@@ -50,6 +51,7 @@ export class ReportRunnerService {
     private readonly finance: FinanceReportService,
     private readonly operations: OperationsReportService,
     private readonly deliveries: DeliveryReportService,
+    private readonly planning: StockPlanningReportService,
     private readonly aws: AwsService,
     @Inject(DRIZZLE) private readonly drizzle: db,
   ) {}
@@ -243,6 +245,12 @@ export class ReportRunnerService {
         return this.operations.stockInTransitData(q);
       case 'transfer_summary':
         return this.operations.transferSummaryData(q);
+      case 'stock_cover':
+        return this.planning.stockCoverData(q);
+      case 'stock_rebalance':
+        return this.planning.stockRebalanceData(q);
+      case 'stock_count_variance':
+        return this.planning.stockCountVarianceData(q);
       case 'stock_losses':
         return this.operations.stockLossesData(q);
       case 'oversold_stock':
@@ -382,8 +390,9 @@ export class ReportRunnerService {
         );
 
       // Stock Movement Summary, Stock in Transit, Transfer Summary, Stock
-      // Losses, Oversold Stock and the delivery reports export from their
-      // on-screen data (default below), so the file is the table.
+      // Losses, Oversold Stock, the stock planning and count reports and
+      // the delivery reports export from their on-screen data (default
+      // below), so the file is the table.
 
       case 'dispatch_summary':
         return ReportRunnerService.url(

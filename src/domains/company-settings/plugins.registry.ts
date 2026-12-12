@@ -1,7 +1,10 @@
 import { and, eq, gt, inArray, isNotNull, or, sql, isNull } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from 'src/infrastructure/drizzle/schema';
-import { isLegacyApp } from 'src/infrastructure/app-version/app-version';
+import {
+  appVersionAtLeast,
+  isBrowser,
+} from 'src/infrastructure/app-version/app-version';
 
 /**
  * Features a merchant opts into, rather than ones we assume.
@@ -353,11 +356,13 @@ export function isPluginKey(value: string): value is PluginKey {
 }
 
 /**
- * The plugins the mobile app can show. Its Plugins screen looks each one
- * up in its own list (app/features/settings/plugins/config/plugin-display.ts)
- * and crashes on a key it doesn't know, so an app already in the stores
- * must never be sent a newer one. Follow-ups is web-only for now. Add a
- * key here once an app release supports it.
+ * The plugins every version of the mobile app can show. 1.1.1's Plugins
+ * screen looks each one up in its own list
+ * (app/features/settings/plugins/config/plugin-display.ts) and crashes on
+ * a key it doesn't know. 2.0.x skips unknown keys on that screen, but
+ * still counts every plugin that's off for the badge on its Plugins row,
+ * so a plugin it can't list makes the badge promise something that isn't
+ * there.
  */
 const MOBILE_APP_PLUGIN_KEYS: ReadonlySet<PluginKey> = new Set([
   'barcodes',
@@ -371,15 +376,43 @@ const MOBILE_APP_PLUGIN_KEYS: ReadonlySet<PluginKey> = new Set([
 ]);
 
 /**
- * The plugins to list for a request. The admin, and the Expo app from
- * 2.0.0 (which skips keys it doesn't know), get every one. An app that
- * doesn't send its version (1.1.1, see isLegacyApp) gets only what it can
- * show.
+ * The first app version (X-App-Version) that can show each newer plugin.
+ * A plugin in neither list never reaches the app: Follow-ups, Reviews and
+ * Bought by are web-only for now, and so is any plugin added later until
+ * an app release supports it. Then put that release's version here, e.g.
+ * `reviews: '2.1.0'`.
+ */
+const APP_PLUGIN_FROM: Partial<Record<PluginKey, string>> = {};
+
+/** Whether the client asking can show this plugin. The admin shows all. */
+export function clientCanShowPlugin(
+  key: PluginKey,
+  userAgent: string | undefined,
+): boolean {
+  if (isBrowser(userAgent) || MOBILE_APP_PLUGIN_KEYS.has(key)) return true;
+  const from = APP_PLUGIN_FROM[key];
+  return !!from && appVersionAtLeast(from);
+}
+
+/**
+ * The plugins to list for a request: every one for the admin, and for the
+ * app only the ones its version can show (clientCanShowPlugin).
  */
 export function pluginsForClient<T extends { key: PluginKey }>(
   rows: T[],
   userAgent: string | undefined,
 ): T[] {
-  if (!isLegacyApp(userAgent)) return rows;
-  return rows.filter((row) => MOBILE_APP_PLUGIN_KEYS.has(row.key));
+  return rows.filter((row) => clientCanShowPlugin(row.key, userAgent));
+}
+
+/** The same for the sidebar's on/off map (GET /nav). */
+export function pluginMapForClient(
+  plugins: Record<PluginKey, boolean>,
+  userAgent: string | undefined,
+): Partial<Record<PluginKey, boolean>> {
+  return Object.fromEntries(
+    Object.entries(plugins).filter(([key]) =>
+      clientCanShowPlugin(key as PluginKey, userAgent),
+    ),
+  );
 }

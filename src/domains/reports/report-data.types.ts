@@ -25,7 +25,16 @@ export type ReportColumn = {
    * empty render as plain text, which matters because not every invoice
    * has a customer to link to.
    */
-  linkTo?: { hrefBase: string; idField: string };
+  linkTo?: {
+    hrefBase: string;
+    idField: string;
+    /**
+     * A row field holding the whole link, for one that isn't a record's
+     * page (a new transfer with its items filled in). Used in place of
+     * hrefBase/idField when set; older clients fall back to those.
+     */
+    hrefField?: string;
+  };
 };
 
 export type ReportRow = Record<string, string | number | null>;

@@ -9,6 +9,8 @@ import { InventoryStockService } from './services/inventory-stock.service';
 import { TransferStoreMatchingService } from './services/transfer-store-matching.service';
 import { InventoryTransfersService } from './services/inventory-transfers.service';
 import { InventoryLedgerService } from './services/inventory-ledger.service';
+import { StockCountsService } from './services/stock-counts.service';
+import { StockPlanningService } from './services/stock-planning.service';
 import { InventoryAvailabilityService } from './services/inventory-availability.service';
 import { InventoryReportService } from 'src/domains/reports/services/inventory-report.service';
 import { InventoryReservationExpiryCronService } from './services/inventory-reservation-expiry.cron.service';
@@ -24,6 +26,8 @@ import { InventoryReservationExpiryCronService } from './services/inventory-rese
     InventoryAvailabilityService,
     InventoryReportService,
     InventoryReservationExpiryCronService,
+    StockCountsService,
+    StockPlanningService,
   ],
   exports: [
     InventoryStockService,
@@ -32,6 +36,8 @@ import { InventoryReservationExpiryCronService } from './services/inventory-rese
     InventoryLedgerService,
     InventoryAvailabilityService,
     InventoryReportService,
+    StockCountsService,
+    StockPlanningService,
   ], // for checkout / orders later
 })
 export class InventoryModule {}

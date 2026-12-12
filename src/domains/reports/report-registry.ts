@@ -51,6 +51,13 @@ export type ReportDefinition = {
   basis?: string;
 
   /**
+   * The date range a period report opens on, when this month isn't the
+   * right default: a sales rate wants a full 30 days, not the 3 days
+   * since the 1st.
+   */
+  defaultPreset?: '30d';
+
+  /**
    * False while a report is defined but not yet implemented.
    *
    * The registry doubles as the roadmap, so entries land here before the
@@ -328,6 +335,38 @@ export const REPORT_REGISTRY: readonly ReportDefinition[] = [
     title: 'Transfer Summary',
     description:
       'Each transfer line: asked for, sent, received, damaged and settled, and how long it took.',
+    group: 'inventory',
+    kind: 'period',
+    filters: ['locationId'],
+  },
+  {
+    key: 'stock_cover',
+    basis: 'Sales in the Period',
+    title: 'Days of Cover',
+    description:
+      'How long each item lasts at each location at the rate it sells, and what to move in or buy to last as long again.',
+    group: 'inventory',
+    kind: 'period',
+    filters: ['locationId'],
+    defaultPreset: '30d',
+  },
+  {
+    key: 'stock_rebalance',
+    basis: 'Sales in the Period',
+    title: 'Rebalance Suggestions',
+    description:
+      'Stock to move from locations with spare to those running short, before buying more. Start each transfer from here.',
+    group: 'inventory',
+    kind: 'period',
+    filters: ['locationId'],
+    defaultPreset: '30d',
+  },
+  {
+    key: 'stock_count_variance',
+    basis: 'Count Applied Date',
+    title: 'Stock Count Variance',
+    description:
+      'Each counted item against what the system had, and what the differences cost.',
     group: 'inventory',
     kind: 'period',
     filters: ['locationId'],

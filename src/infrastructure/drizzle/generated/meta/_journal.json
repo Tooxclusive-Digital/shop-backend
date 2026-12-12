@@ -1359,6 +1359,13 @@
       "when": 1796665778221,
       "tag": "0193_credit_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 194,
+      "version": "7",
+      "when": 1797085537728,
+      "tag": "0194_stock_counts",
+      "breakpoints": true
     }
   ]
 }

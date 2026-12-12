@@ -68,7 +68,11 @@ export function rawReport(
       ...(c.money ? { money: true } : {}),
       ...(c.linkTo
         ? {
-            linkTo: { hrefBase: c.linkTo.hrefBase, idField: c.linkTo.idField },
+            linkTo: {
+              hrefBase: c.linkTo.hrefBase,
+              idField: c.linkTo.idField,
+              ...(c.linkTo.hrefField ? { hrefField: c.linkTo.hrefField } : {}),
+            },
           }
         : {}),
     })),

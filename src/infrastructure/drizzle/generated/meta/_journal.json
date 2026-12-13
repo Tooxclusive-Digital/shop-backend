@@ -1373,6 +1373,13 @@
       "when": 1797091587431,
       "tag": "0195_verified_reviews",
       "breakpoints": true
+    },
+    {
+      "idx": 196,
+      "version": "7",
+      "when": 1797199164479,
+      "tag": "0196_delivery_tracking",
+      "breakpoints": true
     }
   ]
 }

@@ -121,6 +121,7 @@ export * from './schema/commerce/orders/inventory-reservations.schema';
 export * from './schema/commerce/orders/order-events.schema';
 export * from './schema/commerce/orders/order-dispatch.schema';
 export * from './schema/commerce/orders/order-deliveries.schema';
+export * from './schema/commerce/orders/delivery-events.schema';
 export * from './schema/commerce/orders/refunds.schema';
 export * from './schema/commerce/orders/refund-items.schema';
 export * from './schema/commerce/orders/returns.schema';

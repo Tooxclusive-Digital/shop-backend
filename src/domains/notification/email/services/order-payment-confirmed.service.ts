@@ -14,6 +14,11 @@ import { SendOrderPaymentConfirmedEmailInput } from '../../input/order-payment-c
 import { EmailSenderService, sendAsStore } from './email-sender.service';
 import { EmailBrandingService } from './email-branding.service';
 import { describeBundlePicks } from 'src/domains/catalog/utils/bundle-selections';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
+import {
+  ensureTrackingCode,
+  formatTrackingCode,
+} from 'src/domains/commerce/deliveries/tracking/tracking-code';
 
 /**
  * Whether the customer already has the goods. The goods have gone on a
@@ -44,6 +49,7 @@ export class OrderPaymentConfirmedNotificationService {
     private readonly stores: StoresService,
     private readonly branding: EmailBrandingService,
     private readonly sender: EmailSenderService,
+    private readonly settings: CompanySettingsService,
   ) {}
 
   async sendOrderPaymentConfirmedEmail(
@@ -57,10 +63,9 @@ export class OrderPaymentConfirmedNotificationService {
       const storeUrl = input.storeId
         ? await this.stores.getPrimaryStoreUrl(input.companyId, input.storeId)
         : { url: null };
-      const orderUrl = storeUrl.url
-        ? `${storeUrl.url.replace(/\/+$/, '')}/order/${input.orderId}`
-        : null;
-      const [brand, receipt, replyTo, from] = await Promise.all([
+      const base = storeUrl.url ? storeUrl.url.replace(/\/+$/, '') : null;
+      const orderUrl = base ? `${base}/order/${input.orderId}` : null;
+      const [brand, receipt, replyTo, from, tracking] = await Promise.all([
         this.branding.forStore(input.storeId, input.storeName),
         this.receiptLines(input.companyId, input.orderId),
         this.branding.replyToFor(input.storeId),
@@ -70,6 +75,7 @@ export class OrderPaymentConfirmedNotificationService {
           'hello',
           input.storeName,
         ),
+        this.tracking(input.companyId, input.storeId, input.orderId, base),
       ]);
 
       await sendAsStore(this.resend.client, from, {
@@ -91,6 +97,7 @@ export class OrderPaymentConfirmedNotificationService {
           ...receipt,
           orderUrl,
           receiptPdfUrl: input.receiptPdfUrl,
+          ...tracking,
         }),
         attachments: input.receiptPdfUrl
           ? [
@@ -104,6 +111,49 @@ export class OrderPaymentConfirmedNotificationService {
     } catch (error: any) {
       console.error('Failed to send order payment confirmed email:', error);
       throw error;
+    }
+  }
+
+  /**
+   * A delivery order's tracking number and Track page
+   * (docs/deliveries/tracking.md), at stores with the Deliveries plugin
+   * on. Nothing otherwise, and nothing if it can't be made: the payment
+   * email still goes.
+   */
+  private async tracking(
+    companyId: string,
+    storeId: string | null | undefined,
+    orderId: string,
+    base: string | null,
+  ): Promise<{ trackingCode?: string; trackUrl?: string | null }> {
+    try {
+      if (!storeId) return {};
+      const [order] = await this.db
+        .select({ method: orders.deliveryMethodType })
+        .from(orders)
+        .where(and(eq(orders.id, orderId), eq(orders.companyId, companyId)))
+        .limit(1)
+        .execute();
+      if (order?.method !== 'shipping') return {};
+      if (
+        !(await this.settings.pluginUsableAtStore(
+          companyId,
+          'deliveries',
+          storeId,
+        ))
+      ) {
+        return {};
+      }
+      const code = await ensureTrackingCode(this.db, companyId, orderId);
+      if (!code) return {};
+      const shown = formatTrackingCode(code);
+      return {
+        trackingCode: shown,
+        trackUrl: base ? `${base}/track/${shown}` : null,
+      };
+    } catch (error: any) {
+      console.error('Could not add the tracking number:', error?.message);
+      return {};
     }
   }
 

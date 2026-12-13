@@ -16,6 +16,7 @@ import { PlanGuard } from '../../common/guards/plan.guard';
 import { RequirePlanFeature } from '../../common/decorator/require-plan-feature.decorator';
 import { CurrentUser } from '../../common/decorator/current-user.decorator';
 import { DeliveriesService } from 'src/domains/commerce/deliveries/deliveries.service';
+import { courierChoice } from 'src/domains/commerce/deliveries/tracking/couriers';
 import {
   AssignDeliveryDto,
   CancelDeliveryDto,
@@ -59,6 +60,13 @@ export class DeliveriesController extends BaseController {
     @Param('orderId', ParseUUIDPipe) orderId: string,
   ) {
     return this.deliveries.getForOrder(user, orderId);
+  }
+
+  /** Couriers to offer, with names typed under Other before. */
+  @Get('couriers')
+  @SetMetadata('permissions', ['deliveries.manage'])
+  couriers(@CurrentUser() user: User) {
+    return this.deliveries.couriersFor(user.companyId);
   }
 
   @Post('order/:orderId/start')
@@ -107,6 +115,7 @@ export class DeliveriesController extends BaseController {
     return this.deliveries.goOut(user, id, {
       riderId: dto.riderId ?? null,
       riderName: dto.riderName ?? null,
+      courier: courierChoice(dto),
     });
   }
 
@@ -183,6 +192,7 @@ export class DeliveriesController extends BaseController {
       id,
       dto.riderId ?? null,
       dto.riderName ?? null,
+      courierChoice(dto),
     );
   }
 

@@ -24,6 +24,7 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   checkouts,
   customers,
+  deliveryEvents,
   inventoryLocations,
   orderCustomItems,
   orderDeliveries,
@@ -37,6 +38,8 @@ import {
   users,
   type DeliveryFailedReason,
   type DeliveryStatus,
+  type DeliveryStep,
+  type DeliveryStepSource,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
@@ -62,6 +65,11 @@ import {
   isOpen,
   whoTakesIt,
 } from './delivery-rules';
+import { courierLabel, type CourierChoice } from './tracking/couriers';
+import {
+  ensureTrackingCode,
+  formatTrackingCode,
+} from './tracking/tracking-code';
 import {
   deliveryCodeMatches,
   hashDeliveryCode,
@@ -100,6 +108,37 @@ const LOGISTICS_ROLE = 'logistics_officer';
  * a dedicated rider role would join this list.
  */
 const RIDER_ROLES = [LOGISTICS_ROLE];
+
+/** A delivery back with the store's riders: no courier. */
+const NO_COURIER = {
+  carriedBy: 'rider' as const,
+  courier: null,
+  courierName: null,
+  courierRef: null,
+};
+
+/** The courier's fields for a delivery going with one. */
+const withCourier = (c: CourierChoice) => ({
+  carriedBy: 'courier' as const,
+  courier: c.courier,
+  courierName: c.courierName,
+  courierRef: c.courierRef,
+});
+
+/** The courier carrying it, for the admin and the shopper. */
+const courierOf = (d: {
+  carriedBy: string;
+  courier: string | null;
+  courierName: string | null;
+  courierRef: string | null;
+}) =>
+  d.carriedBy === 'courier' && d.courier
+    ? {
+        key: d.courier,
+        name: courierLabel(d.courier, d.courierName),
+        ref: d.courierRef ?? null,
+      }
+    : null;
 
 const nameOf = (u: { firstName?: string | null; lastName?: string | null }) =>
   [u.firstName, u.lastName].filter(Boolean).join(' ').trim() || null;
@@ -196,6 +235,7 @@ export class DeliveriesService {
           : 'Needs delivery: waiting to be packed',
         deliveryId: created.id,
       });
+      if (need.packed) await this.step(created, 'packed', 'system');
       void this.alertNew(created.id, actorId);
       return created;
     }
@@ -249,6 +289,7 @@ export class DeliveriesService {
           locationId: order.locationId ?? null,
           assignedUserId: null,
           riderName: null,
+          ...NO_COURIER,
           claimedAt: null,
           outAt: null,
           codeHash: null,
@@ -264,6 +305,7 @@ export class DeliveriesService {
         message: 'Needs delivery again',
         deliveryId: existing.id,
       });
+      if (need.packed) await this.step(reopened, 'packed', 'system');
       void this.alertNew(existing.id, actorId);
       return reopened;
     }
@@ -300,6 +342,7 @@ export class DeliveriesService {
         message: 'Packed and ready for delivery',
         deliveryId: existing.id,
       });
+      await this.step(updated, 'packed', 'system');
       void this.alertReady(updated, actorId);
     }
     return updated;
@@ -410,6 +453,7 @@ export class DeliveriesService {
         orderNumber: orders.orderNumber,
         orderStatus: orders.status,
         paidAt: orders.paidAt,
+        trackingCode: orders.trackingCode,
         shippingAddress: orders.shippingAddress,
         locationName: inventoryLocations.name,
         riderFirstName: riders.firstName,
@@ -468,6 +512,7 @@ export class DeliveriesService {
           lastName: r.riderLastName,
         }),
         isMine: r.delivery.assignedUserId === actor.id,
+        courier: courierOf(r.delivery),
         failedReason: r.delivery.failedReason ?? null,
         failedCount: r.delivery.failedCount,
         verifiedBy: r.delivery.verifiedBy ?? null,
@@ -552,6 +597,10 @@ export class DeliveriesService {
         lastName: row.riderLastName,
       }),
       isMine,
+      courier: courierOf(d),
+      trackingCode: row.trackingCode
+        ? formatTrackingCode(row.trackingCode)
+        : await this.trackingCodeFor(companyId, d.orderId),
       // How the store confirms deliveries, and whether this one has a
       // code (it went out while the store used codes).
       proof: (row.deliveryProof ?? 'tap') as DeliveryProof,
@@ -729,6 +778,7 @@ export class DeliveriesService {
       .set({
         assignedUserId: null,
         riderName: null,
+        ...NO_COURIER,
         claimedAt: null,
         updatedAt: new Date(),
       })
@@ -771,9 +821,15 @@ export class DeliveriesService {
   async goOut(
     actor: DeliveryActor,
     deliveryId: string,
-    opts: { riderId?: string | null; riderName?: string | null } = {},
+    opts: {
+      riderId?: string | null;
+      riderName?: string | null;
+      /** A courier instead of a rider: run by the office like a named rider. */
+      courier?: CourierChoice | null;
+    } = {},
   ) {
     const d = await this.loadVisible(actor, deliveryId);
+    const courier = opts.courier ?? null;
     if (d.status === 'waiting') {
       throw new BadRequestException(
         'It isn’t packed yet. Go once the warehouse has confirmed it.',
@@ -785,8 +841,8 @@ export class DeliveriesService {
       actorId: actor.id,
       assignedUserId: d.assignedUserId,
       riderName: d.riderName,
-      riderId: opts.riderId,
-      named: opts.riderName,
+      riderId: courier ? null : opts.riderId,
+      named: courier ? courier.label : opts.riderName,
     });
     if (forOther && !manager) {
       throw new ForbiddenException(
@@ -814,7 +870,8 @@ export class DeliveriesService {
     }
 
     const proof = await this.proofFor(d.companyId, d.storeId);
-    const code = proof === 'code' ? newDeliveryCode() : null;
+    // No code with a courier: the office can't get one back from GIG.
+    const code = proof === 'code' && !courier ? newDeliveryCode() : null;
     const sameHolder =
       holder.userId === d.assignedUserId && holder.name === d.riderName;
     const now = new Date();
@@ -824,6 +881,7 @@ export class DeliveriesService {
         status: 'out',
         assignedUserId: holder.userId,
         riderName: holder.name,
+        ...(courier ? withCourier(courier) : NO_COURIER),
         claimedAt: sameHolder ? (d.claimedAt ?? now) : now,
         outAt: now,
         codeHash: code ? hashDeliveryCode(d.id, code) : null,
@@ -849,7 +907,17 @@ export class DeliveriesService {
       ? holder.userId === actor.id
         ? { firstName: actor.firstName, full: nameOf(actor) }
         : { firstName: riderUser?.firstName, full: nameOf(riderUser ?? {}) }
-      : { firstName: holder.name?.split(/\s+/)[0], full: holder.name };
+      : courier
+        ? { firstName: courier.label, full: courier.label }
+        : { firstName: holder.name?.split(/\s+/)[0], full: holder.name };
+
+    await this.step(updated, 'out', forOther ? 'office' : 'rider', {
+      // First name only: the shopper sees it.
+      text: courier ? courier.label : (rider.firstName ?? null),
+      meta: courier
+        ? { courier: courier.courier, courierRef: courier.courierRef }
+        : null,
+    });
 
     let sent: 'sent' | 'no_email' | 'failed' | null = null;
     if (code) {
@@ -858,7 +926,9 @@ export class DeliveriesService {
       void this.sendOutEmail(updated, null, rider).catch(() => undefined);
     }
 
-    const withWho = forOther ? ` with ${rider.full ?? 'a rider'}` : '';
+    const withWho = forOther
+      ? ` with ${rider.full ?? 'a rider'}${courier?.courierRef ? ` (their number ${courier.courierRef})` : ''}`
+      : '';
     await this.event(actor.companyId, d.orderId, 'delivery_out', actor.id, {
       message: !code
         ? `Out for delivery${withWho}`
@@ -1065,7 +1135,8 @@ export class DeliveriesService {
     const proof = await this.proofFor(d.companyId, d.storeId);
     const photoKey = input.photoKey?.trim() || null;
     const receiverName = input.receiverName?.trim().slice(0, 120) || null;
-    if (!photoKey && proof !== 'tap') {
+    // A courier's delivery is confirmed by the office, who has no photo.
+    if (!photoKey && proof !== 'tap' && d.carriedBy !== 'courier') {
       throw new BadRequestException('Add a photo of the delivery.');
     }
     if (photoKey) await this.assertProofPhoto(actor.companyId, d.id, photoKey);
@@ -1125,6 +1196,7 @@ export class DeliveriesService {
         status: 'ready',
         assignedUserId: null,
         riderName: null,
+        ...NO_COURIER,
         claimedAt: null,
         outAt: null,
         codeHash: null,
@@ -1144,6 +1216,13 @@ export class DeliveriesService {
         'This delivery has changed. Refresh and try again.',
       );
     }
+
+    await this.step(
+      updated,
+      'failed',
+      d.assignedUserId === actor.id ? 'rider' : 'office',
+      { at: now, meta: { reason: input.reason } },
+    );
 
     const label = FAILED_REASONS[input.reason as DeliveryFailedReason];
     await this.event(actor.companyId, d.orderId, 'delivery_failed', actor.id, {
@@ -1190,16 +1269,29 @@ export class DeliveriesService {
     deliveryId: string,
     riderId: string | null,
     riderName?: string | null,
+    courier?: CourierChoice | null,
   ) {
     this.assertManager(actor);
     const d = await this.loadVisible(actor, deliveryId);
     if (!isOpen(d.status)) {
       throw new BadRequestException('This delivery is finished.');
     }
-    const named = riderName?.trim().slice(0, 80) || null;
+    const named = courier
+      ? courier.label
+      : riderName?.trim().slice(0, 80) || null;
     const toUser = named ? null : riderId;
-    if (toUser === d.assignedUserId && named === d.riderName) {
+    const sameCourier = courier
+      ? d.carriedBy === 'courier' &&
+        d.courier === courier.courier &&
+        (d.courierRef ?? null) === courier.courierRef
+      : d.carriedBy !== 'courier';
+    if (toUser === d.assignedUserId && named === d.riderName && sameCourier) {
       return this.get(actor, deliveryId);
+    }
+    if (courier && d.status === 'out' && d.codeHash) {
+      throw new BadRequestException(
+        'It went out with a code. Finish it with the rider, or mark it not delivered first.',
+      );
     }
     if (d.status === 'out' && !toUser && !named) {
       throw new BadRequestException(
@@ -1220,6 +1312,7 @@ export class DeliveriesService {
       .set({
         assignedUserId: toUser,
         riderName: named,
+        ...(courier ? withCourier(courier) : NO_COURIER),
         claimedAt: toUser || named ? new Date() : null,
         updatedAt: new Date(),
       })
@@ -1334,9 +1427,133 @@ export class DeliveriesService {
     return this.get(actor, deliveryId);
   }
 
+  /**
+   * The shopper's "I've got it" (docs/deliveries/tracking.md): delivered,
+   * confirmed by the customer. Only while it's out, and not for a
+   * delivery that went out with a code, where the code is the proof. No
+   * delivered email: they've just told us.
+   */
+  async confirmByCustomer(d: typeof orderDeliveries.$inferSelect) {
+    if (d.status !== 'out') {
+      throw new BadRequestException(
+        d.status === 'delivered'
+          ? 'This order has already been delivered.'
+          : 'This order isn’t out for delivery yet.',
+      );
+    }
+    if (d.codeHash) {
+      throw new BadRequestException(
+        'Give the rider your delivery code when your order arrives.',
+      );
+    }
+    const now = new Date();
+    const by = d.riderName
+      ? d.riderName
+      : d.assignedUserId
+        ? nameOf((await this.userName(d.assignedUserId)) ?? {})
+        : null;
+    const result = await this.db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(orderDeliveries)
+        .set({
+          status: 'delivered',
+          deliveredAt: now,
+          deliveredByUserId: null,
+          verifiedBy: 'customer',
+          failedReason: null,
+          updatedAt: now,
+        })
+        .where(this.isAt(d.id, ['out']))
+        .returning()
+        .execute();
+      if (!updated) return null;
+      await tx.insert(orderEvents).values({
+        companyId: d.companyId,
+        orderId: d.orderId,
+        type: 'delivery_delivered',
+        actorUserId: null,
+        message: `Delivered${by ? ` by ${by}` : ''}. Confirmed by the customer`,
+        meta: { deliveryId: d.id, verifiedBy: 'customer' },
+      });
+      return updated;
+    });
+    if (!result) {
+      throw new BadRequestException(
+        'This delivery has changed. Refresh the page.',
+      );
+    }
+    await this.cache.bumpCompanyVersion(d.companyId);
+    await this.step(result, 'delivered', 'customer', { at: now });
+    return result;
+  }
+
+  /**
+   * Couriers to offer when sending a delivery out: the list, then names
+   * typed under Other before, most recent first, so the office doesn't
+   * type them again.
+   */
+  async couriersFor(companyId: string) {
+    const typed = await this.db.execute<{ name: string }>(sql`
+      SELECT text AS name FROM delivery_events
+      WHERE company_id = ${companyId}
+        AND step = 'out'
+        AND meta->>'courier' = 'other'
+        AND coalesce(text, '') <> ''
+      GROUP BY text
+      ORDER BY max(at) DESC
+      LIMIT 10
+    `);
+    return { typed: typed.rows.map((r) => r.name) };
+  }
+
+  /** The order's tracking number, shown 7KQ4-M9XP; made if it has none. */
+  async trackingCodeFor(companyId: string, orderId: string) {
+    const code = await ensureTrackingCode(this.db, companyId, orderId).catch(
+      (err) => {
+        this.logger.warn(`Tracking number not made: ${err?.message ?? err}`);
+        return null;
+      },
+    );
+    return code ? formatTrackingCode(code) : null;
+  }
+
   // ───────────────────────────────────────────────────────────────────
   // Inside
   // ───────────────────────────────────────────────────────────────────
+
+  /**
+   * A step on the shopper's timeline (delivery_events). Never fails the
+   * step itself: the delivery row still has the time, and the timeline
+   * falls back to it (deliveryTimeline).
+   */
+  private async step(
+    d: { id: string; companyId: string },
+    step: DeliveryStep,
+    source: DeliveryStepSource,
+    extra: {
+      at?: Date;
+      text?: string | null;
+      meta?: Record<string, unknown> | null;
+    } = {},
+  ) {
+    await this.db
+      .insert(deliveryEvents)
+      .values({
+        companyId: d.companyId,
+        deliveryId: d.id,
+        step,
+        source,
+        at: extra.at ?? new Date(),
+        text: extra.text ?? null,
+        meta: extra.meta ?? null,
+      })
+      .execute()
+      .catch((err) =>
+        this.logger.warn(
+          `Delivery step ${step} not written: ${err?.message ?? err}`,
+        ),
+      );
+  }
 
   private async markDelivered(
     actor: DeliveryActor,
@@ -1406,6 +1623,12 @@ export class DeliveriesService {
     }
 
     await this.cache.bumpCompanyVersion(actor.companyId);
+    await this.step(
+      result,
+      'delivered',
+      d.assignedUserId === actor.id ? 'rider' : 'office',
+      { at: now },
+    );
 
     void this.sendDeliveredEmail(result).catch((err) =>
       this.logger.warn(`Delivered email failed: ${err?.message ?? err}`),
@@ -1519,7 +1742,7 @@ export class DeliveriesService {
    * switched off at the store. Deliveries already open carry on either
    * way; the plugin can't be turned off while any are open.
    */
-  private async deliversAt(companyId: string, storeId: string) {
+  async deliversAt(companyId: string, storeId: string) {
     if (!(await this.planAllows(companyId))) return false;
     return this.settings.isPluginOnForStore(companyId, 'deliveries', storeId);
   }
@@ -1588,7 +1811,7 @@ export class DeliveriesService {
   }
 
   /** What's in the parcel: photo, name, quantity. No prices. */
-  private async itemsOf(companyId: string, orderId: string) {
+  async itemsOf(companyId: string, orderId: string) {
     const [lines, custom] = await Promise.all([
       this.db
         .select({
@@ -1808,12 +2031,15 @@ export class DeliveriesService {
   }
 
   private async orderUrl(companyId: string, storeId: string, orderId: string) {
+    const base = await this.storeBase(companyId, storeId);
+    return base ? `${base}/order/${orderId}` : null;
+  }
+
+  private async storeBase(companyId: string, storeId: string) {
     const store = await this.stores
       .getPrimaryStoreUrl(companyId, storeId)
       .catch(() => ({ url: null as string | null }));
-    return store.url
-      ? `${store.url.replace(/\/+$/, '')}/order/${orderId}`
-      : null;
+    return store.url ? store.url.replace(/\/+$/, '') : null;
   }
 
   /**
@@ -1828,10 +2054,13 @@ export class DeliveriesService {
     try {
       const c = await this.customerContact(d.companyId, d.orderId);
       if (!c?.email) return 'no_email';
-      const [items, orderUrl] = await Promise.all([
+      const [items, base, trackingCode] = await Promise.all([
         this.itemsOf(d.companyId, d.orderId),
-        this.orderUrl(d.companyId, c.storeId, d.orderId),
+        this.storeBase(d.companyId, c.storeId),
+        this.trackingCodeFor(d.companyId, d.orderId),
       ]);
+      const orderUrl = base ? `${base}/order/${d.orderId}` : null;
+      const courier = courierOf(d);
       await this.emails.sendOutForDelivery(
         { companyId: d.companyId, storeId: c.storeId, toEmail: c.email },
         {
@@ -1848,6 +2077,12 @@ export class DeliveriesService {
             imageUrl: i.imageUrl,
           })),
           orderUrl,
+          trackingCode,
+          trackUrl:
+            base && trackingCode ? `${base}/track/${trackingCode}` : null,
+          courier: courier?.name
+            ? { name: courier.name, ref: courier.ref }
+            : null,
         },
       );
       if (code) {

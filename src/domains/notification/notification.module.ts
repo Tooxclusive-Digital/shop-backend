@@ -1,3 +1,4 @@
+import { CompanySettingsModule } from 'src/domains/company-settings/company-settings.module';
 import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { StoresModule } from 'src/domains/commerce/stores/stores.module';
@@ -108,6 +109,8 @@ const preferenceServices = [NotificationPreferencesService];
     }),
     StoresModule,
     StorefrontConfigModule,
+    // The payment email checks the Deliveries plugin for a tracking number.
+    CompanySettingsModule,
   ],
   providers: [
     ...emailServices,

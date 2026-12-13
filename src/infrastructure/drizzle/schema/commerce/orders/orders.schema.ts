@@ -27,6 +27,12 @@ export const orders = pgTable(
   {
     id: uuid('id').primaryKey().$defaultFn(defaultId),
     orderNumber: varchar('order_number', { length: 32 }).notNull(),
+    // The shopper's tracking number for a delivery order: 8 random
+    // characters, stored without the dash (shown 7KQ4-M9XP). Made the first
+    // time anything needs it (ensureTrackingCode), never at checkout, so
+    // most orders don't have one. Unlike the order number it can't be
+    // guessed, so it opens the store's Track page.
+    trackingCode: varchar('tracking_code', { length: 16 }),
 
     companyId: uuid('company_id')
       .notNull()
@@ -235,6 +241,8 @@ export const orders = pgTable(
       t.storeId,
       t.fulfilledAt,
     ),
+    // Across every company: a code opens one order, wherever it's typed.
+    uniqueIndex('orders_tracking_code_uq').on(t.trackingCode),
   ],
 );
 

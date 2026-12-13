@@ -5,6 +5,7 @@ import { CompanySettingsModule } from 'src/domains/company-settings/company-sett
 import { StoresModule } from '../stores/stores.module';
 import { DeliveriesService } from './deliveries.service';
 import { DeliveriesListener } from './deliveries.listener';
+import { DeliveryTrackingService } from './delivery-tracking.service';
 
 /** Deliveries by the company's own riders (docs/deliveries/plan.md). */
 @Module({
@@ -14,7 +15,7 @@ import { DeliveriesListener } from './deliveries.listener';
     SubscriptionsModule,
     CompanySettingsModule,
   ],
-  providers: [DeliveriesService, DeliveriesListener],
-  exports: [DeliveriesService],
+  providers: [DeliveriesService, DeliveriesListener, DeliveryTrackingService],
+  exports: [DeliveriesService, DeliveryTrackingService],
 })
 export class DeliveriesModule {}

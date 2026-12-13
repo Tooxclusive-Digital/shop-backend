@@ -34,6 +34,23 @@ export class GoOutDto {
   @IsString()
   @MaxLength(80)
   riderName?: string | null;
+
+  /** A courier instead of a rider (docs/deliveries/tracking.md). */
+  @IsOptional()
+  @IsIn(['gig', 'fez', 'redstar', 'dhl', 'other'])
+  courier?: string | null;
+
+  /** The courier's name, for Other. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  courierName?: string | null;
+
+  /** The courier's own tracking or waybill number, if any. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  courierRef?: string | null;
 }
 
 /** Delivered without a code: a photo if the store asks for one. */
@@ -97,6 +114,23 @@ export class AssignDeliveryDto {
   @IsString()
   @MaxLength(80)
   riderName?: string | null;
+
+  /** A courier instead of a rider (docs/deliveries/tracking.md). */
+  @IsOptional()
+  @IsIn(['gig', 'fez', 'redstar', 'dhl', 'other'])
+  courier?: string | null;
+
+  /** The courier's name, for Other. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  courierName?: string | null;
+
+  /** The courier's own tracking or waybill number, if any. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  courierRef?: string | null;
 }
 
 export class CancelDeliveryDto {

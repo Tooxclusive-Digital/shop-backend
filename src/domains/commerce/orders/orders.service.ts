@@ -18,6 +18,7 @@ import {
   or,
   sql,
 } from 'drizzle-orm';
+import { normalizeTrackingCode } from '../deliveries/tracking/tracking-code';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
@@ -132,6 +133,12 @@ function atLocation(locationId: string | undefined) {
   if (!locationId) return undefined;
   return or(eq(orders.originInventoryLocationId, locationId), isOnlineOrder);
 }
+
+/** A tracking number typed with or without its dash finds the order. */
+const trackingCodeMatch = (search: string) => {
+  const code = normalizeTrackingCode(search);
+  return code ? eq(orders.trackingCode, code) : undefined;
+};
 
 @Injectable()
 export class OrdersService {
@@ -775,6 +782,7 @@ export class OrdersService {
             ilike(orders.orderNumber, `%${q.search}%`),
             ilike(sql`${orders.id}::text`, `%${q.search}%`),
             ilike(sql`${orders.shippingAddress}::text`, `%${q.search}%`),
+            trackingCodeMatch(q.search),
           )
         : undefined,
     );
@@ -824,6 +832,7 @@ export class OrdersService {
             ilike(orders.orderNumber, `%${q.search}%`),
             ilike(sql`${orders.id}::text`, `%${q.search}%`),
             ilike(sql`${orders.shippingAddress}::text`, `%${q.search}%`),
+            trackingCodeMatch(q.search),
           )
         : undefined,
       cursor

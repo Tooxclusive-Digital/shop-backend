@@ -673,6 +673,22 @@ export class CompanySettingsService {
     };
   }
 
+  /**
+   * On at the store and allowed by the plan, for callers outside the
+   * feature's own code (an email deciding whether to show a tracking
+   * number). The feature itself checks its plan its own way.
+   */
+  async pluginUsableAtStore(
+    companyId: string,
+    key: PluginKey,
+    storeId: string | null | undefined,
+  ): Promise<boolean> {
+    if (!(await this.isPluginOnForStore(companyId, key, storeId))) {
+      return false;
+    }
+    return this.planAllowsPlugin(companyId, key);
+  }
+
   async isPluginOnForStore(
     companyId: string,
     key: PluginKey,

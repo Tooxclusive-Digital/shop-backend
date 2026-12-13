@@ -23,6 +23,9 @@ export type DeliveryStatus =
   | 'failed'
   | 'cancelled';
 
+/** Who carries it: the store's own riders, or a courier such as GIG. */
+export type DeliveryCarrier = 'rider' | 'courier';
+
 export type DeliveryFailedReason =
   | 'not_home'
   | 'wrong_address'
@@ -68,8 +71,22 @@ export const orderDeliveries = pgTable(
       onDelete: 'set null',
     }),
     // A rider with no account, named by the office that gave it to them.
-    // Set only while assignedUserId is null.
+    // Set only while assignedUserId is null. For a courier, the courier's
+    // name ("GIG Logistics"), so the office runs it like a named rider.
     riderName: text('rider_name'),
+
+    // A courier rather than one of the store's riders
+    // (docs/deliveries/tracking.md). courier is the key (gig, fez,
+    // redstar, dhl, other), courierName the name typed for Other, and
+    // courierRef the courier's own tracking or waybill number. Cleared,
+    // with the rider, when the delivery goes back in the queue.
+    carriedBy: varchar('carried_by', { length: 16 })
+      .notNull()
+      .default('rider')
+      .$type<DeliveryCarrier>(),
+    courier: varchar('courier', { length: 32 }),
+    courierName: text('courier_name'),
+    courierRef: text('courier_ref'),
     claimedAt: timestamp('claimed_at', { withTimezone: true }),
     outAt: timestamp('out_at', { withTimezone: true }),
     deliveredAt: timestamp('delivered_at', { withTimezone: true }),
@@ -84,8 +101,9 @@ export const orderDeliveries = pgTable(
 
     // code: the customer's code. fallback: no code, a photo and who took
     // it (flagged). photo: the store asks for a photo. tap: Delivered.
+    // customer: the shopper pressed "I've got it".
     verifiedBy: varchar('verified_by', { length: 16 }).$type<
-      'code' | 'fallback' | 'photo' | 'tap'
+      'code' | 'fallback' | 'photo' | 'tap' | 'customer'
     >(),
     receiverName: text('receiver_name'),
     proofPhotoKey: text('proof_photo_key'),

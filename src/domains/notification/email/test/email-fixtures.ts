@@ -377,6 +377,34 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       items: [{ name: 'Silk pillowcase, Ivory', quantity: 2 }],
     }),
 
+  deliveryOutTracked: () =>
+    deliveryOutHtml({
+      orderNumber: 'ORD-000217',
+      storeName: 'Ivory Lane',
+      customerName: 'Adaeze',
+      riderName: 'Kunle',
+      address: '3 Bishop Durosimi-Etti Drive, Lekki, Lagos',
+      brand: STORE,
+      orderUrl: 'https://ivorylane.example/order/1',
+      trackingCode: '7KQ4-M9XP',
+      trackUrl: 'https://ivorylane.example/track/7KQ4-M9XP',
+      items: [{ name: 'Silk pillowcase, Ivory', quantity: 2 }],
+    }),
+
+  deliveryOutCourier: () =>
+    deliveryOutHtml({
+      orderNumber: 'ORD-000218',
+      storeName: 'Ivory Lane',
+      customerName: 'Adaeze',
+      courier: { name: 'GIG Logistics', ref: 'GIG-55012' },
+      address: '14 Aminu Kano Crescent, Wuse 2, Abuja',
+      brand: STORE,
+      orderUrl: 'https://ivorylane.example/order/2',
+      trackingCode: 'HT3P-WQ8D',
+      trackUrl: 'https://ivorylane.example/track/HT3P-WQ8D',
+      items: [{ name: 'Satin bonnet, Black', quantity: 1 }],
+    }),
+
   deliveryDone: () =>
     deliveryDoneHtml({
       orderNumber: 'ORD-000214',
@@ -645,6 +673,25 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       shipping: '2500',
       discount: '0',
       orderTotal: '45000',
+    }),
+
+  orderPaymentConfirmedTracked: () =>
+    orderPaymentConfirmedHtml({
+      orderNumber: 'ORD-000217',
+      amount: 32500,
+      currency: 'NGN',
+      method: 'gateway',
+      paidAt: '2026-12-10T09:05:00.000Z',
+      storeName: 'Ivory Lane',
+      customerName: 'Adaeze',
+      brand: STORE,
+      orderUrl: 'https://ivorylane.example/order/1',
+      trackingCode: '7KQ4-M9XP',
+      trackUrl: 'https://ivorylane.example/track/7KQ4-M9XP',
+      items: [{ name: 'Silk pillowcase, Ivory', quantity: 2, total: '30000' }],
+      shipping: '2500',
+      discount: '0',
+      orderTotal: '32500',
     }),
 
   orderPaymentConfirmedAtTill: () =>

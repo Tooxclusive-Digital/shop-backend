@@ -27,6 +27,10 @@ export interface OrderPaymentConfirmedTemplateData {
   /** When set, a "Download receipt" link is shown alongside the order
    * link — the PDF is also attached directly to this email. */
   receiptPdfUrl?: string | null;
+  /** A delivery order's tracking number, shown 7KQ4-M9XP. */
+  trackingCode?: string | null;
+  /** The store's Track page for it; the number links there. */
+  trackUrl?: string | null;
   /** What was bought, in major units. Shown as a receipt when present. */
   items?: {
     name: string;
@@ -105,6 +109,12 @@ export const orderPaymentConfirmedHtml = (
             value: esc(customerPaymentMethodLabel(d.method)),
           },
           { label: 'Paid on', value: esc(formatDateTime(d.paidAt)) },
+          d.trackingCode && {
+            label: 'Tracking number',
+            value: d.trackUrl
+              ? `<a href="${esc(d.trackUrl)}" target="_blank" style="color:inherit;text-decoration:underline">${esc(d.trackingCode)}</a>`
+              : esc(d.trackingCode),
+          },
         ],
       },
       d.orderUrl && {

@@ -29,6 +29,8 @@ function makeService(opts: {
   planName?: string | null;
   /** Plugins the company has an active add-on for. */
   addons?: string[];
+  /** Whether the plan has what a plugin with a planFeature needs. */
+  planAllows?: boolean;
 }) {
   const setSetting = jest.fn().mockResolvedValue(undefined);
   const service = Object.create(
@@ -57,6 +59,9 @@ function makeService(opts: {
   ).getAddonPlugins = jest
     .fn()
     .mockImplementation(async () => new Set(opts.addons ?? []));
+  (
+    service as unknown as { planAllowsPlugin: () => Promise<boolean> }
+  ).planAllowsPlugin = jest.fn().mockResolvedValue(opts.planAllows ?? true);
 
   // Every registry entry's real count query is replaced — the queries
   // themselves are exercised against the database elsewhere; what is
@@ -223,6 +228,22 @@ describe('plugins', () => {
       expect(PLUGIN_REGISTRY.loyalty.countInUse).not.toHaveBeenCalled();
       expect(loyalty.inUseCount).toBe(0);
       expect(loyalty.inUseReason).toBeNull();
+    });
+
+    it('names the plan a plugin needs, below that plan', async () => {
+      const below = makeService({ planAllows: false });
+      const deliveries = (
+        await below.service.getPluginsWithUsage(COMPANY)
+      ).find((r) => r.key === 'deliveries')!;
+      expect(deliveries.available).toBe(false);
+      expect(deliveries.requiredPlan).toBe('Growth');
+
+      const on = makeService({ planAllows: true });
+      const ok = (await on.service.getPluginsWithUsage(COMPANY)).find(
+        (r) => r.key === 'deliveries',
+      )!;
+      expect(ok.available).toBe(true);
+      expect(ok.requiredPlan).toBeNull();
     });
   });
 

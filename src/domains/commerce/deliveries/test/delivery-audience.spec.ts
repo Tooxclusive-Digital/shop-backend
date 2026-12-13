@@ -23,6 +23,7 @@ describe('DeliveriesService overseers', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any,
     );
     const overseers = (actorId: string | null) =>
       (service as any).overseersAt(company, location, actorId) as Promise<

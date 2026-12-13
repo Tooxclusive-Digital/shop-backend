@@ -47,6 +47,7 @@ import { DeliveryEmailsService } from 'src/domains/notification/email/services/d
 import type { NotificationType } from 'src/domains/notification/input/create-notification.type';
 import { StoresService } from '../stores/stores.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
+import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { planHasFeature } from 'src/domains/subscriptions/plan-features.map';
 import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
 import { describeBundlePicks } from 'src/domains/catalog/utils/bundle-selections';
@@ -133,6 +134,7 @@ export class DeliveriesService {
     private readonly emails: DeliveryEmailsService,
     private readonly stores: StoresService,
     private readonly subscriptions: CompanySubscriptionsService,
+    private readonly settings: CompanySettingsService,
   ) {}
 
   // ───────────────────────────────────────────────────────────────────
@@ -170,7 +172,7 @@ export class DeliveriesService {
 
     if (!existing) {
       if (need.kind !== 'open') return null;
-      if (!(await this.planAllows(companyId))) return null;
+      if (!(await this.deliversAt(companyId, order.storeId))) return null;
       const now = new Date();
       const [created] = await this.db
         .insert(orderDeliveries)
@@ -238,7 +240,7 @@ export class DeliveriesService {
 
     // Called off earlier (say changed to Pickup), now for delivery again.
     if (existing.status === 'cancelled') {
-      if (!(await this.planAllows(companyId))) return existing;
+      if (!(await this.deliversAt(companyId, order.storeId))) return existing;
       const [reopened] = await this.db
         .update(orderDeliveries)
         .set({
@@ -309,6 +311,17 @@ export class DeliveriesService {
    * say so.
    */
   async start(actor: DeliveryActor, orderId: string) {
+    const [order] = await this.db
+      .select({ storeId: orders.storeId })
+      .from(orders)
+      .where(and(eq(orders.companyId, actor.companyId), eq(orders.id, orderId)))
+      .limit(1)
+      .execute();
+    if (order && !(await this.deliversAt(actor.companyId, order.storeId))) {
+      throw new BadRequestException(
+        'Deliveries is off for this store. Turn it on in Plugins › Deliveries.',
+      );
+    }
     const delivery = await this.syncForOrder(
       actor.companyId,
       orderId,
@@ -1498,6 +1511,17 @@ export class DeliveriesService {
     if (!sub || !isSubscriptionUsable(sub)) return false;
     if (sub.status === 'trialing') return true;
     return planHasFeature(sub.plan?.name, 'deliveries');
+  }
+
+  /**
+   * Whether orders at this store open deliveries: the plan has
+   * Deliveries, and the Deliveries plugin is on for the company and not
+   * switched off at the store. Deliveries already open carry on either
+   * way; the plugin can't be turned off while any are open.
+   */
+  private async deliversAt(companyId: string, storeId: string) {
+    if (!(await this.planAllows(companyId))) return false;
+    return this.settings.isPluginOnForStore(companyId, 'deliveries', storeId);
   }
 
   /** The row at one of these statuses, for a guarded update. */

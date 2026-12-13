@@ -5,6 +5,7 @@ import {
   appVersionAtLeast,
   isBrowser,
 } from 'src/infrastructure/app-version/app-version';
+import type { PlanFeatureKey } from 'src/domains/subscriptions/plan-feature-key';
 
 /**
  * Features a merchant opts into, rather than ones we assume.
@@ -34,7 +35,8 @@ export type PluginKey =
   | 'abandoned_carts'
   | 'follow_ups'
   | 'reviews'
-  | 'bought_by';
+  | 'bought_by'
+  | 'deliveries';
 
 export type PluginDefinition = {
   key: PluginKey;
@@ -71,6 +73,17 @@ export type PluginDefinition = {
    * nothing to switch.
    */
   requiresAddon?: boolean;
+  /**
+   * Needs a plan with this feature. Below it the plugin can't be turned
+   * on, and the Plugins page says which plan it needs. The plan alone
+   * doesn't turn it on: the merchant still activates it.
+   *
+   * Checked where the plugin is activated, not in getPlugins: the
+   * feature's own code already checks the plan (DeliveriesService
+   * planAllows), so a company that drops below it keeps its setting and
+   * simply can't use the feature until it's back on the plan.
+   */
+  planFeature?: PlanFeatureKey;
   /** Shown on the Plugins screen. */
   label: string;
   /**
@@ -103,6 +116,15 @@ export type PluginDefinition = {
   countInUse: (
     db: NodePgDatabase<typeof schema>,
     companyId: string,
+  ) => Promise<number>;
+  /**
+   * The same count for one store, for a perStore plugin switched off at a
+   * single store. Without it a store can always be switched off.
+   */
+  countInUseAtStore?: (
+    db: NodePgDatabase<typeof schema>,
+    companyId: string,
+    storeId: string,
   ) => Promise<number>;
   /**
    * Also switched on and off store by store, on the plugin's page: a
@@ -353,6 +375,57 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     countInUse: async () => 0,
   },
 
+  deliveries: {
+    key: 'deliveries',
+    label: 'Deliveries',
+    description:
+      "For stores with their own riders. Each order going to an address becomes a delivery: your Logistics Officers are told when it needs delivering, riders take it out, and they mark it delivered with a tap, a photo or the customer's code. The customer is emailed when it's on its way and when it arrives. Choose the stores that deliver, and how each one's riders confirm a delivery.",
+    // Off for new companies. deliveries-plugin-seed.sql turned it on for
+    // every company that already had a delivery, so no rider lost the page.
+    default: false,
+    perStore: true,
+    planFeature: 'deliveries',
+    // Guarded: a delivery that's waiting, packed or out with a rider has
+    // a rider and a customer expecting it. Finish or cancel those first.
+    inUseReason: (n) =>
+      `${n} ${n === 1 ? 'delivery is' : 'deliveries are'} still open. Mark ${n === 1 ? 'it' : 'them'} delivered or cancel ${n === 1 ? 'it' : 'them'} first.`,
+    countInUse: (db, companyId) =>
+      countRows(
+        db,
+        db
+          .select({ count: sql<number>`count(*)` })
+          .from(schema.orderDeliveries)
+          .where(
+            and(
+              eq(schema.orderDeliveries.companyId, companyId),
+              inArray(schema.orderDeliveries.status, [
+                'waiting',
+                'ready',
+                'out',
+              ]),
+            ),
+          ),
+      ),
+    countInUseAtStore: (db, companyId, storeId) =>
+      countRows(
+        db,
+        db
+          .select({ count: sql<number>`count(*)` })
+          .from(schema.orderDeliveries)
+          .where(
+            and(
+              eq(schema.orderDeliveries.companyId, companyId),
+              eq(schema.orderDeliveries.storeId, storeId),
+              inArray(schema.orderDeliveries.status, [
+                'waiting',
+                'ready',
+                'out',
+              ]),
+            ),
+          ),
+      ),
+  },
+
   blog: {
     key: 'blog',
     label: 'Blog',
@@ -409,8 +482,8 @@ const MOBILE_APP_PLUGIN_KEYS: ReadonlySet<PluginKey> = new Set([
 
 /**
  * The first app version (X-App-Version) that can show each newer plugin.
- * A plugin in neither list never reaches the app: Follow-ups, Reviews and
- * Bought by are web-only for now, and so is any plugin added later until
+ * A plugin in neither list never reaches the app: Follow-ups, Reviews,
+ * Bought by and Deliveries are web-only for now, and so is any plugin added later until
  * an app release supports it. Then put that release's version here, e.g.
  * `reviews: '2.1.0'`.
  */

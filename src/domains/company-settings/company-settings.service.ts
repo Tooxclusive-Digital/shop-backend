@@ -28,6 +28,11 @@ import {
   pluginStoresSettingKey,
   type PluginKey,
 } from './plugins.registry';
+import {
+  FEATURE_MIN_PLAN,
+  planHasFeature,
+} from 'src/domains/subscriptions/plan-features.map';
+import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
 
 /** One store's choices for a perStore plugin, as stored. */
 type PluginStoreEntry = { enabled?: boolean; minimum?: number };
@@ -475,6 +480,37 @@ export class CompanySettingsService {
     return row?.name ?? null;
   }
 
+  /**
+   * Whether the company's plan allows a plugin with a planFeature, the
+   * way PlanGuard decides for a page: a trial has everything, a lapsed
+   * plan nothing. True for a plugin without one.
+   */
+  private async planAllowsPlugin(
+    companyId: string,
+    key: PluginKey,
+  ): Promise<boolean> {
+    const feature = PLUGIN_REGISTRY[key].planFeature;
+    if (!feature) return true;
+    const [sub] = await this.db
+      .select({
+        status: companySubscriptions.status,
+        currentPeriodEnd: companySubscriptions.currentPeriodEnd,
+        trialEndsAt: companySubscriptions.trialEndsAt,
+        planName: subscriptionPlans.name,
+      })
+      .from(companySubscriptions)
+      .innerJoin(
+        subscriptionPlans,
+        eq(companySubscriptions.planId, subscriptionPlans.id),
+      )
+      .where(eq(companySubscriptions.companyId, companyId))
+      .limit(1)
+      .execute();
+    if (!sub || !isSubscriptionUsable(sub)) return false;
+    if (sub.status === 'trialing') return true;
+    return planHasFeature(sub.planName, feature);
+  }
+
   /** One plugin's state — the check enforcement points use. */
   async isPluginEnabled(companyId: string, key: PluginKey): Promise<boolean> {
     // Resolve the plan only for plugins a plan can force on — otherwise
@@ -509,6 +545,7 @@ export class CompanySettingsService {
     return Promise.all(
       PLUGIN_KEYS.map(async (key) => {
         const def = PLUGIN_REGISTRY[key];
+        const planAllows = await this.planAllowsPlugin(companyId, key);
         // Only worth counting for something currently on: a disabled
         // plugin cannot be disabled again, and the count is a query per
         // plugin we would otherwise run on every page load.
@@ -527,7 +564,13 @@ export class CompanySettingsService {
           // A paid add-on the company doesn't have: the screen shows it
           // locked, with who to contact, instead of a working switch.
           requiresAddon: def.requiresAddon === true,
-          available: !def.requiresAddon || addons.has(key),
+          // Below the plan a plugin needs, the screen names the plan
+          // instead of offering Activate.
+          requiredPlan:
+            def.planFeature && !planAllows
+              ? FEATURE_MIN_PLAN[def.planFeature]
+              : null,
+          available: (!def.requiresAddon || addons.has(key)) && planAllows,
         };
       }),
     );
@@ -555,6 +598,15 @@ export class CompanySettingsService {
     ) {
       throw new BadRequestException(
         `${def.label} is a paid add-on. Contact SalesCenta to add it to your account.`,
+      );
+    }
+    if (
+      enabled &&
+      def.planFeature &&
+      !(await this.planAllowsPlugin(companyId, key))
+    ) {
+      throw new BadRequestException(
+        `${def.label} needs the ${FEATURE_MIN_PLAN[def.planFeature]} plan or higher.`,
       );
     }
 
@@ -698,6 +750,14 @@ export class CompanySettingsService {
       .limit(1)
       .execute();
     if (!store) throw new NotFoundException('Store not found');
+
+    const countAtStore = PLUGIN_REGISTRY[key].countInUseAtStore;
+    if (patch.enabled === false && countAtStore) {
+      const inUse = await countAtStore(this.db, companyId, storeId);
+      if (inUse > 0) {
+        throw new ConflictException(PLUGIN_REGISTRY[key].inUseReason(inUse));
+      }
+    }
 
     const change: PluginStoreEntry = {};
     if (patch.enabled !== undefined) change.enabled = patch.enabled;

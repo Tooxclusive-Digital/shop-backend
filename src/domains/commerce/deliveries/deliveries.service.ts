@@ -455,6 +455,7 @@ export class DeliveriesService {
         paidAt: orders.paidAt,
         trackingCode: orders.trackingCode,
         shippingAddress: orders.shippingAddress,
+        customerName: customers.displayName,
         locationName: inventoryLocations.name,
         riderFirstName: riders.firstName,
         riderLastName: riders.lastName,
@@ -465,6 +466,13 @@ export class DeliveriesService {
       })
       .from(orderDeliveries)
       .innerJoin(orders, eq(orders.id, orderDeliveries.orderId))
+      .leftJoin(
+        customers,
+        and(
+          eq(customers.companyId, actor.companyId),
+          eq(customers.id, orders.customerId),
+        ),
+      )
       .leftJoin(
         inventoryLocations,
         eq(inventoryLocations.id, orderDeliveries.locationId),
@@ -490,6 +498,18 @@ export class DeliveriesService {
       .execute()
       .then((r) => r[0]);
 
+    // Deliveries from before tracking numbers get theirs the first time
+    // the list shows them, one at a time (once per order, ever).
+    const codes = new Map<string, string | null>();
+    for (const r of rows) {
+      codes.set(
+        r.delivery.orderId,
+        r.trackingCode
+          ? formatTrackingCode(r.trackingCode)
+          : await this.trackingCodeFor(actor.companyId, r.delivery.orderId),
+      );
+    }
+
     return {
       tab,
       counts: {
@@ -505,6 +525,14 @@ export class DeliveriesService {
         packed: !!r.delivery.packedAt,
         paid: !!r.paidAt,
         area: areaOf(r.shippingAddress),
+        trackingCode: codes.get(r.delivery.orderId) ?? null,
+        customerName:
+          nameOf({
+            firstName: r.shippingAddress?.firstName,
+            lastName: r.shippingAddress?.lastName,
+          }) ??
+          r.customerName ??
+          null,
         itemCount: Number(r.itemCount ?? 0),
         locationName: r.locationName ?? null,
         rider: riderOf(r.delivery, {

@@ -136,6 +136,30 @@ describe('email templates', () => {
     expect(text).not.toMatch(/code/i);
   });
 
+  it('the out-for-delivery email gives the tracking number and links to the Track page', () => {
+    const html = EMAIL_FIXTURES.deliveryOutTracked();
+    const { text } = extractPlainText(html);
+    expect(text).toContain('Tracking number: 7KQ4-M9XP');
+    expect(html).toContain('https://ivorylane.example/track/7KQ4-M9XP');
+    expect(text).toContain('Track your order');
+  });
+
+  it('the courier email names the courier and its number, with no code', () => {
+    const { text } = extractPlainText(EMAIL_FIXTURES.deliveryOutCourier());
+    expect(text).toContain('with GIG Logistics');
+    expect(text).toContain('GIG Logistics number: GIG-55012');
+    expect(text).not.toMatch(/delivery code|Rider:/i);
+  });
+
+  it('the payment email gives a delivery order its tracking number', () => {
+    const html = EMAIL_FIXTURES.orderPaymentConfirmedTracked();
+    const { text } = extractPlainText(html);
+    expect(text).toContain('Tracking number: 7KQ4-M9XP');
+    expect(html).toContain('https://ivorylane.example/track/7KQ4-M9XP');
+    // View your order stays.
+    expect(text).toContain('View your order');
+  });
+
   it('the return received email lists what is coming back', () => {
     const { text } = extractPlainText(EMAIL_FIXTURES.returnReceived());
     expect(text).toContain('Silk pillowcase, Ivory');

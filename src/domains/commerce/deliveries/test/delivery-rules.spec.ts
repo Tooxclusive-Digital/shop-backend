@@ -4,6 +4,8 @@ import {
   areaOf,
   deliveryNeed,
   isFailedReason,
+  mayDeliverFromPacked,
+  proofFromPacked,
   whoTakesIt,
 } from '../delivery-rules';
 
@@ -142,5 +144,40 @@ describe('whoTakesIt', () => {
       forOther: true,
       heldByOther: false,
     });
+  });
+});
+
+describe('delivered without going out', () => {
+  const who = {
+    mine: false,
+    manager: false,
+    takes: false,
+    held: false,
+  };
+
+  it('lets whoever could send it out mark it delivered', () => {
+    expect(mayDeliverFromPacked({ ...who, mine: true, held: true })).toBe(true);
+    expect(mayDeliverFromPacked({ ...who, manager: true, held: true })).toBe(
+      true,
+    );
+    expect(mayDeliverFromPacked({ ...who, takes: true })).toBe(true);
+  });
+
+  it('keeps riders off a delivery someone else has', () => {
+    expect(mayDeliverFromPacked({ ...who, takes: true, held: true })).toBe(
+      false,
+    );
+    expect(mayDeliverFromPacked(who)).toBe(false);
+  });
+
+  it('asks a code store for a photo and who took it, since no code went', () => {
+    expect(proofFromPacked('code', false)).toBe('photo_and_name');
+    expect(proofFromPacked('photo', false)).toBe('photo');
+    expect(proofFromPacked('tap', false)).toBe('tap');
+  });
+
+  it('takes the office’s word for a courier', () => {
+    expect(proofFromPacked('code', true)).toBe('tap');
+    expect(proofFromPacked('photo', true)).toBe('tap');
   });
 });

@@ -9,17 +9,18 @@ export type CreateManualOrderInput = {
   skipDraft?: boolean;
 
   /**
-   * Order source
+   * Order source. createManualOrder saves 'quote' for a quote's order and
+   * otherwise leaves the column's default, 'manual'.
    * - manual   -> created directly in admin
    * - quote    -> converted from quote
    * - pos      -> created from POS flow
    * - checkout -> created from storefront checkout
-   * - booking  -> created lazily from a service appointment's deposit —
-   *               PaymentService.recordOrderPayment/handlePaystackSuccess
-   *               specifically check for this value to allow a deposit as
-   *               a legitimate partial payment (see isBookingOrder there).
+   *
+   * A booking's order is a manual order too (so it keeps Add item); the
+   * payment code finds it by its appointment to allow a deposit as a
+   * legitimate part payment (PaymentService.isBookingOrderInTx).
    */
-  sourceType?: 'manual' | 'quote' | 'pos' | 'checkout' | 'booking';
+  sourceType?: 'manual' | 'quote' | 'pos' | 'checkout';
 
   originInventoryLocationId: string;
   shippingAddress?: Record<string, any> | null;

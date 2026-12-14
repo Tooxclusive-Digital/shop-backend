@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -23,6 +23,7 @@ import {
   orderItems,
   orders,
   orderSeries,
+  payments,
   products,
   productVariants,
   subscriptionPlans,
@@ -3084,6 +3085,26 @@ export class ManualOrdersService {
       if (!['draft', 'pending_payment'].includes(order.status as any)) {
         throw new BadRequestException(
           `Cannot delete order in status "${order.status}"`,
+        );
+      }
+
+      // Money taken (or a transfer waiting to be confirmed) stays with its
+      // order: deleting it would leave the payment belonging to nothing.
+      const [payment] = await tx
+        .select({ id: payments.id })
+        .from(payments)
+        .where(
+          and(
+            eq(payments.companyId, companyId),
+            eq(payments.orderId, order.id),
+            inArray(payments.status, ['succeeded', 'pending']),
+          ),
+        )
+        .limit(1)
+        .execute();
+      if (payment) {
+        throw new BadRequestException(
+          `${order.orderNumber} has a payment on it, so it can't be deleted. Cancel it instead, and refund the customer if you need to.`,
         );
       }
 

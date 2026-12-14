@@ -114,7 +114,6 @@ export class AppointmentOrdersService {
         customerId: appointment.customerId ?? null,
         currency: appointment.currency,
         channel: 'manual',
-        sourceType: 'booking',
         originInventoryLocationId: origin.id,
       },
       actor,

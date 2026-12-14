@@ -59,6 +59,7 @@ import {
 } from '../../invoice/invoicing-enabled';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import {
+  appointments,
   companySubscriptions,
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
@@ -146,6 +147,57 @@ export class PaymentService {
       appliedMinor: p.remainingMinor,
       extraMinor: p.requestedMinor - p.remainingMinor,
     };
+  }
+
+  /**
+   * A booking's order: one an appointment points at. Its deposit is a real
+   * part payment, unlike any other order's (see the transfer and gateway
+   * paths below). Read from the appointment, not orders.source_type:
+   * booking orders are made as manual orders, which keeps Add item on
+   * them in the admin and the app.
+   */
+  private async isBookingOrderInTx(
+    tx: any,
+    companyId: string,
+    orderId: string,
+  ): Promise<boolean> {
+    const [row] = await tx
+      .select({ id: appointments.id })
+      .from(appointments)
+      .where(
+        and(
+          eq(appointments.companyId, companyId),
+          eq(appointments.orderId, orderId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    return !!row;
+  }
+
+  /**
+   * A part payment takes an order out of Draft: money is in, so it's
+   * waiting on the rest (Pending) rather than unfinished. Only a draft
+   * moves; true when it did.
+   */
+  private async partPaidOutOfDraftInTx(
+    tx: any,
+    companyId: string,
+    orderId: string,
+  ): Promise<boolean> {
+    const moved = await tx
+      .update(orders)
+      .set({ status: 'pending_payment', updatedAt: new Date() })
+      .where(
+        and(
+          eq(orders.companyId, companyId),
+          eq(orders.id, orderId),
+          eq(orders.status, 'draft'),
+        ),
+      )
+      .returning({ id: orders.id })
+      .execute();
+    return moved.length > 0;
   }
 
   /** After the payment row exists: spends the credit it was paid with, or
@@ -928,6 +980,11 @@ export class PaymentService {
         ` as any,
         );
         orderStatusAfter = (updated as any)?.rows?.[0]?.status ?? null;
+      } else if (
+        inv.orderId &&
+        (await this.partPaidOutOfDraftInTx(tx, companyId, inv.orderId))
+      ) {
+        orderStatusAfter = 'pending_payment';
       }
 
       if (inv.orderId) {
@@ -1886,7 +1943,7 @@ export class PaymentService {
       // carve-out as finalizeGatewayPaymentForOrder, so a booking paid a
       // deposit by transfer stays open for its balance on the day.
       let isOrderNowFullyPaid = true;
-      if (order.source_type === 'booking') {
+      if (await this.isBookingOrderInTx(tx, companyId, order.id)) {
         const orderTotalMinor =
           Number(order.total_minor ?? 0) ||
           Math.round(Number(order.total ?? 0) * 100);
@@ -1916,12 +1973,20 @@ export class PaymentService {
           .execute();
       }
 
+      const leftDraft =
+        !isOrderNowFullyPaid &&
+        (await this.partPaidOutOfDraftInTx(tx, companyId, order.id));
+
       await tx.insert(orderEvents).values({
         companyId,
         orderId: order.id,
         type: 'payment_recorded',
         fromStatus: order.status ?? null,
-        toStatus: isOrderNowFullyPaid ? 'paid' : (order.status ?? null),
+        toStatus: isOrderNowFullyPaid
+          ? 'paid'
+          : leftDraft
+            ? 'pending_payment'
+            : (order.status ?? null),
         actorUserId: userId ?? null,
         message: `Bank transfer payment confirmed${dto.reference ? ` (ref: ${dto.reference})` : ''}${isOrderNowFullyPaid ? '' : ' — deposit received'}`,
       });
@@ -2106,13 +2171,17 @@ export class PaymentService {
       // amount that was verified as paid must match what this order
       // actually costs, or we silently mark underpaid orders as paid.
       //
-      // Booking orders (orders.sourceType = 'booking') are the one
+      // Booking orders (an appointment's order) are the one
       // exception: a deposit is a legitimate partial gateway payment.
       // Every other order (the vast majority of live traffic) keeps the
       // original exact-match-only behavior completely unchanged — this
       // is a deliberate, narrow carve-out, not a general relaxation.
       const orderTotalMinor = Number(order.total_minor ?? 0);
-      const isBookingOrder = order.source_type === 'booking';
+      const isBookingOrder = await this.isBookingOrderInTx(
+        tx,
+        companyId,
+        orderId,
+      );
 
       if (orderTotalMinor > 0 && !isBookingOrder) {
         if (normalizedAmountMinor !== orderTotalMinor) {
@@ -2297,12 +2366,20 @@ export class PaymentService {
           .execute();
       }
 
+      const leftDraft =
+        !isOrderNowFullyPaid &&
+        (await this.partPaidOutOfDraftInTx(tx, companyId, orderId));
+
       await tx.insert(orderEvents).values({
         companyId,
         orderId,
         type: 'payment_recorded',
         fromStatus: order.status ?? null,
-        toStatus: isOrderNowFullyPaid ? 'paid' : (order.status ?? null),
+        toStatus: isOrderNowFullyPaid
+          ? 'paid'
+          : leftDraft
+            ? 'pending_payment'
+            : (order.status ?? null),
         actorUserId: confirmedByUserId ?? null,
         message: `${humanLabel(provider)} payment confirmed (ref: ${providerRef})${isOrderNowFullyPaid ? ' — order fully paid' : ' — deposit received'}`,
       });
@@ -2874,13 +2951,20 @@ export class PaymentService {
           )
           .catch(() => null);
       }
+      const leftDraft =
+        !fullyPaid &&
+        (await this.partPaidOutOfDraftInTx(tx, companyId, dto.orderId));
 
       await tx.insert(orderEvents).values({
         companyId,
         orderId: dto.orderId,
         type: 'payment_recorded',
         fromStatus: (order as any).status ?? null,
-        toStatus: fullyPaid ? 'paid' : ((order as any).status ?? null),
+        toStatus: fullyPaid
+          ? 'paid'
+          : leftDraft
+            ? 'pending_payment'
+            : ((order as any).status ?? null),
         actorUserId: userId,
         message: `Recorded ${paymentMethodInSentence(dto.method)} payment of ${(requestedMinor / 100).toFixed(2)} ${currency}${fullyPaid ? ' — order fully paid' : ''}${extraMinor > 0 ? ` — ${(extraMinor / 100).toFixed(2)} ${currency} kept as store credit` : ''}`,
       });

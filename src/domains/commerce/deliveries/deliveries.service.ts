@@ -63,6 +63,8 @@ import {
   deliveryNeed,
   isFailedReason,
   isOpen,
+  mayDeliverFromPacked,
+  proofFromPacked,
   whoTakesIt,
 } from './delivery-rules';
 import { courierLabel, type CourierChoice } from './tracking/couriers';
@@ -1147,6 +1149,9 @@ export class DeliveriesService {
    * rider adds one, and who took it if they say. Not flagged: this is
    * what the store chose. A store that has since switched to codes still
    * wants proof, so it needs the photo.
+   *
+   * Also straight from packed, without going out (handed over at the
+   * shop, or "I'm taking it" never tapped): see deliverFromPacked.
    */
   async deliver(
     actor: DeliveryActor,
@@ -1154,6 +1159,7 @@ export class DeliveriesService {
     input: { photoKey?: string | null; receiverName?: string | null },
   ) {
     const d = await this.loadVisible(actor, deliveryId);
+    if (d.status === 'ready') return this.deliverFromPacked(actor, d, input);
     this.assertHoldingOut(actor, d);
     if (d.codeHash) {
       throw new BadRequestException(
@@ -1177,6 +1183,68 @@ export class DeliveriesService {
     );
   }
 
+  /**
+   * Packed and already with the customer, without going out. The same
+   * people who could send it out may; nobody holding it, a rider doing so
+   * takes it. No "on its way" email, only Delivered. At a store using
+   * codes none was sent, so a photo and who took it stand in and a
+   * manager checks it.
+   */
+  private async deliverFromPacked(
+    actor: DeliveryActor,
+    d: typeof orderDeliveries.$inferSelect,
+    input: { photoKey?: string | null; receiverName?: string | null },
+  ) {
+    this.assertMayDeliverFromPacked(actor, d);
+    const proof = proofFromPacked(
+      await this.proofFor(d.companyId, d.storeId),
+      d.carriedBy === 'courier',
+    );
+    const photoKey = input.photoKey?.trim() || null;
+    const receiverName = input.receiverName?.trim().slice(0, 120) || null;
+    if (proof === 'photo_and_name' && (!photoKey || !receiverName)) {
+      throw new BadRequestException(
+        'No code went to the customer, so take a photo and add who took it.',
+      );
+    }
+    if (proof === 'photo' && !photoKey) {
+      throw new BadRequestException('Add a photo of the delivery.');
+    }
+    if (photoKey) await this.assertProofPhoto(actor.companyId, d.id, photoKey);
+    return this.markDelivered(
+      actor,
+      d,
+      proof === 'photo_and_name'
+        ? {
+            verifiedBy: 'fallback',
+            receiverName: receiverName!,
+            photoKey: photoKey!,
+          }
+        : photoKey
+          ? { verifiedBy: 'photo', receiverName, photoKey }
+          : { verifiedBy: 'tap', receiverName },
+      'ready',
+    );
+  }
+
+  private assertMayDeliverFromPacked(
+    actor: DeliveryActor,
+    d: typeof orderDeliveries.$inferSelect,
+  ) {
+    const held = !!d.assignedUserId || !!d.riderName;
+    const allowed = mayDeliverFromPacked({
+      mine: d.assignedUserId === actor.id,
+      manager: can(actor, 'deliveries.manage'),
+      takes: can(actor, 'deliveries.take'),
+      held,
+    });
+    if (!allowed) {
+      throw new ForbiddenException(
+        held ? 'Someone else has this delivery.' : 'This delivery isn’t yours.',
+      );
+    }
+  }
+
   /** Where the proof photo goes: a presigned PUT, private. */
   async proofUploadUrl(
     actor: DeliveryActor,
@@ -1184,7 +1252,8 @@ export class DeliveriesService {
     file: { fileName?: string; contentType?: string },
   ) {
     const d = await this.loadVisible(actor, deliveryId);
-    this.assertHoldingOut(actor, d);
+    if (d.status === 'ready') this.assertMayDeliverFromPacked(actor, d);
+    else this.assertHoldingOut(actor, d);
     const contentType = file.contentType ?? '';
     if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(contentType)) {
       throw new BadRequestException(
@@ -1591,8 +1660,17 @@ export class DeliveriesService {
       | { verifiedBy: 'fallback'; receiverName: string; photoKey: string }
       | { verifiedBy: 'photo'; receiverName: string | null; photoKey: string }
       | { verifiedBy: 'tap'; receiverName: string | null },
+    /** Out, or packed and handed over without going out. */
+    from: 'out' | 'ready' = 'out',
   ) {
     const now = new Date();
+    // Nobody had it: a rider marking it delivered took it, as going out
+    // would have, so it counts as theirs.
+    const claim =
+      from === 'ready' &&
+      !d.assignedUserId &&
+      !d.riderName &&
+      can(actor, 'deliveries.take');
     const receiverName = 'receiverName' in how ? how.receiverName : null;
     // The office confirming for a rider: the history says who rode it.
     const byRider = d.assignedUserId
@@ -1601,7 +1679,7 @@ export class DeliveriesService {
         : nameOf((await this.userName(d.assignedUserId)) ?? {})
       : d.riderName;
     const by = byRider ? ` by ${byRider}` : '';
-    const message =
+    const said =
       how.verifiedBy === 'code'
         ? `Delivered${by}. Customer’s code checked`
         : how.verifiedBy === 'fallback'
@@ -1609,6 +1687,8 @@ export class DeliveriesService {
           : how.verifiedBy === 'photo'
             ? `Delivered${by}. Photo taken${receiverName ? `, received by ${receiverName}` : ''}`
             : `Delivered${by}${receiverName ? `. Received by ${receiverName}` : ''}`;
+    const message =
+      from === 'ready' ? `${said}. Handed over without going out` : said;
     const result = await this.db.transaction(async (tx) => {
       const [updated] = await tx
         .update(orderDeliveries)
@@ -1623,9 +1703,10 @@ export class DeliveriesService {
           // Only a delivery without the code the store asked for.
           flaggedAt: how.verifiedBy === 'fallback' ? now : null,
           failedReason: null,
+          ...(claim ? { assignedUserId: actor.id, claimedAt: now } : {}),
           updatedAt: now,
         })
-        .where(and(this.isAt(d.id, ['out']), this.heldAsRead(d)))
+        .where(and(this.isAt(d.id, [from]), this.heldAsRead(d)))
         .returning()
         .execute();
       if (!updated) return null;
@@ -1654,7 +1735,7 @@ export class DeliveriesService {
     await this.step(
       result,
       'delivered',
-      d.assignedUserId === actor.id ? 'rider' : 'office',
+      result.assignedUserId === actor.id ? 'rider' : 'office',
       { at: now },
     );
 

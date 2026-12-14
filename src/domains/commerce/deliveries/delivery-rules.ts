@@ -122,3 +122,32 @@ export function whoTakesIt(input: {
         : { userId: input.actorId, name: null };
   return { ...holder, forOther: holder.userId !== input.actorId, heldByOther };
 }
+
+/**
+ * Delivered straight from packed, without going out: it was handed over
+ * at the shop, or the rider never tapped "I'm taking it". The same people
+ * who could send it out may: whoever has it, a manager, or anyone who
+ * takes deliveries when nobody has it yet.
+ */
+export function mayDeliverFromPacked(who: {
+  mine: boolean;
+  manager: boolean;
+  takes: boolean;
+  held: boolean;
+}) {
+  return who.mine || who.manager || (who.takes && !who.held);
+}
+
+/**
+ * The proof for a delivery marked delivered without going out. A store
+ * using codes never sent one, so a photo and who took it stand in, and a
+ * manager checks it. Otherwise the store's own tap or photo; a courier's
+ * is confirmed by the office, who has no photo.
+ */
+export function proofFromPacked(
+  proof: 'tap' | 'photo' | 'code',
+  courier: boolean,
+): 'tap' | 'photo' | 'photo_and_name' {
+  if (courier) return 'tap';
+  return proof === 'code' ? 'photo_and_name' : proof;
+}

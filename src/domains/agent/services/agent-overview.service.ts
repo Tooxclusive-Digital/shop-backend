@@ -12,8 +12,8 @@ import {
   stores,
 } from 'src/infrastructure/drizzle/schema';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
-import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
-import { customerPaymentMethodLabel } from 'src/domains/billing/payment/payment-method-label';
+import { PaymentMethodsService } from 'src/domains/finance/payment/services/payment-methods.service';
+import { customerPaymentMethodLabel } from 'src/domains/finance/payment/payment-method-label';
 import { AgentSettingsService } from './agent-settings.service';
 
 const RECENT = 5;

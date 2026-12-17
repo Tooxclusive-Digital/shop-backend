@@ -8,7 +8,7 @@ import {
   storefrontOverrides,
   storefrontThemes,
 } from 'src/infrastructure/drizzle/schema';
-import { receiptStoreCode } from 'src/domains/billing/payment/services/receipt-numbering';
+import { receiptStoreCode } from 'src/domains/finance/payment/services/receipt-numbering';
 
 /**
  * What every new store needs to be usable, however it's created (setup's

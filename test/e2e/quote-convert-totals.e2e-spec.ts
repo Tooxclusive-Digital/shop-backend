@@ -14,7 +14,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from 'src/infrastructure/drizzle/schema';
 import { ManualOrdersService } from 'src/domains/commerce/orders/manual-orders.service';
-import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
+import { InvoiceTotalsService } from 'src/domains/finance/invoice/invoice-totals.service';
 import { quoteLineTaxes } from 'src/domains/commerce/orders/quote-line-taxes';
 import { closePool, getPool } from './harness';
 import { cleanupTenants, E2E_MARKER } from './fixtures';

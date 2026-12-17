@@ -45,7 +45,7 @@ import {
   stores,
   taxes,
 } from 'src/infrastructure/drizzle/schema';
-import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
+import { InvoiceTotalsService } from 'src/domains/finance/invoice/invoice-totals.service';
 
 // Fallback image for default variants that have no image of their own.
 const defaultImages = aliasedTable(productImages, 'default_images');

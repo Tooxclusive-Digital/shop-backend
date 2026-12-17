@@ -10,7 +10,7 @@ import { randomUUID } from 'crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from 'src/infrastructure/drizzle/schema';
-import { resolveInvoiceBankAccount } from 'src/domains/billing/invoice/invoice-bank-account';
+import { resolveInvoiceBankAccount } from 'src/domains/finance/invoice/invoice-bank-account';
 import { closePool, getPool } from './harness';
 import { cleanupTenants, E2E_MARKER } from './fixtures';
 

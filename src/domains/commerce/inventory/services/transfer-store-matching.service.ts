@@ -15,7 +15,7 @@ import {
   stores,
   variantLinks,
 } from 'src/infrastructure/drizzle/schema';
-import { receiptStoreCode } from 'src/domains/billing/payment/services/receipt-numbering';
+import { receiptStoreCode } from 'src/domains/finance/payment/services/receipt-numbering';
 import { trackVariantsAtLocations } from '../stock-rows';
 
 /** How a destination variant was found, as the admin explains it. */

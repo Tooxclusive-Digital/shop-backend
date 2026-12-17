@@ -25,8 +25,8 @@ import { BookingCancelledNotificationService } from 'src/domains/notification/em
 import { DepositReceivedNotificationService } from 'src/domains/notification/email/services/deposit-received.service';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { GoogleCalendarSyncService } from 'src/domains/integration/google-calendar/google-calendar-sync.service';
-import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
-import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
+import { PaymentMethodsService } from 'src/domains/finance/payment/services/payment-methods.service';
+import { PaymentService } from 'src/domains/finance/payment/services/payment.service';
 import { AppointmentOrdersService } from 'src/domains/commerce/orders/appointment-orders.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { BookingRequestReceivedNotificationService } from 'src/domains/notification/email/services/booking-request-received.service';

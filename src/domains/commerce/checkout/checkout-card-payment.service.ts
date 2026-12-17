@@ -20,17 +20,17 @@ import {
 import {
   PaystackService,
   PaystackTransactionNotFoundException,
-} from 'src/domains/billing/payment/services/paystack.service';
-import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
-import { PaystackSubaccountsService } from 'src/domains/billing/payment/services/paystack-subaccounts.service';
+} from 'src/domains/finance/payment/services/paystack.service';
+import { PaymentService } from 'src/domains/finance/payment/services/payment.service';
+import { PaystackSubaccountsService } from 'src/domains/finance/payment/services/paystack-subaccounts.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { OrderPaidAdminNotificationService } from 'src/domains/notification/email/services/order-paid.service';
 import {
   SalescentaSession,
   StripeSalescentaService,
-} from 'src/domains/billing/payment/services/stripe-salescenta.service';
+} from 'src/domains/finance/payment/services/stripe-salescenta.service';
 import { ExchangeRatesService } from 'src/domains/fx/exchange-rates.service';
-import { MerchantWalletService } from 'src/domains/billing/wallet/merchant-wallet.service';
+import { MerchantWalletService } from 'src/domains/finance/wallet/merchant-wallet.service';
 import { CheckoutService, StockShortfall } from './checkout.service';
 import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import { CompleteCheckoutInput } from './input/complete-checkout.type';

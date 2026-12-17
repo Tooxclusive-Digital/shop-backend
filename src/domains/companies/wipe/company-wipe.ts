@@ -6,7 +6,7 @@ import {
   merchantWalletEntries,
   users,
 } from 'src/infrastructure/drizzle/schema';
-import { summarize } from 'src/domains/billing/wallet/wallet-ledger';
+import { summarize } from 'src/domains/finance/wallet/wallet-ledger';
 
 /**
  * Deleting a company and everything it owns, when the owner deletes their

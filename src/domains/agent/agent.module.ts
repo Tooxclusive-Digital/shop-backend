@@ -9,7 +9,7 @@ import { CatalogModule } from 'src/domains/catalog/catalog.module';
 import { ShippingModule } from 'src/domains/fulfillment/shipping/shipping.module';
 import { PickupModule } from 'src/domains/fulfillment/pickup/pickup.module';
 import { StoresModule } from 'src/domains/commerce/stores/stores.module';
-import { PaymentModule } from 'src/domains/billing/payment/payment.module';
+import { PaymentModule } from 'src/domains/finance/payment/payment.module';
 import { StorefrontConfigModule } from 'src/domains/storefront-config/storefront-config.module';
 import { CustomersModule } from 'src/domains/customers/customers.module';
 import { CartModule } from 'src/domains/commerce/cart/cart.module';

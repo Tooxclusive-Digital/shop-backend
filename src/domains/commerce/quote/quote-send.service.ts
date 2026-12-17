@@ -16,7 +16,7 @@ import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { DomainEvents } from 'src/infrastructure/events/domain-events';
 import { QuoteSentNotificationService } from 'src/domains/notification/email/services/quote-sent.service';
-import { loadCustomerBillTo } from 'src/domains/billing/invoice/load-customer-bill-to';
+import { loadCustomerBillTo } from 'src/domains/finance/invoice/load-customer-bill-to';
 import { User } from 'src/domains/iam/types/user.type';
 import {
   formatQuoteAmount,

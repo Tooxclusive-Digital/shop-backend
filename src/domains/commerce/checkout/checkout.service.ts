@@ -8,7 +8,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
-import { resolveReceivedInto } from 'src/domains/billing/payment/payment-received-into';
+import { resolveReceivedInto } from 'src/domains/finance/payment/payment-received-into';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -48,9 +48,9 @@ import { ListCheckoutsInput } from './input/list-checkouts.type';
 import { InventoryStockService } from '../inventory/services/inventory-stock.service';
 import { InventoryAvailabilityService } from '../inventory/services/inventory-availability.service';
 import { randomUUID } from 'crypto';
-import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
+import { InvoiceService } from 'src/domains/finance/invoice/invoice.service';
 import { CompleteCheckoutInput } from './input/complete-checkout.type';
-import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
+import { PaymentMethodsService } from 'src/domains/finance/payment/services/payment-methods.service';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';

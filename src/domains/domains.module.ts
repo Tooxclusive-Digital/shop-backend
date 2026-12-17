@@ -19,7 +19,7 @@ import { DeliveriesModule } from './commerce/deliveries/deliveries.module';
 import { CheckoutModule } from './commerce/checkout/checkout.module';
 import { ReviewsModule } from './reviews/reviews.module';
 import { PickupModule } from './fulfillment/pickup/pickup.module';
-import { BillingModule } from './billing/billing.module';
+import { FinanceModule } from './finance/finance.module';
 import { BlogModule } from './blog/blog.module';
 import { MediaModule } from './media/media.module';
 import { AnalyticsModule } from './analytics/analytics.module';
@@ -40,7 +40,7 @@ import { DiscountsModule } from './commerce/discounts/discounts.module';
 import { BookingModule } from './booking/booking.module';
 import { ReportsModule } from './reports/reports.module';
 import { FxModule } from './fx/fx.module';
-import { WalletModule } from './billing/wallet/wallet.module';
+import { WalletModule } from './finance/wallet/wallet.module';
 
 @Global()
 @Module({
@@ -66,7 +66,7 @@ import { WalletModule } from './billing/wallet/wallet.module';
     CheckoutModule,
     ReviewsModule,
     PickupModule,
-    BillingModule,
+    FinanceModule,
     BlogModule,
     MediaModule,
     AnalyticsModule,
@@ -108,7 +108,7 @@ import { WalletModule } from './billing/wallet/wallet.module';
     CheckoutModule,
     ReviewsModule,
     PickupModule,
-    BillingModule,
+    FinanceModule,
     BlogModule,
     MediaModule,
     AnalyticsModule,

@@ -35,8 +35,8 @@ import { stockLinesOf } from 'src/domains/catalog/utils/bundle-selections';
 import { lineUnitMinor } from './order-line-money';
 import { ReturnEmailsService } from 'src/domains/notification/email/services/return-emails.service';
 import { StoresService } from '../stores/stores.service';
-import { CreditNotesService } from 'src/domains/billing/invoice/credit-notes.service';
-import { InvoicePdfService } from 'src/domains/billing/invoice/invoice-templates/invoice-pdf.service';
+import { CreditNotesService } from 'src/domains/finance/invoice/credit-notes.service';
+import { InvoicePdfService } from 'src/domains/finance/invoice/invoice-templates/invoice-pdf.service';
 import { OrdersService } from './orders.service';
 
 // Local convention, matching manual-orders.service.ts and

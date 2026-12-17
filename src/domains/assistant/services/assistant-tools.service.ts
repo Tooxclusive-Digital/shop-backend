@@ -6,7 +6,7 @@ import { DashboardExtendedAnalyticsService } from 'src/domains/analytics/service
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
 import { InventoryTransfersService } from 'src/domains/commerce/inventory/services/inventory-transfers.service';
 import { BillingSummaryService } from 'src/domains/subscriptions/services/billing-summary.service';
-import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
+import { InvoiceService } from 'src/domains/finance/invoice/invoice.service';
 import { AbandonedCartService } from 'src/domains/commerce/cart/services/abandoned-cart.service';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { CampaignService } from 'src/domains/campaigns/services/campaigns.service';
@@ -14,7 +14,7 @@ import { AdminCustomersService } from 'src/domains/customers/admin-customers.ser
 import { ProductsService } from 'src/domains/catalog/services/products.service';
 import { DiscountCodesService } from 'src/domains/commerce/discounts/services/discount-codes.service';
 import { ShippingOptionsService } from 'src/domains/fulfillment/shipping/services/shipping-options.service';
-import { TaxService } from 'src/domains/billing/tax/tax.service';
+import { TaxService } from 'src/domains/finance/tax/tax.service';
 import { ProductContentGenerationService } from './product-content-generation.service';
 import { SeoGenerationService } from './seo-generation.service';
 import { AssistantBusinessService } from './assistant-business.service';
@@ -36,7 +36,7 @@ import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/
 import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
 import { planHasFeature } from 'src/domains/subscriptions/plan-features.map';
 import type { PlanFeatureKey } from 'src/domains/subscriptions/plan-feature-key';
-import { paymentMethodLabel } from 'src/domains/billing/payment/payment-method-label';
+import { paymentMethodLabel } from 'src/domains/finance/payment/payment-method-label';
 
 // Every tool call is scoped by companyId/storeId taken from the
 // AUTHENTICATED request, never from model-supplied arguments — see

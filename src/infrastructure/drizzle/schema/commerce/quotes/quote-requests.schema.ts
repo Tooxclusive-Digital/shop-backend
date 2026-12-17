@@ -17,7 +17,7 @@ import { defaultId } from 'src/infrastructure/drizzle/id';
 import { products } from '../../catalogs/products.schema';
 import { productVariants } from '../../catalogs/variants.schema';
 import { customers } from '../../customers/customers.schema';
-import { taxes } from '../../billing/tax/taxes.schema';
+import { taxes } from '../../finance/tax/taxes.schema';
 import { deals } from '../../pipeline/pipeline.schema';
 import { inventoryLocations } from '../inventory/inventory-locations.schema';
 

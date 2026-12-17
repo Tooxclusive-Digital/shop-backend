@@ -13,7 +13,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from 'src/infrastructure/drizzle/schema';
 import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
-import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
+import { PaymentService } from 'src/domains/finance/payment/services/payment.service';
 import { closePool, getPool } from './harness';
 import {
   cleanupTenants,

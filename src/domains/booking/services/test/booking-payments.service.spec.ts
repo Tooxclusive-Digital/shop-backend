@@ -9,7 +9,7 @@ import {
   bookingPaymentAttempts,
   payments,
 } from 'src/infrastructure/drizzle/schema';
-import { PaystackTransactionNotFoundException } from 'src/domains/billing/payment/services/paystack.service';
+import { PaystackTransactionNotFoundException } from 'src/domains/finance/payment/services/paystack.service';
 
 const COMPANY = 'co-1';
 const STORE = 'store-1';

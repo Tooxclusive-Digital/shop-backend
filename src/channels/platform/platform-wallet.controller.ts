@@ -9,8 +9,8 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
-import { WalletPayoutsService } from 'src/domains/billing/wallet/wallet-payouts.service';
-import { MerchantWalletService } from 'src/domains/billing/wallet/merchant-wallet.service';
+import { WalletPayoutsService } from 'src/domains/finance/wallet/wallet-payouts.service';
+import { MerchantWalletService } from 'src/domains/finance/wallet/merchant-wallet.service';
 import { PlatformAdminGuard } from './platform-admin.guard';
 import { ApprovePayoutDto } from './dto/approve-payout.dto';
 

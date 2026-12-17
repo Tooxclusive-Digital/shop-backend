@@ -33,6 +33,10 @@ import {
   resolveReceiptStoreIdTx,
 } from './receipt-numbering';
 import { customerPaymentMethodLabel } from '../payment-method-label';
+import {
+  lineTotalMinorOf,
+  lineUnitMinor,
+} from 'src/domains/commerce/orders/order-line-money';
 import { footerNoteForRender } from '../../invoice/invoice-templates/footer-note';
 import { saleReceiptCss, saleReceiptTemplate } from '../sale-receipt.template';
 import {
@@ -50,7 +54,9 @@ import {
  * under an older one is drawn again in the current layout the next time
  * it's opened, then kept.
  */
-const SALE_RECEIPT_FILE = 'receipt-v2.pdf';
+// Named per layout: a PDF saved under an older name is drawn again once.
+// v2 printed 0.00 for most item prices, so those are redrawn as v3.
+const SALE_RECEIPT_FILE = 'receipt-v3.pdf';
 
 @Injectable()
 export class PaymentReceiptService {
@@ -476,6 +482,8 @@ export class PaymentReceiptService {
           .select({
             name: orderItems.name,
             quantity: orderItems.quantity,
+            unitPrice: orderItems.unitPrice,
+            lineTotal: orderItems.lineTotal,
             unitPriceMinor: orderItems.unitPriceMinor,
             lineTotalMinor: orderItems.lineTotalMinor,
           })
@@ -494,6 +502,8 @@ export class PaymentReceiptService {
           .select({
             name: orderCustomItems.name,
             quantity: orderCustomItems.quantity,
+            unitPrice: orderCustomItems.unitPrice,
+            lineTotal: orderCustomItems.lineTotal,
             unitPriceMinor: orderCustomItems.unitPriceMinor,
             lineTotalMinor: orderCustomItems.lineTotalMinor,
           })
@@ -513,8 +523,8 @@ export class PaymentReceiptService {
         title,
         variant,
         quantity: Number(l.quantity ?? 0),
-        unitPrice: receiptAmount(Number(l.unitPriceMinor ?? 0)),
-        lineTotal: receiptAmount(Number(l.lineTotalMinor ?? 0)),
+        unitPrice: receiptAmount(lineUnitMinor(l)),
+        lineTotal: receiptAmount(lineTotalMinorOf(l)),
       };
     });
 

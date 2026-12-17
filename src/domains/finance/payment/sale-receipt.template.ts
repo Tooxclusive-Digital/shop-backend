@@ -43,7 +43,7 @@ export function saleReceiptTemplate() {
           {{else}}
             <div>{{title}}</div>
             {{#if variant}}<div class="muted">{{variant}}</div>{{/if}}
-            <div class="row"><span class="muted">{{quantity}} × {{unitPrice}}</span><span>{{lineTotal}}</span></div>
+            <div class="row sub"><span class="muted">{{quantity}} × {{unitPrice}}</span><span>{{lineTotal}}</span></div>
           {{/if}}
         </div>
       {{/each}}
@@ -63,10 +63,10 @@ export function saleReceiptTemplate() {
         <div class="hr"></div>
         {{#each payments}}
           <div class="row"><span>{{#if day}}{{day}} · {{/if}}{{label}}</span><span>{{amount}}</span></div>
-          {{#if reference}}<div class="muted">  Ref {{reference}}</div>{{/if}}
+          {{#if reference}}<div class="muted sub">Ref {{reference}}</div>{{/if}}
           {{#if cashTendered}}
-            <div class="row"><span class="muted">  Cash tendered</span><span>{{cashTendered}}</span></div>
-            <div class="row"><span class="muted">  Change</span><span>{{change}}</span></div>
+            <div class="row sub"><span class="muted">Cash tendered</span><span>{{cashTendered}}</span></div>
+            <div class="row sub"><span class="muted">Change</span><span>{{change}}</span></div>
           {{/if}}
         {{/each}}
         <div class="row strong"><span>{{#if balance}}Paid so far{{else}}Paid{{/if}}</span><span>{{paidSoFar}}</span></div>
@@ -105,6 +105,7 @@ export function saleReceiptCss() {
   .row > span:last-child { text-align: right; white-space: nowrap; }
   .row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
   .item { margin: 0 0 5px 0; }
+  .sub { padding-left: 2ch; }
   .total { font-weight: 700; font-size: 13.5px; margin: 3px 0; }
   .small { font-size: 10.5px; }
   .tiny { font-size: 9.5px; margin-top: 6px; }

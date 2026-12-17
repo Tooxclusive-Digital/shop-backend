@@ -36,6 +36,7 @@ import { InventoryLedgerService } from '../inventory/services/inventory-ledger.s
 import { POSCheckoutInput } from './input/pos-checkout.type';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { paymentMethodInSentence } from 'src/domains/finance/payment/payment-method-label';
+import { cashTenderedMeta } from 'src/domains/finance/payment/sale-receipt.format';
 
 type DaySummaryRow = { method: string; amount_minor: unknown; count: unknown };
 
@@ -108,6 +109,22 @@ export function buildPosDaySummary(
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * A till payment's meta: where it was taken and, for cash, what was handed
+ * over and the change given, which the sale receipt prints.
+ */
+function tillPaymentMeta(
+  dto: POSCheckoutInput,
+  method: string,
+  amountMajor: number,
+) {
+  return {
+    channel: 'pos',
+    paymentMethod: dto.paymentMethod,
+    ...(cashTenderedMeta(method, amountMajor, dto.cashTendered) ?? {}),
+  };
+}
 
 @Injectable()
 export class POSService {
@@ -637,10 +654,7 @@ export class POSService {
           currency,
           method,
           reference: null,
-          meta: {
-            channel: 'pos',
-            paymentMethod: dto.paymentMethod,
-          },
+          meta: tillPaymentMeta(dto, method, totalMajor),
         },
         companyId,
         actor.id,
@@ -855,7 +869,7 @@ export class POSService {
           currency,
           method,
           reference: null,
-          meta: { channel: 'pos', paymentMethod: dto.paymentMethod },
+          meta: tillPaymentMeta(dto, method, amountMajor),
         },
         companyId,
         actor.id,

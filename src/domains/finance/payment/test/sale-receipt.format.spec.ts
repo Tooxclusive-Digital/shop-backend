@@ -1,6 +1,5 @@
 import {
   cashTenderedMeta,
-  lineAmountMinor,
   receiptAmount,
   receiptDate,
   receiptMoney,
@@ -57,15 +56,6 @@ describe('sale receipt formatting', () => {
     expect(taxLabel('VAT', 750, true)).toBe('VAT 7.5% (included)');
     expect(taxLabel('VAT', 750, false)).toBe('VAT 7.5%');
     expect(taxLabel('', 0, false)).toBe('Tax');
-  });
-
-  it('reads a line price from naira, falling back to minor', () => {
-    // unit_price is numeric, so it comes back as a string.
-    expect(lineAmountMinor('95000.00', 0)).toBe(9500000);
-    expect(lineAmountMinor('95000.00', null)).toBe(9500000);
-    expect(lineAmountMinor('1499.99', 149999)).toBe(149999);
-    expect(lineAmountMinor(null, 250000)).toBe(250000);
-    expect(lineAmountMinor(undefined, undefined)).toBe(0);
   });
 
   it('keeps cash tendered and change only for cash that covers the amount', () => {

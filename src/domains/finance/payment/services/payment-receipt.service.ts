@@ -33,6 +33,10 @@ import {
   resolveReceiptStoreIdTx,
 } from './receipt-numbering';
 import { customerPaymentMethodLabel } from '../payment-method-label';
+import {
+  lineTotalMinorOf,
+  lineUnitMinor,
+} from 'src/domains/commerce/orders/order-line-money';
 import { footerNoteForRender } from '../../invoice/invoice-templates/footer-note';
 import { saleReceiptCss, saleReceiptTemplate } from '../sale-receipt.template';
 import {
@@ -41,7 +45,6 @@ import {
   receiptDay,
   receiptMoney,
   servedByName,
-  lineAmountMinor,
   splitItemName,
   taxLabel,
 } from '../sale-receipt.format';
@@ -520,12 +523,8 @@ export class PaymentReceiptService {
         title,
         variant,
         quantity: Number(l.quantity ?? 0),
-        unitPrice: receiptAmount(
-          lineAmountMinor(l.unitPrice, l.unitPriceMinor),
-        ),
-        lineTotal: receiptAmount(
-          lineAmountMinor(l.lineTotal, l.lineTotalMinor),
-        ),
+        unitPrice: receiptAmount(lineUnitMinor(l)),
+        lineTotal: receiptAmount(lineTotalMinorOf(l)),
       };
     });
 

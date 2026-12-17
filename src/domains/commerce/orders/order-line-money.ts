@@ -14,3 +14,14 @@ export function lineUnitMinor(line: {
   const major = Number(line.unitPrice ?? 0);
   return Number.isFinite(major) && major > 0 ? Math.round(major * 100) : 0;
 }
+
+/** The line's total in minor units, with the same naira fallback. */
+export function lineTotalMinorOf(line: {
+  lineTotalMinor?: unknown;
+  lineTotal?: unknown;
+}): number {
+  const minor = Number(line.lineTotalMinor ?? 0);
+  if (minor > 0) return minor;
+  const major = Number(line.lineTotal ?? 0);
+  return Number.isFinite(major) && major > 0 ? Math.round(major * 100) : 0;
+}

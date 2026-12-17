@@ -104,6 +104,23 @@ export function taxLabel(
  * over and the change given. Nothing when it isn't cash or what was handed
  * over doesn't cover the amount.
  */
+/**
+ * An order line's price in minor units. The naira column (unit_price,
+ * line_total) is set on every line; the *_minor column only on some, and
+ * is 0 or null on the rest, so read naira first and fall back to minor.
+ */
+export function lineAmountMinor(
+  major: string | number | null | undefined,
+  minor: number | string | null | undefined,
+): number {
+  if (major !== null && major !== undefined && major !== '') {
+    const n = Number(major);
+    if (Number.isFinite(n)) return Math.round(n * 100);
+  }
+  const m = Number(minor ?? 0);
+  return Number.isFinite(m) ? m : 0;
+}
+
 export function cashTenderedMeta(
   method: string,
   amountMajor: number,

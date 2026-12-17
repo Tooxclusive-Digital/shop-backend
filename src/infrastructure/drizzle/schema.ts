@@ -134,31 +134,31 @@ export * from './schema/commerce/quotes/quote-requests.schema';
 export * from './schema/commerce/quotes/quote-branding.schema';
 
 // INVOICE
-export * from './schema/billing/invoice/invoice-series.schema';
-export * from './schema/billing/invoice/invoices.schema';
-export * from './schema/billing/invoice/invoice-lines.schema';
-export * from './schema/billing/invoice/invoice-line-taxes.schema';
-export * from './schema/billing/invoice/invoice-lines.schema';
-export * from './schema/billing/invoice/invoice-documents.schema';
-export * from './schema/billing/invoice/invoice-branding.schema';
-export * from './schema/billing/invoice/invoice-templates.schema';
-export * from './schema/billing/invoice/invoice-public-links.schema';
-export * from './schema/billing/company-bank-accounts.schema';
+export * from './schema/finance/invoice/invoice-series.schema';
+export * from './schema/finance/invoice/invoices.schema';
+export * from './schema/finance/invoice/invoice-lines.schema';
+export * from './schema/finance/invoice/invoice-line-taxes.schema';
+export * from './schema/finance/invoice/invoice-lines.schema';
+export * from './schema/finance/invoice/invoice-documents.schema';
+export * from './schema/finance/invoice/invoice-branding.schema';
+export * from './schema/finance/invoice/invoice-templates.schema';
+export * from './schema/finance/invoice/invoice-public-links.schema';
+export * from './schema/finance/company-bank-accounts.schema';
 
 // PAYMENTS
-export * from './schema/billing/payment/payments.schema';
-export * from './schema/billing/payment/payment-allocations.schema';
-export * from './schema/billing/payment/payment-files.schema';
-export * from './schema/billing/payment/payment-provider-events.schema';
-export * from './schema/billing/payment/payment-receipts.schema';
-export * from './schema/billing/payment/payment-methods.schema';
-export * from './schema/billing/bank-accounts.schema';
-export * from './schema/billing/payment/payment-provider-connections.schema';
-export * from './schema/billing/payment/payment-links.schema';
-export * from './schema/billing/payment/payouts.schema';
-export * from './schema/billing/payment/merchant-wallet-entries.schema';
+export * from './schema/finance/payment/payments.schema';
+export * from './schema/finance/payment/payment-allocations.schema';
+export * from './schema/finance/payment/payment-files.schema';
+export * from './schema/finance/payment/payment-provider-events.schema';
+export * from './schema/finance/payment/payment-receipts.schema';
+export * from './schema/finance/payment/payment-methods.schema';
+export * from './schema/finance/bank-accounts.schema';
+export * from './schema/finance/payment/payment-provider-connections.schema';
+export * from './schema/finance/payment/payment-links.schema';
+export * from './schema/finance/payment/payouts.schema';
+export * from './schema/finance/payment/merchant-wallet-entries.schema';
 // TAXES
-export * from './schema/billing/tax/taxes.schema';
+export * from './schema/finance/tax/taxes.schema';
 
 // BLOG POSTS
 export * from './schema/content/blog/blog.schema';

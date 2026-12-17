@@ -18,7 +18,7 @@ import { BookingPaymentReconcileCronService } from './services/booking-payment-r
 import { NotificationModule } from 'src/domains/notification/notification.module';
 import { StoresModule } from 'src/domains/commerce/stores/stores.module';
 import { GoogleCalendarModule } from 'src/domains/integration/google-calendar/google-calendar.module';
-import { PaymentModule } from 'src/domains/billing/payment/payment.module';
+import { PaymentModule } from 'src/domains/finance/payment/payment.module';
 import { OrdersModule } from 'src/domains/commerce/orders/orders.module';
 import { CompanySettingsModule } from 'src/domains/company-settings/company-settings.module';
 import { CustomersModule } from 'src/domains/customers/customers.module';

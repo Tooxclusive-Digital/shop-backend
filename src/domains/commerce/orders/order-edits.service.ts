@@ -16,7 +16,7 @@ import {
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { StoreCreditService } from 'src/domains/customers/store-credit/store-credit.service';
-import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
+import { InvoiceService } from 'src/domains/finance/invoice/invoice.service';
 import { ManualOrdersService } from './manual-orders.service';
 import { STATUSES_KEPT_ON_FULL_PAYMENT } from './order-status-rules';
 

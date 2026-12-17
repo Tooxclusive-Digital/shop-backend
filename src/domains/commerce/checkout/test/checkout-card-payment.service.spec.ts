@@ -3,7 +3,7 @@ import {
   attemptReference,
   CheckoutCardPaymentService,
 } from '../checkout-card-payment.service';
-import { PaystackTransactionNotFoundException } from 'src/domains/billing/payment/services/paystack.service';
+import { PaystackTransactionNotFoundException } from 'src/domains/finance/payment/services/paystack.service';
 
 // nanoid ships ESM only, which Jest's CommonJS transform can't load.
 jest.mock('nanoid', () => ({ nanoid: () => 'testref1' }));

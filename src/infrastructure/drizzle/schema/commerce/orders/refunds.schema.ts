@@ -10,7 +10,7 @@ import { defaultId } from 'src/infrastructure/drizzle/id';
 import { companies } from '../../companies/companies.schema';
 import { stores } from '../stores/stores.schema';
 import { orders } from './orders.schema';
-import { payments } from '../../billing/payment/payments.schema';
+import { payments } from '../../finance/payment/payments.schema';
 import { inventoryLocations } from '../inventory/inventory-locations.schema';
 
 /**

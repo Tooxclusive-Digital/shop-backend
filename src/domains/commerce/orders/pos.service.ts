@@ -21,12 +21,12 @@ import {
   inventoryItems,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
-import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
+import { InvoiceService } from 'src/domains/finance/invoice/invoice.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { ManualOrdersService } from './manual-orders.service';
 import { OrdersService } from './orders.service';
-import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
+import { PaymentService } from 'src/domains/finance/payment/services/payment.service';
 import { sql } from 'drizzle-orm/sql/sql';
 import {
   InventoryStockService,
@@ -35,7 +35,7 @@ import {
 import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
 import { POSCheckoutInput } from './input/pos-checkout.type';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
-import { paymentMethodInSentence } from 'src/domains/billing/payment/payment-method-label';
+import { paymentMethodInSentence } from 'src/domains/finance/payment/payment-method-label';
 
 type DaySummaryRow = { method: string; amount_minor: unknown; count: unknown };
 

@@ -1,6 +1,6 @@
 import { EmailBrand, esc, renderEmail, storeBrand } from '../layout';
 import { formatAmount, formatDateTime } from './format';
-import { customerPaymentMethodLabel } from 'src/domains/billing/payment/payment-method-label';
+import { customerPaymentMethodLabel } from 'src/domains/finance/payment/payment-method-label';
 
 export interface OrderPaymentConfirmedTemplateData {
   orderNumber: string;

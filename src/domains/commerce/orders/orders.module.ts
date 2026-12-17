@@ -6,11 +6,11 @@ import { InventoryLocationsService } from '../inventory/services/inventory-locat
 import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
 import { ManualOrdersService } from './manual-orders.service';
 import { AppointmentOrdersService } from './appointment-orders.service';
-import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
+import { InvoiceService } from 'src/domains/finance/invoice/invoice.service';
 import { OrderEditsService } from './order-edits.service';
-import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
-import { CreditNotesService } from 'src/domains/billing/invoice/credit-notes.service';
-import { InvoicePdfService } from 'src/domains/billing/invoice/invoice-templates/invoice-pdf.service';
+import { InvoiceTotalsService } from 'src/domains/finance/invoice/invoice-totals.service';
+import { CreditNotesService } from 'src/domains/finance/invoice/credit-notes.service';
+import { InvoicePdfService } from 'src/domains/finance/invoice/invoice-templates/invoice-pdf.service';
 import { StoresService } from '../stores/stores.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { ZohoBooksService } from 'src/domains/integration/zoho/zoho-books.service';
@@ -22,7 +22,7 @@ import { ReturnsService } from './returns.service';
 import { NotificationModule } from 'src/domains/notification/notification.module';
 import { POSService } from './pos.service';
 import { OrderInvoiceCronService } from './order-invoice.cron.service';
-import { PaymentModule } from 'src/domains/billing/payment/payment.module';
+import { PaymentModule } from 'src/domains/finance/payment/payment.module';
 import { LoyaltyModule } from 'src/domains/loyalty/loyalty.module';
 
 @Module({

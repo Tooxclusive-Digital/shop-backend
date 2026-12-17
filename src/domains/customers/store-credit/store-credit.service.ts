@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, desc, eq, gt, ilike, inArray, or, sql } from 'drizzle-orm';
-import { resolveReceivedInto } from 'src/domains/billing/payment/payment-received-into';
+import { resolveReceivedInto } from 'src/domains/finance/payment/payment-received-into';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {

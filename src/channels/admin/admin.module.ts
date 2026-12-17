@@ -3,7 +3,7 @@ import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { AdminExpensesModule } from './expenses/expenses.channel.module';
 import { AdminPipelineModule } from './pipeline/pipeline.channel.module';
 import { AdminAuthModule } from './auth/auth.module';
-import { BillingModule } from './billing/billing.module';
+import { AdminFinanceModule } from './finance/finance.module';
 import { AdminBlogModule } from './blog/blog.module';
 import { AdminAuditModule } from './audit/audit.module';
 import { AdminSupportAccessChannelModule } from './support-access/support-access.module';
@@ -48,7 +48,7 @@ import { AdminReportsModule } from './reports/reports.module';
     AdminAuditModule,
     AdminSupportAccessChannelModule,
     AdminAuthModule,
-    BillingModule,
+    AdminFinanceModule,
     AdminBlogModule,
     AdminCatalogModule,
     AdminCommerceModule,

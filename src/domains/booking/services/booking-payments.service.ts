@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
-import { resolveReceivedInto } from 'src/domains/billing/payment/payment-received-into';
+import { resolveReceivedInto } from 'src/domains/finance/payment/payment-received-into';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -22,8 +22,8 @@ import { defaultId } from 'src/infrastructure/drizzle/id';
 import {
   PaystackService,
   PaystackTransactionNotFoundException,
-} from 'src/domains/billing/payment/services/paystack.service';
-import { PaymentService } from 'src/domains/billing/payment/services/payment.service';
+} from 'src/domains/finance/payment/services/paystack.service';
+import { PaymentService } from 'src/domains/finance/payment/services/payment.service';
 import { AppointmentOrdersService } from 'src/domains/commerce/orders/appointment-orders.service';
 import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
 import { BookingRequestAdminNotificationService } from 'src/domains/notification/email/services/booking-request-admin.service';

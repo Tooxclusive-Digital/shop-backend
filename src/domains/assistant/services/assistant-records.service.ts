@@ -25,10 +25,10 @@ import {
   BOOKING_TOOL_PERMISSIONS,
 } from './assistant-bookings.service';
 import { ReviewsService } from 'src/domains/reviews/reviews.service';
-import { PaymentLinksService } from 'src/domains/billing/payment-links/payment-links.service';
+import { PaymentLinksService } from 'src/domains/finance/payment-links/payment-links.service';
 import { MailService } from 'src/domains/mail/mail.service';
 import { FollowUpsService } from 'src/domains/pipeline/follow-ups.service';
-import { MerchantWalletService } from 'src/domains/billing/wallet/merchant-wallet.service';
+import { MerchantWalletService } from 'src/domains/finance/wallet/merchant-wallet.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import type { User } from 'src/domains/iam/types/user.type';
 import { samePrefix } from '../actions/kinds/orders-shared';

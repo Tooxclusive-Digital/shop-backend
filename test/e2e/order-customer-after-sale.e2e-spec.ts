@@ -12,7 +12,7 @@ import { randomUUID } from 'crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from 'src/infrastructure/drizzle/schema';
-import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
+import { InvoiceService } from 'src/domains/finance/invoice/invoice.service';
 import { ManualOrdersService } from 'src/domains/commerce/orders/manual-orders.service';
 import { OrdersService } from 'src/domains/commerce/orders/orders.service';
 import { closePool, getPool } from './harness';

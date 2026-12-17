@@ -24,7 +24,7 @@ import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { stockLinesOf } from 'src/domains/catalog/utils/bundle-selections';
 import { lineUnitMinor } from './order-line-money';
-import { CreditNotesService } from 'src/domains/billing/invoice/credit-notes.service';
+import { CreditNotesService } from 'src/domains/finance/invoice/credit-notes.service';
 
 // Local convention, matching manual-orders.service.ts and
 // discount-validation.service.ts — Drizzle's transaction callback type

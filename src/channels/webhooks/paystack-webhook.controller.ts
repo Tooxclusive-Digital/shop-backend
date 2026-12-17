@@ -9,15 +9,15 @@ import {
   Req,
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
-import { PaymentLinksService } from 'src/domains/billing/payment-links/payment-links.service';
-import { PaystackService } from 'src/domains/billing/payment/services/paystack.service';
-import { PaystackRefundsService } from 'src/domains/billing/payment/services/paystack-refunds.service';
-import { getPlatformSecretKey } from 'src/domains/billing/payment/services/paystack-platform.config';
+import { PaymentLinksService } from 'src/domains/finance/payment-links/payment-links.service';
+import { PaystackService } from 'src/domains/finance/payment/services/paystack.service';
+import { PaystackRefundsService } from 'src/domains/finance/payment/services/paystack-refunds.service';
+import { getPlatformSecretKey } from 'src/domains/finance/payment/services/paystack-platform.config';
 import { BillingPaystackService } from 'src/domains/subscriptions/services/billing-paystack.service';
 import { SubscriptionWebhookService } from 'src/domains/subscriptions/services/subscription-webhook.service';
 import { isSubscriptionCharge } from 'src/domains/subscriptions/services/paystack-auto-renew.service';
 import { CheckoutCardPaymentService } from 'src/domains/commerce/checkout/checkout-card-payment.service';
-import { WalletPayoutsService } from 'src/domains/billing/wallet/wallet-payouts.service';
+import { WalletPayoutsService } from 'src/domains/finance/wallet/wallet-payouts.service';
 import { BookingPaymentsService } from 'src/domains/booking/services/booking-payments.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

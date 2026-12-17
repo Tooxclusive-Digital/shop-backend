@@ -8,7 +8,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
-import { StripeSalescentaService } from 'src/domains/billing/payment/services/stripe-salescenta.service';
+import { StripeSalescentaService } from 'src/domains/finance/payment/services/stripe-salescenta.service';
 import { CheckoutCardPaymentService } from 'src/domains/commerce/checkout/checkout-card-payment.service';
 
 /**

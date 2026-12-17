@@ -21,7 +21,7 @@ import { DealProductsService } from 'src/domains/pipeline/deal-products.service'
 import { DealQuotesService } from 'src/domains/pipeline/deal-quotes.service';
 import { DealTriggers } from 'src/domains/pipeline/deal-triggers.listener';
 import { QuoteService } from 'src/domains/commerce/quote/quote.service';
-import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
+import { InvoiceTotalsService } from 'src/domains/finance/invoice/invoice-totals.service';
 import { addDays, lagosToday } from 'src/domains/pipeline/follow-up-rules';
 import { closePool, getPool } from './harness';
 import { cleanupTenants, E2E_MARKER } from './fixtures';

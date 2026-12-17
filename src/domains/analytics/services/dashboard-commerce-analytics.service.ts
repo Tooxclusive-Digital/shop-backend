@@ -45,7 +45,7 @@ import {
   OverviewArgs,
   resolvePreset,
 } from 'src/infrastructure/utils/resolve-preset';
-import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
+import { InvoiceService } from 'src/domains/finance/invoice/invoice.service';
 
 @Injectable()
 export class DashboardCommerceAnalyticsService {

@@ -11,7 +11,7 @@ import { DashboardExtendedAnalyticsService } from 'src/domains/analytics/service
 import { InventoryStockService } from 'src/domains/commerce/inventory/services/inventory-stock.service';
 import { InventoryTransfersService } from 'src/domains/commerce/inventory/services/inventory-transfers.service';
 import { BillingSummaryService } from 'src/domains/subscriptions/services/billing-summary.service';
-import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
+import { InvoiceService } from 'src/domains/finance/invoice/invoice.service';
 import { AbandonedCartService } from 'src/domains/commerce/cart/services/abandoned-cart.service';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
 import { CampaignService } from 'src/domains/campaigns/services/campaigns.service';
@@ -21,7 +21,7 @@ import { SeoGenerationService } from 'src/domains/assistant/services/seo-generat
 import { ProductsService } from 'src/domains/catalog/services/products.service';
 import { DiscountCodesService } from 'src/domains/commerce/discounts/services/discount-codes.service';
 import { ShippingOptionsService } from 'src/domains/fulfillment/shipping/services/shipping-options.service';
-import { TaxService } from 'src/domains/billing/tax/tax.service';
+import { TaxService } from 'src/domains/finance/tax/tax.service';
 import { AssistantBusinessService } from 'src/domains/assistant/services/assistant-business.service';
 import { AssistantRecordsService } from 'src/domains/assistant/services/assistant-records.service';
 import { ReportRunnerService } from 'src/domains/reports/services/report-runner.service';

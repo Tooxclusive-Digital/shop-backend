@@ -14,8 +14,8 @@ import {
 import { wrapInHtml } from 'src/infrastructure/utils/renderOfferLetter';
 import { buildSalesCentaPoweredByFooter } from 'src/infrastructure/utils/salescenta-footer';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
-import { loadCustomerBillTo } from 'src/domains/billing/invoice/load-customer-bill-to';
-import { InvoiceCustomerSnapshot } from 'src/domains/billing/invoice/invoice-customer-snapshot';
+import { loadCustomerBillTo } from 'src/domains/finance/invoice/load-customer-bill-to';
+import { InvoiceCustomerSnapshot } from 'src/domains/finance/invoice/invoice-customer-snapshot';
 import { withDimensions } from './quote-line-dimensions';
 import {
   escapeHtml,

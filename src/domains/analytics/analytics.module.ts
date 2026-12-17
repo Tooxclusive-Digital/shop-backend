@@ -8,7 +8,7 @@ import { FeatureDiscoveryService } from './services/feature-discovery.service';
 import { StoresService } from '../commerce/stores/stores.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { DashboardExtendedAnalyticsService } from './services/dashboard-extended-analytics.service';
-import { InvoiceModule } from '../billing/invoice/invoice.module';
+import { InvoiceModule } from '../finance/invoice/invoice.module';
 
 @Module({
   imports: [InvoiceModule],

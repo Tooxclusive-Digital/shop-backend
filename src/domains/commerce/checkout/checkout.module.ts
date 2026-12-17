@@ -5,15 +5,15 @@ import { InventoryAvailabilityService } from '../inventory/services/inventory-av
 import { ShippingOptionsService } from '../../fulfillment/shipping/services/shipping-options.service';
 import { InventoryLocationsService } from '../inventory/services/inventory-locations.service';
 import { InventoryLedgerService } from '../inventory/services/inventory-ledger.service';
-import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
-import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
+import { InvoiceService } from 'src/domains/finance/invoice/invoice.service';
+import { InvoiceTotalsService } from 'src/domains/finance/invoice/invoice-totals.service';
 import { StoresService } from '../stores/stores.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { CheckoutPaymentsService } from './checkout-payment.service';
 import { CheckoutCardPaymentService } from './checkout-card-payment.service';
 import { CheckoutPaymentReconcileCronService } from './checkout-payment-reconcile.cron.service';
 import { CartModule } from '../cart/cart.module';
-import { PaymentModule } from 'src/domains/billing/payment/payment.module';
+import { PaymentModule } from 'src/domains/finance/payment/payment.module';
 import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
 import { CustomersModule } from 'src/domains/customers/customers.module';
 

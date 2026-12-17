@@ -20,7 +20,7 @@ import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/
 import { isSubscriptionUsable } from 'src/domains/subscriptions/subscription-status.util';
 import { planHasFeature } from 'src/domains/subscriptions/plan-features.map';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
-import { PaymentMethodsService } from 'src/domains/billing/payment/services/payment-methods.service';
+import { PaymentMethodsService } from 'src/domains/finance/payment/services/payment-methods.service';
 import { buildWhatsAppCheckoutUrl } from 'src/domains/commerce/checkout/helpers/whatsapp-message.helper';
 import { BookingRequestAdminNotificationService } from 'src/domains/notification/email/services/booking-request-admin.service';
 import { StartBookingCheckoutInput } from '../input/start-booking-checkout.type';

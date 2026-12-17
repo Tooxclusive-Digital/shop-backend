@@ -37,8 +37,8 @@ import { CreateManualOrderInput } from './input/create-manual-order.type';
 import { AddManualOrderItemInput } from './input/add-manual-order-item.type';
 import { AddManualOrderServiceItemInput } from './input/add-manual-order-service-item.type';
 import { UpdateManualOrderItemInput } from './input/update-manual-order-item.type';
-import { InvoiceService } from 'src/domains/billing/invoice/invoice.service';
-import { InvoiceTotalsService } from 'src/domains/billing/invoice/invoice-totals.service';
+import { InvoiceService } from 'src/domains/finance/invoice/invoice.service';
+import { InvoiceTotalsService } from 'src/domains/finance/invoice/invoice-totals.service';
 import { effectiveFulfillmentModel } from './fulfillment-model';
 import {
   assertOrderTotalsEditable,
@@ -47,7 +47,7 @@ import {
 import {
   isInvoicingEnabled,
   INVOICING_ENABLED_SETTING_KEY,
-} from 'src/domains/billing/invoice/invoicing-enabled';
+} from 'src/domains/finance/invoice/invoicing-enabled';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { normalizeOrderAddress } from './order-address';
 import { BundleAvailabilityService } from 'src/domains/catalog/services/bundle-availability.service';

@@ -68,7 +68,9 @@ export function creditFor(
  * The edit, the invoice catching up with it and the check run in one
  * transaction, because the order's new total is only known once its
  * invoice has been redrafted. Then:
- * - the total still covers what was paid: nothing more to do;
+ * - the total still covers what was paid: nothing more to do, unless it
+ *   is now exactly what was paid on an order that wasn't paid. Then the
+ *   order is paid in full, and its invoice is issued again, paid;
  * - it's now below what was paid: refused (ORDER_BELOW_PAID), unless the
  *   person chose to keep the difference as the customer's store credit.
  *   Then the credit is issued, the invoice is issued again and marked paid
@@ -226,10 +228,27 @@ export class OrderEditsService {
         });
       }
 
+      // An unpaid order whose total came out at exactly what's been paid:
+      // a paid order that grew and then had something taken back off (an
+      // item swapped for another), or a part-paid order cut down to its
+      // payments. It's paid in full now. Without this it stayed pending
+      // payment with nothing left to pay.
+      const settledByEdit =
+        extraMinor === 0 &&
+        paidBefore > 0 &&
+        before.status !== 'paid' &&
+        !(STATUSES_KEPT_ON_FULL_PAYMENT as readonly string[]).includes(
+          before.status,
+        );
+
       // A paid order whose total came out the same (a fee or discount set
-      // back to what it was): the sync reset its invoice to a draft, so it
-      // goes back out, paid as before.
-      if (extraMinor === 0 && before.status === 'paid' && invoiceWasOut) {
+      // back to what it was), or one the edit has just settled: the sync
+      // reset its invoice to a draft, so it goes back out, paid in full.
+      if (
+        extraMinor === 0 &&
+        (before.status === 'paid' || settledByEdit) &&
+        invoiceWasOut
+      ) {
         await this.invoiceService.issueInvoice(
           invBefore.id,
           {},
@@ -248,6 +267,28 @@ export class OrderEditsService {
           })
           .where(eq(invoices.id, invBefore.id))
           .execute();
+      }
+
+      if (settledByEdit) {
+        await tx
+          .update(orders)
+          .set({
+            status: 'paid' as any,
+            paidAt: sql`coalesce(${orders.paidAt}, now())`,
+            updatedAt: new Date(),
+          })
+          .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
+          .execute();
+        await tx.insert(orderEvents).values({
+          companyId,
+          orderId,
+          type: 'marked_paid',
+          fromStatus: before.status,
+          toStatus: 'paid',
+          actorUserId: actor.id,
+          message: `Paid in full after the edit: order now ${naira(totalMinor)}, ${naira(paidBefore)} paid`,
+          meta: { paidMinor: paidBefore, totalMinor },
+        } as any);
       }
 
       if (extraMinor <= 0) {

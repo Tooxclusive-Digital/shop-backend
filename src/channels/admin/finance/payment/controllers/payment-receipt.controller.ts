@@ -61,6 +61,20 @@ export class PaymentReceiptController {
     return { data: generated };
   }
 
+  /** The receipt without prices, to go in with a present. */
+  @Post('admin/:paymentId/receipt/gift/pdf')
+  @SetMetadata('permissions', ['payments.read'])
+  async generateGiftReceiptPdfAdmin(
+    @CurrentUser() user: User,
+    @Param('paymentId') paymentId: string,
+  ) {
+    const data = await this.receipts.generateGiftReceiptPdfUrl(
+      user.companyId,
+      paymentId,
+    );
+    return { data };
+  }
+
   @Post('admin/:paymentId/receipt/email')
   @SetMetadata('permissions', ['payments.read'])
   async emailReceiptAdmin(
@@ -98,5 +112,23 @@ export class PaymentReceiptController {
     );
 
     return { data: generated };
+  }
+
+  /** A gift receipt for the order's latest payment (POS and order pages). */
+  @Post('admin/order/:orderId/receipt/gift/pdf')
+  @SetMetadata('permissions', ['payments.read'])
+  async generateGiftReceiptPdfForOrder(
+    @CurrentUser() user: User,
+    @Param('orderId') orderId: string,
+  ) {
+    const paymentId = await this.receipts.findLatestPaymentIdForOrder(
+      user.companyId,
+      orderId,
+    );
+    const data = await this.receipts.generateGiftReceiptPdfUrl(
+      user.companyId,
+      paymentId,
+    );
+    return { data };
   }
 }

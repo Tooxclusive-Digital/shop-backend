@@ -220,6 +220,16 @@ export class POSCheckoutDto {
   storeCreditAmount?: number;
 
   /**
+   * Cash sales: what the customer handed over (major units). Saved on the
+   * cash payment with the change given, for the receipt. Ignored for other
+   * methods, and when it doesn't cover the cash taken.
+   */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  cashTendered?: number | null;
+
+  /**
    * Set only by the mobile till's offline queue — see
    * POSCheckoutInput.idempotencyKey for the full explanation. A live
    * (online) checkout omits this entirely.

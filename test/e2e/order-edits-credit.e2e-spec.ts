@@ -476,6 +476,51 @@ describe('order edits held to what was paid', () => {
     expect(Number((await invoiceOf(id)).balance_minor)).toBe(500_000);
   });
 
+  it('swaps an item the other way round: added first, then the old one taken off, and it is paid again', async () => {
+    // A paid order grows by a new line (it owes the difference), then the
+    // line it replaces comes off: the total is back to what was paid.
+    const { id, lineIds } = await makeOrder({
+      status: 'paid',
+      linesMinor: [10_000_000, 600_000],
+      paidMinor: 10_600_000,
+    });
+    await edits.editWithinPaid(
+      company,
+      id,
+      actor(),
+      (tx, ctx) =>
+        manual.addCustomItem(
+          company,
+          { orderId: id, name: 'Line 2, white', unitPrice: 6_000, quantity: 1 },
+          actor(),
+          undefined,
+          { tx, ...ctx },
+        ),
+      { acceptOwing: true },
+    );
+    expect((await orderOf(id)).status).toBe('pending_payment');
+
+    const res = await removeLine(id, lineIds[1]);
+
+    expect(res.creditedMinor).toBe(0);
+    const ord = await orderOf(id);
+    expect(ord.status).toBe('paid');
+    expect(Number(ord.total_minor)).toBe(10_600_000);
+    const inv = await invoiceOf(id);
+    expect(inv.status).toBe('paid');
+    expect(Number(inv.paid_minor)).toBe(10_600_000);
+    expect(Number(inv.balance_minor)).toBe(0);
+
+    const { rows } = await pool.query(
+      `SELECT from_status, to_status FROM order_events
+        WHERE order_id = $1 AND type = 'marked_paid'`,
+      [id],
+    );
+    expect(rows).toEqual([
+      { from_status: 'pending_payment', to_status: 'paid' },
+    ]);
+  });
+
   it('swaps an item: dropped as credit, then more of another owes only its price', async () => {
     // The towels case: a ₦80,000 item dropped as credit, then 2 more
     // ₦35,000 towels added to the 3 already paid for.

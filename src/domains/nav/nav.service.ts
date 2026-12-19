@@ -69,7 +69,7 @@ export class NavService {
     const [row] = await this.db
       .select({ one: sql<number>`1` })
       .from(orders)
-      .where(and(eq(orders.companyId, companyId), eq(orders.channel, 'pos')))
+      .where(and(eq(orders.companyId, companyId), eq(orders.soldAtTill, true)))
       .limit(1)
       .execute();
     return !!row;

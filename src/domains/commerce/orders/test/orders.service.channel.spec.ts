@@ -7,9 +7,9 @@ import {
 import { orderEvents, orders } from 'src/infrastructure/drizzle/schema';
 
 /**
- * An order's sales channel, put right after the sale: only on orders
- * entered by hand. The query builder is stubbed: what's tested is what
- * gets written.
+ * An order's sales channel, put right after the sale: on orders entered by
+ * hand and on till sales, never on website orders. The query builder is
+ * stubbed: what's tested is what gets written.
  */
 describe('OrdersService channel', () => {
   const baseOrder = {
@@ -19,6 +19,7 @@ describe('OrdersService channel', () => {
     status: 'paid',
     channel: 'instagram',
     checkoutId: null as string | null,
+    soldAtTill: false,
   };
 
   const make = (order: Partial<typeof baseOrder>) => {
@@ -107,17 +108,47 @@ describe('OrdersService channel', () => {
     expect(cache.bumpCompanyVersion).not.toHaveBeenCalled();
   });
 
+  it('changes a fulfilled till sale and keeps it a till sale', async () => {
+    const { svc, updates, events } = make({
+      channel: 'pos',
+      soldAtTill: true,
+      status: 'fulfilled',
+    });
+
+    const res = await svc.setChannel('co-1', 'order-1', 'whatsapp');
+
+    expect(res.channel).toBe('whatsapp');
+    expect(res.soldAtTill).toBe(true);
+    expect(updates[0]).not.toHaveProperty('soldAtTill');
+    expect(events[0]).toMatchObject({
+      message: 'Channel changed from Till to WhatsApp',
+    });
+  });
+
+  it('puts a till sale back on the till', async () => {
+    const { svc, updates } = make({ channel: 'whatsapp', soldAtTill: true });
+
+    const res = await svc.setChannel('co-1', 'order-1', 'pos');
+
+    expect(res.channel).toBe('pos');
+    expect(updates[0]).toMatchObject({ channel: 'pos' });
+  });
+
   it.each([
-    ['a website order', { channel: 'online', checkoutId: 'co-1' }],
-    ['a WhatsApp checkout', { channel: 'whatsapp', checkoutId: 'co-2' }],
-    ['a till sale', { channel: 'pos' }],
-    ['a cancelled order', { status: 'cancelled' }],
-  ])('refuses %s', async (_name, order) => {
+    ['a website order', { channel: 'online', checkoutId: 'co-1' }, 'instagram'],
+    [
+      'a WhatsApp checkout',
+      { channel: 'whatsapp', checkoutId: 'co-2' },
+      'instagram',
+    ],
+    ['a cancelled order', { status: 'cancelled' }, 'instagram'],
+    ['the till for an order not sold there', { channel: 'instagram' }, 'pos'],
+  ] as const)('refuses %s', async (_name, order, to) => {
     const { svc, updates } = make(order);
 
-    await expect(
-      svc.setChannel('co-1', 'order-1', 'instagram'),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(svc.setChannel('co-1', 'order-1', to)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
     expect(updates).toHaveLength(0);
   });
 
@@ -126,12 +157,21 @@ describe('OrdersService channel', () => {
     expect(PICKABLE_CHANNELS).toContain('manual');
   });
 
-  it('unlocks only hand-entered orders', () => {
+  it('unlocks hand-entered orders and till sales, not website orders', () => {
     expect(
       channelLockedReason({
         channel: 'tiktok',
         checkoutId: null,
         status: 'fulfilled',
+        soldAtTill: false,
+      }),
+    ).toBeNull();
+    expect(
+      channelLockedReason({
+        channel: 'pos',
+        checkoutId: null,
+        status: 'fulfilled',
+        soldAtTill: true,
       }),
     ).toBeNull();
     expect(
@@ -139,6 +179,7 @@ describe('OrdersService channel', () => {
         channel: 'online',
         checkoutId: null,
         status: 'paid',
+        soldAtTill: false,
       }),
     ).not.toBeNull();
   });

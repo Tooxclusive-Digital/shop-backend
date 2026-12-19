@@ -19,7 +19,8 @@ export type SalesChannel = (typeof SALES_CHANNELS)[number];
 
 /**
  * The channels someone picks for an order they enter by hand: every one but
- * the till's ('pos'), which only a till sale gets.
+ * the till's ('pos'), which only a till sale gets (and can go back to, see
+ * channelLockedReason).
  */
 export const PICKABLE_CHANNELS = SALES_CHANNELS.filter(
   (c): c is Exclude<SalesChannel, 'pos'> => c !== 'pos',
@@ -43,24 +44,33 @@ export const CHANNEL_LABELS: Record<string, string> = {
 };
 
 /**
- * Why an order's channel can't be changed, or null when it can. Only an
- * order entered by hand can change: there the channel is a label someone
- * picked, and a wrong pick would stay wrong in "sales by channel". A
- * website order (online, or WhatsApp checkout, both made by a checkout) or
- * a till sale keeps its channel, which says where it really happened and
- * which deleting, customer changes, till reports and stock holds rely on.
+ * Why an order's channel can't be changed (to `to`, when given), or null
+ * when it can. The channel says where the customer came from, and a wrong
+ * one would stay wrong in "sales by channel", so an order entered by hand
+ * can be put right, and so can a till sale: a WhatsApp customer rung up at
+ * the till (Tyler, 2026-12-19). What a till sale relies on (the till's
+ * takings, customer changes) follows soldAtTill, which stays, and only a
+ * till sale can go back to the till. A website order (online, or WhatsApp
+ * checkout, both made by a checkout) keeps its channel: it says where the
+ * sale really happened.
  */
-export function channelLockedReason(order: {
-  channel: string;
-  checkoutId: string | null;
-  status: string;
-}): string | null {
+export function channelLockedReason(
+  order: {
+    channel: string;
+    checkoutId: string | null;
+    status: string;
+    soldAtTill: boolean;
+  },
+  to?: string,
+): string | null {
   if (order.status === 'cancelled') {
     return 'The channel cannot be changed on a cancelled order';
   }
-  if (order.channel === 'pos') return 'A till sale keeps its channel';
-  if (order.checkoutId || order.channel === 'online') {
+  if (!order.soldAtTill && (order.checkoutId || order.channel === 'online')) {
     return 'A website order keeps its channel';
+  }
+  if (to === 'pos' && !order.soldAtTill) {
+    return 'Only a sale rung up at the till can have the Till channel';
   }
   return null;
 }

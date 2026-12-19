@@ -241,6 +241,7 @@ export class ManualOrdersService {
           orderNumber: orderNo,
           status: 'draft',
           channel: input.channel ?? 'manual',
+          soldAtTill: input.channel === 'pos',
           currency: input.currency,
           storeId,
           customerId: input.customerId ?? null,

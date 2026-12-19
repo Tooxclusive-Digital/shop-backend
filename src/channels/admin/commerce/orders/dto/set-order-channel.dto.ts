@@ -1,10 +1,12 @@
 import { IsIn } from 'class-validator';
 import {
-  PICKABLE_CHANNELS,
-  type PickableChannel,
+  SALES_CHANNELS,
+  type SalesChannel,
 } from 'src/domains/commerce/orders/input/sales-channel.type';
 
 export class SetOrderChannelDto {
-  @IsIn(PICKABLE_CHANNELS)
-  channel!: PickableChannel;
+  // 'pos' too, so a till sale put down as WhatsApp can go back to the
+  // till; channelLockedReason refuses it for any other order.
+  @IsIn(SALES_CHANNELS)
+  channel!: SalesChannel;
 }

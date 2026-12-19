@@ -10,6 +10,7 @@ import {
   text,
   integer,
   bigint,
+  boolean,
 } from 'drizzle-orm/pg-core';
 import { pickupLocations } from '../checkout/pickup-locations.schema';
 import { shippingZones } from '../../shipping/shipping-zones.schema';
@@ -57,6 +58,10 @@ export const orders = pgTable(
 
     status: varchar('status', { length: 32 }).notNull(),
     channel: varchar('channel', { length: 16 }).notNull(),
+    // Rung up at a till. Set when the order is made with the 'pos' channel
+    // and kept if the channel is put right later (a WhatsApp customer sold
+    // at the till), so the till's takings still count the sale.
+    soldAtTill: boolean('sold_at_till').notNull().default(false),
     currency: varchar('currency', { length: 8 }).notNull(),
 
     customerId: uuid('customer_id'),

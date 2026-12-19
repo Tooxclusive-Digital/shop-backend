@@ -74,7 +74,7 @@ import { SetOrderDeliveryInput } from './input/set-order-delivery.type';
 import {
   CHANNEL_LABELS,
   channelLockedReason,
-  type PickableChannel,
+  type SalesChannel,
 } from './input/sales-channel.type';
 import { isEnterprisePlan } from 'src/domains/subscriptions/plan-tier';
 import { orderAddressFromSaved } from './order-address';
@@ -2076,7 +2076,7 @@ export class OrdersService {
       // already been taken, so a late customer earns nothing on the sale.
       const customerOnly =
         isFinishedOrder(order.status) ||
-        order.channel === 'pos' ||
+        order.soldAtTill ||
         (!customerAddressRows.length && !payload.shippingAddressId);
 
       if (customerOnly) {
@@ -2407,14 +2407,16 @@ export class OrdersService {
 
   /**
    * Puts right the channel of an order entered by hand (a WhatsApp sale
-   * recorded as Instagram), so "sales by channel" counts it where it
-   * happened. Website orders and till sales keep theirs
-   * (channelLockedReason). Nothing else on the order changes.
+   * recorded as Instagram) or of a till sale (a WhatsApp customer rung up
+   * at the till), so "sales by channel" counts it where the customer came
+   * from. Website orders keep theirs (channelLockedReason). Nothing else on
+   * the order changes: a till sale stays soldAtTill, so the till's takings
+   * still count it.
    */
   async setChannel(
     companyId: string,
     orderId: string,
-    channel: PickableChannel,
+    channel: SalesChannel,
     user?: User,
     ip?: string,
   ) {
@@ -2427,11 +2429,15 @@ export class OrdersService {
         .execute();
 
       if (!order) throw new NotFoundException('Order not found');
-      const locked = channelLockedReason({
-        channel: order.channel,
-        checkoutId: order.checkoutId ?? null,
-        status: order.status,
-      });
+      const locked = channelLockedReason(
+        {
+          channel: order.channel,
+          checkoutId: order.checkoutId ?? null,
+          status: order.status,
+          soldAtTill: order.soldAtTill,
+        },
+        channel,
+      );
       if (locked) throw new BadRequestException(locked);
       if (order.channel === channel) return { order, changed: false };
 

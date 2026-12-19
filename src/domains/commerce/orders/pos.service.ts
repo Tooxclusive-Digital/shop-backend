@@ -1287,7 +1287,10 @@ export class POSService {
    * the bank app at closing.
    *
    * Taken: succeeded payments on POS orders at this store, dated by when
-   * the money arrived. Refunded: set against the method of the sale they
+   * the money arrived. A POS order is one sold at the till (sold_at_till),
+   * not one whose channel says 'pos': the channel of a till sale can be
+   * put right later (a WhatsApp customer), and its money still came
+   * through this drawer. Refunded: set against the method of the sale they
    * reversed — POS has no split tender, so each sale has one payment
    * method. Two sources, because the till's whole-sale refund
    * (OrdersService.refundFulfilledOrder) writes no refunds row, only a
@@ -1321,7 +1324,7 @@ export class POSService {
       JOIN orders o ON o.id = p.order_id
       WHERE p.company_id = ${companyId}
         AND o.store_id = ${storeId}
-        AND o.channel = 'pos'
+        AND o.sold_at_till
         AND p.status = 'succeeded'
         AND COALESCE(p.received_at, p.created_at) >= ${from.toISOString()}::timestamptz
         AND COALESCE(p.received_at, p.created_at) < ${to.toISOString()}::timestamptz
@@ -1335,7 +1338,7 @@ export class POSService {
         JOIN orders o ON o.id = r.order_id
         WHERE r.company_id = ${companyId}
           AND o.store_id = ${storeId}
-          AND o.channel = 'pos'
+          AND o.sold_at_till
           AND r.created_at >= ${from.toISOString()}::timestamptz
           AND r.created_at < ${to.toISOString()}::timestamptz
           -- Kept as store credit: no money left the till.
@@ -1349,7 +1352,7 @@ export class POSService {
         JOIN orders o ON o.id = e.order_id
         WHERE e.company_id = ${companyId}
           AND o.store_id = ${storeId}
-          AND o.channel = 'pos'
+          AND o.sold_at_till
           AND e.type = 'refunded'
           AND e.created_at >= ${from.toISOString()}::timestamptz
           AND e.created_at < ${to.toISOString()}::timestamptz

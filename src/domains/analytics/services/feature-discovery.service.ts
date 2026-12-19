@@ -88,7 +88,7 @@ export class FeatureDiscoveryService {
             and(
               eq(orders.companyId, companyId),
               eq(orders.storeId, storeId),
-              eq(orders.channel, 'pos'),
+              eq(orders.soldAtTill, true),
             ),
           )
           .limit(1)

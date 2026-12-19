@@ -2031,6 +2031,7 @@ export class CheckoutService {
                 ? 'pending_payment'
                 : 'paid',
             channel: channel as any,
+            soldAtTill: channel === 'pos',
             currency: co.currency,
 
             customerId,

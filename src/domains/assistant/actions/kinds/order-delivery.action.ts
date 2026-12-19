@@ -104,6 +104,7 @@ export class OrderDeliveryAction implements ActionKind {
       .select({
         status: orders.status,
         channel: orders.channel,
+        soldAtTill: orders.soldAtTill,
         customerId: orders.customerId,
         type: orders.deliveryMethodType,
         pickupLocationId: orders.pickupLocationId,
@@ -199,7 +200,7 @@ export class OrderDeliveryAction implements ActionKind {
           error: `${order.orderNumber} has no customer, and an address is saved on its customer. Add the customer on the order page first.`,
         };
       }
-      if (isFinishedOrder(order.status) || now.channel === 'pos') {
+      if (isFinishedOrder(order.status) || now.soldAtTill) {
         return {
           error: `${order.orderNumber} is a finished sale, so its address stays as it was.`,
         };

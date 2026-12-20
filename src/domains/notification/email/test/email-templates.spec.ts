@@ -293,6 +293,8 @@ describe('the cart reminder', () => {
     expect(html).toContain('Silk pillowcase 6');
     expect(html).not.toContain('Silk pillowcase 7');
     expect(html).toContain('And 2 more items in your cart.');
+    // Photos in even frames, so the names line up.
+    expect(html).toContain('class="sc-frame"');
   });
 
   it('works for a store that never set up its email', async () => {

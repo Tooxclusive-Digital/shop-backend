@@ -78,6 +78,12 @@ export type ProductsBlock = BlockBase & {
   type: 'products';
   productIds: string[];
   columns: 2 | 3;
+  /**
+   * Each photo centred in the same square, so the names line up under
+   * photos of different shapes. Set by mail built in code (the cart
+   * reminder); the builder doesn't offer it.
+   */
+  evenImages?: boolean;
   showPrice: boolean;
   buttonLabel: string;
   buttonStyle: ProductButtonStyle;

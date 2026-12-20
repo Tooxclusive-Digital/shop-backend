@@ -143,6 +143,8 @@ export async function abandonedCartHtml(
       productIds: ids,
       // Three side by side rather than two and a gap.
       columns: ids.length === 3 ? 3 : 2,
+      // Shop photos come in all shapes; the names should still line up.
+      evenImages: true,
       ...productStyle,
     });
   }

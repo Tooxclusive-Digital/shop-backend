@@ -196,12 +196,22 @@ function productColumn(
     linkColor: string;
     links: LinkContext;
     imageWidth?: string;
+    /** Centre the photo in a square this many pixels high (evenImages). */
+    frame?: number;
     columnPadding: string;
   },
 ): string {
   const url = campaignLink(product.url, opts.links);
   const parts: string[] = [];
-  if (product.image) {
+  if (product.image && opts.frame) {
+    const f = opts.frame;
+    const link = url
+      ? `<a href="${a(url)}" target="_blank" style="text-decoration:none;">`
+      : '';
+    parts.push(
+      `<mj-text align="center" padding="0 0 12px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;"><tr><td class="sc-frame" align="center" valign="middle" height="${f}" style="height:${f}px;text-align:center;vertical-align:middle;font-size:0;line-height:0;">${link}<img src="${a(product.image)}" alt="${a(product.name)}" width="${f}" style="display:inline-block;width:auto;height:auto;max-width:100%;max-height:${f}px;border:0;" />${link ? '</a>' : ''}</td></tr></table></mj-text>`,
+    );
+  } else if (product.image) {
     parts.push(
       image(
         { src: product.image, alt: product.name, href: product.url },
@@ -341,6 +351,12 @@ function renderBlock(
             // email's link colour can be the (light) brand colour.
             linkColor: block.buttonColor || settings.textColor,
             links,
+            // As wide as a column: 600 less the sides, less the gutters.
+            frame: block.evenImages
+              ? block.columns === 3
+                ? 168
+                : 260
+              : undefined,
             columnPadding: last ? '0 8px' : '0 8px 20px 8px',
           }),
         );
@@ -513,6 +529,12 @@ ${ctx.previewText?.trim() ? `<mj-preview>${a(ctx.previewText.trim())}${PREVIEW_F
 .sc-text h1, .sc-text h2, .sc-text h3 { font-family: ${fonts.heading}; }
 .sc-text ul, .sc-text ol { margin: 0 0 12px 0; padding-left: 22px; }
 .sc-text li { margin: 0 0 4px 0; }
+</mj-style>
+<mj-style>
+@media only screen and (max-width: 480px) {
+  .sc-frame { height: 150px !important; padding-top: 16px !important; }
+  .sc-frame img { max-height: 150px !important; }
+}
 </mj-style>
 </mj-head>
 <mj-body width="600px" background-color="${s.background}">

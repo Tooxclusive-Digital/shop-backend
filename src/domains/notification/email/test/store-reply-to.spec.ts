@@ -1,7 +1,7 @@
 import { storeReplyTo } from '../store-reply-to';
 import { EmailBrandingService } from '../services/email-branding.service';
 import { AbandonedCartNotificationService } from '../services/abandoned-cart-notification.service';
-import { storeBrand } from '../layout';
+import { plainNewsletterLook } from '../templates/abandoned-cart.html';
 
 /**
  * A customer replying to a store's mail reaches the store: the store's
@@ -52,7 +52,7 @@ describe('storeReplyTo', () => {
   it('an abandoned-cart email carries it as Reply-To', async () => {
     const send = jest.fn(async () => ({ data: { id: 'msg-1' } }));
     const branding = {
-      forStore: jest.fn(async () => storeBrand('LSA Home')),
+      newsletterFor: jest.fn(async () => plainNewsletterLook('LSA Home')),
       replyToFor: jest.fn(async () => 'info@lsahome.co'),
     } as unknown as EmailBrandingService;
     const svc = new AbandonedCartNotificationService(

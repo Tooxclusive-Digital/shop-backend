@@ -1,6 +1,11 @@
 import { extractPlainText } from '../layout/plain-text';
-import { EMAIL_FIXTURES } from './email-fixtures';
+import {
+  ABANDONED_CART,
+  ASYNC_EMAIL_FIXTURES,
+  EMAIL_FIXTURES,
+} from './email-fixtures';
 import { orderPaymentConfirmedHtml } from '../templates/order-payment-confirmed.html';
+import { abandonedCartHtml } from '../templates/abandoned-cart.html';
 
 describe('email templates', () => {
   const rendered = Object.entries(EMAIL_FIXTURES).map(
@@ -215,5 +220,92 @@ describe('email templates', () => {
     for (const name of ['lowCredit', 'lowCreditDepleted']) {
       expect(EMAIL_FIXTURES[name]()).not.toMatch(/\bSMS\b/);
     }
+  });
+});
+
+describe('emails built on the campaign renderer', () => {
+  let rendered: (readonly [string, ReturnType<typeof extractPlainText>])[] = [];
+
+  beforeAll(async () => {
+    rendered = await Promise.all(
+      Object.entries(ASYNC_EMAIL_FIXTURES).map(
+        async ([name, render]) =>
+          [name, extractPlainText(await render())] as const,
+      ),
+    );
+  });
+
+  it('render the same checks as the other emails', () => {
+    expect(rendered.length).toBeGreaterThan(0);
+    for (const [, { html, text }] of rendered) {
+      for (const out of [html, text ?? '']) {
+        expect(out).not.toMatch(
+          /\bundefined\b|\bNaN\b|\[object Object\]|>null</,
+        );
+      }
+      expect(html).not.toMatch(/CentaHR|centa-hr\.s3|#00626f/i);
+      expect(html).toMatch(/<div style="display:none[^"]*">[^<]{10,}/);
+      expect(text && text.length).toBeGreaterThan(40);
+      expect(text).not.toMatch(/<[a-z][^>]*>/i);
+    }
+  });
+});
+
+describe('the cart reminder', () => {
+  it('shows the photo of an item that has one, and still lists one without', async () => {
+    const { html, text } = extractPlainText(
+      await abandonedCartHtml(ABANDONED_CART),
+    );
+    expect(html).toContain('https://cdn.ivorylane.example/silk-pillowcase.jpg');
+    expect(html).toContain('Satin bonnet, Black');
+    expect(html).toContain('2 × ₦15,000.00');
+    expect(text).toContain('Amaka, you left something behind');
+    expect(text).toContain('Cart total: ₦42,500.00');
+  });
+
+  it('every item and the button open the saved cart', async () => {
+    const html = await abandonedCartHtml(ABANDONED_CART);
+    const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+    const cart = hrefs.filter((h) => h.includes('/cart/recover'));
+    expect(cart.length).toBeGreaterThanOrEqual(3);
+    // Untagged: it isn't a campaign.
+    for (const h of cart) expect(h).not.toContain('utm_');
+  });
+
+  it('is in the store’s colours, with no unsubscribe line', async () => {
+    const html = await abandonedCartHtml(ABANDONED_CART);
+    expect(html).toContain('#7a4b3a');
+    expect(html).toContain('12 Admiralty Way, Lekki, Lagos');
+    expect(html).toContain('added items to your cart at Ivory Lane');
+    expect(html).not.toContain('unsubscribeUrl');
+    expect(html).not.toMatch(/unsubscribe/i);
+  });
+
+  it('counts the items past the sixth', async () => {
+    const item = ABANDONED_CART.items[0];
+    const html = await abandonedCartHtml({
+      ...ABANDONED_CART,
+      items: Array.from({ length: 8 }, (_, n) => ({
+        ...item,
+        name: `Silk pillowcase ${n + 1}`,
+      })),
+    });
+    expect(html).toContain('Silk pillowcase 6');
+    expect(html).not.toContain('Silk pillowcase 7');
+    expect(html).toContain('And 2 more items in your cart.');
+    // Photos in even frames, so the names line up.
+    expect(html).toContain('class="sc-frame"');
+  });
+
+  it('works for a store that never set up its email', async () => {
+    const { html, text } = extractPlainText(
+      await abandonedCartHtml({
+        ...ABANDONED_CART,
+        look: undefined,
+        customerName: null,
+      }),
+    );
+    expect(html).toContain('Ivory Lane');
+    expect(text).toContain('You left something behind');
   });
 });

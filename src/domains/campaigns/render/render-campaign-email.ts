@@ -48,6 +48,11 @@ export type RenderContext = {
   links: LinkContext;
   /** The storefront's fonts, for emails set to use them. */
   storeFonts?: StoreFonts | null;
+  /**
+   * For mail built like a campaign that isn't one (a cart reminder): why
+   * the person is getting it, in place of the unsubscribe line.
+   */
+  footerNote?: string | null;
 };
 
 type SocialNetwork = 'twitter' | 'facebook' | 'instagram' | 'youtube';
@@ -191,12 +196,22 @@ function productColumn(
     linkColor: string;
     links: LinkContext;
     imageWidth?: string;
+    /** Centre the photo in a square this many pixels high (evenImages). */
+    frame?: number;
     columnPadding: string;
   },
 ): string {
   const url = campaignLink(product.url, opts.links);
   const parts: string[] = [];
-  if (product.image) {
+  if (product.image && opts.frame) {
+    const f = opts.frame;
+    const link = url
+      ? `<a href="${a(url)}" target="_blank" style="text-decoration:none;">`
+      : '';
+    parts.push(
+      `<mj-text align="center" padding="0 0 12px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;"><tr><td class="sc-frame" align="center" valign="middle" height="${f}" style="height:${f}px;text-align:center;vertical-align:middle;font-size:0;line-height:0;">${link}<img src="${a(product.image)}" alt="${a(product.name)}" width="${f}" style="display:inline-block;width:auto;height:auto;max-width:100%;max-height:${f}px;border:0;" />${link ? '</a>' : ''}</td></tr></table></mj-text>`,
+    );
+  } else if (product.image) {
     parts.push(
       image(
         { src: product.image, alt: product.name, href: product.url },
@@ -336,6 +351,12 @@ function renderBlock(
             // email's link colour can be the (light) brand colour.
             linkColor: block.buttonColor || settings.textColor,
             links,
+            // As wide as a column: 600 less the sides, less the gutters.
+            frame: block.evenImages
+              ? block.columns === 3
+                ? 168
+                : 260
+              : undefined,
             columnPadding: last ? '0 8px' : '0 8px 20px 8px',
           }),
         );
@@ -436,7 +457,7 @@ function renderHeader(sender: SenderBranding): string {
   const bg = colour(sender.brandColor, '#000000');
   const logo = sender.logoUrl
     ? `<img src="${a(sender.logoUrl)}" alt="${a(sender.fromName)}" height="40" style="display:inline-block;height:40px;width:auto;border:0;" />`
-    : `<span style="color:#ffffff;font-size:20px;font-weight:bold;">${a(sender.fromName)}</span>`;
+    : `<span style="color:${isLightColour(bg) ? '#111111' : '#ffffff'};font-size:20px;font-weight:bold;">${a(sender.fromName)}</span>`;
   return `<mj-section background-color="${bg}" padding="24px"><mj-column><mj-text align="center" padding="0px">${logo}</mj-text></mj-column></mj-section>`;
 }
 
@@ -445,7 +466,11 @@ function renderHeader(sender: SenderBranding): string {
  * taken towards black (on a light footer) or white (on a dark one), so it
  * stays readable and in the same family as the background.
  */
-function renderFooter(sender: SenderBranding, s: CampaignSettings): string {
+function renderFooter(
+  sender: SenderBranding,
+  s: CampaignSettings,
+  note?: string | null,
+): string {
   const bg = s.footerBackground;
   const light = isLightColour(bg);
   const ink = (amount: number) =>
@@ -469,7 +494,10 @@ function renderFooter(sender: SenderBranding, s: CampaignSettings): string {
     ? `<mj-text align="center" color="${strong}" font-size="12px" padding="0 0 8px 0">${a(sender.footerTagline)}</mj-text>`
     : '';
   const address = sender.companyAddress ? ` | ${a(sender.companyAddress)}` : '';
-  return `<mj-section background-color="${bg}" padding="32px 24px"${rule}><mj-column>${social}${tagline}<mj-text align="center" color="${strong}" font-size="11px" line-height="1.5" padding="0 0 6px 0">${a(sender.fromName)}${address}</mj-text><mj-text align="center" color="${soft}" font-size="11px" padding="0 0 6px 0">&copy; ${year} | All rights reserved.</mj-text><mj-text align="center" color="${soft}" font-size="11px" padding="0px">No longer want to receive these emails? <a href="{{unsubscribeUrl}}" style="color:${link};">Unsubscribe</a></mj-text></mj-column></mj-section>`;
+  const last = note?.trim()
+    ? `<mj-text align="center" color="${soft}" font-size="11px" line-height="1.5" padding="0px">${a(note.trim())}</mj-text>`
+    : `<mj-text align="center" color="${soft}" font-size="11px" padding="0px">No longer want to receive these emails? <a href="{{unsubscribeUrl}}" style="color:${link};">Unsubscribe</a></mj-text>`;
+  return `<mj-section background-color="${bg}" padding="32px 24px"${rule}><mj-column>${social}${tagline}<mj-text align="center" color="${strong}" font-size="11px" line-height="1.5" padding="0 0 6px 0">${a(sender.fromName)}${address}</mj-text><mj-text align="center" color="${soft}" font-size="11px" padding="0 0 6px 0">&copy; ${year} | All rights reserved.</mj-text>${last}</mj-column></mj-section>`;
 }
 
 /** The MJML for a campaign. Exported for tests. */
@@ -502,11 +530,17 @@ ${ctx.previewText?.trim() ? `<mj-preview>${a(ctx.previewText.trim())}${PREVIEW_F
 .sc-text ul, .sc-text ol { margin: 0 0 12px 0; padding-left: 22px; }
 .sc-text li { margin: 0 0 4px 0; }
 </mj-style>
+<mj-style>
+@media only screen and (max-width: 480px) {
+  .sc-frame { height: 150px !important; padding-top: 16px !important; }
+  .sc-frame img { max-height: 150px !important; }
+}
+</mj-style>
 </mj-head>
 <mj-body width="600px" background-color="${s.background}">
 ${renderHeader(ctx.sender)}
 ${body}
-${renderFooter(ctx.sender, s)}
+${renderFooter(ctx.sender, s, ctx.footerNote)}
 </mj-body>
 </mjml>`;
 }

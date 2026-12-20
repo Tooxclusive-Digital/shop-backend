@@ -300,6 +300,22 @@ export class AbandonedCartService {
         quantity: cartItems.quantity,
         unitPrice: cartItems.unitPrice,
         lineTotal: cartItems.lineTotal,
+        // The photo the reminder email shows: the chosen variant's own,
+        // else the product's main one, else its first. None at all and
+        // the email lists the item without a picture.
+        imageUrl: sql<string | null>`(
+          SELECT pi.url FROM product_images pi
+          WHERE pi.product_id = ${cartItems.productId}
+            AND pi.deleted_at IS NULL
+          ORDER BY
+            (pi.variant_id IS NOT DISTINCT FROM ${cartItems.variantId}) DESC,
+            COALESCE(pi.id = (
+              SELECT p.default_image_id FROM products p
+              WHERE p.id = ${cartItems.productId}
+            ), false) DESC,
+            pi.position
+          LIMIT 1
+        )`,
       })
       .from(cartItems)
       .where(eq(cartItems.cartId, cartId));
@@ -486,6 +502,7 @@ export class AbandonedCartService {
             Math.round(Number(i.unitPrice ?? 0) * 100),
             detail.currency ?? 'NGN',
           ),
+          imageUrl: i.imageUrl ?? null,
         })),
         recoveryUrl,
         recoveryToken: token,

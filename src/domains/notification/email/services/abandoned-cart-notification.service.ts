@@ -3,6 +3,7 @@ import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { ResendProvider } from '../resend.provider';
 import {
   abandonedCartHtml,
+  abandonedCartSubject,
   AbandonedCartTemplateData,
 } from '../templates/abandoned-cart.html';
 import { AbandonedCartEmailPayload } from '../../input/abandoned-cart-email.type';
@@ -19,8 +20,8 @@ export class AbandonedCartNotificationService {
   ) {}
 
   async sendRecoveryEmail(payload: AbandonedCartEmailPayload): Promise<void> {
-    const [brand, recoveryUrl, replyTo, from] = await Promise.all([
-      this.branding.forStore(payload.storeId, payload.storeName),
+    const [look, recoveryUrl, replyTo, from] = await Promise.all([
+      this.branding.newsletterFor(payload.storeId, payload.storeName),
       this.recoveryUrlFor(payload),
       this.branding.replyToFor(payload.storeId),
       this.sender.resolveFrom(
@@ -33,7 +34,7 @@ export class AbandonedCartNotificationService {
 
     const data: AbandonedCartTemplateData = {
       storeName: payload.storeName,
-      brand,
+      look,
       customerName: payload.customerName ?? null,
       cartTotal: payload.cartTotal,
       currency: payload.currency,
@@ -46,8 +47,8 @@ export class AbandonedCartNotificationService {
       await sendAsStore(this.resend.client, from, {
         to: [payload.to],
         replyTo,
-        subject: `You left something in your cart at ${payload.storeName}`,
-        html: abandonedCartHtml(data),
+        subject: abandonedCartSubject(payload.storeName),
+        html: await abandonedCartHtml(data),
       });
     } catch (error: any) {
       console.error(

@@ -1,11 +1,23 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, desc, eq, isNotNull } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { emailSenderConfig, stores } from 'src/infrastructure/drizzle/schema';
+import {
+  campaigns,
+  emailSenderConfig,
+  stores,
+} from 'src/infrastructure/drizzle/schema';
 import { StorefrontConfigService } from 'src/domains/storefront-config/services/storefront-config.service';
+import {
+  defaultSettings,
+  readCampaignContent,
+} from 'src/domains/campaigns/content/campaign-content';
 import { EmailBrand, storeBrand } from '../layout';
 import { storeReplyTo } from '../store-reply-to';
+import {
+  plainNewsletterLook,
+  type NewsletterLook,
+} from '../templates/abandoned-cart.html';
 
 /**
  * How a store looks at the top and bottom of the mail it sends its
@@ -63,6 +75,94 @@ export class EmailBrandingService {
         `Email branding lookup failed for store=${storeId}: ${err?.message}`,
       );
       return storeBrand(fallbackName);
+    }
+  }
+
+  /**
+   * How the store's newsletters look, for mail sent like one (the cart
+   * reminder): the header and footer from its email settings, and the
+   * fonts and colours of the last campaign it sent. A store that has
+   * never sent one gets the builder's defaults in its brand colour.
+   */
+  async newsletterFor(
+    storeId: string | null | undefined,
+    fallbackName?: string | null,
+  ): Promise<NewsletterLook> {
+    const name = fallbackName?.trim() || 'Your store';
+    if (!storeId) return plainNewsletterLook(name);
+
+    try {
+      const [[config], [store], [latest], resolved] = await Promise.all([
+        this.db
+          .select({
+            fromName: emailSenderConfig.fromName,
+            logoUrl: emailSenderConfig.logoUrl,
+            brandColor: emailSenderConfig.brandColor,
+            companyAddress: emailSenderConfig.companyAddress,
+            footerTagline: emailSenderConfig.footerTagline,
+            socialLinks: emailSenderConfig.socialLinks,
+          })
+          .from(emailSenderConfig)
+          .where(eq(emailSenderConfig.storeId, storeId))
+          .limit(1)
+          .execute(),
+        this.db
+          .select({ name: stores.name })
+          .from(stores)
+          .where(eq(stores.id, storeId))
+          .limit(1)
+          .execute(),
+        this.db
+          .select({ contentJson: campaigns.contentJson })
+          .from(campaigns)
+          .where(
+            and(eq(campaigns.storeId, storeId), isNotNull(campaigns.sentAt)),
+          )
+          .orderBy(desc(campaigns.sentAt))
+          .limit(1)
+          .execute(),
+        this.storefrontConfig
+          .getResolvedByStoreId(storeId)
+          .catch(() => null) as Promise<any>,
+      ]);
+
+      let socialLinks: NewsletterLook['sender']['socialLinks'] = {};
+      try {
+        if (config?.socialLinks) socialLinks = JSON.parse(config.socialLinks);
+      } catch {
+        socialLinks = {};
+      }
+
+      const theme = resolved?.theme ?? {};
+      const brandColor = config?.brandColor ?? null;
+      const settings = latest?.contentJson
+        ? readCampaignContent(latest.contentJson, brandColor).settings
+        : defaultSettings(brandColor);
+
+      return {
+        sender: {
+          fromName: config?.fromName || store?.name || name,
+          logoUrl: config?.logoUrl || theme?.assets?.logoUrl || null,
+          brandColor,
+          companyAddress: config?.companyAddress ?? null,
+          footerTagline: config?.footerTagline ?? null,
+          socialLinks,
+        },
+        settings,
+        storeFonts:
+          settings.font === 'store'
+            ? {
+                sans: theme?.fonts?.sans ?? null,
+                heading: theme?.fonts?.heading ?? null,
+              }
+            : null,
+      };
+    } catch (err: any) {
+      // Like branding, never worth failing a send over.
+      this.logger.warn(
+        `Newsletter look lookup failed for store=${storeId}: ${err?.message}`,
+      );
+      return plainNewsletterLook(name);
     }
   }
 

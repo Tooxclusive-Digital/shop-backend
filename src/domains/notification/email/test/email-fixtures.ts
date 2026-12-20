@@ -6,7 +6,11 @@
  * Ivory Lane is a made-up store; keep real merchants out of fixtures.
  */
 import { EmailBrand } from '../layout';
-import { abandonedCartHtml } from '../templates/abandoned-cart.html';
+import {
+  abandonedCartHtml,
+  type AbandonedCartTemplateData,
+  type NewsletterLook,
+} from '../templates/abandoned-cart.html';
 import { bankTransferEvidenceUploadedHtml } from '../templates/bank-transfer-evidence-uploaded.html';
 import { bookingCancelledHtml } from '../templates/booking-cancelled.html';
 import { bookingConfirmedHtml } from '../templates/booking-confirmed.html';
@@ -77,25 +81,56 @@ const bank = {
   accountNumber: '0123456789',
 };
 
-export const EMAIL_FIXTURES: Record<string, () => string> = {
-  abandonedCart: () =>
-    abandonedCartHtml({
-      storeName: 'Ivory Lane',
-      brand: STORE,
-      customerName: 'Amaka Obi',
-      cartTotal: '₦42,500.00',
-      currency: 'NGN',
-      items: [
-        {
-          name: 'Silk pillowcase, Ivory',
-          quantity: 2,
-          unitPrice: '₦15,000.00',
-        },
-        { name: 'Satin bonnet, Black', quantity: 1, unitPrice: '₦12,500.00' },
-      ],
-      recoveryUrl: 'https://ivorylane.example/cart/recover?token=abc',
-    }),
+/** Ivory Lane's newsletters: its email settings and last campaign's look. */
+export const IVORY_LANE_NEWSLETTER: NewsletterLook = {
+  sender: {
+    fromName: 'Ivory Lane',
+    logoUrl: 'https://cdn.ivorylane.example/logo.png',
+    brandColor: '#f4efe8',
+    companyAddress: '12 Admiralty Way, Lekki, Lagos',
+    footerTagline: 'Silk and satin for slow mornings',
+    socialLinks: { instagram: 'https://instagram.com/ivorylane.example' },
+  },
+  settings: {
+    background: '#f4efe8',
+    contentBackground: '#ffffff',
+    textColor: '#2b2622',
+    linkColor: '#7a4b3a',
+    buttonColor: '#7a4b3a',
+    footerBackground: '#f4efe8',
+    font: 'serif',
+  },
+  storeFonts: null,
+};
 
+export const ABANDONED_CART: AbandonedCartTemplateData = {
+  storeName: 'Ivory Lane',
+  look: IVORY_LANE_NEWSLETTER,
+  customerName: 'Amaka Obi',
+  cartTotal: '₦42,500.00',
+  currency: 'NGN',
+  items: [
+    {
+      name: 'Silk pillowcase, Ivory',
+      quantity: 2,
+      unitPrice: '₦15,000.00',
+      imageUrl: 'https://cdn.ivorylane.example/silk-pillowcase.jpg',
+    },
+    // No photo on the product: listed all the same.
+    { name: 'Satin bonnet, Black', quantity: 1, unitPrice: '₦12,500.00' },
+  ],
+  recoveryUrl: 'https://ivorylane.example/cart/recover?token=abc',
+};
+
+/**
+ * Emails built on the campaign renderer, which renders asynchronously.
+ * The template tests and the preview tool await these.
+ */
+export const ASYNC_EMAIL_FIXTURES: Record<string, () => Promise<string>> = {
+  abandonedCart: () => abandonedCartHtml(ABANDONED_CART),
+};
+
+export const EMAIL_FIXTURES: Record<string, () => string> = {
   bankTransferEvidenceUploaded: () =>
     bankTransferEvidenceUploadedHtml({
       orderNumber: 'ORD-000214',

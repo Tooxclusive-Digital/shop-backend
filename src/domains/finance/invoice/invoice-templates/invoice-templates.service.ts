@@ -404,6 +404,7 @@ export class InvoiceTemplatesService {
 
     return {
       invoice: {
+        title: 'INVOICE',
         number: 'INV-0001',
         issuedAt: '2025-01-01',
         dueAt: '2025-01-15',

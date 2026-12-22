@@ -404,6 +404,7 @@ export class InvoiceTemplatesService {
 
     return {
       invoice: {
+        title: 'INVOICE',
         number: 'INV-0001',
         issuedAt: '2025-01-01',
         dueAt: '2025-01-15',
@@ -460,6 +461,8 @@ export class InvoiceTemplatesService {
       bankName: '',
       accountName: '',
       accountNumber: '',
+      // The templates print it, so the preview needs it even when blank.
+      sortCode: '',
       tin: '',
       label: '',
       ...(branding?.bankDetails ?? {}),

@@ -460,6 +460,8 @@ export class InvoiceTemplatesService {
       bankName: '',
       accountName: '',
       accountNumber: '',
+      // The templates print it, so the preview needs it even when blank.
+      sortCode: '',
       tin: '',
       label: '',
       ...(branding?.bankDetails ?? {}),

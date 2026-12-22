@@ -135,7 +135,7 @@ export class SubscriptionInvoicePdfService {
         'billing@salescenta.com',
       logoUrl:
         this.config.get<string>('PLATFORM_LOGO_URL') ??
-        'https://app.salescenta.com/salescenta-icon.png',
+        'https://salescenta.com/salescenta-logo.png',
     };
   }
 
@@ -385,7 +385,7 @@ export class SubscriptionInvoicePdfService {
     Arial, sans-serif; color: #1a1a1a; font-size: 12px; line-height: 1.5; }
   h1 { font-size: 30px; margin: 0 0 22px; letter-spacing: -0.02em; }
   .top { display: flex; justify-content: space-between; align-items: flex-start; }
-  .logo { height: 46px; width: auto; }
+  .logo { height: 36px; width: auto; }
   .facts td { padding: 1px 0; vertical-align: top; }
   .facts td:first-child { font-weight: 600; padding-right: 18px; white-space: nowrap; }
   .parties { display: flex; gap: 72px; margin-top: 30px; }

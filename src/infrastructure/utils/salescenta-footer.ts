@@ -6,8 +6,8 @@
 // URI sidesteps that. Cached at module scope so repeated PDF
 // generations in the same process don't refetch it.
 
-const SALESCENTA_LOGO_URL =
-  'https://cdn.salescenta.com/companies/019f5589-375b-735e-bdf6-c8044b848510/stores/019f558b-5330-703c-a96f-3c8665d78432/media/files/tmp/019f5d9b-f935-704c-977f-d475d86e2958-salescenta-logo.png';
+// The same file the emails use, on the marketing site.
+const SALESCENTA_LOGO_URL = 'https://salescenta.com/salescenta-logo.png';
 
 let cachedLogoDataUri: string | null = null;
 
@@ -44,7 +44,7 @@ export async function buildSalesCentaPoweredByFooter(options?: {
   const mark = `<span style="font-size:10px; color:#94a3b8; vertical-align:middle;">Powered by</span>
       ${
         logoDataUri
-          ? `<img src="${logoDataUri}" alt="SalesCenta" style="height:16px; width:auto; vertical-align:middle; margin-left:6px; filter:grayscale(1) opacity(0.55);" />`
+          ? `<img src="${logoDataUri}" alt="SalesCenta" style="height:16px; width:auto; vertical-align:middle; margin-left:6px; filter:grayscale(1) opacity(0.7);" />`
           : `<span style="font-size:11px; font-weight:700; color:#94a3b8; vertical-align:middle; margin-left:6px;">SalesCenta</span>`
       }`;
 

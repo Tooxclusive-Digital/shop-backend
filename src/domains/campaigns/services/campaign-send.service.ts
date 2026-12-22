@@ -217,6 +217,7 @@ export class CampaignSendService {
           const unsubscribeUrl = this.unsubscribe.buildUnsubscribeUrl(
             companyId,
             email,
+            campaignId,
           );
 
           return {

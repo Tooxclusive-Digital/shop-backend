@@ -12,7 +12,7 @@ describe('LoyaltyController till reads', () => {
     getSettings: jest.fn().mockResolvedValue({ enabled: true }),
     getBalance: jest.fn().mockResolvedValue({ balancePoints: 120 }),
   };
-  const controller = new LoyaltyController(loyalty as any);
+  const controller = new LoyaltyController(loyalty as any, {} as never);
   const person = (permissions: string[]) =>
     ({ id: 'u1', companyId: 'c1', permissions }) as unknown as User;
 

@@ -818,6 +818,11 @@ describe('POSService', () => {
         'customer-1',
         ORDER_ID,
         10,
+        {
+          discountMinor: 10_000,
+          currency: 'NGN',
+          by: { userId: actor.id },
+        },
       );
     });
 

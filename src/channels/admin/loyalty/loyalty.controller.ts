@@ -3,6 +3,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Ip,
   Param,
   Post,
   Put,
@@ -17,6 +18,7 @@ import { RequirePlanFeature } from '../common/decorator/require-plan-feature.dec
 import { CurrentUser } from '../common/decorator/current-user.decorator';
 import { User } from 'src/domains/iam/types/user.type';
 import { LoyaltyService } from 'src/domains/loyalty/loyalty.service';
+import { OrderEditsService } from 'src/domains/commerce/orders/order-edits.service';
 import {
   AdjustPointsDto,
   GetLedgerDto,
@@ -48,7 +50,10 @@ function assertCanReadAtTill(user: User) {
 @UseGuards(JwtAuthGuard, PlanGuard)
 @RequirePlanFeature('loyaltyProgram')
 export class LoyaltyController extends BaseController {
-  constructor(private readonly loyalty: LoyaltyService) {
+  constructor(
+    private readonly loyalty: LoyaltyService,
+    private readonly orderEdits: OrderEditsService,
+  ) {
     super();
   }
 
@@ -117,12 +122,28 @@ export class LoyaltyController extends BaseController {
 
   @Post('redeem')
   @SetMetadata('permissions', ['loyalty.manage'])
-  redeemPoints(@CurrentUser() user: User, @Body() dto: RedeemPointsDto) {
-    return this.loyalty.redeemPoints(
+  async redeemPoints(
+    @CurrentUser() user: User,
+    @Body() dto: RedeemPointsDto,
+    @Ip() ip: string,
+  ) {
+    // Like any other discount: the invoice comes down with the order, in
+    // one transaction, and it can't go below what's been paid.
+    const { result } = await this.orderEdits.editWithinPaid(
       user.companyId,
-      dto.customerId,
       dto.orderId,
-      dto.points,
+      user,
+      (tx) =>
+        this.loyalty.redeemPoints(
+          user.companyId,
+          dto.customerId,
+          dto.orderId,
+          dto.points,
+          { userId: user.id, ip },
+          { tx },
+        ),
+      { change: 'points' },
     );
+    return result;
   }
 }

@@ -6,6 +6,7 @@ import {
   LoyaltyService,
   calcPointsToEarn,
   calcRedemptionValueMinor,
+  pointsUsedMessage,
 } from '../loyalty.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 
@@ -64,6 +65,7 @@ const mockSettings = {
 
 const mockOrder = {
   id: ORDER,
+  status: 'pending_payment',
   subtotal: '5000',
   discountTotal: '0',
   taxTotal: '0',
@@ -95,6 +97,15 @@ describe('calcPointsToEarn', () => {
   it('handles large order amounts correctly', () => {
     // 10000 / 100 * 1 = 100
     expect(calcPointsToEarn(1, 100, 10000)).toBe(100);
+  });
+});
+
+describe('pointsUsedMessage', () => {
+  it('says how many points and what they took off', () => {
+    expect(pointsUsedMessage(1500, 1_500_000, 'NGN')).toBe(
+      '1,500 points, ₦15,000 off',
+    );
+    expect(pointsUsedMessage(1, 1000, 'NGN')).toBe('1 point, ₦10 off');
   });
 });
 
@@ -350,12 +361,71 @@ describe('LoyaltyService', () => {
 
       const result = await service.redeemPoints(COMPANY, CUSTOMER, ORDER, 50);
 
-      expect(mockTx.insert).toHaveBeenCalledTimes(1); // ledger
+      expect(mockTx.insert).toHaveBeenCalledTimes(2); // ledger + history
       expect(mockTx.update).toHaveBeenCalledTimes(2); // balance + order
       expect(result).toEqual({
         pointsRedeemed: 50,
         discountMinor: 50_000, // 50 pts × 1000 minor/pt
       });
+    });
+
+    it.each(['paid', 'awaiting_dispatch', 'fulfilled', 'cancelled'])(
+      'leaves the points alone on a %s order',
+      async (status) => {
+        mockDb.limit.mockReset();
+        mockDb.limit
+          .mockResolvedValueOnce([{ id: CUSTOMER }])
+          .mockResolvedValueOnce([{ ...mockOrder, status }]);
+
+        await expect(
+          service.redeemPoints(COMPANY, CUSTOMER, ORDER, 50),
+        ).rejects.toThrow(
+          'Loyalty points can only be used before an order is paid.',
+        );
+        expect(mockTx.insert).not.toHaveBeenCalled();
+        expect(mockTx.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it("works inside the caller's transaction, so the invoice moves with it", async () => {
+      mockDb.limit.mockReset();
+      mockTx.limit
+        .mockResolvedValueOnce([{ id: CUSTOMER }])
+        .mockResolvedValueOnce([mockOrder])
+        .mockResolvedValueOnce([{ points: 200 }]);
+
+      await service.redeemPoints(
+        COMPANY,
+        CUSTOMER,
+        ORDER,
+        50,
+        {},
+        { tx: mockTx as never },
+      );
+
+      expect(mockDb.transaction).not.toHaveBeenCalled();
+      expect(mockTx.set).toHaveBeenCalledWith(
+        expect.objectContaining({ total: '5000', totalMinor: 500_000 }),
+      );
+    });
+
+    it("writes the points used to the order's history", async () => {
+      mockTx.limit.mockResolvedValueOnce([{ points: 200 }]);
+
+      await service.redeemPoints(COMPANY, CUSTOMER, ORDER, 50, {
+        userId: 'user-1',
+        ip: '10.0.0.1',
+      });
+
+      expect(mockTx.values).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderId: ORDER,
+          type: 'loyalty_points_used',
+          actorUserId: 'user-1',
+          ipAddress: '10.0.0.1',
+          message: '50 points, ₦500 off',
+        }),
+      );
     });
 
     it('computes order total correctly from major unit string fields', async () => {
@@ -383,6 +453,7 @@ describe('LoyaltyService', () => {
         .mockResolvedValueOnce([
           {
             id: ORDER,
+            status: 'pending_payment',
             subtotal: '100',
             discountTotal: '0',
             taxTotal: '0',
@@ -406,6 +477,7 @@ describe('LoyaltyService', () => {
         .mockResolvedValueOnce([
           {
             id: ORDER,
+            status: 'pending_payment',
             subtotal: '5000',
             discountTotal: '200',
             taxTotal: '0',
@@ -427,6 +499,29 @@ describe('LoyaltyService', () => {
       await service.redeemPoints(COMPANY, CUSTOMER, ORDER, 50);
 
       expect(mockCacheService.bumpCompanyVersion).toHaveBeenCalledWith(COMPANY);
+    });
+  });
+
+  // ── burnPointsForOrder ───────────────────────────────────────────────────────
+
+  describe('burnPointsForOrder', () => {
+    it("writes the points used at the till to the order's history", async () => {
+      mockTx.limit.mockResolvedValueOnce([{ points: 200 }]);
+
+      await service.burnPointsForOrder(COMPANY, CUSTOMER, ORDER, 50, {
+        discountMinor: 50_050,
+        currency: 'NGN',
+        by: { userId: 'user-1' },
+      });
+
+      expect(mockTx.values).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderId: ORDER,
+          type: 'loyalty_points_used',
+          actorUserId: 'user-1',
+          message: '50 points, ₦500.50 off',
+        }),
+      );
     });
   });
 

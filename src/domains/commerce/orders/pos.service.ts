@@ -685,6 +685,11 @@ export class POSService {
         dto.customerId,
         orderId,
         dto.loyaltyPoints!,
+        {
+          discountMinor: Math.round(loyaltyDiscountMajor * 100),
+          currency,
+          by: { userId: actor.id },
+        },
       );
     }
 

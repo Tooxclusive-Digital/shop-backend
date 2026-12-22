@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import {
   assertOrderTotalsEditable,
+  assertPointsUsable,
   STATUSES_KEPT_ON_FULL_PAYMENT,
   statusAfterDispatchCancelled,
 } from '../order-status-rules';
@@ -18,6 +19,27 @@ describe('assertOrderTotalsEditable', () => {
     'allows a %s order',
     (status) => {
       expect(() => assertOrderTotalsEditable(status)).not.toThrow();
+    },
+  );
+});
+
+describe('assertPointsUsable', () => {
+  // The money has been taken: points used now would buy nothing.
+  it.each([
+    'paid',
+    'awaiting_dispatch',
+    'fulfilled',
+    'partially_refunded',
+    'refunded',
+    'cancelled',
+  ])('rejects a %s order', (status) => {
+    expect(() => assertPointsUsable(status)).toThrow(BadRequestException);
+  });
+
+  it.each(['draft', 'pending_payment', 'pending_whatsapp', 'lay_buy'])(
+    'allows a %s order',
+    (status) => {
+      expect(() => assertPointsUsable(status)).not.toThrow();
     },
   );
 });

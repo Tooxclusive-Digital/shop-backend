@@ -33,7 +33,7 @@ export type EditWithinPaidOptions = {
    * difference, instead of the edit being refused. */
   acceptOwing?: boolean;
   /** What changed, for the store credit entry's note. Items by default. */
-  change?: 'items' | 'discount' | 'shipping';
+  change?: 'items' | 'discount' | 'shipping' | 'points';
 };
 
 /** The store credit entry's kind and note, by what changed. */
@@ -165,6 +165,7 @@ export class OrderEditsService {
           customerId: orders.customerId,
           currency: orders.currency,
           orderNumber: orders.orderNumber,
+          totalMinor: orders.totalMinor,
         })
         .from(orders)
         .where(and(eq(orders.companyId, companyId), eq(orders.id, orderId)))
@@ -297,6 +298,15 @@ export class OrderEditsService {
           creditedMinor: 0,
           creditEntryId: null as string | null,
         };
+      }
+
+      // Points are never turned into store credit: they only cover what's
+      // still to pay.
+      if (opts.change === 'points') {
+        const leftMinor = Number(before.totalMinor ?? 0) - paidBefore;
+        throw new BadRequestException(
+          `Those points are worth more than the ${naira(leftMinor)} left to pay on this order. Use fewer points.`,
+        );
       }
 
       if (!keep) {

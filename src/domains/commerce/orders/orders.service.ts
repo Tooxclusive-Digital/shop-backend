@@ -2079,6 +2079,14 @@ export class OrdersService {
         order.soldAtTill ||
         (!customerAddressRows.length && !payload.shippingAddressId);
 
+      const customerName =
+        customer.displayName?.trim() ||
+        customer.billingEmail?.trim() ||
+        'a customer';
+      const customerMessage = order.customerId
+        ? `Customer changed to ${customerName}`
+        : `Customer added: ${customerName}`;
+
       if (customerOnly) {
         const [updated] = await tx
           .update(orders)
@@ -2087,20 +2095,13 @@ export class OrdersService {
           .returning()
           .execute();
 
-        const name =
-          customer.displayName?.trim() ||
-          customer.billingEmail?.trim() ||
-          'a customer';
-
         await tx.insert(orderEvents).values({
           companyId,
           orderId,
           type: 'customer_updated',
           actorUserId: user?.id ?? null,
           ipAddress: ip ?? null,
-          message: order.customerId
-            ? `Customer changed to ${name}`
-            : `Customer added: ${name}`,
+          message: customerMessage,
         });
 
         return updated;
@@ -2162,13 +2163,18 @@ export class OrdersService {
         .returning()
         .execute();
 
+      // Adding or changing the customer brings their addresses with it, so
+      // that's what the history says. Only new addresses read as shipping.
+      const sameCustomer = order.customerId === customerId;
       await tx.insert(orderEvents).values({
         companyId,
         orderId,
-        type: 'shipping_updated',
+        type: sameCustomer ? 'shipping_updated' : 'customer_updated',
         actorUserId: user?.id ?? null,
         ipAddress: ip ?? null,
-        message: 'Order customer/shipping details updated',
+        message: sameCustomer
+          ? 'Shipping and billing addresses updated'
+          : customerMessage,
       });
 
       return updated;

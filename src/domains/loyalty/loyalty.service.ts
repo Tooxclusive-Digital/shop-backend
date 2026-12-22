@@ -13,9 +13,12 @@ import {
   loyaltyLedger,
   loyaltyBalances,
   customers,
+  orderEvents,
   orders,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { assertPointsUsable } from 'src/domains/commerce/orders/order-status-rules';
+import { formatAmount } from 'src/domains/notification/email/templates/format';
 import { UpsertLoyaltySettingsInput } from './input/upsert-loyalty-settings.type';
 
 // ── Pure calculation helpers (no DB, O(1)) ────────────────────────────────
@@ -35,6 +38,19 @@ export function calcRedemptionValueMinor(
 ): number {
   return points * pointValueMinor;
 }
+
+/** Under "Loyalty points used" in the order's history: "650 points, ₦6,500 off". */
+export function pointsUsedMessage(
+  points: number,
+  discountMinor: number,
+  currency: string | null,
+): string {
+  const off = formatAmount(discountMinor / 100, currency).replace(/\.00$/, '');
+  return `${points.toLocaleString('en-NG')} ${points === 1 ? 'point' : 'points'}, ${off} off`;
+}
+
+/** Who used a customer's points. */
+export type PointsUsedBy = { userId?: string | null; ip?: string | null };
 
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -247,12 +263,21 @@ export class LoyaltyService {
 
   // ── Redeem points against an order ────────────────────────────────────────
 
+  /**
+   * Takes points off an unpaid order. Called through
+   * OrderEditsService.editWithinPaid with its transaction, which brings the
+   * invoice down to match: on its own this only changes the order, and the
+   * customer would still be billed the full amount.
+   */
   async redeemPoints(
     companyId: string,
     customerId: string,
     orderId: string,
     pointsToRedeem: number,
+    by: PointsUsedBy = {},
+    ctx?: { tx?: db },
   ): Promise<{ pointsRedeemed: number; discountMinor: number }> {
+    const reader = ctx?.tx ?? this.db;
     const settings = await this.getSettings(companyId);
     if (!settings?.enabled) {
       throw new BadRequestException('Loyalty programme is not enabled');
@@ -263,7 +288,7 @@ export class LoyaltyService {
       );
     }
 
-    const [customer] = await this.db
+    const [customer] = await reader
       .select({ id: customers.id })
       .from(customers)
       .where(
@@ -272,25 +297,28 @@ export class LoyaltyService {
       .limit(1);
     if (!customer) throw new NotFoundException('Customer not found');
 
-    const [order] = await this.db
+    const [order] = await reader
       .select({
         id: orders.id,
+        status: orders.status,
         subtotal: orders.subtotal,
         discountTotal: orders.discountTotal,
         taxTotal: orders.taxTotal,
         shippingTotal: orders.shippingTotal,
+        currency: orders.currency,
       })
       .from(orders)
       .where(and(eq(orders.id, orderId), eq(orders.companyId, companyId)))
       .limit(1);
     if (!order) throw new NotFoundException('Order not found');
+    assertPointsUsable(order.status);
 
     const discountMinor = calcRedemptionValueMinor(
       settings.pointValueMinor,
       pointsToRedeem,
     );
 
-    await this.db.transaction(async (tx) => {
+    const run = async (tx: db) => {
       const [balRow] = await tx
         .select({ points: loyaltyBalances.points })
         .from(loyaltyBalances)
@@ -359,9 +387,27 @@ export class LoyaltyService {
           totalMinor: newTotalMinor,
         })
         .where(eq(orders.id, orderId));
-    });
 
-    await this.cache.bumpCompanyVersion(companyId);
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId,
+        type: 'loyalty_points_used',
+        actorUserId: by.userId ?? null,
+        ipAddress: by.ip ?? null,
+        message: pointsUsedMessage(
+          pointsToRedeem,
+          discountMinor,
+          order.currency,
+        ),
+      });
+    };
+
+    if (ctx?.tx) {
+      await run(ctx.tx);
+    } else {
+      await this.db.transaction(run);
+      await this.cache.bumpCompanyVersion(companyId);
+    }
 
     this.logger.log(
       `[Loyalty] -${pointsToRedeem} pts → customer ${customerId} (order ${orderId}, discount ₦${discountMinor / 100})`,
@@ -407,12 +453,13 @@ export class LoyaltyService {
     };
   }
 
-  /** Burn points against an order — ledger + balance only. */
+  /** Burn points against an order: ledger, balance and the order's history. */
   async burnPointsForOrder(
     companyId: string,
     customerId: string,
     orderId: string,
     pointsToRedeem: number,
+    sale: { discountMinor: number; currency: string; by?: PointsUsedBy },
   ): Promise<void> {
     await this.db.transaction(async (tx) => {
       const [balRow] = await tx
@@ -456,6 +503,19 @@ export class LoyaltyService {
             eq(loyaltyBalances.customerId, customerId),
           ),
         );
+
+      await tx.insert(orderEvents).values({
+        companyId,
+        orderId,
+        type: 'loyalty_points_used',
+        actorUserId: sale.by?.userId ?? null,
+        ipAddress: sale.by?.ip ?? null,
+        message: pointsUsedMessage(
+          pointsToRedeem,
+          sale.discountMinor,
+          sale.currency,
+        ),
+      });
     });
 
     await this.cache.bumpCompanyVersion(companyId);

@@ -38,6 +38,24 @@ export function isFinishedOrder(status: string) {
 }
 
 /**
+ * Loyalty points come off what is still to pay, so they can only be used
+ * while something is: on a paid order the customer would spend their
+ * points and get nothing for them.
+ */
+export function assertPointsUsable(status: string) {
+  if (
+    status === 'paid' ||
+    status === 'awaiting_dispatch' ||
+    status === 'cancelled' ||
+    isFinishedOrder(status)
+  ) {
+    throw new BadRequestException(
+      'Loyalty points can only be used before an order is paid.',
+    );
+  }
+}
+
+/**
  * Statuses a payment that settles an order's invoice leaves alone; every
  * other status becomes 'paid'. A lay-buy order paid while it waits for the
  * warehouse stays awaiting_dispatch, so its pending dispatch can still be

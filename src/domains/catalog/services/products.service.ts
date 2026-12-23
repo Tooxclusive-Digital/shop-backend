@@ -3243,7 +3243,7 @@ export class ProductsService {
   ): Promise<
     CollectionResponse<ReturnType<typeof mapProductToCollectionListResponse>>
   > {
-    const { search, status, limit = 12, offset = 0 } = query;
+    const { search, status, limit = 12, offset = 0, order } = query;
     const effectiveStatus = status ?? 'active';
     const attr = query.attr ?? {};
 
@@ -3259,7 +3259,7 @@ export class ProductsService {
       'collections',
       'products',
       'byCategorySlug',
-      'v9', // bump when the row shape/formula changes (v9: stock is the online locations added up)
+      'v10', // bump when the row shape/formula changes (v10: date_created)
       storeId,
       categorySlug,
       JSON.stringify({
@@ -3268,6 +3268,7 @@ export class ProductsService {
         limit,
         offset,
         attr: stableAttr,
+        order: order ?? null,
       }),
     ];
 
@@ -3387,11 +3388,29 @@ export class ProductsService {
       `);
       }
 
+      // The order set in the category itself. Products that are only in a
+      // category under it have no place there, so they follow.
+      const placed = sql`FROM ${productCategories} placed
+        WHERE placed.company_id = ${companyId}
+          AND placed.product_id = ${products.id}
+          AND placed.category_id = ${category.id}`;
+      const newest = sql`${products.createdAt} DESC`;
+      const orderBy =
+        order === 'category'
+          ? [
+              sql`(SELECT placed.pinned ${placed}) DESC NULLS LAST`,
+              sql`(SELECT placed.position ${placed}) ASC NULLS LAST`,
+              newest,
+              // Products added together must not swap places between pages.
+              sql`${products.id} DESC`,
+            ]
+          : [newest];
+
       const idRows = await this.db
         .select({ id: products.id })
         .from(products)
         .where(sql`${sql.join(whereSql, sql` AND `)}`)
-        .orderBy(sql`${products.createdAt} DESC`)
+        .orderBy(...orderBy)
         .limit(limit)
         .offset(offset)
         .execute();

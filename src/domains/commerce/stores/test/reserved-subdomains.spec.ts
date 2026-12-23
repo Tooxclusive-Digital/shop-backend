@@ -1,4 +1,5 @@
 import {
+  isDemoCompanyDomain,
   isReservedDomain,
   reservedDomainMessage,
 } from '../reserved-subdomains';
@@ -29,6 +30,21 @@ describe('isReservedDomain', () => {
       'demo.example.com',
     ]) {
       expect(isReservedDomain(host)).toBe(false);
+    }
+  });
+});
+
+describe('isDemoCompanyDomain', () => {
+  it('is only the demo address on our own domain', () => {
+    expect(isDemoCompanyDomain('demo.salescenta.com')).toBe(true);
+    expect(isDemoCompanyDomain('Demo.salescenta.com.')).toBe(true);
+    for (const host of [
+      'app.salescenta.com',
+      'salescenta.com',
+      'my.demo.salescenta.com',
+      'demo.example.com',
+    ]) {
+      expect(isDemoCompanyDomain(host)).toBe(false);
     }
   });
 });

@@ -31,6 +31,13 @@ import { bundleSelectionKey } from 'src/domains/catalog/utils/bundle-selections'
 
 type Money = string;
 
+/**
+ * What writes a line: the transaction it belongs to, handed over. The
+ * service is one object for every request, so a transaction must never be
+ * kept on it: another shopper's add would run inside it, or after it ended.
+ */
+type Writer = Pick<db, 'insert' | 'update'>;
+
 @Injectable()
 export class CartItemMutationService {
   constructor(
@@ -346,8 +353,8 @@ export class CartItemMutationService {
 
     const now = new Date();
 
-    const updateExisting = async () => {
-      const updatedRows = await this.db
+    const updateExisting = async (tx: Writer) => {
+      const updatedRows = await tx
         .update(cartItems)
         .set({
           name,
@@ -375,10 +382,10 @@ export class CartItemMutationService {
       return updatedRows?.[0]?.id ?? null;
     };
 
-    const insertNew = async () => {
+    const insertNew = async (tx: Writer) => {
       const lineSubtotal = this.mulMoney(unitPrice, incomingQty);
 
-      const inserted = await this.db
+      const inserted = await tx
         .insert(cartItems)
         .values({
           companyId,
@@ -405,25 +412,21 @@ export class CartItemMutationService {
     let cartItemId: string | null = null;
 
     await this.db.transaction(async (tx) => {
-      const prevDb = this.db as any;
-      (this as any).db = tx;
+      cartItemId = await updateExisting(tx);
 
-      try {
-        cartItemId = await updateExisting();
-
-        if (!cartItemId) {
-          try {
-            cartItemId = await insertNew();
-          } catch (err: any) {
-            if (this.isUniqueViolation(err)) {
-              cartItemId = await updateExisting();
-            } else {
-              throw err;
-            }
+      if (!cartItemId) {
+        // Another request may have just added this line. The insert has a
+        // savepoint of its own, so that failing leaves the transaction
+        // usable and the quantity can go on the line that got there first.
+        try {
+          cartItemId = await tx.transaction((save) => insertNew(save));
+        } catch (err: any) {
+          if (this.isUniqueViolation(err)) {
+            cartItemId = await updateExisting(tx);
+          } else {
+            throw err;
           }
         }
-      } finally {
-        (this as any).db = prevDb;
       }
     });
 
@@ -621,61 +624,54 @@ export class CartItemMutationService {
     let cartItemId: string | null = null;
 
     await this.db.transaction(async (tx) => {
-      const prevDb = this.db as any;
-      (this as any).db = tx;
+      if (existingRow) {
+        const updatedRows = await tx
+          .update(cartItems)
+          .set({
+            name: bundle.name,
+            unitPrice,
+            quantity: sql<number>`${cartItems.quantity} + ${incomingQty}`,
+            lineSubtotal: sql`(${unitPrice}::numeric) * (${cartItems.quantity} + ${incomingQty})::numeric`,
+            lineTotal: sql`(${unitPrice}::numeric) * (${cartItems.quantity} + ${incomingQty})::numeric`,
+            metadata,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(cartItems.companyId, companyId),
+              eq(cartItems.id, existingRow.id),
+            ),
+          )
+          .returning({ id: cartItems.id })
+          .execute();
 
-      try {
-        if (existingRow) {
-          const updatedRows = await this.db
-            .update(cartItems)
-            .set({
-              name: bundle.name,
-              unitPrice,
-              quantity: sql<number>`${cartItems.quantity} + ${incomingQty}`,
-              lineSubtotal: sql`(${unitPrice}::numeric) * (${cartItems.quantity} + ${incomingQty})::numeric`,
-              lineTotal: sql`(${unitPrice}::numeric) * (${cartItems.quantity} + ${incomingQty})::numeric`,
-              metadata,
-              updatedAt: now,
-            })
-            .where(
-              and(
-                eq(cartItems.companyId, companyId),
-                eq(cartItems.id, existingRow.id),
-              ),
-            )
-            .returning({ id: cartItems.id })
-            .execute();
+        cartItemId = updatedRows?.[0]?.id ?? null;
+      }
 
-          cartItemId = updatedRows?.[0]?.id ?? null;
-        }
-
-        if (!cartItemId) {
-          const lineSubtotal = this.mulMoney(unitPrice, incomingQty);
-          const inserted = await this.db
-            .insert(cartItems)
-            .values({
-              companyId,
-              cartId,
-              productId: dto.bundleProductId,
-              variantId: bundleVariant.id,
-              sku: null,
-              name: bundle.name,
-              quantity: incomingQty,
-              unitPrice,
-              lineSubtotal,
-              lineDiscountTotal: '0',
-              lineTaxTotal: '0',
-              lineTotal: lineSubtotal,
-              metadata,
-              createdAt: now,
-              updatedAt: now,
-            })
-            .returning({ id: cartItems.id })
-            .execute();
-          cartItemId = inserted?.[0]?.id ?? null;
-        }
-      } finally {
-        (this as any).db = prevDb;
+      if (!cartItemId) {
+        const lineSubtotal = this.mulMoney(unitPrice, incomingQty);
+        const inserted = await tx
+          .insert(cartItems)
+          .values({
+            companyId,
+            cartId,
+            productId: dto.bundleProductId,
+            variantId: bundleVariant.id,
+            sku: null,
+            name: bundle.name,
+            quantity: incomingQty,
+            unitPrice,
+            lineSubtotal,
+            lineDiscountTotal: '0',
+            lineTaxTotal: '0',
+            lineTotal: lineSubtotal,
+            metadata,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning({ id: cartItems.id })
+          .execute();
+        cartItemId = inserted?.[0]?.id ?? null;
       }
     });
 

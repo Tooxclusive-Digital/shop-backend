@@ -13,6 +13,7 @@ import {
   products,
   categories,
   productCategories,
+  productChannels,
   media,
   productImages,
   productVariants,
@@ -591,7 +592,14 @@ export class CategoriesService {
 
     return this.cache.getOrSetVersioned(
       companyId,
-      ['catalog', 'categories', storeId, 'limit', (limit ?? 'all').toString()],
+      [
+        'catalog',
+        'categories',
+        storeId,
+        'limit',
+        (limit ?? 'all').toString(),
+        'v2', // bump when the row shape changes (v2: productCount)
+      ],
       async () => {
         // Every live row, hidden ones included: whether a collection shows
         // depends on its ancestors, and the limit counts only what shows.
@@ -629,13 +637,64 @@ export class CategoriesService {
         const shown =
           typeof limit === 'number' ? visible.slice(0, limit) : visible;
 
+        const counts = shown.length
+          ? await this.countStorefrontProducts(companyId, storeId)
+          : new Map<string, number>();
+
         // ✅ rewrite to CDN
         return shown.map((r) => ({
           ...r,
           imageUrl: r.imageUrl ?? '',
+          productCount: counts.get(r.id) ?? 0,
         }));
       },
     );
+  }
+
+  /**
+   * How many products a shopper finds in each collection, by its id: the
+   * same ones its page lists, so those of the active collections under it
+   * count too, each product once. A collection with none is left out.
+   * UNION rather than UNION ALL, so a parent loop can't spin.
+   */
+  private async countStorefrontProducts(companyId: string, storeId: string) {
+    const res = await this.db.execute<{ id: string; count: number }>(sql`
+      WITH RECURSIVE branch AS (
+        SELECT id AS root, id
+        FROM ${categories}
+        WHERE company_id = ${companyId}
+          AND store_id = ${storeId}
+          AND deleted_at IS NULL
+
+        UNION
+
+        SELECT b.root, c.id
+        FROM ${categories} c
+        JOIN branch b ON c.parent_id = b.id
+        WHERE c.company_id = ${companyId}
+          AND c.store_id = ${storeId}
+          AND c.deleted_at IS NULL
+          AND c.is_active = true
+      )
+      SELECT b.root AS id, COUNT(DISTINCT p.id)::int AS count
+      FROM branch b
+      JOIN ${productCategories} pc
+        ON pc.company_id = ${companyId}
+       AND pc.category_id = b.id
+      JOIN ${products} p
+        ON p.company_id = ${companyId}
+       AND p.id = pc.product_id
+      WHERE p.store_id = ${storeId}
+        AND p.status = 'active'
+        AND p.deleted_at IS NULL
+        AND EXISTS (
+          SELECT 1 FROM ${productChannels} ch
+          WHERE ch.product_id = p.id
+            AND ch.channel = 'storefront'
+        )
+      GROUP BY b.root
+    `);
+    return new Map(res.rows.map((r) => [r.id, Number(r.count)]));
   }
 
   // ----------------- Create -----------------

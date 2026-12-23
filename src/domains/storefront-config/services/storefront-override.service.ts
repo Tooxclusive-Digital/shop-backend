@@ -24,6 +24,14 @@ import { validateOrThrowZod } from '../validators/validate-or-throw-zod';
 import { StorefrontRevalidateService } from './storefront-revalidate.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 
+/**
+ * The general themes, by key. Each draws every homepage section the others
+ * start with, and leaves out the odd one it has no drawing for without a
+ * gap, so a store's homepage carries over between any two of them. A new
+ * general theme belongs here too.
+ */
+const GENERAL_THEME_KEYS = new Set(['modave', 'venam', 'adire', 'balogun']);
+
 @Injectable()
 export class StorefrontOverrideService {
   constructor(
@@ -75,15 +83,15 @@ export class StorefrontOverrideService {
    * homepage that silently drops them and can never recover the new
    * theme's own defaults.
    *
-   * Compares the presets rather than a declared capability list, since no
-   * column records which types a theme renders. That is deliberately
-   * conservative in one direction — a merchant may have added a section
-   * type beyond their theme's preset (one modave store uses
-   * productCategoryGrid, which modave renders but its preset omits), so
-   * two themes can look different here while both render everything. The
-   * cost of a false positive is one cleared homepage on switch; the cost
-   * of a false negative is a permanently broken one. Erring toward the
-   * recoverable failure.
+   * Never between two general themes (GENERAL_THEME_KEYS): they draw the
+   * same sections, however much their presets differ. For any other pair
+   * it compares the presets, since no column records which types a theme
+   * renders. That is deliberately conservative in one direction: a preset
+   * can leave out a type its theme does render, so two themes can look
+   * different here while both render everything. The cost of a false
+   * positive is one cleared homepage on switch; the cost of a false
+   * negative is a permanently broken one. Erring toward the recoverable
+   * failure.
    *
    * Either theme missing (or having no sections) counts as compatible —
    * there is nothing to conflict with.
@@ -96,8 +104,13 @@ export class StorefrontOverrideService {
 
     const rows = await this.db.query.storefrontThemes.findMany({
       where: inArray(storefrontThemes.id, [fromThemeId, toThemeId]),
-      columns: { id: true, pages: true },
+      columns: { id: true, key: true, pages: true },
     });
+    if (
+      rows.length === 2 &&
+      rows.every((row) => GENERAL_THEME_KEYS.has(row.key))
+    )
+      return false;
 
     const sectionTypes = (themeId: string): Set<string> => {
       const row = rows.find((r) => r.id === themeId);
@@ -248,12 +261,10 @@ export class StorefrontOverrideService {
     // permanently shadow that theme's own sections.
     //
     // But it only applies between themes with genuinely different section
-    // vocabularies. Among the themes a merchant can actually pick from the
-    // gallery, none qualify — modave and venam render an identical set,
-    // and andrea renders that same set plus its own localGallery,
-    // delegating everything else to modave's dispatcher. The bespoke
-    // themes with their own vocabularies (lsahome, serene, greysteed) are
-    // showInGallery=false, so no store can switch into them at all.
+    // vocabularies. The general themes (modave, venam, adire, balogun)
+    // draw the same sections, so a homepage carries over between them.
+    // The booking themes (calla, clair, andrea) and the custom builds
+    // (lsahome, serene, greysteed) have sections of their own.
     //
     // Wiping unconditionally therefore destroyed a merchant's colours,
     // fonts, logo, SEO, nav and footer on every switch, for a danger that

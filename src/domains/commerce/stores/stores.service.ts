@@ -28,7 +28,11 @@ import { UpdateStoreInput } from './input/update-store.type';
 import { assertStoreCurrencyUnchanged } from './store-currency';
 import { CompanySubscriptionsService } from 'src/domains/subscriptions/services/company-subscriptions.service';
 import { assertWithinQuota } from 'src/domains/subscriptions/quota-limit';
-import { isReservedDomain, reservedDomainMessage } from './reserved-subdomains';
+import {
+  isDemoCompanyDomain,
+  isReservedDomain,
+  reservedDomainMessage,
+} from './reserved-subdomains';
 import { isDemoCompany } from 'src/domains/companies/utils/demo-company';
 import {
   insertDefaultWarehouse,
@@ -84,6 +88,18 @@ export class StoresService {
     );
   }
 
+  /**
+   * Which of these addresses this company can't take because they're
+   * SalesCenta's own. The demo company may use demo.salescenta.com.
+   */
+  private async reservedFor(companyId: string, domains: string[]) {
+    const reserved = domains.filter((d) => isReservedDomain(d));
+    if (!reserved.some(isDemoCompanyDomain)) return reserved;
+    return (await isDemoCompany(this.db, companyId))
+      ? reserved.filter((d) => !isDemoCompanyDomain(d))
+      : reserved;
+  }
+
   // --------------------------------------------------------------------------
   // Stores (CRUD)
   // --------------------------------------------------------------------------
@@ -101,7 +117,7 @@ export class StoresService {
     // unique across every company, so the database would refuse it).
     const domain = this.normalizeHost(payload.domain ?? '');
     if (domain) {
-      if (isReservedDomain(domain)) {
+      if ((await this.reservedFor(companyId, [domain])).length) {
         throw new BadRequestException(reservedDomainMessage([domain]));
       }
       const [taken] = await this.db
@@ -653,8 +669,9 @@ export class StoresService {
       )
       .execute();
     const currentSet = new Set(current.map((d) => d.domain));
-    const reserved = domainList.filter(
-      (d) => !currentSet.has(d) && isReservedDomain(d),
+    const reserved = await this.reservedFor(
+      companyId,
+      domainList.filter((d) => !currentSet.has(d)),
     );
     if (reserved.length) {
       throw new BadRequestException(reservedDomainMessage(reserved));

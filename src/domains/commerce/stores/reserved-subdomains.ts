@@ -65,13 +65,31 @@ export const RESERVED_SUBDOMAINS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Reserved names SalesCenta's own demo company may still use, for the shop
+ * it shows people. They stay taken for everyone else.
+ */
+const DEMO_COMPANY_SUBDOMAINS: ReadonlySet<string> = new Set(['demo']);
+
+const cleanHost = (host: string) =>
+  host.toLowerCase().trim().replace(/\.$/, '');
+
+/** True for a reserved address the demo company may use. */
+export function isDemoCompanyDomain(host: string): boolean {
+  const h = cleanHost(host);
+  if (!h.endsWith(`.${STORE_ROOT_DOMAIN}`)) return false;
+  return DEMO_COMPANY_SUBDOMAINS.has(
+    h.slice(0, -(STORE_ROOT_DOMAIN.length + 1)),
+  );
+}
+
+/**
  * True when `host` is on SalesCenta's domain and not a store's to take: a
  * reserved name, the root itself, or more than one level deep (the
  * wildcard only covers one level, so a.b.salescenta.com never loads).
  * Custom domains (shop.example.com) are never reserved.
  */
 export function isReservedDomain(host: string): boolean {
-  const h = host.toLowerCase().trim().replace(/\.$/, '');
+  const h = cleanHost(host);
   if (h === STORE_ROOT_DOMAIN) return true;
   if (!h.endsWith(`.${STORE_ROOT_DOMAIN}`)) return false;
   const label = h.slice(0, -(STORE_ROOT_DOMAIN.length + 1));

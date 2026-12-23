@@ -11,6 +11,10 @@ import {
   productVariants,
   productImages,
 } from 'src/infrastructure/drizzle/schema';
+import {
+  bundleSelectionsOf,
+  stockLinesOf,
+} from 'src/domains/catalog/utils/bundle-selections';
 import { photosOnly } from 'src/domains/catalog/utils/product-media';
 import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
 
@@ -136,17 +140,33 @@ export class CartQueryService {
           ? [cart.originInventoryLocationId]
           : []
         : await this.availability.getOnlineLocationIds(companyId, storeId);
-    const most = await this.availability.mostOneOrderCanTake(
-      companyId,
-      items.map((it) => it.variantId).filter((id): id is string => !!id),
-      shops,
-    );
+    // A bundle line goes up to what its picks can make: its own variant is
+    // a placeholder with no stock.
+    const bundles = items.filter((it) => bundleSelectionsOf(it));
+    const [most, mostBundles] = await Promise.all([
+      this.availability.mostOneOrderCanTake(
+        companyId,
+        items
+          .filter((it) => !bundles.includes(it))
+          .map((it) => it.variantId)
+          .filter((id): id is string => !!id),
+        shops,
+      ),
+      this.availability.mostOneOrderCanMake(
+        companyId,
+        new Map(
+          bundles.map((it) => [it.id, stockLinesOf([{ ...it, quantity: 1 }])]),
+        ),
+        shops,
+      ),
+    ]);
 
     return items.map((it) => {
       const qtyInCart = Number(it.quantity ?? 0);
 
       // ✅ sellable right now (what FE should allow adding/increasing)
-      const sellableQty = it.variantId ? (most.get(it.variantId) ?? 0) : 0;
+      const sellableQty =
+        mostBundles.get(it.id) ?? most.get(it.variantId ?? '') ?? 0;
 
       // ✅ IMPORTANT:
       // maxQty must include current qty (so select can render current value even if sellable is 0)
@@ -244,8 +264,8 @@ export class CartQueryService {
   async getCart(companyId: string, storeId: string, cartId: string) {
     return this.cache.getOrSetVersioned(
       companyId,
-      // v2: each line's most is what one order can take
-      ['carts', 'cart', 'store', storeId, cartId, 'v2'],
+      // v3: each line's most is what one order can take, bundles by their picks
+      ['carts', 'cart', 'store', storeId, cartId, 'v3'],
       async () => {
         const cart = await this.getCartByIdOrThrow(companyId, storeId, cartId);
         const items = await this.getCartItems(companyId, storeId, cartId);

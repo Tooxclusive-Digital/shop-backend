@@ -500,9 +500,18 @@ export class BundleAvailabilityService {
     }
   }
 
-  async getBundleDetailBySlug(companyId: string, slug: string) {
+  /** This shop's bundle: another shop in the account can have the same slug. */
+  async getBundleDetailBySlug(
+    companyId: string,
+    storeId: string,
+    slug: string,
+  ) {
     const bundle = await this.db.query.products.findFirst({
-      where: and(eq(products.companyId, companyId), eq(products.slug, slug)),
+      where: and(
+        eq(products.companyId, companyId),
+        eq(products.storeId, storeId),
+        eq(products.slug, slug),
+      ),
       columns: { id: true },
     });
     if (!bundle) throw new NotFoundException('Bundle not found');

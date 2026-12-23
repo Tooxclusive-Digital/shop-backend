@@ -2,7 +2,7 @@
 jest.mock('nanoid', () => ({ nanoid: () => 'testref1' }));
 
 /// <reference types="jest" />
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import {
   AgentDataService,
   type AgentDataScope,
@@ -86,8 +86,13 @@ function setup(
   const products = {
     listProducts: jest.fn(async () => [listRow]),
     getStoreCurrency: jest.fn(async () => 'NGN'),
-    getProductWithRelationsBySlug: jest.fn(async () =>
-      opts.product === undefined ? sneakers() : opts.product,
+    getProductWithRelationsBySlug: jest.fn(
+      async (_company: string, storeId: string) => {
+        const found: any =
+          opts.product === undefined ? sneakers() : opts.product;
+        if (found?.storeId !== storeId) throw new NotFoundException();
+        return found;
+      },
     ),
     listCollectionProductsByCategorySlug: jest.fn(async () => ({
       products: [{ slug: 'black-sneakers' }],

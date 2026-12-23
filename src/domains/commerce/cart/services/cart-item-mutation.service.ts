@@ -227,7 +227,11 @@ export class CartItemMutationService {
       .select()
       .from(products)
       .where(
-        and(eq(products.companyId, companyId), eq(products.slug, dto.slug)),
+        and(
+          eq(products.companyId, companyId),
+          eq(products.storeId, storeId),
+          eq(products.slug, dto.slug),
+        ),
       );
 
     if (!product) throw new BadRequestException('Product not found');
@@ -502,6 +506,7 @@ export class CartItemMutationService {
     const bundle = await this.db.query.products.findFirst({
       where: and(
         eq(products.companyId, companyId),
+        eq(products.storeId, storeId),
         eq(products.id, dto.bundleProductId),
       ),
     });

@@ -1,4 +1,10 @@
-import { HttpException, Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  HttpException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { formatInTimeZone } from 'date-fns-tz';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
@@ -656,20 +662,19 @@ export class AgentDataService {
     return url ? url.replace(/\/+$/, '') : null;
   }
 
-  /**
-   * One product as the website shows it, by slug. Only this store's: the
-   * slug lookup alone is company-wide.
-   */
+  /** One product as this store's website shows it, by slug. */
   private async loadDetail(
     scope: AgentDataScope,
     slug: string,
   ): Promise<Detail | null> {
     if (!slug) return null;
-    const product = await this.products.getProductWithRelationsBySlug(
-      scope.companyId,
-      slug,
-    );
-    if (!product || (product as any).storeId !== scope.storeId) return null;
+    const product = await this.products
+      .getProductWithRelationsBySlug(scope.companyId, scope.storeId, slug)
+      .catch((err) => {
+        if (err instanceof NotFoundException) return null;
+        throw err;
+      });
+    if (!product) return null;
     const currency = await this.products.getStoreCurrency(scope.storeId);
     const detail = mapProductToDetailResponse(product as any, currency);
     if (detail.type !== 'bundle') return detail;

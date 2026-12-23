@@ -1707,12 +1707,18 @@ export class ProductsService {
   // import { inArray } from 'drizzle-orm';
   // import { inventoryItems, productReviews } from 'src/infrastructure/drizzle/schema';
 
-  async getProductWithRelationsBySlug(companyId: string, slug: string) {
+  /** This shop's product: another shop in the account can have the same slug. */
+  async getProductWithRelationsBySlug(
+    companyId: string,
+    storeId: string,
+    slug: string,
+  ) {
     const product = await this.db.query.products.findFirst({
       where: (fields, { and, eq, isNull, sql: sqlOp }) =>
         and(
           eq(fields.slug, slug),
           eq(fields.companyId, companyId),
+          eq(fields.storeId, storeId),
           eq(fields.status, 'active'),
           isNull(fields.deletedAt),
           sqlOp`EXISTS (

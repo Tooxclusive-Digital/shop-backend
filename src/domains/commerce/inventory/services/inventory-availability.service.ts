@@ -18,6 +18,18 @@ import { mostAcrossLocations, StockByLocation } from '../online-stock';
 
 type StockLine = { variantId: string; quantity: number };
 
+/** One line per variant: two of a bundle's picks can be the same variant. */
+function addedUp(lines: StockLine[]): StockLine[] {
+  const byVariant = new Map<string, number>();
+  for (const l of lines) {
+    byVariant.set(l.variantId, (byVariant.get(l.variantId) ?? 0) + l.quantity);
+  }
+  return [...byVariant].map(([variantId, quantity]) => ({
+    variantId,
+    quantity,
+  }));
+}
+
 @Injectable()
 export class InventoryAvailabilityService {
   constructor(@Inject(DRIZZLE) private readonly db: db) {}
@@ -274,12 +286,33 @@ export class InventoryAvailabilityService {
     if (!ids.length || !locationIds.length) return most;
 
     const components = await this.bundleComponentsByVariant(companyId, ids);
-    const partsOf = (id: string): StockLine[] =>
-      components.get(id) ?? [{ variantId: id, quantity: 1 }];
+    return this.mostOneOrderCanMake(
+      companyId,
+      new Map(
+        ids.map((id) => [
+          id,
+          components.get(id) ?? [{ variantId: id, quantity: 1 }],
+        ]),
+      ),
+      locationIds,
+    );
+  }
+
+  /**
+   * The same for things made of several variants, such as a bundle line's
+   * picks: how many whole ones an order can take. `partsByKey` is what one
+   * of each takes, under any key; every key is in the result.
+   */
+  async mostOneOrderCanMake(
+    companyId: string,
+    partsByKey: Map<string, StockLine[]>,
+    locationIds: string[],
+  ): Promise<Map<string, number>> {
+    const most = new Map([...partsByKey.keys()].map((key) => [key, 0]));
     const partIds = [
-      ...new Set(ids.flatMap((id) => partsOf(id).map((p) => p.variantId))),
+      ...new Set([...partsByKey.values()].flat().map((p) => p.variantId)),
     ];
-    if (!partIds.length) return most;
+    if (!partIds.length || !locationIds.length) return most;
 
     const rows = await this.db
       .select({
@@ -311,8 +344,8 @@ export class InventoryAvailabilityService {
       stock.set(r.locationId, at);
     }
 
-    for (const id of ids) {
-      most.set(id, mostAcrossLocations(partsOf(id), stock, locationIds));
+    for (const [key, parts] of partsByKey) {
+      most.set(key, mostAcrossLocations(addedUp(parts), stock, locationIds));
     }
     return most;
   }

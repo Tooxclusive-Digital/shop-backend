@@ -67,27 +67,31 @@ async function getDefaultBaseId(tx: db) {
   return base.id;
 }
 
+/**
+ * The themes a new store starts on, first choice first. Modave is no
+ * longer offered to merchants; it stays here so a database without Adire
+ * can still set up a store.
+ */
+const DEFAULT_THEME_KEYS = ['adire', 'modave'];
+
 async function getDefaultThemeId(tx: db) {
-  // 'modave' is the default theme's key (matches the storefront client's
-  // theme registry); 'theme-v1' is its pre-rename key, kept as a
-  // fallback so this works regardless of deploy/migration order.
-  const [theme] = await tx
-    .select({ id: storefrontThemes.id })
+  const themes = await tx
+    .select({ id: storefrontThemes.id, key: storefrontThemes.key })
     .from(storefrontThemes)
     .where(
       and(
-        inArray(storefrontThemes.key, ['modave', 'theme-v1']),
+        inArray(storefrontThemes.key, DEFAULT_THEME_KEYS),
+        isNull(storefrontThemes.companyId),
         eq(storefrontThemes.isActive, true),
       ),
     )
-    .limit(1)
     .execute();
 
-  if (!theme?.id) {
-    throw new BadRequestException('No default storefront theme found');
+  for (const key of DEFAULT_THEME_KEYS) {
+    const theme = themes.find((t) => t.key === key);
+    if (theme) return theme.id;
   }
-
-  return theme.id;
+  throw new BadRequestException('No default storefront theme found');
 }
 
 /**

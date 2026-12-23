@@ -97,7 +97,8 @@ export const storefrontThemes = pgTable(
     // false for one-off custom builds (e.g. a bespoke theme built for one
     // merchant) that should keep resolving normally for the store(s)
     // already on them, but never appear as a pickable option for anyone
-    // else. General-purpose themes (modave, venam, ...) stay true.
+    // else. Also false for a general theme that is no longer offered
+    // (modave, venam): the stores on it keep it.
     showInGallery: boolean('show_in_gallery').notNull().default(true),
 
     // Deactivating a theme (isActive=false) removes it from the gallery

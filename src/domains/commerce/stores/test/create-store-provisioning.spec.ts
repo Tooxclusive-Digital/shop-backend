@@ -53,7 +53,7 @@ describe('StoresService.createStore provisioning', () => {
             : chain(
                 opts.txSelects
                   ? (opts.txSelects.shift() ?? [])
-                  : [{ id: 'default-id' }],
+                  : [{ id: 'default-id', key: 'adire' }],
               ),
       }),
       insert: (table: unknown) => {
@@ -231,13 +231,31 @@ describe('StoresService.createStore provisioning', () => {
 
   it('falls back to the default theme while Calla is not released', async () => {
     const { svc, inserted } = make({
-      txSelects: [[{ id: 'base-id' }], [], [{ id: 'modave-id' }]],
+      txSelects: [[{ id: 'base-id' }], [], [{ id: 'adire-id', key: 'adire' }]],
     });
 
     await svc.createStore('co-1', { ...payload, takesBookings: true });
 
     expect(
       inserted.find((i) => i.table === storefrontOverrides)?.values,
-    ).toMatchObject({ themeId: 'modave-id' });
+    ).toMatchObject({ themeId: 'adire-id' });
+  });
+
+  it.each([
+    ['Adire', ['modave', 'adire'], 'adire-id'],
+    ['Modave where Adire has not been added', ['modave'], 'modave-id'],
+  ])('starts a store on %s', async (_, keys, themeId) => {
+    const { svc, inserted } = make({
+      txSelects: [
+        [{ id: 'base-id' }],
+        keys.map((key) => ({ id: `${key}-id`, key })),
+      ],
+    });
+
+    await svc.createStore('co-1', payload);
+
+    expect(
+      inserted.find((i) => i.table === storefrontOverrides)?.values,
+    ).toMatchObject({ themeId });
   });
 });

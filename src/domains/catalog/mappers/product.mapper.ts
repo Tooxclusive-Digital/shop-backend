@@ -932,6 +932,7 @@ export function mapProductToCollectionListResponse(
     id: product.id,
     name: product.name,
     slug: product.slug,
+    date_created: product.createdAt,
     permalink: buildPermalink(product.slug),
 
     type: isVariable ? 'variable' : 'simple',

@@ -21,6 +21,9 @@ export type ProductQueryInput = {
   limit?: number;
   offset?: number;
   categoryId?: string;
+  /** A category's products in the merchant's own order (pinned first, then
+   *  as dragged) rather than newest first. */
+  order?: 'category';
   /**
    * Count stock at this one location instead of the locations online
    * checkout fulfils from. The Expo app sends the location the person is

@@ -1,4 +1,5 @@
 import {
+  IsIn,
   IsOptional,
   IsString,
   IsEnum,
@@ -44,6 +45,12 @@ export class ProductQueryDto {
   @IsOptional()
   @IsString()
   categoryId?: string;
+
+  /** 'category' lists a category's products in the order the merchant
+   *  gave them. Newest first without it. */
+  @IsOptional()
+  @IsIn(['category'])
+  order?: 'category';
 
   attr?: Record<string, string | string[]>;
 }

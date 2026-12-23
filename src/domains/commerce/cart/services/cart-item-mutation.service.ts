@@ -415,8 +415,11 @@ export class CartItemMutationService {
       cartItemId = await updateExisting(tx);
 
       if (!cartItemId) {
+        // Another request may have just added this line. The insert has a
+        // savepoint of its own, so that failing leaves the transaction
+        // usable and the quantity can go on the line that got there first.
         try {
-          cartItemId = await insertNew(tx);
+          cartItemId = await tx.transaction((save) => insertNew(save));
         } catch (err: any) {
           if (this.isUniqueViolation(err)) {
             cartItemId = await updateExisting(tx);

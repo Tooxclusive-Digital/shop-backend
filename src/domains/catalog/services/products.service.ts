@@ -1046,7 +1046,7 @@ export class ProductsService {
       [
         'catalog',
         'products',
-        'v11', // bump when the row shape/formula changes (v11: a shopper's search matches words, synonyms and more than the name)
+        'v12', // bump when the row shape/formula changes (v12: each option value carries the merchant's own colour)
         JSON.stringify({
           storeId: storeId ?? null,
           search: search ?? null,
@@ -1435,43 +1435,10 @@ export class ProductsService {
           .filter((p) => p.productType === 'variable')
           .map((p) => p.id);
 
-        const optionsByProduct = new Map<
-          string,
-          {
-            id: string;
-            name: string;
-            position: number | null;
-            values: { value: string; hex?: string | null }[];
-          }[]
-        >();
-
-        if (variableProductIds.length) {
-          const optionRows = await this.db.query.productOptions.findMany({
-            where: (o, { and, eq, inArray }) =>
-              and(
-                eq(o.companyId, companyId),
-                inArray(o.productId, variableProductIds),
-              ),
-            // The palette colour rides along on a query that already
-            // runs once per page — cheap enough that the storefront
-            // never needs a denormalised hex copy.
-            with: { values: { with: { color: true } } },
-          });
-
-          for (const o of optionRows) {
-            const list = optionsByProduct.get(o.productId) ?? [];
-            list.push({
-              id: o.id,
-              name: o.name,
-              position: o.position,
-              values: (o.values ?? []).map((v) => ({
-                value: v.value,
-                hex: (v as any).color?.hex ?? null,
-              })),
-            });
-            optionsByProduct.set(o.productId, list);
-          }
-        }
+        const optionsByProduct = await this.cardOptions(
+          companyId,
+          variableProductIds,
+        );
 
         const variantsByProduct = new Map<
           string,
@@ -1630,6 +1597,41 @@ export class ProductsService {
         });
       },
     );
+  }
+
+  /**
+   * Each product's options for a listing card, by product id. The values
+   * keep their palette colour, which mapProductAttributes turns into the
+   * card's swatches, as it does on the product's own page.
+   */
+  private async cardOptions(companyId: string, productIds: string[]) {
+    const byProduct = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        position: number | null;
+        values: { value: string; color: { hex: string } | null }[];
+      }[]
+    >();
+    if (!productIds.length) return byProduct;
+
+    const rows = await this.db.query.productOptions.findMany({
+      where: (o, { and, eq, inArray }) =>
+        and(eq(o.companyId, companyId), inArray(o.productId, productIds)),
+      with: { values: { with: { color: true } } },
+    });
+    for (const { id, productId, name, position, values } of rows) {
+      const list = byProduct.get(productId) ?? [];
+      list.push({
+        id,
+        name,
+        position,
+        values: values.map(({ value, color }) => ({ value, color })),
+      });
+      byProduct.set(productId, list);
+    }
+    return byProduct;
   }
 
   async listProductsWithRelations(
@@ -4061,37 +4063,10 @@ export class ProductsService {
       (id) => baseById.get(id)?.productType === 'variable',
     );
 
-    const optionsByProduct = new Map<
-      string,
-      {
-        id: string;
-        name: string;
-        position: number | null;
-        values: { value: string }[];
-      }[]
-    >();
-
-    if (variableProductIds.length) {
-      const optionRows = await this.db.query.productOptions.findMany({
-        where: (o, { and, eq, inArray }) =>
-          and(
-            eq(o.companyId, companyId),
-            inArray(o.productId, variableProductIds),
-          ),
-        with: { values: { with: { color: true } } },
-      });
-
-      for (const o of optionRows) {
-        const list = optionsByProduct.get(o.productId) ?? [];
-        list.push({
-          id: o.id,
-          name: o.name,
-          position: o.position,
-          values: (o.values ?? []).map((v) => ({ value: v.value })),
-        });
-        optionsByProduct.set(o.productId, list);
-      }
-    }
+    const optionsByProduct = await this.cardOptions(
+      companyId,
+      variableProductIds,
+    );
 
     const variantsByProduct = new Map<
       string,

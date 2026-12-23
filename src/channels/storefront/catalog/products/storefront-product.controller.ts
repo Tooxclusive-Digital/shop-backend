@@ -47,16 +47,15 @@ export class StorefrontProductsController extends BaseController {
   @UseGuards(StorefrontGuard)
   async getProductBySlug(
     @CurrentCompanyId() companyId: string,
+    @CurrentStoreId() storeId: string,
     @Param('slug') slug: string,
   ) {
     const product = await this.productsService.getProductWithRelationsBySlug(
       companyId,
+      storeId,
       slug,
     );
-    const storeId = (product as any)?.storeId as string | undefined;
-    const currency = storeId
-      ? await this.productsService.getStoreCurrency(storeId)
-      : 'NGN';
+    const currency = await this.productsService.getStoreCurrency(storeId);
     const detail = mapProductToDetailResponse(product as any, currency);
     if ((product as any)?.productType !== 'bundle') return detail;
 
@@ -73,10 +72,12 @@ export class StorefrontProductsController extends BaseController {
   @UseGuards(StorefrontGuard)
   async getBundleDetailBySlug(
     @CurrentCompanyId() companyId: string,
+    @CurrentStoreId() storeId: string,
     @Param('slug') slug: string,
   ) {
     return this.bundleAvailabilityService.getBundleDetailBySlug(
       companyId,
+      storeId,
       slug,
     );
   }

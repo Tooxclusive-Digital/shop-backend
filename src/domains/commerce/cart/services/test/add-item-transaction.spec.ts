@@ -1,3 +1,4 @@
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { CartItemMutationService } from '../cart-item-mutation.service';
 
 type Line = { id: string; quantity: number } | null;
@@ -137,5 +138,30 @@ describe('CartItemMutationService.addItem', () => {
       service(db).addItem('company-1', 'store-1', 'cart-1', input),
     ).resolves.toBeDefined();
     expect(line.quantity).toBe(2);
+  });
+
+  it("only adds the shop's own products", async () => {
+    const { db } = database(
+      () => null,
+      () => 'line-1',
+    );
+    let asked: any;
+    const noneHere = {
+      ...db,
+      select: () => ({
+        from: () => ({
+          where: async (w: unknown) => {
+            asked = w;
+            return [];
+          },
+        }),
+      }),
+    };
+    await expect(
+      service(noneHere).addItem('company-1', 'shop-b', 'cart-1', input),
+    ).rejects.toThrow('Product not found');
+    const { sql, params } = new PgDialect().sqlToQuery(asked);
+    expect(sql).toContain('"products"."store_id" = ');
+    expect(params).toEqual(['company-1', 'shop-b', 'candle']);
   });
 });

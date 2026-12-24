@@ -19,6 +19,7 @@ import { scheduledJobsEnabled } from './infrastructure/schedule/scheduled-jobs';
 import { DomainEventsModule } from './infrastructure/events/domain-events.module';
 import { CorsModule } from './infrastructure/cors/cors.module';
 import { AppVersionInterceptor } from './infrastructure/app-version/app-version.interceptor';
+import { PhotoSizesModule } from './infrastructure/photo-sizes/photo-sizes.module';
 
 @Module({
   controllers: [HealthController],
@@ -32,6 +33,7 @@ import { AppVersionInterceptor } from './infrastructure/app-version/app-version.
     CacheModule,
     LocationAccessModule,
     DomainEventsModule,
+    PhotoSizesModule,
     CorsModule,
     ConfigModule.forRoot({
       isGlobal: true,

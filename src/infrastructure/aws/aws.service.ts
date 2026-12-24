@@ -17,6 +17,7 @@ import { Readable } from 'stream';
 import * as fs from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
+import { photoSizeKeys } from '../photo-sizes/photo-sizes';
 
 function guessMimeType(filePath: string) {
   const ext = path.extname(filePath).toLowerCase();
@@ -144,8 +145,9 @@ export class AwsService {
     key: string;
     body: Buffer;
     contentType: string;
+    cacheControl?: string;
   }) {
-    const { key, body, contentType } = params;
+    const { key, body, contentType, cacheControl } = params;
 
     await this.s3Client.send(
       new PutObjectCommand({
@@ -153,6 +155,7 @@ export class AwsService {
         Key: key,
         Body: body,
         ContentType: contentType,
+        ...(cacheControl ? { CacheControl: cacheControl } : {}),
         ...(this.publicReadEnabled() ? { ACL: 'public-read' } : {}),
       }),
     );
@@ -210,6 +213,7 @@ export class AwsService {
     return this.uploadPublicObject({ key, body: buffer, contentType });
   }
 
+  /** Deletes a file and, for a photo, its ready-made sizes. */
   async deleteFromS3(storageKey: string) {
     await this.s3Client.send(
       new DeleteObjectCommand({
@@ -217,6 +221,8 @@ export class AwsService {
         Key: storageKey,
       }),
     );
+    // Left behind, they are only unused files: never fail a delete on it.
+    await this.deleteObjects(photoSizeKeys(storageKey)).catch(() => undefined);
 
     return { ok: true };
   }
@@ -258,21 +264,30 @@ export class AwsService {
     return deleted;
   }
 
-  /** Deletes exact keys, up to 1000 a request. Returns how many were sent. */
+  /**
+   * Deletes exact keys, and the ready-made sizes of any that are photos.
+   * Returns how many files were sent, not counting the sizes.
+   */
   async deleteKeys(keys: string[]): Promise<number> {
     const unique = [...new Set(keys.filter(Boolean))];
-    for (let i = 0; i < unique.length; i += 1000) {
+    await this.deleteObjects(unique);
+    await this.deleteObjects(unique.flatMap(photoSizeKeys));
+    return unique.length;
+  }
+
+  /** Up to 1000 a request, S3's limit. */
+  private async deleteObjects(keys: string[]): Promise<void> {
+    for (let i = 0; i < keys.length; i += 1000) {
       await this.s3Client.send(
         new DeleteObjectsCommand({
           Bucket: this.bucket(),
           Delete: {
-            Objects: unique.slice(i, i + 1000).map((Key) => ({ Key })),
+            Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })),
             Quiet: true,
           },
         }),
       );
     }
-    return unique.length;
   }
 
   extractKeyFromUrl(url: string) {

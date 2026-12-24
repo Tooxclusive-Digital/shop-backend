@@ -51,6 +51,7 @@ import { CategoriesService } from './categories.service';
 import { decodeCursor } from 'src/infrastructure/pagination/cursor';
 import { LinkedProductsService } from './linked-products.service';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
+import { PhotoSizesService } from 'src/infrastructure/photo-sizes/photo-sizes.service';
 import {
   buildDiscountAwarePriceHtml,
   mapProductToCollectionListResponse,
@@ -123,6 +124,7 @@ export class ProductsService {
     private readonly boughtBy: BoughtByService,
     private readonly bundleAvailabilityService: BundleAvailabilityService,
     private readonly inventoryAvailability: InventoryAvailabilityService,
+    private readonly photoSizes: PhotoSizesService,
   ) {}
 
   // ----------------- Helpers -----------------
@@ -337,6 +339,7 @@ export class ProductsService {
           toKey: finalKey,
         })
       : { key: finalKey, url: this.aws.publicUrlForKey(finalKey) };
+    this.photoSizes.prepare(moved.key);
 
     // Insert DB row
     const [row] = await tx
@@ -2427,6 +2430,7 @@ export class ProductsService {
           const moved = isTmp
             ? await this.aws.moveObject({ fromKey: key, toKey: finalKey })
             : { key: finalKey, url: this.aws.publicUrlForKey(finalKey) };
+          this.photoSizes.prepare(moved.key);
 
           const mimeType =
             (img.mimeType ?? 'image/jpeg').trim() || 'image/jpeg';

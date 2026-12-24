@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
+import { PhotoSizesService } from 'src/infrastructure/photo-sizes/photo-sizes.service';
 import { CreateMediaInput } from './input/create-media.type';
 import { UploadEditorImageInput } from './input/upload-editor-image.type';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
@@ -33,6 +34,7 @@ export class MediaService {
     private readonly aws: AwsService,
     private readonly cache: CacheService,
     @Inject(DRIZZLE) private readonly db: db,
+    private readonly photoSizes: PhotoSizesService,
   ) {}
 
   // --------------------------------------------------------------------------
@@ -185,6 +187,7 @@ export class MediaService {
     const [created] = await this.db.insert(media).values(payload).returning();
 
     await this.cache.bumpCompanyVersion(companyId);
+    this.photoSizes.prepare(key);
 
     return created;
   }
@@ -206,6 +209,7 @@ export class MediaService {
     const { companyId, base64, fileName, mimeType } = params;
 
     const url = await this.aws.uploadImageToS3(companyId, fileName, base64);
+    this.photoSizes.prepare(url);
 
     const normalized = base64.includes(',') ? base64.split(',')[1] : base64;
     const buffer = Buffer.from(normalized, 'base64');
@@ -397,6 +401,7 @@ export class MediaService {
     const cleanName = this.sanitizeFileName(fileName ?? 'image.jpg');
     const toKey = `companies/${companyId}/products/${defaultId()}-${cleanName}`;
     const copied = await this.aws.copyObject({ fromKey: storageKey, toKey });
+    this.photoSizes.prepare(copied.key);
 
     return {
       key: copied.key,

@@ -18,6 +18,7 @@ import { User } from 'src/domains/iam/types/user.type';
 import { CreateImageInput } from '../input/images/create-image.type';
 import { UpdateImageInput } from '../input/images/update-image.type';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
+import { PhotoSizesService } from 'src/infrastructure/photo-sizes/photo-sizes.service';
 import {
   MAX_VIDEOS_PER_PRODUCT,
   assertVideoMimeAllowed,
@@ -38,6 +39,7 @@ export class ImagesService {
     private readonly cache: CacheService,
     private readonly audit: AuditLogService,
     private readonly aws: AwsService,
+    private readonly photoSizes: PhotoSizesService,
   ) {}
 
   // --------------------- Helpers ---------------------
@@ -297,6 +299,8 @@ export class ImagesService {
       );
     }
 
+    if (!isVideo) this.photoSizes.prepare(url);
+
     // ------------------------------------------------------------
     // DB write: upsert variant image OR insert gallery image
     // ------------------------------------------------------------
@@ -468,6 +472,7 @@ export class ImagesService {
       fileName,
       dto.base64Image,
     );
+    this.photoSizes.prepare(url);
 
     const image = await tx.transaction(async (trx) => {
       // 1) Create product image (no variant)
@@ -550,6 +555,7 @@ export class ImagesService {
         fileName,
         dto.base64Image,
       );
+      this.photoSizes.prepare(newUrl);
 
       // Optionally: delete the old S3 object if you want to clean up
       // (would require you store the key or parse it from existing.url)

@@ -72,16 +72,23 @@ export class PlatformUsageService {
         SELECT count(*)::int AS sessions, count(DISTINCT s.ip_hash)::int AS visitors,
                (count(*) FILTER (WHERE s.order_id IS NOT NULL))::int AS with_order
         FROM storefront_sessions s WHERE s.company_id IN ${INCLUDED}
+          AND s.robot IS NULL
       `),
       this.rows<{ month: string; sessions: number; visitors: number }>(sql`
         SELECT to_char(date_trunc('month', s.first_seen_at AT TIME ZONE ${TZ}), 'YYYY-MM') AS month,
                count(*)::int AS sessions, count(DISTINCT s.ip_hash)::int AS visitors
         FROM storefront_sessions s WHERE s.company_id IN ${INCLUDED}
+          AND s.robot IS NULL
         GROUP BY 1 ORDER BY 1
       `),
       this.rows<{ event: string; count: number }>(sql`
         SELECT e.event, count(*)::int AS count
         FROM storefront_events e WHERE e.company_id IN ${INCLUDED}
+          AND NOT EXISTS (
+            SELECT 1 FROM storefront_sessions s
+            WHERE s.company_id = e.company_id AND s.session_id = e.session_id
+              AND s.robot IS NOT NULL
+          )
         GROUP BY 1 ORDER BY 2 DESC
       `),
       this.rows<{

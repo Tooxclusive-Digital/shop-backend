@@ -1,4 +1,4 @@
-import { IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsOptional, IsString } from 'class-validator';
 
 export class TrackEventDto {
   @IsString()
@@ -22,6 +22,11 @@ export class TrackEventDto {
   @IsOptional()
   @IsString()
   title?: string;
+
+  /** The browser says a program is driving it (navigator.webdriver). */
+  @IsOptional()
+  @IsBoolean()
+  automated?: boolean;
 
   // whatever else you already have...
   @IsOptional()

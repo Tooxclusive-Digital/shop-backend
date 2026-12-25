@@ -28,6 +28,7 @@ import {
   stores,
 } from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
+import { eventsByPeople } from '../lib/people-only';
 import { channelsKey } from '../inputs/channel-filter';
 import {
   CardsResult,
@@ -160,6 +161,7 @@ export class DashboardCommerceAnalyticsService {
       eq(storefrontEvents.event, 'page_view'),
       gte(storefrontEvents.ts, args.from),
       lt(storefrontEvents.ts, args.to),
+      eventsByPeople(),
     ];
     if (args.storeId) clauses.push(eq(storefrontEvents.storeId, args.storeId));
     return and(...clauses);

@@ -36,7 +36,20 @@ export const storefrontSessions = pgTable(
       .notNull(),
 
     lastPath: text('last_path'),
+    /** The page that sent the visitor, from the visit's first page view. */
     referrer: text('referrer'),
+    /**
+     * Where the visit came from, as the dashboard names it ("WhatsApp ad",
+     * "Google", "Direct"): worked out once, from its first page's link and
+     * referrer (visitSource). Null on visits from before it was recorded.
+     */
+    source: text('source'),
+    /**
+     * Set when the visit is a robot's, to how it was told ("crawler",
+     * "automated", "data centre"; "estimated" on older visits). Every
+     * visit count leaves these out: see people-only.ts.
+     */
+    robot: varchar('robot', { length: 16 }),
 
     cartId: uuid('cart_id'),
     checkoutId: uuid('checkout_id'),

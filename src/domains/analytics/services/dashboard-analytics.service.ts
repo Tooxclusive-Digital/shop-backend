@@ -14,6 +14,8 @@ import {
   OverviewResult,
   OverviewWithDelta,
 } from '../inputs/analytics.input';
+import { eventsByPeople, peopleOnly } from '../lib/people-only';
+import { visitSource } from '../lib/visit-source';
 
 @Injectable()
 export class DashboardAnalyticsService {
@@ -30,6 +32,7 @@ export class DashboardAnalyticsService {
       eq(storefrontEvents.event, 'page_view'),
       gte(storefrontEvents.ts, from),
       lt(storefrontEvents.ts, to),
+      eventsByPeople(),
     ];
 
     if (storeId) clauses.push(eq(storefrontEvents.storeId, storeId));
@@ -43,6 +46,7 @@ export class DashboardAnalyticsService {
       eq(storefrontSessions.companyId, companyId),
       gte(storefrontSessions.lastSeenAt, from),
       lt(storefrontSessions.lastSeenAt, to),
+      peopleOnly(),
     ];
 
     if (storeId) clauses.push(eq(storefrontSessions.storeId, storeId));
@@ -74,23 +78,13 @@ export class DashboardAnalyticsService {
     args: DashboardRangeArgs,
   ): Promise<OverviewResult> {
     // Bounce rate via session->count aggregation
-    const { companyId, storeId, from, to } = args;
-
     const subquery = this.db
       .select({
         sessionId: storefrontEvents.sessionId,
         pvCount: sql<number>`count(*)`.as('pv_count'),
       })
       .from(storefrontEvents)
-      .where(
-        and(
-          eq(storefrontEvents.companyId, companyId),
-          eq(storefrontEvents.event, 'page_view'),
-          gte(storefrontEvents.ts, from),
-          lt(storefrontEvents.ts, to),
-          storeId ? eq(storefrontEvents.storeId, storeId) : sql`true`,
-        ),
-      )
+      .where(this.eventWhere(args))
       .groupBy(storefrontEvents.sessionId)
       .as('s');
 
@@ -250,8 +244,6 @@ export class DashboardAnalyticsService {
       args.companyId,
       cacheKeyParts,
       async () => {
-        const { companyId, storeId, from, to } = args;
-
         const firstPageSubquery = this.db
           .selectDistinctOn([storefrontEvents.sessionId], {
             sessionId: storefrontEvents.sessionId,
@@ -260,15 +252,7 @@ export class DashboardAnalyticsService {
             ts: storefrontEvents.ts,
           })
           .from(storefrontEvents)
-          .where(
-            and(
-              eq(storefrontEvents.companyId, companyId),
-              eq(storefrontEvents.event, 'page_view'),
-              gte(storefrontEvents.ts, from),
-              lt(storefrontEvents.ts, to),
-              storeId ? eq(storefrontEvents.storeId, storeId) : sql`true`,
-            ),
-          )
+          .where(this.eventWhere(args))
           .orderBy(storefrontEvents.sessionId, storefrontEvents.ts)
           .as('first');
 
@@ -370,54 +354,29 @@ export class DashboardAnalyticsService {
   }
 
   // ─────────────────────────────────────────────
-  // Traffic sources — classify session referrers
+  // Traffic sources
   // ─────────────────────────────────────────────
-  private classifySource(referrer: string | null): string {
-    if (!referrer || !referrer.trim()) return 'Direct';
-    let host: string;
-    try {
-      host = new URL(referrer).hostname.toLowerCase().replace(/^www\./, '');
-    } catch {
-      return 'Other';
-    }
-    if (
-      /(^|\.)google\./.test(host) ||
-      host.includes('bing.') ||
-      host.includes('duckduckgo.') ||
-      host.includes('yahoo.')
-    )
-      return 'Search';
-    if (host.includes('instagram.')) return 'Instagram';
-    if (
-      host.includes('facebook.') ||
-      host === 'fb.com' ||
-      host === 'l.facebook.com'
-    )
-      return 'Facebook';
-    if (host.includes('whatsapp.') || host === 'wa.me') return 'WhatsApp';
-    if (host.includes('tiktok.')) return 'TikTok';
-    if (host.includes('twitter.') || host === 'x.com' || host === 't.co')
-      return 'X (Twitter)';
-    if (host.includes('youtube.') || host === 'youtu.be') return 'YouTube';
-    if (host.includes('linkedin.')) return 'LinkedIn';
-    return host;
-  }
-
   private async sourceCounts(args: DashboardRangeArgs) {
+    // Each visit keeps the name of where it came from. One from before
+    // names were recorded has only the page that sent it.
+    const referrer = sql<
+      string | null
+    >`case when ${storefrontSessions.source} is null then ${storefrontSessions.referrer} end`;
     const rows = await this.db
       .select({
-        referrer: storefrontSessions.referrer,
+        source: storefrontSessions.source,
+        referrer,
         visits: sql<number>`count(*)`,
       })
       .from(storefrontSessions)
       .where(this.sessionWhere(args))
-      .groupBy(storefrontSessions.referrer)
+      .groupBy(storefrontSessions.source, referrer)
       .execute();
 
     const bySource = new Map<string, number>();
     let total = 0;
     for (const r of rows) {
-      const source = this.classifySource(r.referrer);
+      const source = r.source ?? visitSource({ referrer: r.referrer });
       const visits = Number(r.visits ?? 0);
       bySource.set(source, (bySource.get(source) ?? 0) + visits);
       total += visits;
@@ -478,6 +437,7 @@ export class DashboardAnalyticsService {
             eq(storefrontEvents.event, event),
             gte(storefrontEvents.ts, args.from),
             lt(storefrontEvents.ts, args.to),
+            eventsByPeople(),
           ];
           if (args.storeId)
             clauses.push(eq(storefrontEvents.storeId, args.storeId));
@@ -556,6 +516,7 @@ export class DashboardAnalyticsService {
           eq(storefrontEvents.event, 'whatsapp_click'),
           gte(storefrontEvents.ts, args.from),
           lt(storefrontEvents.ts, args.to),
+          eventsByPeople(),
         ];
         if (args.storeId)
           clauses.push(eq(storefrontEvents.storeId, args.storeId));
@@ -649,6 +610,7 @@ export class DashboardAnalyticsService {
         from storefront_sessions s
         where s.company_id = ${args.companyId}
           and s.last_seen_at >= ${since}
+          and s.robot is null
           ${storeSessions}
       ),
       marks as (
@@ -686,6 +648,7 @@ export class DashboardAnalyticsService {
         where s.company_id = ${args.companyId}
           and s.last_seen_at >= ${since}
           and s.last_path is not null
+          and s.robot is null
           ${storeSessions}
         group by s.last_path
         order by visitors desc, s.last_path
@@ -713,6 +676,7 @@ export class DashboardAnalyticsService {
       where s.company_id = ${args.companyId}
         and s.last_seen_at >= ${since}
         and s.country is not null
+        and s.robot is null
         ${storeSessions}
       group by s.country, s.city
       order by visitors desc, s.country, s.city

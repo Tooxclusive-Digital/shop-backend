@@ -12,6 +12,7 @@ import {
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { DashboardRangeArgs } from '../inputs/analytics.input';
 import { channelsKey } from '../inputs/channel-filter';
+import { eventsByPeople } from '../lib/people-only';
 
 type HomeSummaryArgs = DashboardRangeArgs & {
   storeId: string;
@@ -148,6 +149,7 @@ export class DashboardHomeSummaryService {
       eq(storefrontEvents.event, 'page_view'),
       gte(storefrontEvents.ts, from),
       lt(storefrontEvents.ts, to),
+      eventsByPeople(),
     );
 
     const [row] = await this.db

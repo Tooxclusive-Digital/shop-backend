@@ -8,6 +8,7 @@ import {
   storefrontOverrides,
   stores,
 } from 'src/infrastructure/drizzle/schema';
+import { eventsByPeople } from 'src/domains/analytics/lib/people-only';
 import {
   ANNOUNCEMENT_EVENTS,
   AnnouncementsSchema,
@@ -64,6 +65,7 @@ export class AnnouncementResultsService {
           eq(storefrontEvents.storeId, storeId),
           inArray(storefrontEvents.event, Object.values(ANNOUNCEMENT_EVENTS)),
           inArray(idExpr, ids),
+          eventsByPeople(),
         ),
       )
       .groupBy(idExpr, storefrontEvents.event)

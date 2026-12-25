@@ -12,7 +12,13 @@ import { pipeline } from 'stream/promises';
 import { Readable } from 'stream';
 import { createGunzip } from 'zlib';
 import { isIP } from 'net';
-import { open, type CityResponse, type Reader } from 'maxmind';
+import {
+  open,
+  type AsnResponse,
+  type CityResponse,
+  type Reader,
+  type Response,
+} from 'maxmind';
 
 export type GeoLocation = {
   /** ISO 3166-1 alpha-2, e.g. "NG". */
@@ -31,29 +37,35 @@ const CHECK_EVERY_MS = 24 * 3600_000;
 const monthKey = (d: Date) =>
   `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 
+/** DB-IP's two free files: where an address is, and whose network it's on. */
+type Database = 'city' | 'asn';
+
 /** Two decimal places is about 1 km: city level, never a street. */
 const round2 = (n: number | undefined) =>
   typeof n === 'number' ? Math.round(n * 100) / 100 : null;
 
 /**
- * Approximate visitor location from an IP address, using DB-IP's free
- * "IP to City Lite" database (CC BY 4.0: the admin credits "Locations by
- * DB-IP" where it shows them).
+ * Approximate visitor location from an IP address, and the network it's on,
+ * using DB-IP's free "IP to City Lite" and "IP to ASN Lite" databases (CC
+ * BY 4.0: the admin credits "Locations by DB-IP" where it shows them).
  *
- * The database (about 60 MB to download, 130 MB in memory) isn't bundled.
- * It's fetched in the background after the app starts, into the temp
- * folder, and swapped for the new month's file once a day when one is out.
- * Until it's loaded, lookup() returns null and visits simply get no
- * location; nothing waits on it.
+ * The databases (about 60 MB and 5 MB to download; the first takes 130 MB
+ * in memory) aren't bundled. They're fetched in the background after the
+ * app starts, into the temp folder, and swapped for the new month's files
+ * once a day when those are out. Until one is loaded its lookup returns
+ * null, and visits simply go without; nothing waits on it, and neither
+ * waits on the other.
  *
- * GEOIP=off turns it off (and it's off by default when NODE_ENV=test).
- * GEOIP_DB_PATH points at an .mmdb file to use instead of downloading.
+ * GEOIP=off turns both off (and it's off by default when NODE_ENV=test).
+ * GEOIP_DB_PATH and GEOIP_ASN_DB_PATH point at .mmdb files to use instead
+ * of downloading.
  */
 @Injectable()
 export class GeoIpService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(GeoIpService.name);
   private reader: Reader<CityResponse> | null = null;
-  private loadedMonth: string | null = null;
+  private networks: Reader<AsnResponse> | null = null;
+  private loadedMonth: Partial<Record<Database, string>> = {};
   private timer: NodeJS.Timeout | null = null;
   private loading: Promise<void> | null = null;
 
@@ -79,31 +91,49 @@ export class GeoIpService implements OnModuleInit, OnModuleDestroy {
     if (this.timer) clearInterval(this.timer);
   }
 
-  /** Loads this month's database if it isn't already. Never throws. */
+  /** Loads this month's databases if they aren't already. Never throws. */
   refresh(): Promise<void> {
     if (this.loading) return this.loading;
-    this.loading = this.load()
-      .catch((err) =>
-        this.logger.warn(`Visitor locations unavailable: ${String(err)}`),
-      )
-      .finally(() => {
-        this.loading = null;
-      });
+    this.loading = this.loadBoth().finally(() => {
+      this.loading = null;
+    });
     return this.loading;
   }
 
-  private async load() {
-    const fixed = this.config.get<string>('GEOIP_DB_PATH');
+  private async loadBoth(): Promise<void> {
+    await this.load<CityResponse>(
+      'city',
+      'GEOIP_DB_PATH',
+      (reader) => (this.reader = reader),
+    ).catch((err) =>
+      this.logger.warn(`Visitor locations unavailable: ${String(err)}`),
+    );
+    await this.load<AsnResponse>(
+      'asn',
+      'GEOIP_ASN_DB_PATH',
+      (reader) => (this.networks = reader),
+    ).catch((err) =>
+      this.logger.warn(`Visitor networks unavailable: ${String(err)}`),
+    );
+  }
+
+  private async load<T extends Response>(
+    kind: Database,
+    pathSetting: string,
+    use: (reader: Reader<T>) => void,
+  ) {
+    const fixed = this.config.get<string>(pathSetting);
     if (fixed) {
-      if (this.reader) return;
-      this.reader = await open<CityResponse>(fixed);
-      this.logger.log(`Visitor locations from ${fixed}`);
+      if (this.loadedMonth[kind]) return;
+      use(await open<T>(fixed));
+      this.loadedMonth[kind] = 'fixed';
+      this.logger.log(`Visitor data (${kind}) from ${fixed}`);
       return;
     }
 
     const now = new Date();
     const thisMonth = monthKey(now);
-    if (this.loadedMonth === thisMonth) return;
+    if (this.loadedMonth[kind] === thisMonth) return;
 
     // The new month's file can appear a day or two late: fall back to
     // last month's.
@@ -111,20 +141,21 @@ export class GeoIpService implements OnModuleInit, OnModuleDestroy {
       new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)),
     );
     for (const month of [thisMonth, lastMonth]) {
-      if (month === this.loadedMonth) return;
-      const file = join(tmpdir(), `dbip-city-lite-${month}.mmdb`);
-      if (!existsSync(file) && !(await this.download(month, file))) continue;
-      this.reader = await open<CityResponse>(file);
-      this.loadedMonth = month;
-      this.logger.log(`Visitor locations loaded (DB-IP ${month})`);
-      await this.removeOlderThan(month);
+      if (month === this.loadedMonth[kind]) return;
+      const name = `dbip-${kind}-lite-${month}.mmdb`;
+      const file = join(tmpdir(), name);
+      if (!existsSync(file) && !(await this.download(name, file))) continue;
+      use(await open<T>(file));
+      this.loadedMonth[kind] = month;
+      this.logger.log(`Visitor data (${kind}) loaded (DB-IP ${month})`);
+      await this.removeOlderThan(kind, month);
       return;
     }
-    throw new Error('no DB-IP City Lite file could be downloaded');
+    throw new Error(`no DB-IP ${kind} file could be downloaded`);
   }
 
-  private async download(month: string, file: string): Promise<boolean> {
-    const url = `${DOWNLOAD_BASE}/dbip-city-lite-${month}.mmdb.gz`;
+  private async download(name: string, file: string): Promise<boolean> {
+    const url = `${DOWNLOAD_BASE}/${name}.gz`;
     const res = await fetch(url);
     if (!res.ok || !res.body) return false;
     // Written to a temp name first, so a half-finished download is never
@@ -139,11 +170,12 @@ export class GeoIpService implements OnModuleInit, OnModuleDestroy {
     return true;
   }
 
-  private async removeOlderThan(month: string) {
+  private async removeOlderThan(kind: Database, month: string) {
     try {
       for (const name of await fs.readdir(tmpdir())) {
-        const m = /^dbip-city-lite-(\d{4}-\d{2})\.mmdb$/.exec(name);
-        if (m && m[1] < month) await fs.rm(join(tmpdir(), name));
+        const m = /^dbip-(city|asn)-lite-(\d{4}-\d{2})\.mmdb$/.exec(name);
+        if (m && m[1] === kind && m[2] < month)
+          await fs.rm(join(tmpdir(), name));
       }
     } catch {
       // Tidying only.
@@ -155,9 +187,8 @@ export class GeoIpService implements OnModuleInit, OnModuleDestroy {
    * isn't loaded, the IP is private or unknown, or the lookup fails.
    */
   lookup(ip: string | null | undefined): GeoLocation | null {
-    if (!this.reader || !ip) return null;
-    const addr = ip.startsWith('::ffff:') ? ip.slice(7) : ip;
-    if (!isIP(addr)) return null;
+    const addr = plainAddress(ip);
+    if (!this.reader || !addr) return null;
     try {
       const r = this.reader.get(addr);
       if (!r?.country?.iso_code) return null;
@@ -172,4 +203,25 @@ export class GeoIpService implements OnModuleInit, OnModuleDestroy {
       return null;
     }
   }
+
+  /**
+   * The AS number of the network a visitor's IP is on (the company that
+   * runs it: an internet provider, or a cloud), or null when it isn't known.
+   */
+  network(ip: string | null | undefined): number | null {
+    const addr = plainAddress(ip);
+    if (!this.networks || !addr) return null;
+    try {
+      return this.networks.get(addr)?.autonomous_system_number ?? null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+/** The address itself, without the prefix IPv6 puts on an IPv4 one. */
+function plainAddress(ip: string | null | undefined): string | null {
+  if (!ip) return null;
+  const addr = ip.startsWith('::ffff:') ? ip.slice(7) : ip;
+  return isIP(addr) ? addr : null;
 }

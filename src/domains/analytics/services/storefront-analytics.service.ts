@@ -8,6 +8,8 @@ import {
 import { sql } from 'drizzle-orm';
 import { TrackEventInput } from '../inputs/track-event.input';
 import type { GeoLocation } from 'src/infrastructure/geoip/geoip.service';
+import { visitSource } from '../lib/visit-source';
+import { DATA_CENTRE, isAction, type RobotReason } from '../lib/robots';
 
 @Injectable()
 export class StorefrontAnalyticsService {
@@ -22,10 +24,28 @@ export class StorefrontAnalyticsService {
     inputs: TrackEventInput;
     /** Approximate location of the visitor's connection, if known. */
     location?: GeoLocation | null;
+    /** Why this looks like a robot, or null for a person. */
+    robot?: RobotReason | null;
   }) {
     const { companyId, storeId, inputs } = args;
     const loc = args.location ?? null;
     const now = new Date();
+
+    // Only a page view says where a visit came from.
+    const source =
+      inputs.event === 'page_view'
+        ? visitSource({
+            referrer: inputs.context?.referrer,
+            path: inputs.context?.path,
+            host: inputs.context?.host,
+          })
+        : null;
+
+    // Coming from a data centre is a guess: a visitor who does something
+    // only a shopper does is a person after all.
+    const acted = isAction(inputs.event);
+    const robot =
+      acted && args.robot === DATA_CENTRE ? null : (args.robot ?? null);
 
     // 1) Atomic UPSERT session (concurrency-safe)
     // Unique key: (companyId, sessionId)
@@ -39,6 +59,8 @@ export class StorefrontAnalyticsService {
         lastSeenAt: now,
         lastPath: inputs.context?.path ?? null,
         referrer: inputs.context?.referrer ?? null,
+        source,
+        robot,
         cartId: inputs.links?.cartId ?? null,
         checkoutId: inputs.links?.checkoutId ?? null,
         orderId: inputs.links?.orderId ?? null,
@@ -59,7 +81,16 @@ export class StorefrontAnalyticsService {
 
           // update last known fields only if provided
           lastPath: inputs.context?.path ?? storefrontSessions.lastPath,
-          referrer: inputs.context?.referrer ?? storefrontSessions.referrer,
+
+          // Set once, from the visit's first page view. A second tab or the
+          // way back from paying isn't where the visit came from.
+          referrer: sql`coalesce(${storefrontSessions.referrer}, excluded.referrer)`,
+          source: sql`coalesce(${storefrontSessions.source}, excluded.source)`,
+          ...(acted
+            ? {
+                robot: sql`nullif(${storefrontSessions.robot}, ${DATA_CENTRE})`,
+              }
+            : {}),
 
           // only overwrite IDs if new ones are provided
           cartId: inputs.links?.cartId ?? storefrontSessions.cartId,

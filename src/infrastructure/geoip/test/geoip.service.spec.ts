@@ -63,4 +63,37 @@ describe('GeoIpService', () => {
       expect(s.lookup('102.89.32.1')).toBeNull();
     });
   });
+
+  describe('network', () => {
+    const s = service();
+    const get = jest.fn();
+    (s as any).networks = { get };
+
+    beforeEach(() => get.mockReset());
+
+    it('gives the AS number of the network an address is on', () => {
+      get.mockReturnValue({ autonomous_system_number: 32934 });
+      expect(s.network('::ffff:31.13.24.1')).toBe(32934);
+      expect(get).toHaveBeenCalledWith('31.13.24.1');
+    });
+
+    it('is null when unknown, unreadable or not loaded', () => {
+      get.mockReturnValue(null);
+      expect(s.network('10.0.0.1')).toBeNull();
+      get.mockImplementation(() => {
+        throw new Error('corrupt');
+      });
+      expect(s.network('31.13.24.1')).toBeNull();
+      expect(s.network('nonsense')).toBeNull();
+      expect(service().network('31.13.24.1')).toBeNull();
+    });
+  });
+
+  it('starts all the same when neither file can be opened', async () => {
+    const s = service({ GEOIP_DB_PATH: '/no/such/a', GEOIP_ASN_DB_PATH: '/b' });
+    jest.spyOn((s as any).logger, 'warn').mockImplementation(() => undefined);
+    await expect(s.refresh()).resolves.toBeUndefined();
+    expect(s.lookup('31.13.24.1')).toBeNull();
+    expect(s.network('31.13.24.1')).toBeNull();
+  });
 });

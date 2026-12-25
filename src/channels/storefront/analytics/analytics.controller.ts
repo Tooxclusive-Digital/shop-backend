@@ -12,6 +12,7 @@ import { TrackEventDto } from './dto/track-event.dto';
 import { GeoIpService } from 'src/infrastructure/geoip/geoip.service';
 import { StoresService } from 'src/domains/commerce/stores/stores.service';
 import { StorefrontAnalyticsService } from 'src/domains/analytics/services/storefront-analytics.service';
+import { robotReason } from 'src/domains/analytics/lib/robots';
 
 @Controller('storefront/analytics')
 export class AnalyticsController {
@@ -147,6 +148,9 @@ export class AnalyticsController {
       // NEW: domain-based tenant resolution
       try { evt.host = location.host || ""; } catch(e) { evt.host = ""; }
 
+      // A browser driven by a program says so. It isn't a visitor.
+      try { if(navigator.webdriver) evt.automated = true; } catch(e) {}
+
       send(evt);
     },
     page: function(){
@@ -214,6 +218,11 @@ export class AnalyticsController {
       // The shopper's own connection: tag.js posts straight from their
       // browser, and Fastify's trustProxy reads Railway's forwarded IP.
       location: this.geo.lookup(req.ip),
+      robot: robotReason({
+        userAgent: req.headers['user-agent'],
+        automated: dto.automated,
+        network: this.geo.network(req.ip),
+      }),
       inputs: {
         sessionId: dto.sessionId,
         event: dto.event,

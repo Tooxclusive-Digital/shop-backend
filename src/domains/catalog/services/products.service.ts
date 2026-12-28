@@ -1128,6 +1128,11 @@ export class ProductsService {
             createdAt: products.createdAt,
             status: products.status,
             slug: products.slug,
+            // Only a short line, for under the name on a card: whole
+            // descriptions would make every list heavy.
+            shortDescription: sql<
+              string | null
+            >`CASE WHEN length(${products.description}) <= 200 THEN ${products.description} END`,
             imageUrl: productImages.url,
             productType: products.productType,
           })
@@ -1567,6 +1572,7 @@ export class ProductsService {
             slug: p.slug,
             imageUrl: p.imageUrl ?? null,
             secondImageUrl: secondImageByProduct.get(p.id)?.url ?? null,
+            description: p.shortDescription ?? null,
             productType: p.productType,
 
             stock: sp.stock,

@@ -15,11 +15,8 @@ import { StorefrontPreviewTokenService } from './storefront-preview-token.servic
 /** Samples stop once a shop has this many products of its own. */
 export const ENOUGH_PRODUCTS = 8;
 
-/**
- * Homepage sections whose photos can be borrowed. Never reviews or an
- * address: visitors would take those for the shop's own.
- */
-const BORROWED_SECTIONS = ['workGallery'];
+/** Homepage sections whose photos or reviews can be borrowed. */
+const BORROWED_SECTIONS = ['workGallery', 'testimonials'];
 
 export type SampleSource = {
   storeId: string;
@@ -189,7 +186,7 @@ export class SampleShopService {
   /**
    * The storefront's config, with what only the storefront needs to know:
    * whether this is a preview, whether the shop has opened, whether it has
-   * samples, and the sample shop's photos where the shop has none. Never used for the admin's
+   * samples, and the sample shop's photos and reviews where the shop has none. Never used for the admin's
    * copy, which the customiser saves back.
    */
   async withSamples<T extends Record<string, any>>(
@@ -214,7 +211,7 @@ export class SampleShopService {
     );
     return {
       ...config,
-      pages: borrowSections(config.pages, sample.pages),
+      pages: borrowSections(config.pages, sample.pages, source.marked),
       meta: {
         ...meta,
         samples: source.marked ? 'marked' : 'demo',
@@ -225,23 +222,40 @@ export class SampleShopService {
   }
 }
 
-/** Fills the empty borrowed sections; anything the merchant added stays. */
-export function borrowSections(pages: any, samplePages: any) {
+/**
+ * Fills the empty borrowed sections; anything the merchant added stays. What
+ * is borrowed says so (unless one of our demo shops shows it), so a visitor
+ * can't take a sample review or address for the shop's own.
+ */
+export function borrowSections(pages: any, samplePages: any, marked = true) {
   const sections = pages?.home?.sections;
   const samples = samplePages?.home?.sections;
   if (!Array.isArray(sections) || !Array.isArray(samples)) return pages;
+  const mark = marked ? { is_sample: true } : {};
 
   return {
     ...pages,
     home: {
       ...pages.home,
       sections: sections.map((section: any) => {
-        if (!BORROWED_SECTIONS.includes(section?.type)) return section;
-        if (section.items?.length) return section;
-        const sample = samples.find((s: any) => s?.type === section.type);
-        return sample?.items?.length
-          ? { ...section, items: sample.items }
-          : section;
+        const sample = samples.find((s: any) => s?.type === section?.type);
+        if (!sample) return section;
+        // The photo of the place, for beside a borrowed address.
+        if (
+          section.type === 'visit' &&
+          !section.image?.src &&
+          sample.image?.src
+        )
+          return { ...section, image: { ...sample.image, ...mark } };
+        if (!BORROWED_SECTIONS.includes(section.type)) return section;
+        if (section.items?.length || !sample.items?.length) return section;
+        return {
+          ...section,
+          ...mark,
+          items: sample.items,
+          // Left off the homepage where the design leaves it off.
+          enabled: section.enabled !== false && sample.enabled !== false,
+        };
       }),
     },
   };

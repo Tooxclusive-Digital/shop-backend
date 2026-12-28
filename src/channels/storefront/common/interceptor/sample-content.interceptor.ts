@@ -146,13 +146,23 @@ export class SampleServicesInterceptor implements NestInterceptor {
     if (isEmptyAnswer(sample)) return run.own();
     if (!('team' in sample)) return sample;
 
-    // The booking profile: the sample team, but the shop's own address, and
-    // its hours once it has set them.
+    // The booking profile: the sample team, beside the shop's own address and
+    // hours once it has set either. Hours list all seven days, so unset ones
+    // are there but never open.
     const own = await run.own();
+    if (own?.location || own?.hours?.some((day: any) => day?.open))
+      return {
+        ...sample,
+        hours: own.hours,
+        timezone: own.timezone ?? sample.timezone,
+        location: own.location ?? null,
+      };
     return {
       ...sample,
-      ...(own?.hours?.length && { hours: own.hours, timezone: own.timezone }),
-      location: own?.location ?? null,
+      location: sample.location && {
+        ...sample.location,
+        ...(sample.is_sample && { is_sample: true }),
+      },
     };
   }
 }

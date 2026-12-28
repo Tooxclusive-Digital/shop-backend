@@ -1,4 +1,10 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Query,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { ProductDiscoveryService } from 'src/domains/catalog/services/product-discovery.service';
 import { ProductsService } from 'src/domains/catalog/services/products.service';
@@ -8,6 +14,7 @@ import { CurrentCompanyId } from '../../common/decorators/current-company-id.dec
 import { CurrentStoreId } from '../../common/decorators/current-store.decorator';
 import { ProductQueryDto } from './dto';
 import { mapProductsListToStorefront } from 'src/domains/catalog/mappers/product.mapper';
+import { SampleProductsInterceptor } from '../../common/interceptor/sample-content.interceptor';
 
 @Controller('storefront-products')
 export class ProductsDiscoveryController extends BaseController {
@@ -20,6 +27,7 @@ export class ProductsDiscoveryController extends BaseController {
   }
 
   @Get('latest')
+  @UseInterceptors(SampleProductsInterceptor)
   @UseGuards(StorefrontGuard)
   async latest(
     @CurrentCompanyId() companyId: string,
@@ -47,6 +55,7 @@ export class ProductsDiscoveryController extends BaseController {
   }
 
   @Get('on-sale')
+  @UseInterceptors(SampleProductsInterceptor)
   @UseGuards(StorefrontGuard)
   async onSale(
     @CurrentCompanyId() companyId: string,
@@ -74,6 +83,7 @@ export class ProductsDiscoveryController extends BaseController {
   }
 
   @Get('best-sellers')
+  @UseInterceptors(SampleProductsInterceptor)
   @UseGuards(StorefrontGuard)
   async bestSellers(
     @CurrentCompanyId() companyId: string,

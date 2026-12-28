@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Ip,
   Param,
   Patch,
   Post,
@@ -17,6 +18,7 @@ import { User } from 'src/domains/iam/types/user.type';
 // ✅ DTOs
 import { CreateBaseDto, UpdateBaseDto } from './dto/base-theme.dto';
 import { CreateThemeDto, UpdateThemeDto } from './dto/theme.dto';
+import { SetStorefrontPausedDto } from './dto/set-storefront-paused.dto';
 import { UpsertStorefrontOverrideDto } from './dto/upsert-storefront-override.dto';
 import { StorefrontConfigService } from 'src/domains/storefront-config/services/storefront-config.service';
 import { BaseThemeAdminService } from 'src/domains/storefront-config/services/base-theme-admin.service';
@@ -95,6 +97,18 @@ export class StorefrontConfigController extends BaseController {
     @Param('storeId') storeId: string,
   ) {
     return this.overrides.publishDraft(user.companyId, storeId);
+  }
+
+  /** Takes the online shop offline, or opens it again. */
+  @Post('admin/stores/:storeId/paused')
+  @SetMetadata('permissions', ['stores.update'])
+  async setStorefrontPaused(
+    @CurrentUser() user: User,
+    @Param('storeId') storeId: string,
+    @Body() dto: SetStorefrontPausedDto,
+    @Ip() ip: string,
+  ) {
+    return this.overrides.setPaused(user, storeId, dto.paused, ip);
   }
 
   /* ===================================================================== */

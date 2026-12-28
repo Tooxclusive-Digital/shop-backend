@@ -58,6 +58,7 @@ export class StorefrontGuard implements CanActivate {
     // 2) Attach tenant context (source of truth)
     req.storeId = resolved.storeId;
     req.companyId = resolved.companyId;
+    req.showsSamples = resolved.showsSamples === true;
 
     // Optional: expose resolved domain info (handy for debugging/logging)
     req.storeDomain = resolved.domain ?? host;

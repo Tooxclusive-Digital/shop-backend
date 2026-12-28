@@ -28,6 +28,7 @@ import {
   SendBookingVerificationDto,
   VerifyBookingEmailDto,
 } from './dto';
+import { ShopOpenGuard } from '../../common/guard/shop-open.guard';
 
 @Controller('storefront-appointments')
 @UseGuards(StorefrontGuard)
@@ -46,6 +47,7 @@ export class StorefrontAppointmentsController extends BaseController {
   // Auto-confirms immediately unless the store has opted into
   // booking.require_merchant_approval, in which case it becomes a
   // pending approval request instead (see AppointmentsService.create).
+  @UseGuards(ShopOpenGuard)
   @Post()
   async create(
     @CurrentCompanyId() companyId: string,
@@ -70,6 +72,7 @@ export class StorefrontAppointmentsController extends BaseController {
   // and returns a WhatsApp deep link so the guest can message the merchant
   // to arrange payment/confirmation directly. The merchant confirms the
   // appointment and creates an order manually from the admin dashboard.
+  @UseGuards(ShopOpenGuard)
   @Post('checkout')
   async startCheckout(
     @CurrentCompanyId() companyId: string,
@@ -82,6 +85,7 @@ export class StorefrontAppointmentsController extends BaseController {
 
   // Pay to book (the booking themes): holds the slot for 30 minutes and
   // starts a Paystack payment. Returns the access code for the popup.
+  @UseGuards(ShopOpenGuard)
   @Post('pay')
   async startPayment(
     @CurrentCompanyId() companyId: string,
@@ -101,6 +105,7 @@ export class StorefrontAppointmentsController extends BaseController {
   // Book without paying online (the booking themes): by bank transfer,
   // holding the slot for a day with a pending payment to send proof
   // against, or as a WhatsApp request the merchant accepts or declines.
+  @UseGuards(ShopOpenGuard)
   @Post('request')
   async requestBooking(
     @CurrentCompanyId() companyId: string,

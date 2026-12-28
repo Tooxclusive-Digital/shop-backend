@@ -108,6 +108,8 @@ async function bootstrap() {
       'Content-Type',
       'Authorization',
       'X-Store-Host',
+      'X-Preview-Token',
+      'X-Hide-Samples',
       'X-API-Key',
       'X-Chat-Token',
     ],

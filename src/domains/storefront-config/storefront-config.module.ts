@@ -8,6 +8,7 @@ import { StorefrontOverrideService } from './services/storefront-override.servic
 import { BaseThemeAdminService } from './services/base-theme-admin.service';
 import { StorefrontRevalidateService } from './services/storefront-revalidate.service';
 import { StorefrontPreviewTokenService } from './services/storefront-preview-token.service';
+import { SampleShopService } from './services/sample-shop.service';
 import { AnnouncementResultsService } from './services/announcement-results.service';
 import { CompanySettingsModule } from '../company-settings/company-settings.module';
 
@@ -29,6 +30,7 @@ import { CompanySettingsModule } from '../company-settings/company-settings.modu
     BaseThemeAdminService,
     StorefrontRevalidateService,
     StorefrontPreviewTokenService,
+    SampleShopService,
     AnnouncementResultsService,
   ],
   exports: [
@@ -38,6 +40,7 @@ import { CompanySettingsModule } from '../company-settings/company-settings.modu
     BaseThemeAdminService,
     StorefrontRevalidateService,
     StorefrontPreviewTokenService,
+    SampleShopService,
   ],
 })
 export class StorefrontConfigModule {}

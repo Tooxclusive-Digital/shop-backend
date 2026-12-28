@@ -29,6 +29,7 @@ import { CustomerJwtGuard } from '../../common/guard/customer-jwt.guard';
 import { CurrentCustomer } from '../../common/decorators/current-customer.decorator';
 import { AuthCustomer } from '../../common/types/customers';
 import { CurrentCompanyId } from '../../common/decorators/current-company-id.decorator';
+import { ShopOpenGuard } from '../../common/guard/shop-open.guard';
 
 @Controller('/storefront/carts')
 @UseGuards(StorefrontGuard)
@@ -56,6 +57,7 @@ export class StorefrontCartController extends BaseController {
   }
 
   // ----------------- Carts -----------------
+  @UseGuards(ShopOpenGuard)
   @Post()
   async createGuestCart(
     @CurrentCompanyId() companyId: string,
@@ -111,6 +113,7 @@ export class StorefrontCartController extends BaseController {
 
   // ----------------- Items -----------------
   @UseGuards(CartTokenGuard)
+  @UseGuards(ShopOpenGuard)
   @Post(':cartId/items')
   async addItem(
     @Req() req: any,
@@ -134,6 +137,7 @@ export class StorefrontCartController extends BaseController {
   }
 
   @UseGuards(CartTokenGuard)
+  @UseGuards(ShopOpenGuard)
   @Post(':cartId/bundle-items')
   async addBundleItem(
     @Req() req: any,

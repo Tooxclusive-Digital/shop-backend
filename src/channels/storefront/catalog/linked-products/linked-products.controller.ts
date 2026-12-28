@@ -1,4 +1,11 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  Query,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { ProductLinkType } from 'src/infrastructure/drizzle/schema';
 import { LinkedProductsService } from 'src/domains/catalog/services/linked-products.service';
@@ -6,6 +13,7 @@ import { BundleAvailabilityService } from 'src/domains/catalog/services/bundle-a
 import { applyBundleListingSummaries } from 'src/domains/catalog/mappers/bundle-listing.mapper';
 import { StorefrontGuard } from '../../common/guard/storefront.guard';
 import { CurrentCompanyId } from '../../common/decorators/current-company-id.decorator';
+import { SampleProductsInterceptor } from '../../common/interceptor/sample-content.interceptor';
 
 @Controller('catalog')
 @UseGuards(StorefrontGuard)
@@ -19,6 +27,7 @@ export class LinkedProductsController extends BaseController {
 
   // ----------------- Storefront -----------------
   @Get('links/storefront/:productId')
+  @UseInterceptors(SampleProductsInterceptor)
   async GetStoreFrontLinkedProducts(
     @CurrentCompanyId() companyId: string,
     @Param('productId') productId: string,

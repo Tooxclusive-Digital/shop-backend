@@ -1394,6 +1394,13 @@
       "when": 1798224519471,
       "tag": "0198_visit_source_and_robot",
       "breakpoints": true
+    },
+    {
+      "idx": 199,
+      "version": "7",
+      "when": 1798470820750,
+      "tag": "0199_sample_shops_and_paused_storefronts",
+      "breakpoints": true
     }
   ]
 }

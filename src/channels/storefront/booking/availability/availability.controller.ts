@@ -6,6 +6,7 @@ import {
   Param,
   Query,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { AvailabilitySlotsService } from 'src/domains/booking/services/availability-slots.service';
@@ -13,6 +14,7 @@ import { ServicesService } from 'src/domains/booking/services/services.service';
 import { StorefrontGuard } from '../../common/guard/storefront.guard';
 import { CurrentCompanyId } from '../../common/decorators/current-company-id.decorator';
 import { CurrentStoreId } from '../../common/decorators/current-store.decorator';
+import { SampleServicesInterceptor } from '../../common/interceptor/sample-content.interceptor';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -27,6 +29,7 @@ export class StorefrontAvailabilityController extends BaseController {
   }
 
   @Get(':slug/availability')
+  @UseInterceptors(SampleServicesInterceptor)
   async getAvailability(
     @CurrentCompanyId() companyId: string,
     @CurrentStoreId() storeId: string,

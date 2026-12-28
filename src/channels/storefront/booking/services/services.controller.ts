@@ -4,6 +4,7 @@ import {
   NotFoundException,
   Param,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { ServicesService } from 'src/domains/booking/services/services.service';
@@ -12,6 +13,7 @@ import { ServiceAddonsService } from 'src/domains/booking/services/service-addon
 import { StorefrontGuard } from '../../common/guard/storefront.guard';
 import { CurrentCompanyId } from '../../common/decorators/current-company-id.decorator';
 import { CurrentStoreId } from '../../common/decorators/current-store.decorator';
+import { SampleServicesInterceptor } from '../../common/interceptor/sample-content.interceptor';
 
 @Controller('storefront-services')
 @UseGuards(StorefrontGuard)
@@ -27,6 +29,7 @@ export class StorefrontServicesController extends BaseController {
   // A store that doesn't take bookings shows no services, so a booking
   // theme's menu and service pages stay empty and hidden there.
   @Get()
+  @UseInterceptors(SampleServicesInterceptor)
   async list(
     @CurrentCompanyId() companyId: string,
     @CurrentStoreId() storeId: string,
@@ -41,6 +44,7 @@ export class StorefrontServicesController extends BaseController {
   // active services fall under each — lets the client skip rendering an
   // empty category heading without a second round trip.
   @Get('categories')
+  @UseInterceptors(SampleServicesInterceptor)
   async listCategories(
     @CurrentCompanyId() companyId: string,
     @CurrentStoreId() storeId: string,
@@ -53,6 +57,7 @@ export class StorefrontServicesController extends BaseController {
   // a guest can select on any booking form — see service-addons.schema.ts
   // for why these aren't tied to specific services.
   @Get('addons')
+  @UseInterceptors(SampleServicesInterceptor)
   async listAddons(
     @CurrentCompanyId() companyId: string,
     @CurrentStoreId() storeId: string,
@@ -61,6 +66,7 @@ export class StorefrontServicesController extends BaseController {
   }
 
   @Get(':slug')
+  @UseInterceptors(SampleServicesInterceptor)
   async getBySlug(
     @CurrentCompanyId() companyId: string,
     @CurrentStoreId() storeId: string,

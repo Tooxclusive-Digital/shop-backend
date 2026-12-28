@@ -63,6 +63,19 @@ export const stores = pgTable(
       .default('tap')
       .$type<'tap' | 'photo' | 'code'>(),
 
+    /**
+     * When the merchant took the online shop offline; null while it is open.
+     * Shoppers see "We'll be back soon" and can't order or book. The till,
+     * the admin, payment links, invoices and tracking carry on.
+     */
+    storefrontPausedAt: timestamp('storefront_paused_at', { mode: 'date' }),
+
+    /**
+     * One of our demo shops, which fills up from its theme's sample shop
+     * (storefront_themes.sample_store_id) for everyone and never sells.
+     */
+    showsSamples: boolean('shows_samples').notNull().default(false),
+
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { mode: 'date' }).notNull().defaultNow(),
     deletedAt: timestamp('deleted_at', { mode: 'date' }),

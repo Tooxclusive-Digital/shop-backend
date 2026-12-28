@@ -92,6 +92,15 @@ export const storefrontThemes = pgTable(
     displayName: text('display_name'), // e.g. "Modave" — falls back to `key` if unset
     description: text('description'), // short blurb shown on the theme card
     previewImageUrl: text('preview_image_url'),
+
+    // The demo shop a shop on this theme borrows products, services and
+    // photos from until it opens (SampleShopService).
+    sampleStoreId: uuid('sample_store_id').references(() => stores.id, {
+      onDelete: 'set null',
+    }),
+    // Where "View demo" in the theme gallery leads.
+    demoUrl: text('demo_url'),
+
     isPremium: boolean('is_premium').notNull().default(false),
 
     // false for one-off custom builds (e.g. a bespoke theme built for one

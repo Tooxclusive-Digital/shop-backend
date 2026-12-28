@@ -208,6 +208,25 @@ describe('sample answers', () => {
     ).toBe(false);
   });
 
+  it('borrows a look whole, only until the shop starts its own', () => {
+    const type = 'getTheLook';
+    const sample = {
+      type,
+      title: 'Theirs',
+      subtitle: 'About braids',
+      serviceSlug: 'braids',
+      items: [{ productSlug: 'oil' }],
+    };
+    expect(borrowed({ type, items: [] }, sample)).toEqual({
+      ...sample,
+      enabled: true,
+      is_sample: true,
+    });
+    expect(borrowed({ type, enabled: false }, sample).enabled).toBe(false);
+    const own = { type, title: 'Mine', serviceSlug: 'cut', items: [] };
+    expect(borrowed(own, sample)).toEqual(own);
+  });
+
   it('borrows the photo of the place, unmarked in a demo shop', () => {
     const type = 'visit';
     const sample = { type, image: { src: 'room' } };

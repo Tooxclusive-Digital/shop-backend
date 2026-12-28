@@ -12,6 +12,7 @@ describe('switching a store to another theme', () => {
     adire: ['latestProducts', 'topCategories', 'bestSellersProducts'],
     balogun: ['bestSellersProducts', 'productCategoryGrid', 'shopByPrice'],
     clair: ['servicesMenu', 'team', 'latestProducts'],
+    calla: ['servicesMenu', 'getTheLook', 'team', 'latestProducts'],
     lsahome: ['categoryBrowserSection', 'bestSellersProducts'],
   };
 
@@ -62,6 +63,8 @@ describe('switching a store to another theme', () => {
     ['balogun', 'adire'],
     ['balogun', 'venam'],
     ['modave', 'adire'],
+    ['calla', 'clair'],
+    ['clair', 'calla'],
   ])('keeps the homepage from %s to %s', async (from, to) => {
     const written = await switchTheme(from, to);
     expect(written.themeId).toBe(to);
@@ -71,6 +74,7 @@ describe('switching a store to another theme', () => {
   it.each([
     ['modave', 'clair'],
     ['clair', 'balogun'],
+    ['calla', 'balogun'],
     ['lsahome', 'adire'],
   ])('starts the homepage afresh from %s to %s', async (from, to) => {
     expect(await switchTheme(from, to)).toMatchObject({

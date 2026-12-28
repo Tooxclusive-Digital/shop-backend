@@ -33,6 +33,9 @@ import { CompanySettingsService } from 'src/domains/company-settings/company-set
  */
 const GENERAL_THEME_KEYS = new Set(['modave', 'venam', 'adire', 'balogun']);
 
+/** Suku and Asiko: each leaves out a section only the other draws. */
+const BOOKING_THEME_KEYS = new Set(['calla', 'clair']);
+
 @Injectable()
 export class StorefrontOverrideService {
   constructor(
@@ -85,7 +88,7 @@ export class StorefrontOverrideService {
    * homepage that silently drops them and can never recover the new
    * theme's own defaults.
    *
-   * Never between two general themes (GENERAL_THEME_KEYS): they draw the
+   * Never between two booking themes, or two general ones: they draw the
    * same sections, however much their presets differ. For any other pair
    * it compares the presets, since no column records which types a theme
    * renders. That is deliberately conservative in one direction: a preset
@@ -110,7 +113,9 @@ export class StorefrontOverrideService {
     });
     if (
       rows.length === 2 &&
-      rows.every((row) => GENERAL_THEME_KEYS.has(row.key))
+      [GENERAL_THEME_KEYS, BOOKING_THEME_KEYS].some((family) =>
+        rows.every((row) => family.has(row.key)),
+      )
     )
       return false;
 

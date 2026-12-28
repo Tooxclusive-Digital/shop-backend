@@ -6,7 +6,10 @@ import { CreateCartInput } from './input/create-cart.type';
 import { CartQueryService } from './services/cart-query.service';
 import { CartLifecycleService } from './services/cart-lifecycle.service';
 import { CartTokenService } from './services/cart-token.service';
-import { CartItemMutationService } from './services/cart-item-mutation.service';
+import {
+  CartItemMutationService,
+  SampleLender,
+} from './services/cart-item-mutation.service';
 
 @Injectable()
 export class CartService {
@@ -112,6 +115,7 @@ export class CartService {
     dto: any,
     user?: any,
     ip?: string,
+    lender?: SampleLender | null,
   ) {
     return this.cartItemsMutations.addItem(
       companyId,
@@ -120,6 +124,7 @@ export class CartService {
       dto,
       user,
       ip,
+      lender,
     );
   }
 
@@ -130,6 +135,7 @@ export class CartService {
     dto: any,
     user?: any,
     ip?: string,
+    lender?: SampleLender | null,
   ) {
     return this.cartItemsMutations.addBundleItem(
       companyId,
@@ -138,6 +144,7 @@ export class CartService {
       dto,
       user,
       ip,
+      lender,
     );
   }
 

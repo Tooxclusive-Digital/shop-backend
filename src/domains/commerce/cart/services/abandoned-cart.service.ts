@@ -103,6 +103,20 @@ export class AbandonedCartService {
           // Once per cart: a resumed cart keeps abandonedAt, so going quiet
           // again doesn't send a second reminder.
           isNull(carts.abandonedAt),
+          // Nobody is reminded of what they can't buy: a basket with samples
+          // in it, or in a shop that isn't selling.
+          sql`NOT EXISTS (
+            SELECT 1 FROM cart_items ci JOIN products p ON p.id = ci.product_id
+            WHERE ci.cart_id = ${carts.id} AND p.store_id <> ${carts.storeId}
+          )`,
+          sql`EXISTS (
+            SELECT 1 FROM stores s
+            WHERE s.id = ${carts.storeId} AND NOT s.shows_samples
+              AND EXISTS (
+                SELECT 1 FROM storefront_overrides o
+                WHERE o.store_id = s.id AND o.status = 'published'
+              )
+          )`,
         ),
       );
 

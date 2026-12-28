@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql, SQL } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
@@ -37,6 +37,9 @@ type Money = string;
  * kept on it: another shopper's add would run inside it, or after it ended.
  */
 type Writer = Pick<db, 'insert' | 'update'>;
+
+/** The shop whose products another shop is showing as samples. */
+export type SampleLender = { companyId: string; storeId: string };
 
 @Injectable()
 export class CartItemMutationService {
@@ -215,6 +218,7 @@ export class CartItemMutationService {
     dto: AddCartItemInput,
     user?: User,
     ip?: string,
+    lender?: SampleLender | null,
   ) {
     await this.cartQuery.getCartByIdOrThrow(companyId, storeId, cartId);
 
@@ -223,25 +227,23 @@ export class CartItemMutationService {
       throw new BadRequestException('Quantity must be >= 1');
     }
 
-    const [product] = await this.db
-      .select()
-      .from(products)
-      .where(
-        and(
-          eq(products.companyId, companyId),
-          eq(products.storeId, storeId),
-          eq(products.slug, dto.slug),
-        ),
-      );
-
-    if (!product) throw new BadRequestException('Product not found');
+    // The shop's own product, else one it is showing as a sample. A sample's
+    // price and stock are the lending shop's; checkout refuses the line.
+    const found = await this.productOf(
+      { companyId, storeId },
+      lender,
+      eq(products.slug, dto.slug),
+    );
+    if (!found) throw new BadRequestException('Product not found');
+    const { product, owner } = found;
+    const isSample = owner.storeId !== storeId;
 
     // fetch product/variant snapshot
     let variant: any = null;
     if (dto.variantId) {
       variant = await this.db.query.productVariants.findFirst({
         where: and(
-          eq(productVariants.companyId, companyId),
+          eq(productVariants.companyId, owner.companyId),
           eq(productVariants.id, dto.variantId),
         ),
       });
@@ -292,7 +294,7 @@ export class CartItemMutationService {
       : and(
           eq(cartItems.companyId, companyId),
           eq(cartItems.cartId, cartId),
-          eq(cartItems.productId, dto.productId),
+          eq(cartItems.productId, product.id),
           isNull(cartItems.variantId),
         );
 
@@ -309,12 +311,12 @@ export class CartItemMutationService {
 
     if (cart.channel === 'online') {
       ({ originId: originLocationId, stockAt } = await this.onlineOriginFor(
-        companyId,
-        storeId,
+        owner.companyId,
+        owner.storeId,
         async (locationId) => {
           if (!dto.variantId) return;
           await this.availability.assertAvailable(
-            companyId,
+            owner.companyId,
             locationId,
             dto.variantId,
             desiredQty,
@@ -325,7 +327,7 @@ export class CartItemMutationService {
           : undefined,
       ));
 
-      if (!cart.originInventoryLocationId) {
+      if (!isSample && !cart.originInventoryLocationId) {
         await this.db
           .update(carts)
           .set({ originInventoryLocationId: originLocationId })
@@ -348,7 +350,7 @@ export class CartItemMutationService {
     // found it at.
     if (dto.variantId && stockAt) {
       await this.availability.assertAvailable(
-        companyId,
+        owner.companyId,
         stockAt,
         dto.variantId,
         desiredQty,
@@ -491,6 +493,7 @@ export class CartItemMutationService {
     dto: AddBundleItemInput,
     user?: User,
     ip?: string,
+    lender?: SampleLender | null,
   ) {
     const cart = await this.cartQuery.getCartByIdOrThrow(
       companyId,
@@ -503,14 +506,14 @@ export class CartItemMutationService {
       throw new BadRequestException('Quantity must be >= 1');
     }
 
-    const bundle = await this.db.query.products.findFirst({
-      where: and(
-        eq(products.companyId, companyId),
-        eq(products.storeId, storeId),
-        eq(products.id, dto.bundleProductId),
-      ),
-    });
-    if (!bundle) throw new BadRequestException('Bundle product not found');
+    const found = await this.productOf(
+      { companyId, storeId },
+      lender,
+      eq(products.id, dto.bundleProductId),
+    );
+    if (!found) throw new BadRequestException('Bundle product not found');
+    const { product: bundle, owner } = found;
+    const isSample = owner.storeId !== storeId;
     if (bundle.productType !== 'bundle') {
       throw new BadRequestException('This product is not a bundle');
     }
@@ -524,13 +527,13 @@ export class CartItemMutationService {
     const bundleVariant = bundle.defaultVariantId
       ? await this.db.query.productVariants.findFirst({
           where: and(
-            eq(productVariants.companyId, companyId),
+            eq(productVariants.companyId, owner.companyId),
             eq(productVariants.id, bundle.defaultVariantId),
           ),
         })
       : await this.db.query.productVariants.findFirst({
           where: and(
-            eq(productVariants.companyId, companyId),
+            eq(productVariants.companyId, owner.companyId),
             eq(productVariants.productId, dto.bundleProductId),
           ),
         });
@@ -542,7 +545,7 @@ export class CartItemMutationService {
     // (a grey sheet after a white one) get a row of their own, told apart
     // by metadata.bundleKey.
     const picksKey = await this.bundleAvailability
-      .resolveSelections(companyId, dto.bundleProductId, dto.selections)
+      .resolveSelections(owner.companyId, dto.bundleProductId, dto.selections)
       .then((r) => bundleSelectionKey(r.selections));
     const sameBundleRows = await this.db.query.cartItems.findMany({
       where: and(
@@ -568,18 +571,18 @@ export class CartItemMutationService {
     let stockAt: string | string[] | null = originLocationId;
     if (cart.channel === 'online') {
       ({ originId: originLocationId, stockAt } = await this.onlineOriginFor(
-        companyId,
-        storeId,
+        owner.companyId,
+        owner.storeId,
         (locationId) =>
           this.bundleAvailability.assertSelectionAvailable(
-            companyId,
+            owner.companyId,
             locationId,
             dto.bundleProductId,
             dto.selections,
             desiredQty,
           ),
       ));
-      if (!cart.originInventoryLocationId) {
+      if (!isSample && !cart.originInventoryLocationId) {
         await this.db
           .update(carts)
           .set({ originInventoryLocationId: originLocationId })
@@ -594,7 +597,7 @@ export class CartItemMutationService {
     // Where onlineOriginFor found the picks: a box whose items sit in
     // different locations is gathered at checkout (planHoldsAt).
     const picks = await this.bundleAvailability.assertSelectionAvailable(
-      companyId,
+      owner.companyId,
       stockAt,
       dto.bundleProductId,
       dto.selections,
@@ -603,7 +606,7 @@ export class CartItemMutationService {
 
     const unitPrice = String(
       await this.bundleAvailability.computeSelectionPrice(
-        companyId,
+        owner.companyId,
         dto.bundleProductId,
         dto.selections,
       ),
@@ -615,7 +618,7 @@ export class CartItemMutationService {
     // re-fetch — the same "snapshot at time of action" convention used for
     // variantTitle/weightKg/image on normal cart items.
     const described = await this.bundleAvailability.describePicks(
-      companyId,
+      owner.companyId,
       picks,
     );
 
@@ -747,6 +750,16 @@ export class CartItemMutationService {
       throw new BadRequestException('Cart item requires a variantId');
     }
 
+    // A sample line is checked against the stock of the shop that lends it.
+    const [owner] = await this.db
+      .select({ companyId: products.companyId, storeId: products.storeId })
+      .from(products)
+      .where(eq(products.id, existing.productId))
+      .limit(1)
+      .execute();
+    if (!owner) throw new NotFoundException('Product not found');
+    const isSample = owner.storeId !== storeId;
+
     let originLocationId = cart.originInventoryLocationId;
     let stockAt: string | string[] | null = originLocationId;
 
@@ -755,19 +768,19 @@ export class CartItemMutationService {
     if (cart.channel === 'online') {
       const variantId = existing.variantId;
       ({ originId: originLocationId, stockAt } = await this.onlineOriginFor(
-        companyId,
-        storeId,
+        owner.companyId,
+        owner.storeId,
         (locationId) =>
           Array.isArray(bundleSelections)
             ? this.bundleAvailability.assertSelectionAvailable(
-                companyId,
+                owner.companyId,
                 locationId,
                 existing.productId,
                 bundleSelections,
                 dto.quantity,
               )
             : this.availability.assertAvailable(
-                companyId,
+                owner.companyId,
                 locationId,
                 variantId,
                 dto.quantity,
@@ -775,7 +788,7 @@ export class CartItemMutationService {
         Array.isArray(bundleSelections) ? undefined : { variantId, inCart: 0 },
       ));
 
-      if (!cart.originInventoryLocationId) {
+      if (!isSample && !cart.originInventoryLocationId) {
         await this.db
           .update(carts)
           .set({
@@ -797,7 +810,7 @@ export class CartItemMutationService {
       // would wrongly route into the legacy bundle_items check. Validate
       // against the real component selections instead.
       await this.bundleAvailability.assertSelectionAvailable(
-        companyId,
+        owner.companyId,
         stockAt,
         existing.productId,
         bundleSelections,
@@ -805,7 +818,7 @@ export class CartItemMutationService {
       );
     } else if (stockAt) {
       await this.availability.assertAvailable(
-        companyId,
+        owner.companyId,
         stockAt,
         existing.variantId,
         dto.quantity, // final qty
@@ -931,6 +944,28 @@ export class CartItemMutationService {
     }
 
     return updated;
+  }
+
+  /** The shop's own product, else the lending shop's, and whose it is. */
+  private async productOf(
+    shop: SampleLender,
+    lender: SampleLender | null | undefined,
+    which: SQL,
+  ) {
+    for (const owner of lender ? [shop, lender] : [shop]) {
+      const [product] = await this.db
+        .select()
+        .from(products)
+        .where(
+          and(
+            eq(products.companyId, owner.companyId),
+            eq(products.storeId, owner.storeId),
+            which,
+          ),
+        );
+      if (product) return { product, owner };
+    }
+    return null;
   }
 
   private isUniqueViolation(err: any): boolean {

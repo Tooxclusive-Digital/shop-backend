@@ -60,7 +60,9 @@ export class CartTotalsService {
       // Bundle rows carry the variants picked for them in
       // metadata.bundleSelections — flatten those directly; their own
       // variant is a placeholder with no stock anywhere.
-      const locationInputItems = items.flatMap((it) => {
+      // Samples ship from nowhere: this shop doesn't stock them.
+      const stocked = items.filter((it) => !it.isSample);
+      const locationInputItems = stocked.flatMap((it) => {
         const bundleSelections = (it as any).metadata?.bundleSelections;
         if (Array.isArray(bundleSelections) && bundleSelections.length) {
           return bundleSelections

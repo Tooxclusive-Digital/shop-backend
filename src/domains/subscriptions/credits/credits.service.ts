@@ -14,6 +14,8 @@ import {
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { CreditChannel } from './inputs/credits.types';
 
+type Tx = Parameters<Parameters<db['transaction']>[0]>[0];
+
 @Injectable()
 export class CreditService {
   constructor(
@@ -114,9 +116,28 @@ export class CreditService {
   }
 
   // -----------------------
-  // Top up (admin only)
+  // Top up: a purchase, a plan's credits, or credits support adds
   // -----------------------
   async topUp(
+    companyId: string,
+    amount: number,
+    channel: CreditChannel,
+    note?: string,
+  ) {
+    const result = await this.db.transaction((tx) =>
+      this.topUpIn(tx, companyId, amount, channel, note),
+    );
+    await this.bumpCompany(companyId);
+    return result;
+  }
+
+  /**
+   * topUp inside the caller's transaction, so the credits and whatever
+   * paid for them save together or not at all. The caller bumps the
+   * company's cache once it commits.
+   */
+  async topUpIn(
+    tx: Tx,
     companyId: string,
     amount: number,
     channel: CreditChannel,
@@ -126,67 +147,39 @@ export class CreditService {
       throw new BadRequestException('Top-up amount must be greater than zero');
     }
 
-    const result = await this.db.transaction(async (tx) => {
-      const [existing] = await tx
-        .select()
-        .from(creditBalance)
-        .where(eq(creditBalance.companyId, companyId))
-        .for('update')
-        .execute();
+    // One statement, so a company's first two top-ups can't both insert.
+    const [row] = await tx
+      .insert(creditBalance)
+      .values({ companyId, balance: amount, lifetimeCredits: amount })
+      .onConflictDoUpdate({
+        target: creditBalance.companyId,
+        set: {
+          balance: sql`${creditBalance.balance} + ${amount}`,
+          lifetimeCredits: sql`${creditBalance.lifetimeCredits} + ${amount}`,
+          updatedAt: new Date(),
+        },
+      })
+      .returning()
+      .execute();
 
-      let newBalance: number;
-      let newLifetime: number;
+    const [transaction] = await tx
+      .insert(creditTransactions)
+      .values({
+        companyId,
+        channel,
+        type: 'topup',
+        amount,
+        balanceAfter: row.balance,
+        note: note ?? null,
+      })
+      .returning()
+      .execute();
 
-      if (!existing) {
-        newBalance = amount;
-        newLifetime = amount;
-
-        await tx
-          .insert(creditBalance)
-          .values({
-            companyId,
-            balance: amount,
-            lifetimeCredits: amount,
-          })
-          .execute();
-      } else {
-        newBalance = existing.balance + amount;
-        newLifetime = existing.lifetimeCredits + amount;
-
-        await tx
-          .update(creditBalance)
-          .set({
-            balance: newBalance,
-            lifetimeCredits: newLifetime,
-            updatedAt: new Date(),
-          })
-          .where(eq(creditBalance.companyId, companyId))
-          .execute();
-      }
-
-      const [tx_row] = await tx
-        .insert(creditTransactions)
-        .values({
-          companyId,
-          channel,
-          type: 'topup',
-          amount,
-          balanceAfter: newBalance,
-          note: note ?? null,
-        })
-        .returning()
-        .execute();
-
-      return {
-        balance: newBalance,
-        lifetimeCredits: newLifetime,
-        transaction: tx_row,
-      };
-    });
-
-    await this.bumpCompany(companyId);
-
-    return result;
+    return {
+      balance: row.balance,
+      lifetimeCredits: row.lifetimeCredits,
+      transaction,
+    };
   }
 
   // -----------------------
@@ -328,59 +321,58 @@ export class CreditService {
     return result;
   }
 
-  // -----------------------
-  // Manual adjustment (admin only)
-  // -----------------------
-  async adjust(
+  /**
+   * Takes back credits added by mistake, inside the caller's transaction.
+   * They come off the lifetime total too: "used" is lifetime less balance,
+   * so leaving them there would count them as spent.
+   */
+  async removeIn(
+    tx: Tx,
     companyId: string,
     amount: number,
     channel: CreditChannel,
     note: string,
   ) {
-    const result = await this.db.transaction(async (tx) => {
-      const [row] = await tx
-        .select()
-        .from(creditBalance)
-        .where(eq(creditBalance.companyId, companyId))
-        .for('update')
-        .execute();
+    if (amount <= 0) {
+      throw new BadRequestException('Amount must be greater than zero');
+    }
 
-      if (!row) {
-        throw new NotFoundException('No credit balance found for this company');
-      }
+    const [row] = await tx
+      .select()
+      .from(creditBalance)
+      .where(eq(creditBalance.companyId, companyId))
+      .for('update')
+      .execute();
 
-      const newBalance = row.balance + amount;
+    const available = row?.balance ?? 0;
+    if (amount > available) {
+      throw new BadRequestException(
+        `They only have ${available.toLocaleString('en-NG')} credits left`,
+      );
+    }
 
-      if (newBalance < 0) {
-        throw new BadRequestException(
-          `Adjustment would result in negative balance (${newBalance})`,
-        );
-      }
+    const balance = available - amount;
+    const lifetimeCredits = Math.max(row.lifetimeCredits - amount, balance);
 
-      await tx
-        .update(creditBalance)
-        .set({ balance: newBalance, updatedAt: new Date() })
-        .where(eq(creditBalance.companyId, companyId))
-        .execute();
+    await tx
+      .update(creditBalance)
+      .set({ balance, lifetimeCredits, updatedAt: new Date() })
+      .where(eq(creditBalance.companyId, companyId))
+      .execute();
 
-      const [tx_row] = await tx
-        .insert(creditTransactions)
-        .values({
-          companyId,
-          channel,
-          type: 'adjustment',
-          amount,
-          balanceAfter: newBalance,
-          note,
-        })
-        .returning()
-        .execute();
+    const [transaction] = await tx
+      .insert(creditTransactions)
+      .values({
+        companyId,
+        channel,
+        type: 'adjustment',
+        amount: -amount,
+        balanceAfter: balance,
+        note,
+      })
+      .returning()
+      .execute();
 
-      return { balance: newBalance, transaction: tx_row };
-    });
-
-    await this.bumpCompany(companyId);
-
-    return result;
+    return { balance, lifetimeCredits, transaction };
   }
 }

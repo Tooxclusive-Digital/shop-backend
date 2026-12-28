@@ -1,44 +1,5 @@
-import {
-  IsString,
-  IsNotEmpty,
-  IsNumber,
-  IsOptional,
-  IsIn,
-  IsPositive,
-  Min,
-} from 'class-validator';
+import { IsString, IsOptional, IsIn, Min } from 'class-validator';
 import { Type } from 'class-transformer';
-
-export class TopUpDto {
-  @IsNumber()
-  @IsPositive()
-  @Type(() => Number)
-  amount!: number;
-
-  @IsString()
-  @IsNotEmpty()
-  @IsIn(['email', 'sms'])
-  channel!: 'email' | 'sms';
-
-  @IsString()
-  @IsOptional()
-  note?: string;
-}
-
-export class AdjustDto {
-  @IsNumber()
-  @Type(() => Number)
-  amount!: number; // can be positive or negative
-
-  @IsString()
-  @IsNotEmpty()
-  @IsIn(['email', 'sms'])
-  channel!: 'email' | 'sms';
-
-  @IsString()
-  @IsNotEmpty()
-  note!: string;
-}
 
 export class GetTransactionsDto {
   @IsString()

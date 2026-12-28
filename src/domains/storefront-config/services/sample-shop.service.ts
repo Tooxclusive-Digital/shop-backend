@@ -247,6 +247,17 @@ export function borrowSections(pages: any, samplePages: any, marked = true) {
           sample.image?.src
         )
           return { ...section, image: { ...sample.image, ...mark } };
+        // A service and what goes with it: whole or not at all, as the words
+        // are about those very products.
+        if (section.type === 'getTheLook') {
+          if (section.serviceSlug || section.items?.length) return section;
+          if (!sample.serviceSlug || !sample.items?.length) return section;
+          return {
+            ...sample,
+            ...mark,
+            enabled: section.enabled !== false && sample.enabled !== false,
+          };
+        }
         if (!BORROWED_SECTIONS.includes(section.type)) return section;
         if (section.items?.length || !sample.items?.length) return section;
         return {

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   GoneException,
   Inject,
   Injectable,
@@ -103,6 +104,18 @@ function isCardCheckout(dto: CompleteCheckoutInput | undefined) {
     dto?.paymentMethodType === 'gateway' &&
     (dto?.paymentProvider === 'paystack' || dto?.paymentProvider === 'stripe')
   );
+}
+
+/**
+ * A sample belongs to the shop that lends it, so it is never sold here, not
+ * even from a basket filled before this shop opened.
+ */
+export function refuseSamples(items: { name: string; isSample?: boolean }[]) {
+  const samples = items.filter((it) => it.isSample).map((it) => it.name);
+  if (samples.length)
+    throw new ConflictException(
+      `${samples.join(', ')} can't be bought: ${samples.length === 1 ? "it's a sample" : "they're samples"}. Remove ${samples.length === 1 ? 'it' : 'them'} to check out.`,
+    );
 }
 
 @Injectable()
@@ -456,6 +469,7 @@ export class CheckoutService {
         storeId,
         cartId,
       );
+      refuseSamples(items);
 
       // If cart is empty, zero totals and keep checkout open
       if (!items.length) {
@@ -619,6 +633,7 @@ export class CheckoutService {
       storeId,
       cartId,
     );
+    refuseSamples(items);
     if (!items.length) throw new BadRequestException('Cart has no items');
 
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -727,6 +742,7 @@ export class CheckoutService {
       checkout.storeId as any,
       checkout.cartId as any,
     );
+    refuseSamples(items);
 
     await this.db.transaction(async (tx) => {
       // 1) Always clear checkout snapshot items

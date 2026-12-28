@@ -1,6 +1,6 @@
 // cart-query.service.ts
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, eq, desc, ilike, or, sql } from 'drizzle-orm';
+import { and, eq, desc, ilike, inArray, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
@@ -70,7 +70,13 @@ export class CartQueryService {
       .from(productImages)
       .where(
         and(
-          eq(productImages.companyId, companyId),
+          inArray(
+            productImages.productId,
+            this.db
+              .select({ id: cartItems.productId })
+              .from(cartItems)
+              .where(eq(cartItems.cartId, cartId)),
+          ),
           photosOnly(productImages.mimeType),
         ),
       )
@@ -97,22 +103,18 @@ export class CartQueryService {
             string | null
           >`COALESCE(${productImages.url}, ${primaryImages.url})`,
           slug: products.slug,
+          ownerCompanyId: products.companyId,
+          ownerStoreId: products.storeId,
           cartItemId: cartItems.id,
         })
         .from(cartItems)
-        .innerJoin(
-          products,
-          and(
-            eq(products.id, cartItems.productId),
-            eq(products.companyId, companyId),
-            eq(products.storeId, storeId),
-          ),
-        )
+        // Another shop's product is a sample this shop was showing.
+        .innerJoin(products, eq(products.id, cartItems.productId))
         .leftJoin(
           productVariants,
           and(
             eq(productVariants.id, cartItems.variantId),
-            eq(productVariants.companyId, companyId),
+            eq(productVariants.companyId, products.companyId),
           ),
         )
         .leftJoin(productImages, eq(productImages.id, productVariants.imageId))
@@ -130,43 +132,42 @@ export class CartQueryService {
       }),
     ]);
 
+    const own = items.filter((it) => it.ownerStoreId === storeId);
+    const lent = items.filter((it) => it.ownerStoreId !== storeId);
+
     // What each line can go up to: what an order can take, from the till's
     // own location for a POS sale, or the online locations added up
     // (checkout gathers an online order where it ships from,
-    // online-stock.ts).
-    const shops =
-      cart?.channel === 'pos'
-        ? cart.originInventoryLocationId
-          ? [cart.originInventoryLocationId]
-          : []
-        : await this.availability.getOnlineLocationIds(companyId, storeId);
-    // A bundle line goes up to what its picks can make: its own variant is
-    // a placeholder with no stock.
-    const bundles = items.filter((it) => bundleSelectionsOf(it));
-    const [most, mostBundles] = await Promise.all([
-      this.availability.mostOneOrderCanTake(
-        companyId,
-        items
-          .filter((it) => !bundles.includes(it))
-          .map((it) => it.variantId)
-          .filter((id): id is string => !!id),
-        shops,
-      ),
-      this.availability.mostOneOrderCanMake(
-        companyId,
-        new Map(
-          bundles.map((it) => [it.id, stockLinesOf([{ ...it, quantity: 1 }])]),
+    // online-stock.ts). A sample goes by the shop that lends it.
+    const most = new Map<string, number>();
+    const add = (part: Map<string, number>) =>
+      part.forEach((qty, id) => most.set(id, qty));
+    if (own.length) {
+      const shops =
+        cart?.channel === 'pos'
+          ? cart.originInventoryLocationId
+            ? [cart.originInventoryLocationId]
+            : []
+          : await this.availability.getOnlineLocationIds(companyId, storeId);
+      add(await this.mostPerLine(companyId, own, shops));
+    }
+    for (const lenderId of new Set(lent.map((it) => it.ownerStoreId))) {
+      const lines = lent.filter((it) => it.ownerStoreId === lenderId);
+      const lenderCompany = lines[0].ownerCompanyId;
+      add(
+        await this.mostPerLine(
+          lenderCompany,
+          lines,
+          await this.availability.getOnlineLocationIds(lenderCompany, lenderId),
         ),
-        shops,
-      ),
-    ]);
+      );
+    }
 
-    return items.map((it) => {
+    return items.map(({ ownerCompanyId: _company, ownerStoreId, ...it }) => {
       const qtyInCart = Number(it.quantity ?? 0);
 
       // ✅ sellable right now (what FE should allow adding/increasing)
-      const sellableQty =
-        mostBundles.get(it.id) ?? most.get(it.variantId ?? '') ?? 0;
+      const sellableQty = most.get(it.id) ?? 0;
 
       // ✅ IMPORTANT:
       // maxQty must include current qty (so select can render current value even if sellable is 0)
@@ -174,6 +175,9 @@ export class CartQueryService {
 
       return {
         ...it,
+
+        /** Lent by another shop to fill this one: checkout refuses it. */
+        isSample: ownerStoreId !== storeId,
 
         sellableQty,
 
@@ -185,6 +189,48 @@ export class CartQueryService {
           sellableQty > 0 || qtyInCart > 0 ? 'instock' : 'outofstock',
       };
     });
+  }
+
+  /** The most of each line, by its id, that these locations can send. */
+  private async mostPerLine(
+    companyId: string,
+    lines: {
+      id: string;
+      variantId: string | null;
+      quantity: number;
+      metadata: unknown;
+    }[],
+    shops: string[],
+  ): Promise<Map<string, number>> {
+    // A bundle line goes up to what its picks can make: its own variant is
+    // a placeholder with no stock.
+    const bundles = lines.filter((it) => bundleSelectionsOf(it as any));
+    const [most, mostBundles] = await Promise.all([
+      this.availability.mostOneOrderCanTake(
+        companyId,
+        lines
+          .filter((it) => !bundles.includes(it))
+          .map((it) => it.variantId)
+          .filter((id): id is string => !!id),
+        shops,
+      ),
+      this.availability.mostOneOrderCanMake(
+        companyId,
+        new Map(
+          bundles.map((it) => [
+            it.id,
+            stockLinesOf([{ ...it, quantity: 1 } as any]),
+          ]),
+        ),
+        shops,
+      ),
+    ]);
+    return new Map(
+      lines.map((it) => [
+        it.id,
+        mostBundles.get(it.id) ?? most.get(it.variantId ?? '') ?? 0,
+      ]),
+    );
   }
 
   async listCarts(
@@ -264,8 +310,8 @@ export class CartQueryService {
   async getCart(companyId: string, storeId: string, cartId: string) {
     return this.cache.getOrSetVersioned(
       companyId,
-      // v3: each line's most is what one order can take, bundles by their picks
-      ['carts', 'cart', 'store', storeId, cartId, 'v3'],
+      // v4: lines say whether they are samples
+      ['carts', 'cart', 'store', storeId, cartId, 'v4'],
       async () => {
         const cart = await this.getCartByIdOrThrow(companyId, storeId, cartId);
         const items = await this.getCartItems(companyId, storeId, cartId);

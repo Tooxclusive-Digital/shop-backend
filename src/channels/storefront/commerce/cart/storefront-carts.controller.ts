@@ -29,7 +29,7 @@ import { CustomerJwtGuard } from '../../common/guard/customer-jwt.guard';
 import { CurrentCustomer } from '../../common/decorators/current-customer.decorator';
 import { AuthCustomer } from '../../common/types/customers';
 import { CurrentCompanyId } from '../../common/decorators/current-company-id.decorator';
-import { ShopOpenGuard } from '../../common/guard/shop-open.guard';
+import { SampleShopService } from 'src/domains/storefront-config/services/sample-shop.service';
 
 @Controller('/storefront/carts')
 @UseGuards(StorefrontGuard)
@@ -37,6 +37,7 @@ export class StorefrontCartController extends BaseController {
   constructor(
     private readonly cartService: CartService,
     private readonly abandonedCartService: AbandonedCartService,
+    private readonly samples: SampleShopService,
   ) {
     super();
   }
@@ -57,7 +58,6 @@ export class StorefrontCartController extends BaseController {
   }
 
   // ----------------- Carts -----------------
-  @UseGuards(ShopOpenGuard)
   @Post()
   async createGuestCart(
     @CurrentCompanyId() companyId: string,
@@ -112,8 +112,9 @@ export class StorefrontCartController extends BaseController {
   }
 
   // ----------------- Items -----------------
+  // A basket can be filled in any shop, samples included; what a shop that
+  // isn't selling refuses is the checkout (ShopOpenGuard).
   @UseGuards(CartTokenGuard)
-  @UseGuards(ShopOpenGuard)
   @Post(':cartId/items')
   async addItem(
     @Req() req: any,
@@ -132,12 +133,12 @@ export class StorefrontCartController extends BaseController {
       dto,
       undefined,
       ip,
+      await this.samples.sourceFor(req),
     );
     return reply.send(updated);
   }
 
   @UseGuards(CartTokenGuard)
-  @UseGuards(ShopOpenGuard)
   @Post(':cartId/bundle-items')
   async addBundleItem(
     @Req() req: any,
@@ -166,6 +167,7 @@ export class StorefrontCartController extends BaseController {
       dto,
       undefined,
       ip,
+      await this.samples.sourceFor(req),
     );
     return reply.send(updated);
   }

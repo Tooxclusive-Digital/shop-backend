@@ -12,7 +12,8 @@ import { SampleShopService } from 'src/domains/storefront-config/services/sample
 import { stores } from 'src/infrastructure/drizzle/schema';
 
 /**
- * On whatever starts a purchase or a booking: refuses it until the
+ * On whatever starts a checkout or a booking (filling a basket is fine
+ * anywhere): refuses it until the
  * shop has opened, while the merchant has it offline, and in a demo shop that
  * shows samples. Finishing a
  * payment already made is never stopped. Runs after StorefrontGuard.

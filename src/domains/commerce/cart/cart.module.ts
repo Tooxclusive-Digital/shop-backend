@@ -15,6 +15,7 @@ import { CartItemMutationService } from './services/cart-item-mutation.service';
 import { CartTotalsService } from './services/cart-totals.service';
 import { AbandonedCartService } from './services/abandoned-cart.service';
 import { AbandonedCartCronService } from './services/abandoned-cart-cron.service';
+import { SampleBasketCronService } from './services/sample-basket-cron.service';
 import { InventoryModule } from '../inventory/inventory.module';
 import { NotificationModule } from 'src/domains/notification/notification.module';
 import { CreditModule } from 'src/domains/subscriptions/credits/credits.module';
@@ -49,6 +50,7 @@ import { CustomersModule } from 'src/domains/customers/customers.module';
     CartTotalsService,
     AbandonedCartService,
     AbandonedCartCronService,
+    SampleBasketCronService,
     CheckoutService,
     InventoryStockService,
     InventoryLocationsService,

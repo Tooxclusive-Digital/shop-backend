@@ -1,6 +1,9 @@
 import { of, throwError } from 'rxjs';
 import { NotFoundException } from '@nestjs/common';
-import { borrowSections } from '../services/sample-shop.service';
+import {
+  borrowSections,
+  SampleShopService,
+} from '../services/sample-shop.service';
 import {
   isEmptyAnswer,
   markSamples,
@@ -145,5 +148,48 @@ describe('sample answers', () => {
     expect(
       borrowSections(page([], 'testimonials'), page([1], 'testimonials')),
     ).toEqual(page([], 'testimonials'));
+  });
+});
+
+describe('who gets samples', () => {
+  /** Answers the service's queries in the order it makes them. */
+  function shop(answers: unknown[][], preview: boolean) {
+    const db: any = {};
+    for (const step of ['select', 'from', 'leftJoin', 'where', 'limit'])
+      db[step] = () => db;
+    db.execute = () => Promise.resolve(answers.shift() ?? []);
+    const tokens: any = { verify: () => preview };
+    const service = new SampleShopService(db, tokens, {} as any);
+    return service.sourceFor({
+      storeId: 'mine',
+      companyId: 'me',
+      headers: preview ? { 'x-preview-token': 't' } : {},
+    });
+  }
+
+  const PUBLISHED = [{ id: 'o' }];
+  const THEMES = [
+    { status: 'published', sampleStoreId: 'old-theme' },
+    { status: 'draft', sampleStoreId: 'new-theme' },
+  ];
+  const DEMO = [{ storeId: 'demo', companyId: 'us' }];
+
+  it('gives them to anyone before the shop opens', async () => {
+    const source = await shop([[], [THEMES[1]], DEMO], false);
+    expect(source).toEqual({ storeId: 'demo', companyId: 'us', marked: true });
+  });
+
+  it('never gives them to visitors once it has opened', async () => {
+    expect(await shop([PUBLISHED, [], [], THEMES, DEMO], false)).toBeNull();
+  });
+
+  it('gives them to the preview of an opened shop that is still empty', async () => {
+    const source = await shop([PUBLISHED, [], [], THEMES, DEMO], true);
+    expect(source?.storeId).toBe('demo');
+  });
+
+  it('but not once the shop has something of its own', async () => {
+    const product = [{ id: 'p' }];
+    expect(await shop([PUBLISHED, product, THEMES, DEMO], true)).toBeNull();
   });
 });

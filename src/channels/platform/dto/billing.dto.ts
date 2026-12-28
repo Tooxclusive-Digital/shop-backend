@@ -1,10 +1,15 @@
 import {
+  IsBoolean,
+  IsIn,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
 } from 'class-validator';
 
@@ -38,7 +43,31 @@ export class RecordInvoicePaymentDto extends BillingActorDto {
   @IsString()
   @MaxLength(120)
   reference?: string | null;
+
+  /** Also add the credits their plan gives for one billing cycle. */
+  @IsOptional()
+  @IsBoolean()
+  addPlanCredits?: boolean;
 }
+
+export class ChangeCreditsDto extends BillingActorDto {
+  @IsIn(['add', 'remove'])
+  direction!: 'add' | 'remove';
+
+  /** Capped so a slipped zero can't hand out millions. */
+  @IsInt()
+  @Min(1)
+  @Max(100_000)
+  amount!: number;
+
+  /** Kept in the history, and on the merchant's own credits page. */
+  @IsString()
+  @MinLength(3)
+  @MaxLength(300)
+  reason!: string;
+}
+
+export class CheckTopupDto extends BillingActorDto {}
 
 export class RefundInvoiceDto extends BillingActorDto {
   @IsString()

@@ -15,9 +15,16 @@ import {
   auditLogs,
   companies,
   companySubscriptions,
+  creditBalance,
+  creditTopupRequests,
+  creditTransactions,
   subscriptionInvoices,
   subscriptionPlans,
 } from 'src/infrastructure/drizzle/schema';
+import { creditsForCycle } from 'src/domains/subscriptions/billing-cycle';
+import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
+import { BillingPaystackService } from 'src/domains/subscriptions/services/billing-paystack.service';
+import { CreditTopupService } from 'src/domains/subscriptions/services/credit-topup.service';
 import {
   dayToDate,
   extendTo,
@@ -26,7 +33,7 @@ import {
 } from '../billing-rules';
 
 // The audit rows the billing page lists as "Changes made by support".
-const AUDITED_ENTITIES = ['subscription', 'subscription_invoice'];
+const AUDITED_ENTITIES = ['subscription', 'subscription_invoice', 'credits'];
 
 export type MerchantBilling = {
   companyId: string;
@@ -56,6 +63,30 @@ export type MerchantBilling = {
     reference: string | null;
     createdAt: Date;
   }[];
+  credits: {
+    balance: number;
+    lifetime: number;
+    /** What their plan gives for one billing cycle; 0 for none. */
+    planCredits: number;
+    recent: {
+      id: string;
+      at: Date;
+      type: string;
+      amount: number;
+      balanceAfter: number;
+      note: string | null;
+      referenceType: string | null;
+    }[];
+    /** Purchases started but never confirmed as paid. */
+    unfinished: {
+      id: string;
+      credits: number;
+      amountNGN: number;
+      status: string;
+      reference: string;
+      createdAt: Date;
+    }[];
+  };
   history: {
     at: Date;
     action: string;
@@ -71,7 +102,8 @@ type Tx = Parameters<Parameters<db['transaction']>[0]>[0];
 /**
  * A merchant's subscription and invoices from the support app's side, and
  * the changes support makes by hand: extend a subscription, record a bank
- * transfer against an invoice, mark one refunded.
+ * transfer against an invoice, mark one refunded, add or take back credits,
+ * and settle a credit purchase that never completed.
  *
  * These replace editing company_subscriptions and subscription_invoices in
  * SQL. Each one is owner-only, keeps the invoice and the subscription in
@@ -84,6 +116,9 @@ export class PlatformBillingService {
   constructor(
     @Inject(DRIZZLE) private readonly db: db,
     private readonly cache: CacheService,
+    private readonly credits: CreditService,
+    private readonly topups: CreditTopupService,
+    private readonly paystack: BillingPaystackService,
   ) {}
 
   async getBilling(companyId: string): Promise<MerchantBilling> {
@@ -106,74 +141,135 @@ export class PlatformBillingService {
       .execute();
     if (!company) throw new NotFoundException('Merchant not found');
 
-    const [[sub], invoices, history] = await Promise.all([
-      this.db
-        .select({
-          id: companySubscriptions.id,
-          planName: subscriptionPlans.name,
-          status: companySubscriptions.status,
-          billingCycle: companySubscriptions.billingCycle,
-          billingProvider: companySubscriptions.billingProvider,
-          currentPeriodStart: companySubscriptions.currentPeriodStart,
-          currentPeriodEnd: companySubscriptions.currentPeriodEnd,
-          trialEndsAt: companySubscriptions.trialEndsAt,
-          autoRenew: sql<boolean>`${companySubscriptions.paystackSubscriptionCode} is not null`,
-        })
-        .from(companySubscriptions)
-        .leftJoin(
-          subscriptionPlans,
-          eq(subscriptionPlans.id, companySubscriptions.planId),
-        )
-        .where(eq(companySubscriptions.companyId, companyId))
-        .limit(1)
-        .execute(),
-      this.db
-        .select({
-          id: subscriptionInvoices.id,
-          number: subscriptionInvoices.number,
-          type: subscriptionInvoices.type,
-          status: subscriptionInvoices.status,
-          amountNGN: subscriptionInvoices.amountNGN,
-          periodStart: subscriptionInvoices.periodStart,
-          periodEnd: subscriptionInvoices.periodEnd,
-          dueAt: subscriptionInvoices.dueAt,
-          paidAt: subscriptionInvoices.paidAt,
-          reference: subscriptionInvoices.paystackReference,
-          createdAt: subscriptionInvoices.createdAt,
-        })
-        .from(subscriptionInvoices)
-        .where(eq(subscriptionInvoices.companyId, companyId))
-        .orderBy(desc(subscriptionInvoices.createdAt))
-        .execute(),
-      this.db
-        .select({
-          at: auditLogs.timestamp,
-          action: auditLogs.action,
-          entity: auditLogs.entity,
-          details: auditLogs.details,
-          byName: adminUsers.name,
-          byEmail: adminUsers.email,
-        })
-        .from(auditLogs)
-        .leftJoin(adminUsers, eq(adminUsers.id, auditLogs.actingAdminUserId))
-        .where(
-          and(
-            eq(auditLogs.companyId, companyId),
-            inArray(auditLogs.entity, AUDITED_ENTITIES),
-            isNotNull(auditLogs.actingAdminUserId),
-          ),
-        )
-        .orderBy(desc(auditLogs.timestamp))
-        .limit(50)
-        .execute(),
-    ]);
+    const [[subRow], invoices, history, [balance], recentCredits, unfinished] =
+      await Promise.all([
+        this.db
+          .select({
+            id: companySubscriptions.id,
+            planName: subscriptionPlans.name,
+            status: companySubscriptions.status,
+            billingCycle: companySubscriptions.billingCycle,
+            billingProvider: companySubscriptions.billingProvider,
+            currentPeriodStart: companySubscriptions.currentPeriodStart,
+            currentPeriodEnd: companySubscriptions.currentPeriodEnd,
+            trialEndsAt: companySubscriptions.trialEndsAt,
+            monthlyCredits: subscriptionPlans.monthlyCredits,
+            autoRenew: sql<boolean>`${companySubscriptions.paystackSubscriptionCode} is not null`,
+          })
+          .from(companySubscriptions)
+          .leftJoin(
+            subscriptionPlans,
+            eq(subscriptionPlans.id, companySubscriptions.planId),
+          )
+          .where(eq(companySubscriptions.companyId, companyId))
+          .limit(1)
+          .execute(),
+        this.db
+          .select({
+            id: subscriptionInvoices.id,
+            number: subscriptionInvoices.number,
+            type: subscriptionInvoices.type,
+            status: subscriptionInvoices.status,
+            amountNGN: subscriptionInvoices.amountNGN,
+            periodStart: subscriptionInvoices.periodStart,
+            periodEnd: subscriptionInvoices.periodEnd,
+            dueAt: subscriptionInvoices.dueAt,
+            paidAt: subscriptionInvoices.paidAt,
+            reference: subscriptionInvoices.paystackReference,
+            createdAt: subscriptionInvoices.createdAt,
+          })
+          .from(subscriptionInvoices)
+          .where(eq(subscriptionInvoices.companyId, companyId))
+          .orderBy(desc(subscriptionInvoices.createdAt))
+          .execute(),
+        this.db
+          .select({
+            at: auditLogs.timestamp,
+            action: auditLogs.action,
+            entity: auditLogs.entity,
+            details: auditLogs.details,
+            byName: adminUsers.name,
+            byEmail: adminUsers.email,
+          })
+          .from(auditLogs)
+          .leftJoin(adminUsers, eq(adminUsers.id, auditLogs.actingAdminUserId))
+          .where(
+            and(
+              eq(auditLogs.companyId, companyId),
+              inArray(auditLogs.entity, AUDITED_ENTITIES),
+              isNotNull(auditLogs.actingAdminUserId),
+            ),
+          )
+          .orderBy(desc(auditLogs.timestamp))
+          .limit(50)
+          .execute(),
+        // Straight from the tables, not the merchant's cached copy: support
+        // is here because something looks wrong.
+        this.db
+          .select({
+            balance: creditBalance.balance,
+            lifetime: creditBalance.lifetimeCredits,
+          })
+          .from(creditBalance)
+          .where(eq(creditBalance.companyId, companyId))
+          .limit(1)
+          .execute(),
+        this.db
+          .select({
+            id: creditTransactions.id,
+            at: creditTransactions.createdAt,
+            type: creditTransactions.type,
+            amount: creditTransactions.amount,
+            balanceAfter: creditTransactions.balanceAfter,
+            note: creditTransactions.note,
+            referenceType: creditTransactions.referenceType,
+          })
+          .from(creditTransactions)
+          .where(eq(creditTransactions.companyId, companyId))
+          .orderBy(desc(creditTransactions.createdAt))
+          .limit(20)
+          .execute(),
+        this.db
+          .select({
+            id: creditTopupRequests.id,
+            credits: creditTopupRequests.credits,
+            amountNGN: creditTopupRequests.amountNGN,
+            status: creditTopupRequests.status,
+            reference: creditTopupRequests.paystackReference,
+            createdAt: creditTopupRequests.createdAt,
+          })
+          .from(creditTopupRequests)
+          .where(
+            and(
+              eq(creditTopupRequests.companyId, companyId),
+              inArray(creditTopupRequests.status, ['pending', 'failed']),
+            ),
+          )
+          .orderBy(desc(creditTopupRequests.createdAt))
+          .limit(20)
+          .execute(),
+      ]);
+
+    const { monthlyCredits = null, ...sub } = subRow ?? {};
 
     return {
       companyId: company.id,
       companyName: company.name,
       ownerEmail: company.ownerEmail,
-      subscription: sub ?? null,
+      subscription: subRow ? (sub as MerchantBilling['subscription']) : null,
       invoices,
+      credits: {
+        balance: balance?.balance ?? 0,
+        lifetime: balance?.lifetime ?? 0,
+        planCredits: subRow
+          ? creditsForCycle(
+              { monthlyCredits: monthlyCredits ?? 0 },
+              subRow.billingCycle,
+            )
+          : 0,
+        recent: recentCredits,
+        unfinished,
+      },
       history,
     };
   }
@@ -224,12 +320,18 @@ export class PlatformBillingService {
    * A bank transfer (or any payment outside Paystack) against an invoice:
    * the invoice is paid on that date, and the subscription moves onto the
    * period it covers. Also fills in the date on an invoice that was marked
-   * paid without one.
+   * paid without one. With addPlanCredits, the plan's credits for the cycle
+   * are added in the same step, as a card payment does by itself.
    */
   async recordPayment(
     companyId: string,
     invoiceId: string,
-    input: { actorId: string; paidAt: string; reference?: string | null },
+    input: {
+      actorId: string;
+      paidAt: string;
+      reference?: string | null;
+      addPlanCredits?: boolean;
+    },
   ): Promise<MerchantBilling> {
     await this.assertOwner(input.actorId);
     const paidAt = this.parseDay(input.paidAt);
@@ -283,6 +385,29 @@ export class PlatformBillingService {
           .execute();
       }
 
+      let creditsAdded = 0;
+      if (input.addPlanCredits) {
+        const [plan] = await tx
+          .select({
+            name: subscriptionPlans.name,
+            monthlyCredits: subscriptionPlans.monthlyCredits,
+          })
+          .from(subscriptionPlans)
+          .where(eq(subscriptionPlans.id, sub.planId))
+          .limit(1)
+          .execute();
+        creditsAdded = plan ? creditsForCycle(plan, sub.billingCycle) : 0;
+        if (creditsAdded > 0) {
+          await this.credits.topUpIn(
+            tx,
+            companyId,
+            creditsAdded,
+            'email',
+            `Plan credits: ${plan.name}`,
+          );
+        }
+      }
+
       await this.audit(tx, {
         companyId,
         actorId: input.actorId,
@@ -295,6 +420,7 @@ export class PlatformBillingService {
           move?.currentPeriodEnd
             ? `next payment due ${isoDay(move.currentPeriodEnd)}`
             : null,
+          creditsAdded ? `${count(creditsAdded)} plan credits added` : null,
         ]
           .filter(Boolean)
           .join(', '),
@@ -308,6 +434,7 @@ export class PlatformBillingService {
             after: { status: 'paid', paidAt, reference },
           },
           subscription: move ? { before: datesOf(sub), after: move } : null,
+          creditsAdded,
         },
       });
     });
@@ -361,6 +488,123 @@ export class PlatformBillingService {
     return this.getBilling(companyId);
   }
 
+  /**
+   * Credits added or taken back by hand: goodwill, a purchase paid some
+   * other way, or undoing a mistake.
+   */
+  async changeCredits(
+    companyId: string,
+    input: {
+      actorId: string;
+      direction: 'add' | 'remove';
+      amount: number;
+      reason: string;
+    },
+  ): Promise<MerchantBilling> {
+    await this.assertOwner(input.actorId);
+    await this.assertMerchant(companyId);
+    const reason = input.reason.trim();
+    const adding = input.direction === 'add';
+
+    await this.db.transaction(async (tx) => {
+      const { transaction, balance } = adding
+        ? await this.credits.topUpIn(
+            tx,
+            companyId,
+            input.amount,
+            'email',
+            reason,
+          )
+        : await this.credits.removeIn(
+            tx,
+            companyId,
+            input.amount,
+            'email',
+            reason,
+          );
+
+      await this.audit(tx, {
+        companyId,
+        actorId: input.actorId,
+        entity: 'credits',
+        entityId: transaction.id,
+        action: adding ? 'add_credits' : 'remove_credits',
+        details: `${count(input.amount)} credits: ${reason}`,
+        changes: { amount: transaction.amount, balanceAfter: balance },
+      });
+    });
+
+    await this.cache.bumpCompanyVersion(companyId);
+    return this.getBilling(companyId);
+  }
+
+  /**
+   * Asks Paystack whether a purchase that never completed was paid. If it
+   * was, the credits and its invoice are added as the webhook would have
+   * done; if not, nothing changes and support is told what Paystack said.
+   */
+  async checkTopup(
+    companyId: string,
+    topupId: string,
+    input: { actorId: string },
+  ): Promise<{ added: boolean; paystackStatus: string | null }> {
+    await this.assertOwner(input.actorId);
+
+    const [request] = await this.db
+      .select()
+      .from(creditTopupRequests)
+      .where(
+        and(
+          eq(creditTopupRequests.id, topupId),
+          // Scoped to the merchant whose page it was opened from.
+          eq(creditTopupRequests.companyId, companyId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!request) throw new NotFoundException('Credit purchase not found');
+    if (request.status === 'refunded') {
+      throw new BadRequestException('This purchase was refunded');
+    }
+    if (request.status === 'paid') {
+      return { added: true, paystackStatus: 'success' };
+    }
+
+    const result = await this.paystack.verifyTransaction(
+      request.paystackReference,
+    );
+    if (!result.verified) {
+      return { added: false, paystackStatus: result.status };
+    }
+    if (result.amountNGN !== null && result.amountNGN < request.amountNGN) {
+      throw new BadRequestException(
+        `Paystack received ₦${count(result.amountNGN)}, not ₦${count(request.amountNGN)}. Add the right credits by hand.`,
+      );
+    }
+
+    await this.topups.confirm(request.paystackReference);
+    await this.audit(this.db, {
+      companyId,
+      actorId: input.actorId,
+      entity: 'credits',
+      entityId: request.id,
+      action: 'confirm_topup',
+      details: `${count(request.credits)} credits, ref ${request.paystackReference}`,
+      changes: { before: request.status, after: 'paid' },
+    });
+    return { added: true, paystackStatus: result.status };
+  }
+
+  private async assertMerchant(companyId: string) {
+    const [company] = await this.db
+      .select({ id: companies.id })
+      .from(companies)
+      .where(and(eq(companies.id, companyId), isNull(companies.deletedAt)))
+      .limit(1)
+      .execute();
+    if (!company) throw new NotFoundException('Merchant not found');
+  }
+
   private async assertOwner(actorId: string) {
     const [actor] = await this.db
       .select({ role: adminUsers.role })
@@ -393,7 +637,7 @@ export class PlatformBillingService {
   }
 
   private async audit(
-    tx: Tx,
+    tx: Tx | db,
     row: {
       companyId: string;
       actorId: string;
@@ -432,6 +676,10 @@ function datesOf(sub: {
     currentPeriodEnd: sub.currentPeriodEnd,
     trialEndsAt: sub.trialEndsAt,
   };
+}
+
+function count(n: number) {
+  return n.toLocaleString('en-NG');
 }
 
 function isoDay(date: Date) {

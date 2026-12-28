@@ -12,6 +12,8 @@ import { PlatformAdminsService } from './services/platform-admins.service';
 import { PlatformMetricsService } from './services/platform-metrics.service';
 import { PlatformUsageService } from './services/platform-usage.service';
 import { PlatformBillingService } from './services/platform-billing.service';
+import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
+import { CreditModule } from 'src/domains/subscriptions/credits/credits.module';
 import { FxModule } from 'src/domains/fx/fx.module';
 
 /**
@@ -22,7 +24,13 @@ import { FxModule } from 'src/domains/fx/fx.module';
  * `platform` channel.
  */
 @Module({
-  imports: [CacheModule, NotificationModule, FxModule],
+  imports: [
+    CacheModule,
+    NotificationModule,
+    FxModule,
+    CreditModule,
+    SubscriptionsModule,
+  ],
   providers: [
     AwsService,
     PlatformContentService,

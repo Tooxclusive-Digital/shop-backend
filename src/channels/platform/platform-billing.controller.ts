@@ -11,6 +11,8 @@ import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { PlatformBillingService } from 'src/domains/platform/services/platform-billing.service';
 import { PlatformAdminGuard } from './platform-admin.guard';
 import {
+  ChangeCreditsDto,
+  CheckTopupDto,
   ExtendSubscriptionDto,
   RecordInvoicePaymentDto,
   RefundInvoiceDto,
@@ -57,5 +59,23 @@ export class PlatformBillingController extends BaseController {
     @Body() dto: RefundInvoiceDto,
   ) {
     return this.billing.refund(companyId, invoiceId, dto);
+  }
+
+  @Post('credits')
+  changeCredits(
+    @Param('companyId', ParseUUIDPipe) companyId: string,
+    @Body() dto: ChangeCreditsDto,
+  ) {
+    return this.billing.changeCredits(companyId, dto);
+  }
+
+  /** Asks Paystack about a purchase that never completed. */
+  @Post('topups/:topupId/check')
+  checkTopup(
+    @Param('companyId', ParseUUIDPipe) companyId: string,
+    @Param('topupId', ParseUUIDPipe) topupId: string,
+    @Body() dto: CheckTopupDto,
+  ) {
+    return this.billing.checkTopup(companyId, topupId, dto);
   }
 }

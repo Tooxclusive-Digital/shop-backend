@@ -15,6 +15,7 @@ import {
   subscriptionInvoices,
 } from 'src/infrastructure/drizzle/schema';
 import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
+import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { nanoid } from 'nanoid';
 import { BillingPaystackService } from './billing-paystack.service';
 
@@ -37,6 +38,7 @@ export class CreditTopupService {
     private readonly credits: CreditService,
     private readonly billingPaystack: BillingPaystackService,
     private readonly audit: AuditLogService,
+    private readonly cache: CacheService,
   ) {}
 
   // ── Get available bundles ─────────────────────────────────
@@ -147,55 +149,63 @@ export class CreditTopupService {
       );
     }
 
-    // ── Idempotency gate — atomic flip, not check-then-act ────
-    // Two concurrent confirms (webhook + client verify) could both pass a
-    // plain status check; conditioning the UPDATE itself on the status
-    // lets exactly one caller win and perform the side effects.
-    const flipped = await this.db
-      .update(creditTopupRequests)
-      .set({
-        status: 'paid',
-        paidAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(creditTopupRequests.id, request.id),
-          ne(creditTopupRequests.status, 'paid'),
-        ),
-      )
-      .returning({ id: creditTopupRequests.id })
-      .execute();
+    // One transaction: a purchase marked paid whose credits then failed to
+    // land could never be confirmed again, as the gate below would skip it.
+    const confirmed = await this.db.transaction(async (tx) => {
+      // ── Idempotency gate — atomic flip, not check-then-act ──
+      // Two concurrent confirms (webhook + client verify) could both pass a
+      // plain status check; conditioning the UPDATE itself on the status
+      // lets exactly one caller win and perform the side effects.
+      const flipped = await tx
+        .update(creditTopupRequests)
+        .set({
+          status: 'paid',
+          paidAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(creditTopupRequests.id, request.id),
+            ne(creditTopupRequests.status, 'paid'),
+          ),
+        )
+        .returning({ id: creditTopupRequests.id })
+        .execute();
+      if (flipped.length === 0) return false;
 
-    if (flipped.length === 0) {
+      // ── Add credits to company balance ──────────────────────
+      await this.credits.topUpIn(
+        tx,
+        request.companyId,
+        request.credits,
+        'email',
+        `Credit topup — ${request.credits} credits purchased`,
+      );
+
+      // ── Create invoice record ───────────────────────────────
+      await tx
+        .insert(subscriptionInvoices)
+        .values({
+          companyId: request.companyId,
+          topupRequestId: request.id,
+          type: 'credit_topup',
+          status: 'paid',
+          amountNGN: request.amountNGN,
+          paystackReference,
+          paidAt: new Date(),
+        })
+        .onConflictDoNothing({
+          target: subscriptionInvoices.paystackReference,
+        })
+        .execute();
+      return true;
+    });
+
+    if (!confirmed) {
       this.logger.warn(`[CreditTopup] Already confirmed: ${paystackReference}`);
       return;
     }
-
-    // ── Add credits to company balance ────────────────────────
-    await this.credits.topUp(
-      request.companyId,
-      request.credits,
-      'email',
-      `Credit topup — ${request.credits} credits purchased`,
-    );
-
-    // ── Create invoice record ─────────────────────────────────
-    await this.db
-      .insert(subscriptionInvoices)
-      .values({
-        companyId: request.companyId,
-        topupRequestId: request.id,
-        type: 'credit_topup',
-        status: 'paid',
-        amountNGN: request.amountNGN,
-        paystackReference,
-        paidAt: new Date(),
-      })
-      .onConflictDoNothing({
-        target: subscriptionInvoices.paystackReference,
-      })
-      .execute();
+    await this.cache.bumpCompanyVersion(request.companyId);
 
     this.logger.log(
       `[CreditTopup] Confirmed ${request.credits} credits for company ${request.companyId} ref: ${paystackReference}`,

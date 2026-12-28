@@ -22,6 +22,7 @@ import {
 import { StorefrontConfigService } from './storefront-config.service';
 import { validateOrThrowZod } from '../validators/validate-or-throw-zod';
 import { StorefrontRevalidateService } from './storefront-revalidate.service';
+import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 
 /**
@@ -40,6 +41,7 @@ export class StorefrontOverrideService {
     private readonly storefrontConfigService: StorefrontConfigService,
     private readonly storefrontRevalidateService: StorefrontRevalidateService,
     private readonly companySettings: CompanySettingsService,
+    private readonly auditService: AuditLogService,
   ) {}
 
   /**
@@ -459,6 +461,53 @@ export class StorefrontOverrideService {
     return { ok: true, revalidated };
   }
 
+  /** The merchant has taken the online shop offline. */
+  async isPaused(storeId: string): Promise<boolean> {
+    const [store] = await this.db
+      .select({ pausedAt: stores.storefrontPausedAt })
+      .from(stores)
+      .where(eq(stores.id, storeId))
+      .limit(1)
+      .execute();
+    return !!store?.pausedAt;
+  }
+
+  /**
+   * Takes the online shop offline, or opens it again. The published design
+   * stays as it is, so opening again brings back exactly the same shop.
+   */
+  async setPaused(
+    user: { id: string; companyId: string },
+    storeId: string,
+    paused: boolean,
+    ip: string,
+  ) {
+    const { companyId } = user;
+    if (paused && !(await this.getPublishedOverride(companyId, storeId)))
+      throw new BadRequestException('This shop is not open yet.');
+
+    const [store] = await this.db
+      .update(stores)
+      .set({ storefrontPausedAt: paused ? new Date() : null })
+      .where(and(eq(stores.companyId, companyId), eq(stores.id, storeId)))
+      .returning({ id: stores.id })
+      .execute();
+    if (!store) throw new NotFoundException('Store not found');
+
+    await this.auditService.logAction({
+      action: 'update',
+      entity: 'store',
+      entityId: storeId,
+      userId: user.id,
+      ipAddress: ip,
+      details: paused
+        ? 'Took the online shop offline'
+        : 'Opened the online shop again',
+      changes: { companyId, storeId, paused },
+    });
+    return { paused };
+  }
+
   async getStorefrontOverrideStatus(companyId: string, storeId: string) {
     const store = await this.db.query.stores.findFirst({
       where: eq(stores.id, storeId),
@@ -544,6 +593,8 @@ export class StorefrontOverrideService {
 
       // handy computed flags for UI
       isLive: !!published?.themeId, // “we have a published theme”
+      // Published, but taken offline by the merchant.
+      isPaused: !!published && !!store.storefrontPausedAt,
       // Pending changes worth previewing: no publish yet, or the draft was
       // saved more recently than the last publish.
       hasDraftChanges:

@@ -22,6 +22,7 @@ import { CheckoutPaymentsService } from 'src/domains/commerce/checkout/checkout-
 import { CartTokenGuard } from '../../common/guard/cart-token.guard';
 import { CurrentCompanyId } from '../../common/decorators/current-company-id.decorator';
 import { CurrentStoreId } from '../../common/decorators/current-store.decorator';
+import { ShopOpenGuard } from '../../common/guard/shop-open.guard';
 
 @Controller('/storefront/checkouts')
 @UseGuards(StorefrontGuard)
@@ -36,6 +37,7 @@ export class StorefrontCheckoutController {
   // Create checkout from cart
   // --------------------------------
   @UseGuards(CartTokenGuard)
+  @UseGuards(ShopOpenGuard)
   @Post('from-cart/:cartId')
   createFromCart(
     @CurrentCompanyId() companyId: string,
@@ -154,6 +156,7 @@ export class StorefrontCheckoutController {
   // --------------------------------
   // Card payment (Paystack): no order until it's paid
   // --------------------------------
+  @UseGuards(ShopOpenGuard)
   @Post(':checkoutId/paystack/start')
   startCardPayment(
     @CurrentCompanyId() companyId: string,
@@ -201,6 +204,7 @@ export class StorefrontCheckoutController {
     );
   }
 
+  @UseGuards(ShopOpenGuard)
   @Post(':checkoutId/stripe/start')
   startStripePayment(
     @CurrentCompanyId() companyId: string,
@@ -259,6 +263,7 @@ export class StorefrontCheckoutController {
   // --------------------------------
   // Bank transfer init
   // --------------------------------
+  @UseGuards(ShopOpenGuard)
   @Post('bank-transfer/init')
   @UseGuards(StorefrontGuard)
   async initBankTransfer(

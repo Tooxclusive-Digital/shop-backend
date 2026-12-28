@@ -1,4 +1,11 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  Query,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
 import { ProductsService } from 'src/domains/catalog/services/products.service';
 import { BundleAvailabilityService } from 'src/domains/catalog/services/bundle-availability.service';
@@ -11,6 +18,7 @@ import {
   mapProductToDetailResponse,
 } from 'src/domains/catalog/mappers/product.mapper';
 import { applyBundleListingSummaries } from 'src/domains/catalog/mappers/bundle-listing.mapper';
+import { SampleProductsInterceptor } from '../../common/interceptor/sample-content.interceptor';
 
 @Controller('catalog/products')
 @UseGuards(StorefrontGuard)
@@ -23,6 +31,7 @@ export class StorefrontProductsController extends BaseController {
   }
 
   @Get('storefront')
+  @UseInterceptors(SampleProductsInterceptor)
   async listStorefrontProducts(
     @CurrentCompanyId() companyId: string,
     @CurrentStoreId() storeId: string,
@@ -44,6 +53,7 @@ export class StorefrontProductsController extends BaseController {
   }
 
   @Get('storefront/:slug')
+  @UseInterceptors(SampleProductsInterceptor)
   @UseGuards(StorefrontGuard)
   async getProductBySlug(
     @CurrentCompanyId() companyId: string,
@@ -69,6 +79,7 @@ export class StorefrontProductsController extends BaseController {
   }
 
   @Get('storefront/:slug/bundle')
+  @UseInterceptors(SampleProductsInterceptor)
   @UseGuards(StorefrontGuard)
   async getBundleDetailBySlug(
     @CurrentCompanyId() companyId: string,
@@ -83,6 +94,7 @@ export class StorefrontProductsController extends BaseController {
   }
 
   @Get('storefront/collections/:slug')
+  @UseInterceptors(SampleProductsInterceptor)
   @UseGuards(StorefrontGuard)
   async listCollectionProducts(
     @CurrentCompanyId() companyId: string,
@@ -111,6 +123,7 @@ export class StorefrontProductsController extends BaseController {
 
   @UseGuards(StorefrontGuard)
   @Get('storefront/collections/:slug/grouped')
+  @UseInterceptors(SampleProductsInterceptor)
   async listProductsGroupedByCollectionSlug(
     @CurrentCompanyId() companyId: string,
     @CurrentStoreId() storeId: string,

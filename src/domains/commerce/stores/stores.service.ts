@@ -832,6 +832,7 @@ export class StoresService {
           domain: storeDomains.domain,
           isPrimary: storeDomains.isPrimary,
           companyId: stores.companyId,
+          showsSamples: stores.showsSamples,
         })
         .from(storeDomains)
         .innerJoin(stores, eq(stores.id, storeDomains.storeId))
@@ -849,7 +850,7 @@ export class StoresService {
     }
 
     // ✅ Production + normal domains: cached
-    const cacheKey = ['store-domain', 'host', host, 'v1'];
+    const cacheKey = ['store-domain', 'host', host, 'v2'];
 
     return this.cache.getOrSetVersioned(
       'global',
@@ -861,6 +862,7 @@ export class StoresService {
             domain: storeDomains.domain,
             isPrimary: storeDomains.isPrimary,
             companyId: stores.companyId,
+            showsSamples: stores.showsSamples,
           })
           .from(storeDomains)
           .innerJoin(stores, eq(stores.id, storeDomains.storeId))

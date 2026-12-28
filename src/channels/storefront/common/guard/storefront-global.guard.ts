@@ -5,24 +5,31 @@ import { CustomerJwtGuard } from './customer-jwt.guard';
 import { StorefrontGuard } from './storefront.guard';
 import { CustomerPrimaryGuard } from './customer-primary.guard';
 import { OptionalCustomerGuard } from './optional-customer.guard';
+import { ShopOpenGuard } from './shop-open.guard';
+import { StorefrontConfigModule } from 'src/domains/storefront-config/storefront-config.module';
 
 @Global()
 @Module({
-  imports: [JwtModule.register({})], // or registerAsync
+  // StorefrontConfigModule brings SampleShopService to every storefront
+  // controller.
+  imports: [JwtModule.register({}), StorefrontConfigModule],
   providers: [
     CartTokenGuard,
     CustomerJwtGuard,
     StorefrontGuard,
     CustomerPrimaryGuard,
     OptionalCustomerGuard,
+    ShopOpenGuard,
   ],
   exports: [
     CartTokenGuard,
     CustomerJwtGuard,
     StorefrontGuard,
     JwtModule,
+    StorefrontConfigModule,
     CustomerPrimaryGuard,
     OptionalCustomerGuard,
+    ShopOpenGuard,
   ],
 })
 export class StorefrontGuardsModule {}

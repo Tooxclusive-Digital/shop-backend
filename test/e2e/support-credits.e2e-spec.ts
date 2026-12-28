@@ -207,6 +207,28 @@ describe('Support credits', () => {
     expect(result.history[0].details).toContain('2,100 plan credits added');
   });
 
+  it("gives a payment a reference, unless the bank's own is typed", async () => {
+    const pay = async (reference?: string, number?: string) => {
+      const id = await openInvoice(t.a.companyId);
+      if (number) {
+        await pool.query(
+          'UPDATE subscription_invoices SET number = $1 WHERE id = $2',
+          [number, id],
+        );
+      }
+      const { invoices } = await billing.recordPayment(t.a.companyId, id, {
+        actorId: owner,
+        paidAt: '2026-12-01',
+        reference,
+      });
+      return invoices.find((i) => i.id === id)?.reference;
+    };
+
+    expect(await pay('', 'E2E-0001')).toBe('TRF-E2E-0001');
+    expect(await pay()).toMatch(/^TRF-[0-9A-F]{8}$/);
+    expect(await pay('BANK-77', 'E2E-0002')).toBe('BANK-77');
+  });
+
   it('adds nothing when the payment itself is refused', async () => {
     const invoice = await openInvoice(t.a.companyId);
     const input = {
@@ -232,7 +254,11 @@ describe('Support credits', () => {
 
       const check = () =>
         billing.checkTopup(t.a.companyId, id, { actorId: owner });
-      expect(await check()).toEqual({ added: true, paystackStatus: 'success' });
+      expect(await check()).toEqual({
+        added: true,
+        cancelled: false,
+        paystackStatus: 'success',
+      });
       // The webhook turning up late, and a second click.
       await topups.confirm(reference);
       await check();
@@ -246,8 +272,8 @@ describe('Support credits', () => {
       expect(result.history[0].action).toBe('confirm_topup');
     });
 
-    it('changes nothing if they never paid', async () => {
-      const { id } = await purchase(t.a.companyId);
+    it('cancels one they never paid, and still adds the credits if they pay later', async () => {
+      const { id, reference } = await purchase(t.a.companyId);
       paystack.verifyTransaction.mockResolvedValue({
         verified: false,
         status: 'abandoned',
@@ -256,9 +282,33 @@ describe('Support credits', () => {
 
       expect(
         await billing.checkTopup(t.a.companyId, id, { actorId: owner }),
-      ).toEqual({ added: false, paystackStatus: 'abandoned' });
-      const { credits } = await billing.getBilling(t.a.companyId);
+      ).toEqual({
+        added: false,
+        cancelled: true,
+        paystackStatus: 'abandoned',
+      });
+      const { credits, history } = await billing.getBilling(t.a.companyId);
       expect(credits.balance).toBe(0);
+      expect(credits.unfinished).toHaveLength(0);
+      expect(history[0].action).toBe('cancel_topup');
+
+      await topups.confirm(reference);
+      const after = await billing.getBilling(t.a.companyId);
+      expect(after.credits.balance).toBe(1000);
+    });
+
+    it('leaves one that is still going through', async () => {
+      const { id } = await purchase(t.a.companyId);
+      paystack.verifyTransaction.mockResolvedValue({
+        verified: false,
+        status: 'ongoing',
+        amountNGN: 3000,
+      });
+
+      expect(
+        await billing.checkTopup(t.a.companyId, id, { actorId: owner }),
+      ).toMatchObject({ added: false, cancelled: false });
+      const { credits } = await billing.getBilling(t.a.companyId);
       expect(credits.unfinished).toHaveLength(1);
     });
 

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import {
   BadRequestException,
   ForbiddenException,
@@ -96,6 +97,18 @@ export type MerchantBilling = {
     byEmail: string | null;
   }[];
 };
+
+/** Paystack's statuses that mean no money is coming, and why. */
+const NOT_PAID: Record<string, string> = {
+  abandoned: 'they left before paying',
+  failed: 'the payment failed',
+  reversed: 'Paystack sent the money back',
+};
+
+/** A transfer's reference when support hasn't typed the bank's own. */
+function transferReference(invoiceNumber: string | null) {
+  return `TRF-${invoiceNumber ?? randomUUID().slice(0, 8).toUpperCase()}`;
+}
 
 type Tx = Parameters<Parameters<db['transaction']>[0]>[0];
 
@@ -242,7 +255,7 @@ export class PlatformBillingService {
           .where(
             and(
               eq(creditTopupRequests.companyId, companyId),
-              inArray(creditTopupRequests.status, ['pending', 'failed']),
+              eq(creditTopupRequests.status, 'pending'),
             ),
           )
           .orderBy(desc(creditTopupRequests.createdAt))
@@ -363,7 +376,10 @@ export class PlatformBillingService {
         throw new BadRequestException(`This invoice is ${invoice.status}`);
       }
 
-      const reference = input.reference?.trim() || invoice.paystackReference;
+      const reference =
+        input.reference?.trim() ||
+        invoice.paystackReference ||
+        transferReference(invoice.number);
       await tx
         .update(subscriptionInvoices)
         .set({
@@ -541,13 +557,18 @@ export class PlatformBillingService {
   /**
    * Asks Paystack whether a purchase that never completed was paid. If it
    * was, the credits and its invoice are added as the webhook would have
-   * done; if not, nothing changes and support is told what Paystack said.
+   * done. If they gave up or it failed, the purchase is cancelled; money
+   * that still arrives later is added by the webhook all the same.
    */
   async checkTopup(
     companyId: string,
     topupId: string,
     input: { actorId: string },
-  ): Promise<{ added: boolean; paystackStatus: string | null }> {
+  ): Promise<{
+    added: boolean;
+    cancelled: boolean;
+    paystackStatus: string | null;
+  }> {
     await this.assertOwner(input.actorId);
 
     const [request] = await this.db
@@ -567,14 +588,22 @@ export class PlatformBillingService {
       throw new BadRequestException('This purchase was refunded');
     }
     if (request.status === 'paid') {
-      return { added: true, paystackStatus: 'success' };
+      return { added: true, cancelled: false, paystackStatus: 'success' };
     }
 
     const result = await this.paystack.verifyTransaction(
       request.paystackReference,
     );
     if (!result.verified) {
-      return { added: false, paystackStatus: result.status };
+      const why = NOT_PAID[result.status ?? ''];
+      if (why) {
+        await this.cancelTopup(request, input.actorId, why);
+      }
+      return {
+        added: false,
+        cancelled: !!why,
+        paystackStatus: result.status,
+      };
     }
     if (result.amountNGN !== null && result.amountNGN < request.amountNGN) {
       throw new BadRequestException(
@@ -592,7 +621,39 @@ export class PlatformBillingService {
       details: `${count(request.credits)} credits, ref ${request.paystackReference}`,
       changes: { before: request.status, after: 'paid' },
     });
-    return { added: true, paystackStatus: result.status };
+    return { added: true, cancelled: false, paystackStatus: result.status };
+  }
+
+  private async cancelTopup(
+    request: typeof creditTopupRequests.$inferSelect,
+    actorId: string,
+    why: string,
+  ) {
+    await this.db.transaction(async (tx) => {
+      const cancelled = await tx
+        .update(creditTopupRequests)
+        .set({ status: 'failed', updatedAt: new Date() })
+        .where(
+          and(
+            eq(creditTopupRequests.id, request.id),
+            // A payment landing at this moment wins.
+            eq(creditTopupRequests.status, 'pending'),
+          ),
+        )
+        .returning({ id: creditTopupRequests.id })
+        .execute();
+      if (cancelled.length === 0) return;
+
+      await this.audit(tx, {
+        companyId: request.companyId,
+        actorId,
+        entity: 'credits',
+        entityId: request.id,
+        action: 'cancel_topup',
+        details: `${count(request.credits)} credits, ref ${request.paystackReference}: ${why}`,
+        changes: { before: 'pending', after: 'failed' },
+      });
+    });
   }
 
   private async assertMerchant(companyId: string) {

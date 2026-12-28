@@ -100,14 +100,53 @@ describe('sample products', () => {
 });
 
 describe('sample services', () => {
-  it("keeps the shop's own hours and address beside the sample team", async () => {
+  const closed = [{ dayOfWeek: 0, open: null, close: null }];
+  const nine = [{ dayOfWeek: 1, open: '09:00', close: '19:00' }];
+  const sample = {
+    team: ['x'],
+    hours: nine,
+    timezone: 'Z',
+    location: { city: 'Lekki' },
+  };
+
+  it('lends the address and hours too, marked, while the shop has neither', async () => {
     const { run } = ask({
-      mine: { team: [], hours: [{ day: 1 }], timezone: 'UTC', location: null },
-      sample: { team: ['x'], hours: [], timezone: 'Z', location: { a: 1 } },
+      mine: { team: [], hours: closed, timezone: null, location: null },
+      sample,
     });
     expect(await run(SampleServicesInterceptor)).toMatchObject({
       team: ['x'],
-      hours: [{ day: 1 }],
+      hours: nine,
+      location: { city: 'Lekki', is_sample: true },
+    });
+  });
+
+  it('does not mark the address in a demo shop', async () => {
+    const { run } = ask(
+      { mine: { team: [], hours: closed, location: null }, sample },
+      { source: { ...SAMPLE, marked: false } },
+    );
+    expect((await run(SampleServicesInterceptor)).location).toEqual({
+      city: 'Lekki',
+    });
+  });
+
+  it("never mixes a sample address or hours with the shop's own", async () => {
+    const address = { city: 'Ibadan' };
+    const withAddress = ask({
+      mine: { team: [], hours: closed, timezone: null, location: address },
+      sample,
+    });
+    expect(await withAddress.run(SampleServicesInterceptor)).toMatchObject({
+      team: ['x'],
+      hours: closed,
+      location: address,
+    });
+    const withHours = ask({
+      mine: { team: [], hours: nine, timezone: 'UTC', location: null },
+      sample,
+    });
+    expect(await withHours.run(SampleServicesInterceptor)).toMatchObject({
       timezone: 'UTC',
       location: null,
     });
@@ -137,17 +176,49 @@ describe('sample answers', () => {
     });
   });
 
-  it('borrows photos only where the shop has none', () => {
-    const page = (items: unknown[], type = 'workGallery') => ({
-      home: { sections: [{ type, title: 'Mine', items }] },
-    });
-    expect(borrowSections(page([]), page([1]))).toEqual({
-      home: { sections: [{ type: 'workGallery', title: 'Mine', items: [1] }] },
-    });
-    expect(borrowSections(page([2]), page([1]))).toEqual(page([2]));
+  const page = (section: object) => ({
+    home: { sections: [{ title: 'Mine', ...section }] },
+  });
+  const borrowed = (own: object, sample: object, marked?: boolean) =>
+    borrowSections(page(own), page(sample), marked).home.sections[0];
+
+  it('borrows photos and reviews, marked, only where the shop has none', () => {
+    for (const type of ['workGallery', 'testimonials']) {
+      expect(
+        borrowed({ type, items: [] }, { type, title: 'Theirs', items: [1] }),
+      ).toEqual({
+        type,
+        title: 'Mine',
+        items: [1],
+        enabled: true,
+        is_sample: true,
+      });
+      const own = { type, title: 'Mine', items: [2] };
+      expect(borrowed(own, { type, items: [1] })).toEqual(own);
+    }
+  });
+
+  it('keeps a borrowed section off the page where either shop does', () => {
+    const type = 'workGallery';
+    const off = { type, enabled: false, items: [1] };
+    expect(borrowed({ type, items: [] }, off).enabled).toBe(false);
     expect(
-      borrowSections(page([], 'testimonials'), page([1], 'testimonials')),
-    ).toEqual(page([], 'testimonials'));
+      borrowed({ type, enabled: false, items: [] }, { type, items: [1] })
+        .enabled,
+    ).toBe(false);
+  });
+
+  it('borrows the photo of the place, unmarked in a demo shop', () => {
+    const type = 'visit';
+    const sample = { type, image: { src: 'room' } };
+    expect(borrowed({ type }, sample).image).toEqual({
+      src: 'room',
+      is_sample: true,
+    });
+    expect(borrowed({ type }, sample, false).image).toEqual({ src: 'room' });
+    expect(borrowed({ type, image: { src: 'mine' } }, sample).image).toEqual({
+      src: 'mine',
+    });
   });
 });
 

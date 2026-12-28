@@ -42,8 +42,9 @@ type StorefrontRequest = {
  * A theme points at one of our demo shops, and a shop that hasn't opened yet
  * borrows that shop's products, services and photos, so it looks like the
  * theme's picture. Nothing is copied into the merchant's account, nothing can
- * be bought until the shop opens (ShopOpenGuard), and an open shop never
- * shows a sample. Our demo shops marked `shows_samples` always do.
+ * be bought until the shop opens (ShopOpenGuard), and once it has opened its
+ * visitors never see a sample; only the merchant's private preview does, while
+ * the shop is empty. Our demo shops marked `shows_samples` always do.
  */
 @Injectable()
 export class SampleShopService {
@@ -100,7 +101,12 @@ export class SampleShopService {
     const demo = req.showsSamples === true;
     // "Hide samples", in the merchant's preview.
     if (!demo && req.headers['x-hide-samples']) return null;
-    if (!demo && !(await this.isUnopened(req.storeId))) return null;
+    if (!demo && !(await this.isUnopened(req.storeId))) {
+      // Opened before: visitors never see a sample again. The merchant still
+      // does in the private preview, while the shop has nothing of its own.
+      if (!this.isPreview(req) || !(await this.isEmpty(req.storeId)))
+        return null;
+    }
 
     const overrides = await this.db
       .select({
@@ -118,7 +124,10 @@ export class SampleShopService {
     const published = overrides.find((o) => o.status === 'published');
     const draft = overrides.find((o) => o.status === 'draft');
 
-    const sampleStoreId = (published ?? draft)?.sampleStoreId;
+    // Visitors to a demo shop see what is published; everyone else who gets
+    // samples is looking at the draft.
+    const sampleStoreId = (demo ? (published ?? draft) : (draft ?? published))
+      ?.sampleStoreId;
     if (!sampleStoreId || sampleStoreId === req.storeId) return null;
 
     const [sample] = await this.db
@@ -152,6 +161,13 @@ export class SampleShopService {
       .limit(ENOUGH_PRODUCTS)
       .execute();
     return rows.length;
+  }
+
+  private async isEmpty(storeId: string): Promise<boolean> {
+    return (
+      (await this.ownProducts(storeId)) === 0 &&
+      !(await this.hasOwnServices(storeId))
+    );
   }
 
   async hasOwnServices(storeId: string): Promise<boolean> {

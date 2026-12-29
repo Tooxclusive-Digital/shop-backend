@@ -11,7 +11,10 @@ import {
   not,
   sql,
 } from 'drizzle-orm';
-import { neverStockedHere } from 'src/domains/commerce/inventory/stock-rows';
+import {
+  neverStockedHere,
+  notRemoved,
+} from 'src/domains/commerce/inventory/stock-rows';
 import { chromium } from 'playwright-chromium';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -276,6 +279,7 @@ export class InventoryReportService {
     const where: any[] = [
       eq(inventoryItems.companyId, companyId),
       not(neverStockedHere),
+      notRemoved,
     ];
     if (opts?.locationId)
       where.push(eq(inventoryItems.locationId, opts.locationId));
@@ -411,6 +415,7 @@ export class InventoryReportService {
       eq(inventoryItems.companyId, companyId),
       sql`${inventoryItems.available} <= ${inventoryItems.safetyStock}`,
       not(neverStockedHere),
+      notRemoved,
     ];
     if (opts?.storeId) where.push(eq(inventoryItems.storeId, opts.storeId));
 
@@ -1284,7 +1289,7 @@ export class InventoryReportService {
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - days);
 
-    const where: any[] = [eq(inventoryItems.companyId, companyId)];
+    const where: any[] = [eq(inventoryItems.companyId, companyId), notRemoved];
     if (opts?.storeId) where.push(eq(inventoryItems.storeId, opts.storeId));
 
     // Get all items with stock > 0

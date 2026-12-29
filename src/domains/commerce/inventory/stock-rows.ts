@@ -102,3 +102,14 @@ export const neverStockedHere = sql<boolean>`(
       AND ${inventoryMovements.deltaAvailable} <> 0
   )
 )`;
+
+/**
+ * Leaves out deleted variants and the variants of deleted products.
+ * Deleting only marks them, so their stock rows stay for the records;
+ * anything listing what a store holds now needs this. For queries that
+ * join product_variants and products.
+ */
+export const notRemoved = and(
+  isNull(productVariants.deletedAt),
+  isNull(products.deletedAt),
+)!;

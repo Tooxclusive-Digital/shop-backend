@@ -1,6 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq, gte, inArray, lte, not, sql } from 'drizzle-orm';
-import { neverStockedHere } from 'src/domains/commerce/inventory/stock-rows';
+import {
+  neverStockedHere,
+  notRemoved,
+} from 'src/domains/commerce/inventory/stock-rows';
 import { ADJUSTMENT_REASONS } from 'src/domains/commerce/inventory/adjustment-reasons';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -107,6 +110,7 @@ export class OperationsReportService {
     const clauses = [
       eq(inventoryItems.companyId, q.companyId),
       not(neverStockedHere),
+      notRemoved,
     ];
     if (q.storeId) clauses.push(eq(inventoryItems.storeId, q.storeId));
     if (q.locationId) clauses.push(eq(inventoryItems.locationId, q.locationId));
@@ -205,6 +209,7 @@ export class OperationsReportService {
       eq(inventoryItems.companyId, q.companyId),
       sql`${inventoryItems.available} <= ${inventoryItems.safetyStock}`,
       not(neverStockedHere),
+      notRemoved,
     ];
     if (q.storeId) clauses.push(eq(inventoryItems.storeId, q.storeId));
     if (q.locationId) clauses.push(eq(inventoryItems.locationId, q.locationId));
@@ -623,6 +628,7 @@ export class OperationsReportService {
       sql`not exists (select 1 from ${inventoryMovements} m
         where m.product_variant_id = ${inventoryItems.productVariantId}
           and m.created_at >= ${since})`,
+      notRemoved,
     ];
     if (q.storeId) clauses.push(eq(inventoryItems.storeId, q.storeId));
 

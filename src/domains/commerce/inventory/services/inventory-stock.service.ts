@@ -35,7 +35,7 @@ import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { InventoryLocationsService } from './inventory-locations.service';
 import { InventoryLedgerService } from './inventory-ledger.service';
-import { neverStockedHere } from '../stock-rows';
+import { neverStockedHere, notRemoved } from '../stock-rows';
 import {
   adjustmentNote,
   adjustmentReasonProblem,
@@ -599,6 +599,7 @@ export class InventoryStockService {
 
             // ✅ enforce store scope if column exists
             eq(inventoryItems.storeId, storeId),
+            notRemoved,
             // optional filters:
             ...(status ? [eq(products.status, status)] : []),
             ...(lowStockOnly
@@ -721,6 +722,7 @@ export class InventoryStockService {
           eq(inventoryItems.companyId, companyId),
           eq(inventoryItems.storeId, storeId),
           inArray(inventoryItems.productVariantId, variantIds),
+          notRemoved,
         ),
       )
       .groupBy(

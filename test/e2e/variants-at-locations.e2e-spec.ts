@@ -594,6 +594,74 @@ describe('variants at every location', () => {
     });
   });
 
+  describe('removed variants and products', () => {
+    let goneVariant: string;
+    let goneProductVariant: string;
+
+    beforeEach(async () => {
+      goneVariant = await addVariant(product, 'Red', {
+        active: false,
+        deleted: true,
+      });
+      // Deleting a product leaves its variants unmarked.
+      const gone = await addProduct('Old Towel', { deleted: true });
+      goneProductVariant = await addVariant(gone, 'Default');
+
+      await setRow(warehouse, black, 4);
+      await setRow(warehouse, goneVariant, 6);
+      await setRow(warehouse, goneProductVariant, 8);
+    });
+
+    const query = () => ({ companyId, storeId, timezone: 'Africa/Lagos' });
+    const skus = (rows: any[]) => rows.map((r) => r.sku);
+
+    it('leave the inventory list, and their stock rows stay', async () => {
+      expect([...(await overview(warehouse)).keys()]).toEqual([black]);
+      expect(await variantsAt(warehouse)).toEqual(
+        [black, goneVariant, goneProductVariant].sort(),
+      );
+    });
+
+    it('leave low stock', async () => {
+      for (const id of [black, goneVariant, goneProductVariant]) {
+        await setRow(warehouse, id, 0);
+        await addMovement(warehouse, id, -1);
+      }
+
+      const low = await stock.getLowStockItems(companyId, storeId, warehouse);
+      expect(low.map((r) => r.variantId)).toEqual([black]);
+
+      const across = await stock.getLowStockAcrossStore(companyId, storeId, [
+        goneVariant,
+        goneProductVariant,
+        black,
+      ]);
+      expect(across.map((r) => r.variantId)).toEqual([black]);
+
+      expect(skus((await operations.lowStockData(query())).rows)).toEqual([
+        sku(black),
+      ]);
+      const file: any = await exports.exportLowStock(companyId, { storeId });
+      expect(skus(file)).toEqual([sku(black)]);
+    });
+
+    it('leave the stock snapshot and dead stock', async () => {
+      expect(skus((await operations.stockSnapshotData(query())).rows)).toEqual([
+        sku(black),
+      ]);
+      expect(skus((await operations.deadStockData(query())).rows)).toEqual([
+        sku(black),
+      ]);
+
+      const snapshot: any = await exports.exportStockSnapshot(companyId, {
+        storeId,
+      });
+      expect(skus(snapshot)).toEqual([sku(black)]);
+      const dead: any = await exports.exportDeadStock(companyId, { storeId });
+      expect(skus(dead)).toEqual([sku(black)]);
+    });
+  });
+
   describe('top sellers across the store', () => {
     beforeEach(async () => {
       await trackVariantsAtLocations(db, { companyId, storeId });

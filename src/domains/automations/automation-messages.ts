@@ -1,3 +1,5 @@
+import { DEFAULT_QUOTE_MESSAGE } from './automation-rules';
+
 /**
  * The words an automation sends or offers when AI hasn't written them,
  * and every word of an email that goes out by itself: those are always
@@ -27,18 +29,23 @@ const BLANK = /\[([a-z ]+)\]/gi;
 /**
  * Fills the blanks. A sentence whose blank has nothing to go in it is
  * left out ("The price holds until [date]." for a quote with no end
- * date), except the greeting, which only loses the name.
+ * date), except the greeting, which only loses the name, and the items,
+ * which only lose "for [items]".
  */
 export function fillMessage(template: string, blanks: MessageBlanks): string {
   const value = (name: string) =>
     blanks[name.toLowerCase() as keyof MessageBlanks]?.trim() || null;
-  const greeted = value('first name')
-    ? template
-    : template.replace(/\s*\[first name\]/gi, '');
-  return greeted
+  let words = template;
+  if (!value('first name')) {
+    words = words.replace(/\s*\[first name\]/gi, '');
+  }
+  if (!value('items')) {
+    words = words.replace(/(\s+(about|for|of))?\s*\[items\]/gi, '');
+  }
+  return words
     .split('\n')
     .map((line) =>
-      (line.match(/[^.!?]+[.!?]*\s*|[.!?]+\s*/g) ?? [])
+      ((line.match(/[^.!?]+[.!?]*\s*|[.!?]+\s*/g) ?? []) as string[])
         .filter((sentence) =>
           [...sentence.matchAll(BLANK)].every((m) => value(m[1])),
         )
@@ -53,13 +60,17 @@ export function fillMessage(template: string, blanks: MessageBlanks): string {
 const HELLO = 'Hi [first name], it’s [sender] from [store].';
 
 export const TEMPLATES: Record<
-  Exclude<MessageKind, 'quote' | 'stock'>,
+  Exclude<MessageKind, 'stock'>,
   Record<'whatsapp' | 'email', string>
 > = {
+  quote: {
+    whatsapp: `${HELLO} Did you get a chance to look at the quote for [items]? The price holds until [date]. Happy to change anything.`,
+    email: DEFAULT_QUOTE_MESSAGE,
+  },
   reply: {
-    whatsapp: `${HELLO} Thank you for asking about [items]. What would you like to know, and where should we deliver?`,
+    whatsapp: `${HELLO} Thank you for your enquiry about [items]. What would you like to know, and where should we deliver?`,
     email:
-      'Hello [first name], thank you for asking about [items]. We’re working on your price and will send it to you shortly. Reply to this email if there’s anything we should know.',
+      'Hello [first name], thank you for your enquiry about [items]. We’re working on your price and will send it to you shortly. Reply to this email if there’s anything we should know.',
   },
   invoice: {
     whatsapp: `${HELLO} A quick reminder that [amount] was due on [date] for invoice [number]. If you’ve already paid, please ignore this.`,
@@ -77,6 +88,70 @@ export const TEMPLATES: Record<
       'Hello [first name], it’s been a while since you bought [items] from us. Is everything still as it should be? If you need anything else, reply to this email.',
   },
 };
+
+/** The subject line of each email. */
+export function subjectFor(
+  kind: Exclude<MessageKind, 'stock'>,
+  store: string,
+  number?: string | null,
+): string {
+  switch (kind) {
+    case 'reply':
+      return `Your enquiry to ${store}`;
+    case 'quote':
+      return `Your quote from ${store}`;
+    case 'invoice':
+      return number
+        ? `Invoice ${number} from ${store}`
+        : `Your invoice from ${store}`;
+    case 'thanks':
+      return `Thank you from ${store}`;
+    case 'check':
+      return `Is everything still as it should be?`;
+  }
+}
+
+/** Why they're getting it, for the foot of the email. */
+export function becauseFor(
+  kind: Exclude<MessageKind, 'stock'>,
+  store: string,
+): string {
+  switch (kind) {
+    case 'reply':
+      return `you asked ${store} for a price`;
+    case 'quote':
+      return `${store} sent you a quote`;
+    case 'invoice':
+      return `${store} sent you an invoice`;
+    default:
+      return `you bought from ${store}`;
+  }
+}
+
+export function money(minor: number, currency: string): string {
+  return new Intl.NumberFormat('en-NG', {
+    style: 'currency',
+    currency,
+    currencyDisplay: 'narrowSymbol',
+    minimumFractionDigits: minor % 100 ? 2 : 0,
+    maximumFractionDigits: 2,
+  }).format(minor / 100);
+}
+
+/** "10 January", in Lagos; with the year when it isn't this one. */
+export function longDay(at: Date, now: Date = new Date()): string {
+  const year = (d: Date) =>
+    d.toLocaleDateString('en-GB', {
+      year: 'numeric',
+      timeZone: 'Africa/Lagos',
+    });
+  return at.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    ...(year(at) !== year(now) ? { year: 'numeric' } : {}),
+    timeZone: 'Africa/Lagos',
+  });
+}
 
 /** The order to a supplier: what's running out, and how many to buy. */
 export function supplierMessage(

@@ -60,6 +60,7 @@ export const CONTACT_TYPES = [
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A thank-you or an invoice reminder this late isn't sent at all. */
 const LATE_DAYS = { after: 14, invoice: 30, reply: 30 };
+const REPLY_AUTO_DAYS = 7;
 const TOP_SELLERS = 20;
 const STOCK_WINDOW_DAYS = 30;
 /** Fewer sales than this in a month says nothing about how fast it sells. */
@@ -200,14 +201,18 @@ export class AutomationQueueService {
         d.created_at AS since, d.owner_user_id AS owner_id,
         ${ownerName} AS owner_name, c.display_name AS name, c.first_name,
         c.type::text AS customer_type, c.billing_email AS email,
-        c.email_bounced, c.phone, q.customer_note AS note,
+        c.email_bounced, c.phone, q.customer_note AS note, q.items,
         ${failedBefore('reply', sql`d.id`, sql`'first'`)} AS failed
       FROM deals d
       JOIN pipeline_stages st ON st.id = d.stage_id
       JOIN customers c ON c.id = d.customer_id
       LEFT JOIN users u ON u.id = d.owner_user_id
       LEFT JOIN LATERAL (
-        SELECT qr.customer_note, qr.sent_at FROM quote_requests qr
+        SELECT qr.customer_note, qr.sent_at,
+          (SELECT array_agg(i.name_snapshot ORDER BY i.position)
+            FROM quote_request_items i
+            WHERE i.quote_request_id = qr.id AND i.deleted_at IS NULL) AS items
+        FROM quote_requests qr
         WHERE qr.deal_id = d.id AND qr.deleted_at IS NULL
         ORDER BY qr.created_at DESC LIMIT 1
       ) q ON true
@@ -231,7 +236,7 @@ export class AutomationQueueService {
         dedupeKey: `reply:${r.id}:first`,
         item: r.title,
         amountMinor: Number(r.value_minor) || null,
-        data: { note: r.note ?? null },
+        data: { note: r.note ?? null, items: itemsPhrase(r.items ?? []) },
       }),
     );
   }
@@ -323,6 +328,7 @@ export class AutomationQueueService {
         failed: r.first_status === 'failed' || r.second_status === 'failed',
         data: {
           number: r.quote_number,
+          items: itemsPhrase(r.items ?? []),
           sentAt: new Date(r.sent).toISOString(),
           contactAt: r.contact ? new Date(r.contact).toISOString() : null,
           expiresAt: r.expires_at ? new Date(r.expires_at).toISOString() : null,
@@ -396,7 +402,7 @@ export class AutomationQueueService {
         SELECT d.id, d.id AS deal_id, d.title, d.value_minor, d.currency,
           d.owner_user_id AS owner_id, ${ownerName} AS owner_name,
           c.display_name AS name, c.first_name, c.type::text AS customer_type,
-          c.billing_email AS email, c.email_bounced, c.phone,
+          c.billing_email AS email, c.email_bounced, c.phone, o.items,
           CASE WHEN o.id IS NULL THEN d.won_at
             WHEN o.status = 'fulfilled' THEN coalesce(o.delivered_at, o.fulfilled_at)
           END AS since
@@ -405,7 +411,9 @@ export class AutomationQueueService {
         JOIN customers c ON c.id = d.customer_id
         LEFT JOIN users u ON u.id = d.owner_user_id
         LEFT JOIN LATERAL (
-          SELECT ord.id, ord.status, ord.fulfilled_at, od.delivered_at
+          SELECT ord.id, ord.status, ord.fulfilled_at, od.delivered_at,
+            (SELECT array_agg(oi.name ORDER BY oi.created_at)
+              FROM order_items oi WHERE oi.order_id = ord.id) AS items
           FROM quote_requests q
           JOIN orders ord ON ord.id = q.converted_order_id
           LEFT JOIN order_deliveries od ON od.order_id = ord.id
@@ -429,6 +437,9 @@ export class AutomationQueueService {
         dedupeKey: `after:${r.id}:${r.step}`,
         item: r.title,
         amountMinor: Number(r.value_minor) || null,
+        // What they bought, off the order: a deal's title is the team's
+        // own words, and never goes in a message.
+        data: { items: itemsPhrase(r.items ?? []) },
       }),
     );
   }
@@ -604,10 +615,20 @@ export function channelFor(
  * person: everything on 'ask', and on 'auto' whoever has no email
  * address, or whose email didn't go.
  */
-export function goesByItself(item: QueueItem, setting: RuleSetting): boolean {
+export function goesByItself(
+  item: QueueItem,
+  setting: RuleSetting,
+  now: Date = new Date(),
+): boolean {
   if (setting.mode !== 'auto') return false;
   if (item.rule === 'quiet') return true;
-  if (item.rule === 'reply' && setting.config.by !== 'email') return false;
+  if (item.rule === 'reply') {
+    if (setting.config.by !== 'email') return false;
+    // A first reply weeks late needs a person's apology, not a template.
+    if (now.getTime() - item.since.getTime() > REPLY_AUTO_DAYS * DAY_MS) {
+      return false;
+    }
+  }
   return !!item.email && !item.failed;
 }
 

@@ -13,6 +13,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from 'src/infrastructure/drizzle/schema';
 import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
+import { AutomationSettingsService } from 'src/domains/automations/automation-settings.service';
 import { DealAccessService } from 'src/domains/pipeline/deal-access.service';
 import { PipelineService } from 'src/domains/pipeline/pipeline.service';
 import { DealsService } from 'src/domains/pipeline/deals.service';
@@ -140,11 +141,16 @@ describe('deals connected to sales', () => {
       notifier,
     );
     moves = new DealMovesService(db, access, audit);
-    triggers = new DealTriggers(db, moves, {
-      isPluginEnabled: jest.fn(
-        async (id: string) => pluginOn && id === companyId,
-      ),
-    } as any);
+    triggers = new DealTriggers(
+      db,
+      moves,
+      {
+        isPluginEnabled: jest.fn(
+          async (id: string) => pluginOn && id === companyId,
+        ),
+      } as any,
+      new AutomationSettingsService(db),
+    );
     dealQuotes = new DealQuotesService(
       db,
       access,

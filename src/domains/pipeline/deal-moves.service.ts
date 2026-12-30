@@ -62,7 +62,8 @@ type MovedBy =
   | { userId: string }
   | {
       userId: null;
-      trigger: PipelineStageTrigger;
+      // 'quiet': closed by the "Close quiet deals" automation.
+      trigger: PipelineStageTrigger | 'quiet';
       /** What it came from, for the timeline: { quoteNumber } and so on. */
       source: Record<string, unknown>;
     };
@@ -85,6 +86,58 @@ export class DealMovesService {
     private readonly access: DealAccessService,
     private readonly auditService: AuditLogService,
   ) {}
+
+  /**
+   * Closes a live deal nobody has touched, for the store's "Close quiet
+   * deals" automation: Lost, no response, with the same undo and history
+   * as a move by hand. False when the pipeline has no lost stage, or the
+   * deal was closed meanwhile.
+   */
+  async closeQuiet(dealId: string, days: number): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const [deal] = (await tx
+        .select()
+        .from(deals)
+        .where(eq(deals.id, dealId))
+        .for('update')
+        .limit(1)
+        .execute()) as DealRow[];
+      if (!deal || deal.archivedAt) return false;
+      const current = await this.stageById(tx, deal.stageId);
+      if (!current || !needsFollowUp(current.type)) return false;
+      const target = await this.lostStage(tx, deal.pipelineId);
+      if (!target) return false;
+      await this.applyMove(
+        tx,
+        deal,
+        target,
+        { lostReason: 'no_response' },
+        { userId: null, trigger: 'quiet', source: { days } },
+      );
+      return true;
+    });
+  }
+
+  /** The stage a pipeline's lost deals go to. */
+  async lostStage(
+    tx: TxOrDb,
+    pipelineId: string,
+  ): Promise<StageRow | undefined> {
+    const [stage] = (await (tx ?? this.db)
+      .select()
+      .from(pipelineStages)
+      .where(
+        and(
+          eq(pipelineStages.pipelineId, pipelineId),
+          eq(pipelineStages.type, 'lost'),
+          isNull(pipelineStages.archivedAt),
+        ),
+      )
+      .orderBy(pipelineStages.position)
+      .limit(1)
+      .execute()) as StageRow[];
+    return stage;
+  }
 
   /**
    * The one way a deal changes stage: the board, the deal page and (from

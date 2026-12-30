@@ -4,6 +4,7 @@ import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  deals,
   invoices,
   orders,
   quoteRequests,
@@ -11,6 +12,7 @@ import {
 import type { PipelineStageTrigger } from 'src/infrastructure/drizzle/schema/enum.schema';
 import type { DomainEventPayloads } from 'src/infrastructure/events/domain-events';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
+import { AutomationSettingsService } from 'src/domains/automations/automation-settings.service';
 import { DealMovesService } from './deal-moves.service';
 
 type Linked = { dealId: string; quoteNumber: string | null };
@@ -33,6 +35,7 @@ export class DealTriggers {
     @Inject(DRIZZLE) private readonly db: db,
     private readonly moves: DealMovesService,
     private readonly companySettings: CompanySettingsService,
+    private readonly automations: AutomationSettingsService,
   ) {}
 
   @OnEvent('quote.sent', { async: true })
@@ -135,6 +138,7 @@ export class DealTriggers {
       return;
     }
     for (const l of linked) {
+      if (!(await this.movesDeals(l.dealId))) continue;
       await this.moves.moveByEvent({
         dealId: l.dealId,
         trigger,
@@ -142,6 +146,19 @@ export class DealTriggers {
         source: source(l),
       });
     }
+  }
+
+  /** Whether the deal's store has "Keep deals up to date" on. */
+  private async movesDeals(dealId: string): Promise<boolean> {
+    const [deal] = await this.db
+      .select({ storeId: deals.storeId })
+      .from(deals)
+      .where(eq(deals.id, dealId))
+      .limit(1)
+      .execute();
+    if (!deal) return false;
+    const { mode } = await this.automations.get(deal.storeId, 'deals');
+    return mode !== 'off';
   }
 
   private async forQuote(

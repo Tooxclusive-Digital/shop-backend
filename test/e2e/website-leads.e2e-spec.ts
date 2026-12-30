@@ -10,6 +10,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from 'src/infrastructure/drizzle/schema';
 import { AdminCustomersService } from 'src/domains/customers/admin-customers.service';
+import { AutomationSettingsService } from 'src/domains/automations/automation-settings.service';
 import { DealAccessService } from 'src/domains/pipeline/deal-access.service';
 import { PipelineService } from 'src/domains/pipeline/pipeline.service';
 import { DealsService } from 'src/domains/pipeline/deals.service';
@@ -127,6 +128,7 @@ describe('website leads', () => {
         ),
       } as any,
       cache,
+      new AutomationSettingsService(db),
     );
 
     // General: New (follow up in 1 day), In discussion, Quote sent, ...

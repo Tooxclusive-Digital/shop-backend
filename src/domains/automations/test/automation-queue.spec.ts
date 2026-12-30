@@ -25,6 +25,7 @@ const item = (rule: RuleKey, over: Partial<QueueItem> = {}): QueueItem => ({
   ownerName: null,
   email: 'adaeze@example.com',
   phone: '08030000000',
+  customerId: null,
   failed: false,
   data: {},
   ...over,

@@ -313,6 +313,7 @@ export class AutomationsService {
         since: i.since,
         dealId: i.dealId,
         owner: i.ownerId ? { id: i.ownerId, name: i.ownerName ?? '' } : null,
+        customerId: i.customerId,
         email: i.email,
         phone: i.phone,
         channel: channelFor(i, setting),

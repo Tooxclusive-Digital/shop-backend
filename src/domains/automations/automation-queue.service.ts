@@ -33,6 +33,7 @@ export type QueueItem = {
   dealId: string | null;
   ownerId: string | null;
   ownerName: string | null;
+  customerId: string | null;
   email: string | null;
   phone: string | null;
   /** An earlier email about it didn't go. */
@@ -179,6 +180,7 @@ export class AutomationQueueService {
       ownerId: r.owner_id ?? null,
       ownerName: r.owner_name ?? null,
       email: r.email_bounced ? null : email,
+      customerId: (r.customer_id as string | null) ?? null,
       phone: (r.phone as string | null)?.trim() || null,
       failed: r.failed === true,
       data: {},
@@ -201,7 +203,7 @@ export class AutomationQueueService {
         d.created_at AS since, d.owner_user_id AS owner_id,
         ${ownerName} AS owner_name, c.display_name AS name, c.first_name,
         c.type::text AS customer_type, c.billing_email AS email,
-        c.email_bounced, c.phone, q.customer_note AS note, q.items,
+        c.email_bounced, c.phone, c.id AS customer_id, q.customer_note AS note, q.items,
         ${failedBefore('reply', sql`d.id`, sql`'first'`)} AS failed
       FROM deals d
       JOIN pipeline_stages st ON st.id = d.stage_id
@@ -270,7 +272,7 @@ export class AutomationQueueService {
             coalesce(c.display_name, q.customer_name) AS name,
             c.first_name, c.type::text AS customer_type,
             coalesce(nullif(trim(c.billing_email), ''), q.customer_email) AS email,
-            coalesce(c.email_bounced, false) AS email_bounced, c.phone,
+            coalesce(c.email_bounced, false) AS email_bounced, c.phone, c.id AS customer_id,
             (SELECT array_agg(i.name_snapshot ORDER BY i.position)
               FROM quote_request_items i
               WHERE i.quote_request_id = q.id AND i.deleted_at IS NULL) AS items
@@ -350,7 +352,7 @@ export class AutomationQueueService {
         SELECT d.id, d.id AS deal_id, d.title, d.value_minor, d.currency,
           d.owner_user_id AS owner_id, ${ownerName} AS owner_name,
           c.display_name AS name, c.first_name, c.type::text AS customer_type,
-          c.billing_email AS email, c.email_bounced, c.phone,
+          c.billing_email AS email, c.email_bounced, c.phone, c.id AS customer_id,
           st.name AS stage_name,
           greatest(d.created_at, d.stage_entered_at, (
             SELECT max(greatest(a.occurred_at, a.created_at))
@@ -402,7 +404,7 @@ export class AutomationQueueService {
         SELECT d.id, d.id AS deal_id, d.title, d.value_minor, d.currency,
           d.owner_user_id AS owner_id, ${ownerName} AS owner_name,
           c.display_name AS name, c.first_name, c.type::text AS customer_type,
-          c.billing_email AS email, c.email_bounced, c.phone, o.items,
+          c.billing_email AS email, c.email_bounced, c.phone, c.id AS customer_id, o.items,
           CASE WHEN o.id IS NULL THEN d.won_at
             WHEN o.status = 'fulfilled' THEN coalesce(o.delivered_at, o.fulfilled_at)
           END AS since
@@ -450,7 +452,7 @@ export class AutomationQueueService {
       SELECT i.id, i.number, i.balance_minor, i.currency, i.due_at AS since,
         i.issued_at, c.display_name AS name, c.first_name,
         c.type::text AS customer_type, c.billing_email AS email,
-        c.email_bounced, c.phone,
+        c.email_bounced, c.phone, c.id AS customer_id,
         i.customer_snapshot->>'name' AS snapshot_name,
         ${failedBefore('invoice', sql`i.id`, sql`'first'`)} AS failed
       FROM invoices i
@@ -487,7 +489,7 @@ export class AutomationQueueService {
       SELECT o.id, o.order_number, o.total, o.currency,
         coalesce(o.paid_at, o.created_at) AS since,
         c.display_name AS name, c.first_name, c.type::text AS customer_type,
-        c.billing_email AS email, c.email_bounced, c.phone
+        c.billing_email AS email, c.email_bounced, c.phone, c.id AS customer_id
       FROM orders o
       LEFT JOIN customers c ON c.id = o.customer_id
       WHERE o.store_id = ${storeId} AND o.status = 'paid'

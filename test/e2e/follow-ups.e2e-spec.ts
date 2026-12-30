@@ -347,6 +347,16 @@ describe('follow-ups lists and activity', () => {
       expect(board.summary.overdue + board.summary.dueToday).toBe(shown.length);
     });
 
+    it("puts the next step's words on the card, when it has any", async () => {
+      const board = await deals.board(owner, { storeId });
+      if (!board.isSetUp) throw new Error('No pipeline');
+      const card = (id: string) =>
+        board.stages.flatMap((s) => s.deals).find((d) => d.id === id);
+      expect(card(adaeze)?.nextStep).toBe('Call about the rug');
+      // Its first follow-up has only a date; the one after it has words.
+      expect(card(tunde)?.nextStep).toBeNull();
+    });
+
     it("counts one store's for the badge when the admin is on that store", async () => {
       for (const store of [storeId, otherStoreId]) {
         const page = await followUps.list(owner, { storeId: store });

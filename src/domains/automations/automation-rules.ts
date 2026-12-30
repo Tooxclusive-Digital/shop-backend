@@ -211,10 +211,7 @@ export function settingProblem(
   patch: { mode?: unknown; config?: RuleConfig },
 ): string | null {
   const def = RULES[rule];
-  if (
-    patch.mode !== undefined &&
-    !def.modes.includes(patch.mode as RuleMode)
-  ) {
+  if (patch.mode !== undefined && !def.modes.includes(patch.mode as RuleMode)) {
     return "That isn't something this automation can be set to";
   }
   for (const [key, value] of Object.entries(patch.config ?? {})) {

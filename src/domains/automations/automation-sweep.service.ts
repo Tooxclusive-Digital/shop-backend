@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -253,7 +253,8 @@ export class AutomationSweepService {
       this.settings.all(on.storeId),
     ]);
     const waiting = new Map<string, number>();
-    let quiet = 0;
+    // The ones it has already closed this week count too.
+    let quiet = await this.closedThisWeek(on.storeId, now);
     for (const rule of PEOPLE_RULES) {
       const items = (
         await this.queue.list(
@@ -269,7 +270,7 @@ export class AutomationSweepService {
         )
       ).filter((i) => rule === 'quiet' || waitsForPerson(i, all[rule]));
       if (rule === 'quiet') {
-        quiet = items.length;
+        quiet += items.length;
         if (all.quiet.mode === 'off') continue;
       }
       for (const i of items) {
@@ -295,6 +296,25 @@ export class AutomationSweepService {
         }),
       );
     }
+  }
+
+  private async closedThisWeek(storeId: string, now: Date) {
+    const [row] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(automationActions)
+      .where(
+        and(
+          eq(automationActions.storeId, storeId),
+          eq(automationActions.rule, 'quiet'),
+          eq(automationActions.status, 'done'),
+          gte(
+            automationActions.createdAt,
+            new Date(now.getTime() - 7 * DAY_MS),
+          ),
+        ),
+      )
+      .execute();
+    return Number(row?.count ?? 0);
   }
 
   private async wonThisWeek(storeId: string, now: Date) {

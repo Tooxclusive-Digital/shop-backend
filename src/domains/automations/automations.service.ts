@@ -506,12 +506,24 @@ export class AutomationsService {
         });
       }
       case 'mark_sent': {
-        await this.orders.fulfillOrder(
-          user.companyId,
-          item.subjectId,
-          user,
-          ip ?? '',
-        );
+        try {
+          await this.orders.fulfillOrder(
+            user.companyId,
+            item.subjectId,
+            user,
+            ip ?? '',
+          );
+        } catch (err) {
+          if (
+            err instanceof HttpException &&
+            /insufficient/i.test(err.message)
+          ) {
+            throw new BadRequestException(
+              'There isn’t enough stock where it ships from',
+            );
+          }
+          throw err;
+        }
         return this.sender.claim(item, store, {
           status: 'done',
           userId: user.id,

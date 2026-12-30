@@ -239,3 +239,6 @@ export * from './schema/fx/exchange-rates.schema';
 
 // Follow-ups (sales pipeline)
 export * from './schema/pipeline/pipeline.schema';
+
+// Automations (what each store has SalesCenta do by itself)
+export * from './schema/automations/automations.schema';

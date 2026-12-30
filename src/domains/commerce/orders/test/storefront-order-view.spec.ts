@@ -32,6 +32,7 @@ describe('toStorefrontOrderView', () => {
   const item = {
     id: 'item-1',
     companyId: 'company-1',
+    productId: 'product-1',
     name: 'Cosy Home Slippers',
     sku: '019F7A-VAR-AB4AB9',
     quantity: 2,
@@ -83,6 +84,8 @@ describe('toStorefrontOrderView', () => {
     expect(view.items[0]).not.toHaveProperty('sku');
     expect(view.items[0]).toEqual({
       id: 'item-1',
+      productId: 'product-1',
+      serviceId: null,
       name: 'Cosy Home Slippers',
       variantTitle: 'Size 42',
       quantity: 2,

@@ -55,8 +55,7 @@ export const CATEGORY_META: Record<
   },
   follow_ups: {
     label: 'Follow-ups',
-    description:
-      "When someone gives you a deal or a follow-up, and at 8:00 on days you have follow-ups due or a deal needed soon that isn't confirmed.",
+    description: 'When someone gives you a deal or a follow-up.',
   },
   billing: {
     label: 'Billing',
@@ -77,6 +76,15 @@ export const CATEGORY_META: Record<
 export const NO_PUSH: ReadonlySet<NotificationCategory> = new Set([
   'chats',
   'deliveries',
+]);
+
+/**
+ * Categories that never email: their settings have no Email switch.
+ * Follow-ups reach the bell and the phone only, since the morning summary
+ * was the one email they sent.
+ */
+export const NO_EMAIL: ReadonlySet<NotificationCategory> = new Set([
+  'follow_ups',
 ]);
 
 /**
@@ -125,8 +133,6 @@ const TYPE_CATEGORY: Record<string, NotificationCategory> = {
   delivery_flagged: 'deliveries',
   delivery_cancelled: 'deliveries',
 
-  follow_ups_due: 'follow_ups',
-  deals_needed_soon: 'follow_ups',
   added_to_deal: 'follow_ups',
   follow_up_assigned: 'follow_ups',
 };

@@ -111,6 +111,15 @@ const ownerName = sql<
 >`nullif(trim(concat_ws(' ', ${users.firstName}, ${users.lastName})), '')`;
 
 /** The fields a board card shows. */
+// What the next follow-up says to do, for the card. Null when it was only
+// given a date.
+const nextStep = sql<string | null>`(
+  SELECT nullif(trim(a.body), '') FROM ${dealActivities} AS a
+  WHERE a.deal_id = ${deals.id} AND a.type = 'follow_up'
+    AND a.done_at IS NULL AND a.cancelled_at IS NULL
+  ORDER BY a.due_at LIMIT 1
+)`;
+
 const cardFields = {
   id: deals.id,
   stageId: deals.stageId,
@@ -123,6 +132,7 @@ const cardFields = {
   ownerName: ownerName.as('owner_name'),
   ownerEmail: sql<string | null>`${users.email}`.as('owner_email'),
   nextFollowUpAt: deals.nextFollowUpAt,
+  nextStep: nextStep.as('next_step'),
   neededBy: deals.neededBy,
   stageEnteredAt: deals.stageEnteredAt,
   onHoldReason: deals.onHoldReason,
@@ -446,7 +456,9 @@ export class DealsService {
       const today = lagosToday();
       const start = lagosDayStart(today);
       const end = lagosDayStart(addDays(today, 1));
-      if (query.followUp === 'overdue') {
+      if (query.followUp === 'due') {
+        clauses.push(lt(deals.nextFollowUpAt, end));
+      } else if (query.followUp === 'overdue') {
         clauses.push(lt(deals.nextFollowUpAt, start));
       } else if (query.followUp === 'today') {
         clauses.push(
@@ -681,6 +693,7 @@ export class DealsService {
     ownerName: string | null;
     ownerEmail: string | null;
     nextFollowUpAt: Date | null;
+    nextStep: string | null;
     neededBy: string | null;
     stageEnteredAt: Date;
     onHoldReason: string | null;
@@ -699,6 +712,7 @@ export class DealsService {
         ? { id: d.ownerUserId, name: d.ownerName ?? d.ownerEmail ?? '' }
         : null,
       nextFollowUpAt: d.nextFollowUpAt,
+      nextStep: d.nextStep,
       neededBy: d.neededBy,
       stageEnteredAt: d.stageEnteredAt,
       onHoldReason: d.onHoldReason,

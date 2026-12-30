@@ -333,10 +333,10 @@ export const PLUGIN_REGISTRY: Record<PluginKey, PluginDefinition> = {
     key: 'follow_ups',
     label: 'Follow-ups',
     description:
-      'A sales pipeline for businesses that sell through quotes. Every enquiry becomes a deal on a board, every open deal has a dated next step, and the team gets a reminder each morning of who to follow up. Deals move by themselves when a quote is sent or a deposit is paid, and a website enquiry opens one on its own.',
+      'A sales pipeline for businesses that sell through quotes. Every enquiry becomes a deal on a board, and every open deal has a dated next step, with what is due counted in the sidebar. Deals move by themselves when a quote is sent or a deposit is paid, and a website enquiry opens one on its own.',
     requiresAddon: true,
     default: false,
-    // No guard: turning it off hides the pipeline and stops reminders.
+    // No guard: turning it off hides the pipeline.
     // Deals are kept and come back when it is turned on again, and nothing
     // a customer sees depends on it.
     inUseReason: () => '',

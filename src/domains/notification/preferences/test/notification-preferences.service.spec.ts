@@ -75,6 +75,11 @@ describe('NotificationPreferencesService', () => {
         email: true,
         push: null,
       });
+      // Follow-ups never email, so there's no Email switch to show.
+      expect(prefs.find((p) => p.category === 'follow_ups')).toMatchObject({
+        email: null,
+        push: true,
+      });
     });
 
     it('leaves out categories the company does not use', async () => {
@@ -124,6 +129,22 @@ describe('NotificationPreferencesService', () => {
           email: false,
           push: false,
         }),
+      );
+    });
+
+    it('saves the phone switch of a category that never emails', async () => {
+      const db = makeDb([[{ allowMarketingEmails: true }], []]);
+      const svc = new NotificationPreferencesService(db as never);
+
+      const result = await svc.setForUser(
+        { id: OWNER_A, companyId: COMPANY_ID },
+        'follow_ups',
+        { push: false },
+      );
+
+      expect(result).toMatchObject({ email: null, push: false });
+      expect(db._values).toHaveBeenCalledWith(
+        expect.objectContaining({ category: 'follow_ups', push: false }),
       );
     });
   });

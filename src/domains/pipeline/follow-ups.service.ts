@@ -47,7 +47,7 @@ const isOpen = and(
 );
 
 /** The Lagos days the lists split on. */
-export function followUpDays(now: Date = new Date()) {
+function followUpDays(now: Date = new Date()) {
   const today = lagosToday(now);
   // Monday starts the week, as it does for Nigerian businesses.
   const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();

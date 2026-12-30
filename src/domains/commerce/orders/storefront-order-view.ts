@@ -29,6 +29,10 @@ export type StorefrontPickupLocation = {
 
 export type StorefrontOrderItem = {
   id: string;
+  /** What was bought, for the merchant's Google Analytics and Meta Pixel. */
+  productId: string | null;
+  /** A booked service, which has no product. */
+  serviceId: string | null;
   name: string;
   variantTitle: string | null;
   quantity: number;
@@ -176,6 +180,8 @@ export function toStorefrontOrderView(input: {
     taxIncluded: isTaxIncluded(order),
     items: input.items.map((it) => ({
       id: it.id,
+      productId: it.productId ?? null,
+      serviceId: it.serviceId ?? null,
       name: it.name ?? 'Item',
       variantTitle: text(it.metadata?.variantTitle),
       quantity: Number(it.quantity ?? 0),

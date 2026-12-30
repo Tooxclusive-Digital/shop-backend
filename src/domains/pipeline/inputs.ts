@@ -47,7 +47,8 @@ export interface UpdateStageInput {
 }
 
 export type BoardSort = 'next_follow_up' | 'value' | 'newest' | 'needed_by';
-export type FollowUpFilter = 'overdue' | 'today' | 'upcoming';
+/** 'due' is overdue and today together: what needs attention. */
+export type FollowUpFilter = 'due' | 'overdue' | 'today' | 'upcoming';
 
 export interface BoardQueryInput {
   storeId: string;

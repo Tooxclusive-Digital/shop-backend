@@ -39,7 +39,6 @@ import { BookingEmailVerificationNotificationService } from './email/services/bo
 import { CreditNotificationService } from './email/services/credit-notification.service';
 import { OnboardingDripService } from './email/services/onboarding-drip.service';
 import { NewSignupAdminNotificationService } from './email/services/new-signup.service';
-import { FollowUpsDigestEmailService } from './email/services/follow-ups-digest.service';
 
 import { NotificationsService } from './in-app/notifications.service';
 import { ChatWaitingEmailService } from './email/services/chat-waiting.service';
@@ -85,7 +84,6 @@ const emailServices = [
   CreditNotificationService,
   OnboardingDripService,
   NewSignupAdminNotificationService,
-  FollowUpsDigestEmailService,
   ChatWaitingEmailService,
   AssistantReviewEmailService,
   DeliveryEmailsService,

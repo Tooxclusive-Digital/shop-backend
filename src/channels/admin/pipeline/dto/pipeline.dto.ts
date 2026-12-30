@@ -240,8 +240,8 @@ class DealFiltersDto {
   source?: DealSource;
 
   @IsOptional()
-  @IsIn(['overdue', 'today', 'upcoming'])
-  followUp?: 'overdue' | 'today' | 'upcoming';
+  @IsIn(['due', 'overdue', 'today', 'upcoming'])
+  followUp?: 'due' | 'overdue' | 'today' | 'upcoming';
 
   @IsOptional()
   @IsString()

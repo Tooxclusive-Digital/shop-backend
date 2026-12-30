@@ -10,7 +10,6 @@ import { DealActivitiesService } from './deal-activities.service';
 import { DealProductsService } from './deal-products.service';
 import { DealBulkService } from './deal-bulk.service';
 import { FollowUpsService } from './follow-ups.service';
-import { FollowUpRemindersService } from './follow-up-reminders.service';
 import { DealNotifier } from './deal-notifier.service';
 import { DealPeopleService } from './deal-people.service';
 import { DealQuotesService } from './deal-quotes.service';
@@ -30,7 +29,6 @@ import { WebsiteLeads } from './website-leads.listener';
     DealProductsService,
     DealBulkService,
     FollowUpsService,
-    FollowUpRemindersService,
     DealNotifier,
     DealPeopleService,
     DealQuotesService,
@@ -47,7 +45,6 @@ import { WebsiteLeads } from './website-leads.listener';
     DealProductsService,
     DealBulkService,
     FollowUpsService,
-    FollowUpRemindersService,
     DealNotifier,
     DealPeopleService,
     DealQuotesService,

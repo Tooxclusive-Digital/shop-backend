@@ -1,11 +1,9 @@
 /**
- * Follow-ups lists and the 8:00 summary, against a real database.
+ * Follow-ups lists and the team's activity, against a real database.
  *
- * The lists rank and count with SQL a mock can't check (the tab windows,
- * whose a follow-up is, the "last one" test), and the summary decides who
- * hears about what from roles, store access and stage settings. Push, the
- * email transport, the cache and live delivery are stubbed; notifications
- * and preferences are real rows.
+ * The lists rank and count with SQL a mock can't check: the tab windows,
+ * whose a follow-up is, the "last one" test, and what needs attention on
+ * the board.
  */
 import { ForbiddenException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
@@ -19,9 +17,6 @@ import { DealsService } from 'src/domains/pipeline/deals.service';
 import { DealMovesService } from 'src/domains/pipeline/deal-moves.service';
 import { DealProductsService } from 'src/domains/pipeline/deal-products.service';
 import { FollowUpsService } from 'src/domains/pipeline/follow-ups.service';
-import { FollowUpRemindersService } from 'src/domains/pipeline/follow-up-reminders.service';
-import { NotificationsService } from 'src/domains/notification/in-app/notifications.service';
-import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import {
   addDays,
   lagosDayStart,
@@ -39,20 +34,12 @@ const MANAGER_PERMS = [
 ];
 const SALES_PERMS = ['deals.read', 'deals.create', 'deals.update'];
 
-describe('follow-ups lists and reminders', () => {
+describe('follow-ups lists and activity', () => {
   let pool: Pool;
   let pipeline: PipelineService;
   let deals: DealsService;
   let moves: DealMovesService;
   let followUps: FollowUpsService;
-  let reminders: FollowUpRemindersService;
-  let preferences: NotificationPreferencesService;
-  const push = { send: jest.fn(async () => undefined) };
-  const digest = {
-    dealUrl: (id: string) => `https://app.test/sales/pipeline/${id}`,
-    send: jest.fn(async () => undefined),
-  };
-  let pluginOn = true;
 
   const companyId = randomUUID();
   const storeId = randomUUID();
@@ -82,32 +69,12 @@ describe('follow-ups lists and reminders', () => {
       [companyId, name],
     );
 
-    // The summary reads roles from the database, so these are real.
     const managerRole = randomUUID();
     const salesRole = randomUUID();
     await pool.query(
       `INSERT INTO company_roles (id, company_id, name, is_system)
        VALUES ($1, $3, 'owner', true), ($2, $3, 'sales', true)`,
       [managerRole, salesRole, companyId],
-    );
-    for (const key of ['deals.read', 'deals.read_all']) {
-      await pool.query(
-        `INSERT INTO permissions (id, key) VALUES ($1, $2)
-         ON CONFLICT (key) DO NOTHING`,
-        [randomUUID(), key],
-      );
-    }
-    await pool.query(
-      `INSERT INTO company_role_permissions (id, company_role_id, permission_id)
-       SELECT gen_random_uuid(), r, p.id
-       FROM unnest($1::uuid[]) AS r, permissions p WHERE p.key = 'deals.read'`,
-      [[managerRole, salesRole]],
-    );
-    await pool.query(
-      `INSERT INTO company_role_permissions (id, company_role_id, permission_id)
-       SELECT gen_random_uuid(), $1, p.id FROM permissions p
-       WHERE p.key = 'deals.read_all'`,
-      [managerRole],
     );
 
     const userRows: [string, string, string][] = [
@@ -170,27 +137,6 @@ describe('follow-ups lists and reminders', () => {
     );
     moves = new DealMovesService(db, access, audit);
     followUps = new FollowUpsService(db, access);
-    preferences = new NotificationPreferencesService(db);
-    const notifications = new NotificationsService(
-      db,
-      cache,
-      push as any,
-      { emit: jest.fn(async () => undefined) } as any,
-    );
-    // Only this company has the plugin, so other tenants' deals in the
-    // test database never reach the summary.
-    const companySettings = {
-      isPluginEnabled: jest.fn(
-        async (id: string) => pluginOn && id === companyId,
-      ),
-    } as any;
-    reminders = new FollowUpRemindersService(
-      db,
-      companySettings,
-      notifications,
-      preferences,
-      digest as any,
-    );
 
     const p = await pipeline.setupFromTemplate(
       owner,
@@ -389,6 +335,18 @@ describe('follow-ups lists and reminders', () => {
       expect((await followUps.dueCount(owner)).due).toBeGreaterThan(0);
     });
 
+    it('narrows the board to what needs attention: overdue and due today', async () => {
+      const due = await followUps.list(owner, { storeId });
+      const board = await deals.board(owner, { storeId, followUp: 'due' });
+      if (!board.isSetUp) throw new Error('No pipeline');
+      const shown = board.stages.flatMap((s) => s.deals.map((d) => d.id));
+      expect(shown.length).toBeGreaterThan(0);
+      expect(shown.sort()).toEqual(
+        [...new Set(due.followUps.map((f) => f.dealId))].sort(),
+      );
+      expect(board.summary.overdue + board.summary.dueToday).toBe(shown.length);
+    });
+
     it("counts one store's for the badge when the admin is on that store", async () => {
       for (const store of [storeId, otherStoreId]) {
         const page = await followUps.list(owner, { storeId: store });
@@ -403,153 +361,6 @@ describe('follow-ups lists and reminders', () => {
       await expect(
         followUps.dueCount(repB, { storeId: otherStoreId }),
       ).rejects.toThrow();
-    });
-  });
-
-  describe('the 8:00 summary', () => {
-    let banjo: string;
-
-    beforeAll(async () => {
-      // Wanted in three days and still at Consultation: worth a warning.
-      banjo = (
-        await newDeal(repA, 'Banjo Design Studio', {
-          title: 'Show flat styling',
-          stageId: stageIds.Consultation,
-          neededBy: addDays(today, 3),
-          nextFollowUpOn: addDays(today, 1),
-        })
-      ).deal.id;
-      // Confirmed already, so no warning, though it's just as close.
-      await newDeal(repA, 'Cedar Court Hotel', {
-        stageId: stageIds.Confirmed,
-        neededBy: addDays(today, 2),
-        nextFollowUpOn: addDays(today, 2),
-      });
-      // Too far off to warn about.
-      await newDeal(repA, 'Lekki Gardens', {
-        neededBy: addDays(today, 20),
-        nextFollowUpOn: addDays(today, 1),
-      });
-      push.send.mockClear();
-      digest.send.mockClear();
-    });
-
-    const notificationsFor = async (userId: string) =>
-      (
-        await pool.query(
-          `SELECT type, title, body, data, channel FROM notifications
-           WHERE user_id = $1 ORDER BY type`,
-          [userId],
-        )
-      ).rows;
-
-    it('does nothing for a company without the plugin', async () => {
-      pluginOn = false;
-      const r = await reminders.sendAll(new Date());
-      pluginOn = true;
-      expect(r.people).toBe(0);
-      expect(digest.send).not.toHaveBeenCalled();
-    });
-
-    it('tells each person what they have, once', async () => {
-      // Kunle has turned the email off.
-      await preferences.setForUser({ id: ids.repB, companyId }, 'follow_ups', {
-        email: false,
-      });
-
-      const r = await reminders.sendAll(new Date());
-      expect(r).toEqual({ people: 2, pushes: 3, emails: 1, skipped: 0 });
-
-      const funmi = await notificationsFor(ids.repA);
-      expect(funmi.map((n) => n.type)).toEqual([
-        'deals_needed_soon',
-        'follow_ups_due',
-      ]);
-      expect(funmi[1]).toMatchObject({
-        title: 'Follow-ups today',
-        body: '1 overdue and 1 due today. Tunde Bakare has waited longest: 1 day.',
-        channel: 'both',
-      });
-      expect(funmi[0]).toMatchObject({
-        title: 'Needed soon: Banjo Design Studio',
-        data: { dealId: banjo },
-      });
-
-      expect(digest.send).toHaveBeenCalledTimes(1);
-      const email = (digest.send.mock.calls[0] as any[])[0];
-      expect(email).toMatchObject({
-        firstName: 'Funmi',
-        overdueCount: 1,
-        todayCount: 1,
-        storeNames: ['Ivory Lane', 'Ivory Lane Abuja'],
-      });
-      expect(email.overdue[0]).toMatchObject({
-        customerName: 'Tunde Bakare',
-        daysOverdue: 1,
-        stageName: 'Consultation',
-      });
-      expect(email.neededSoon.map((n: any) => n.customerName)).toEqual([
-        'Banjo Design Studio',
-      ]);
-
-      // Kunle gets his in the app and on his phone, not by email.
-      const kunle = await notificationsFor(ids.repB);
-      expect(kunle.map((n) => n.type)).toEqual(['follow_ups_due']);
-      expect(kunle[0].body).toBe('Ngozi Eze is due today.');
-      expect(push.send).toHaveBeenCalledTimes(3);
-
-      const again = await reminders.sendAll(new Date());
-      expect(again).toMatchObject({ pushes: 0, emails: 0, skipped: 2 });
-    });
-
-    it('leaves out someone who no longer works in the store', async () => {
-      await pool.query(`DELETE FROM notifications WHERE company_id = $1`, [
-        companyId,
-      ]);
-      await pool.query(
-        `UPDATE user_store_access SET is_active = false WHERE user_id = $1`,
-        [ids.repB],
-      );
-      const r = await reminders.sendAll(new Date());
-      expect(r.people).toBe(1);
-      expect(await notificationsFor(ids.repB)).toHaveLength(0);
-    });
-
-    it('sends a follow-up nobody owns to the managers', async () => {
-      await pool.query(`DELETE FROM notifications WHERE company_id = $1`, [
-        companyId,
-      ]);
-      // A website lead left with nobody: no owner, follow-up on nobody.
-      const lead = (await newDeal(repA, 'Zainab Bello', { title: 'Lead' })).deal
-        .id;
-      await pool.query(`UPDATE deals SET owner_user_id = NULL WHERE id = $1`, [
-        lead,
-      ]);
-      await pool.query(
-        `UPDATE deal_activities SET assigned_to_user_id = NULL
-         WHERE deal_id = $1 AND type = 'follow_up'`,
-        [lead],
-      );
-      digest.send.mockClear();
-
-      await reminders.sendAll(new Date());
-
-      // Amaka sees every deal in the store: it's in her summary, marked.
-      const amaka = await notificationsFor(ids.owner);
-      const due = amaka.find((n) => n.type === 'follow_ups_due');
-      expect(due.body).toBe('Zainab Bello is due today. No owner yet.');
-      expect(due.data.unowned).toBe(1);
-      const email = (digest.send.mock.calls as any[][])
-        .map((c) => c[0])
-        .find((e) => e.firstName === 'Amaka');
-      expect(
-        email.today.find((r: any) => r.customerName === 'Zainab Bello'),
-      ).toMatchObject({ noOwner: true });
-
-      // Funmi made it but can't see every deal: not hers to hand out.
-      const funmi = await notificationsFor(ids.repA);
-      const funmiDue = funmi.find((n) => n.type === 'follow_ups_due');
-      expect(funmiDue?.data.unowned ?? 0).toBe(0);
     });
   });
 
@@ -571,12 +382,7 @@ describe('follow-ups lists and reminders', () => {
     };
 
     beforeAll(async () => {
-      await pool.query(
-        `UPDATE user_store_access SET is_active = true WHERE user_id = $1`,
-        [ids.repB],
-      );
-      // Its follow-up a month out, so the lists and summary above are
-      // untouched.
+      // Its follow-up a month out, so the lists above are untouched.
       deal = (
         await newDeal(repB, 'Activity Bisi', {
           nextFollowUpOn: addDays(today, 30),

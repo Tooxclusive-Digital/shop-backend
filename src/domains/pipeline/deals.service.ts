@@ -446,7 +446,9 @@ export class DealsService {
       const today = lagosToday();
       const start = lagosDayStart(today);
       const end = lagosDayStart(addDays(today, 1));
-      if (query.followUp === 'overdue') {
+      if (query.followUp === 'due') {
+        clauses.push(lt(deals.nextFollowUpAt, end));
+      } else if (query.followUp === 'overdue') {
         clauses.push(lt(deals.nextFollowUpAt, start));
       } else if (query.followUp === 'today') {
         clauses.push(

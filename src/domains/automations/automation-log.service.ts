@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { SQL, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
+import { addDays, lagosToday } from 'src/domains/pipeline/follow-up-rules';
 import type { RuleKey } from './automation-rules';
 
 export type LogEntry = {
@@ -31,6 +32,25 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const customers = (n: number) => `${n} ${n === 1 ? 'customer' : 'customers'}`;
 const many = (n: number, one: string, more = `${one}s`) =>
   `${n} ${n === 1 ? one : more}`;
+
+/**
+ * How much of each automation's work got done today, and this week from
+ * Monday: what it did by itself, and what people did with what it gave
+ * them.
+ */
+export function doneCounts(
+  log: Pick<LogEntry, 'rule' | 'day' | 'count'>[],
+  now: Date = new Date(),
+): (rule: RuleKey) => { today: number; week: number } {
+  const today = lagosToday(now);
+  const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+  const monday = addDays(today, -((weekday + 6) % 7));
+  const sum = (rule: RuleKey, from: string) =>
+    log
+      .filter((e) => e.rule === rule && e.day >= from)
+      .reduce((n, e) => n + e.count, 0);
+  return (rule) => ({ today: sum(rule, today), week: sum(rule, monday) });
+}
 
 /** One line of the record, in words. */
 export function describe(

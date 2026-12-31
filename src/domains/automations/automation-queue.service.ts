@@ -78,6 +78,9 @@ const at = (d: Date) => sql`${d.toISOString()}::timestamptz`;
 const daysAgo = (now: Date, days: number) =>
   at(new Date(now.getTime() - days * DAY_MS));
 
+/** Who it's for, when the customer's name was never taken. */
+export const NO_NAME = 'Customer';
+
 const ownerName = sql`coalesce(nullif(trim(concat_ws(' ', u.first_name, u.last_name)), ''), u.email)`;
 
 /** The last time anyone was in touch on the deal `d`. */
@@ -167,7 +170,7 @@ export class AutomationQueueService {
     return {
       rule,
       subjectId: r.id,
-      name: r.name?.trim() || 'Customer',
+      name: r.name?.trim() || NO_NAME,
       firstName: firstName(
         { firstName: r.first_name, type: r.customer_type },
         r.name,

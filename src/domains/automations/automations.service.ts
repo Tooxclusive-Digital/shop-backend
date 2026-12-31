@@ -18,12 +18,16 @@ import { DealAccessService } from 'src/domains/pipeline/deal-access.service';
 import { DealMovesService } from 'src/domains/pipeline/deal-moves.service';
 import { DealNotifier } from 'src/domains/pipeline/deal-notifier.service';
 import { DealsService } from 'src/domains/pipeline/deals.service';
-import { lagosToday } from 'src/domains/pipeline/follow-up-rules';
 import { ReviewRequestsService } from 'src/domains/reviews/review-requests.service';
 import { EMAIL_CREDIT_COST } from 'src/domains/subscriptions/credits/inputs/credits.types';
-import { AutomationLogService, LogEntry } from './automation-log.service';
+import {
+  AutomationLogService,
+  LogEntry,
+  doneCounts,
+} from './automation-log.service';
 import {
   AutomationQueueService,
+  NO_NAME,
   QueueItem,
   channelFor,
   goesByItself,
@@ -182,7 +186,7 @@ export class AutomationsService {
       }),
     ]);
 
-    const today = lagosToday(now);
+    const done = doneCounts(log, now);
     const rules = await Promise.all(
       keys.map(async (key) => {
         const setting = all[key];
@@ -201,9 +205,12 @@ export class AutomationsService {
           modes: RULES[key].modes,
           config: setting.config,
           waiting: items.length,
-          doneToday: log
-            .filter((e) => e.rule === key && e.byItself && e.day === today)
-            .reduce((n, e) => n + e.count, 0),
+          // Who it is, when there's only the one, so the card can say.
+          waitingFor:
+            items.length === 1 && items[0].name !== NO_NAME
+              ? items[0].name
+              : null,
+          done: done(key),
           last: last ? { text: last.text, at: last.at } : null,
           // Reviews has to be on before it can ask for one.
           needs: key === 'review' && !reviewOn ? 'reviews_plugin' : null,

@@ -1,5 +1,6 @@
 import { Injectable, Inject, NotFoundException } from '@nestjs/common';
-import { and, eq, isNotNull, or, sql } from 'drizzle-orm';
+import { randomInt } from 'node:crypto';
+import { and, asc, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
@@ -18,6 +19,8 @@ import {
   LabelSheetLayout,
 } from '../input/barcode.type';
 
+const LABEL_BAR_HEIGHT_MM = 11;
+
 @Injectable()
 export class BarcodeService {
   constructor(
@@ -27,8 +30,8 @@ export class BarcodeService {
   ) {}
 
   // ─────────────────────────────────────────────────────────────
-  // 1. Generate barcode value for a variant
-  //    Uses existing barcode → existing SKU → auto-generate
+  // 1. Barcode values
+  //    A variant's own barcode, else a new short number
   // ─────────────────────────────────────────────────────────────
 
   // Usage signal for the admin nav's progressive disclosure — "has this
@@ -48,18 +51,106 @@ export class BarcodeService {
     return Number(count ?? 0);
   }
 
-  private generateBarcodeValue(variant: any): string {
-    if (variant.barcode?.trim()) return variant.barcode.trim();
+  /**
+   * `count` new barcodes no variant of this company uses, as a barcode or
+   * as a SKU (a scan matches either). Eight digits: SKUs are too long to
+   * print on a 40mm label with bars wide enough to scan. Never starting
+   * with 0, which some scanners and spreadsheets drop.
+   */
+  private async unusedBarcodes(
+    companyId: string,
+    count: number,
+  ): Promise<string[]> {
+    const codes = new Set<string>();
 
-    // Always make it unique by appending variant ID suffix
-    const base = variant.sku?.trim()
-      ? variant.sku.trim()
-      : `MC-${variant.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+    while (codes.size < count) {
+      const batch = new Set<string>();
+      while (codes.size + batch.size < count) {
+        const code = String(randomInt(10_000_000, 100_000_000));
+        if (!codes.has(code)) batch.add(code);
+      }
 
-    return base;
+      const tried = [...batch];
+      const taken = await this.db
+        .select({ barcode: productVariants.barcode, sku: productVariants.sku })
+        .from(productVariants)
+        .where(
+          and(
+            eq(productVariants.companyId, companyId),
+            or(
+              inArray(productVariants.barcode, tried),
+              inArray(productVariants.sku, tried),
+            ),
+          ),
+        )
+        .execute();
+      const used = new Set(taken.flatMap((t) => [t.barcode, t.sku]));
+
+      for (const code of tried) if (!used.has(code)) codes.add(code);
+    }
+
+    return [...codes];
   }
+
+  /**
+   * Each variant's barcode, by variant id. One that has a barcode keeps
+   * it, whether we made it or the merchant typed a supplier's; the rest
+   * get a new one, saved before it can be printed.
+   */
+  private async ensureBarcodes(
+    companyId: string,
+    variants: { id: string; barcode: string | null }[],
+  ): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const missing: string[] = [];
+    for (const v of variants) {
+      const existing = v.barcode?.trim();
+      if (existing) out.set(v.id, existing);
+      else missing.push(v.id);
+    }
+    if (!missing.length) return out;
+
+    const codes = await this.unusedBarcodes(companyId, missing.length);
+
+    for (const [i, id] of missing.entries()) {
+      const thisVariant = and(
+        eq(productVariants.companyId, companyId),
+        eq(productVariants.id, id),
+      );
+      const [saved] = await this.db
+        .update(productVariants)
+        .set({ barcode: codes[i], updatedAt: new Date() })
+        .where(
+          and(
+            thisVariant,
+            sql`NULLIF(TRIM(${productVariants.barcode}), '') IS NULL`,
+          ),
+        )
+        .returning({ barcode: productVariants.barcode })
+        .execute();
+      if (saved?.barcode) {
+        out.set(id, saved.barcode);
+        continue;
+      }
+
+      // Another request gave it one in the meantime: that one stands.
+      const [current] = await this.db
+        .select({ barcode: productVariants.barcode })
+        .from(productVariants)
+        .where(thisVariant)
+        .execute();
+      const barcode = current?.barcode?.trim();
+      if (!barcode) throw new NotFoundException('Variant not found');
+      out.set(id, barcode);
+    }
+
+    await this.cache.bumpCompanyVersion(companyId);
+    return out;
+  }
+
   // ─────────────────────────────────────────────────────────────
-  // 2. Render barcode PNG buffer via bwip-js
+  // 2. Render a barcode via bwip-js: a PNG for the admin's product
+  //    page, an SVG for printed labels
   // ─────────────────────────────────────────────────────────────
 
   private async renderBarcodePng(
@@ -69,9 +160,8 @@ export class BarcodeService {
     return bwipjs.toBuffer({
       bcid: format,
       text: value,
-      // Rendered well above the label's 140px CSS display width so the
-      // PDF always downscales (crisp) instead of upscaling a low-res
-      // raster (blurry bars → unscannable on a real camera/scanner).
+      // Rendered well above the size it's shown at, so it's always
+      // scaled down (crisp) and never up (blurry).
       scale: 8,
       height: 12,
       includetext: true,
@@ -79,6 +169,41 @@ export class BarcodeService {
       textsize: 10,
       backgroundcolor: 'ffffff',
     });
+  }
+
+  /**
+   * The barcode drawn into the label itself. Labels used to point at an
+   * uploaded picture each, and a sheet of 1,033 came out with 152 blank
+   * because those downloads failed (2026-12-31).
+   *
+   * The narrowest bar is 3 dots of a 203dpi label printer (0.375mm) where
+   * that fits, else 2. A code too long for either is squeezed into the
+   * width there is, and may not scan.
+   */
+  private renderLabelBarcode(
+    value: string,
+    format: BarcodeFormat,
+    maxWidthMm: number,
+  ): string {
+    const square = format === 'qrcode';
+    const svg = bwipjs.toSVG({
+      bcid: format,
+      text: value,
+      scale: 1,
+      ...(square ? {} : { height: 10 }),
+    });
+    const modules = Number(/viewBox="0 0 ([\d.]+)/.exec(svg)?.[1]);
+
+    const widthMm = square
+      ? LABEL_BAR_HEIGHT_MM
+      : ([0.375, 0.25]
+          .map((bar) => bar * modules)
+          .find((width) => width <= maxWidthMm) ?? maxWidthMm);
+
+    return svg.replace(
+      '<svg ',
+      `<svg class="barcode" preserveAspectRatio="none" style="width:${widthMm.toFixed(3)}mm;height:${LABEL_BAR_HEIGHT_MM}mm" `,
+    );
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -99,7 +224,8 @@ export class BarcodeService {
 
     if (!variant) throw new NotFoundException('Variant not found');
 
-    const barcodeValue = this.generateBarcodeValue(variant);
+    const barcodes = await this.ensureBarcodes(companyId, [variant]);
+    const barcodeValue = barcodes.get(variantId)!;
     const png = await this.renderBarcodePng(barcodeValue, format);
 
     const key = `companies/${companyId}/barcodes/variants/${variantId}/${format}-${barcodeValue}.png`;
@@ -110,12 +236,10 @@ export class BarcodeService {
       contentType: 'image/png',
     });
 
-    // Save barcode value on variant if it didn't have one
-    if (!variant.barcode?.trim()) {
+    if (variant.barcodeImageUrl !== url) {
       await this.db
         .update(productVariants)
         .set({
-          barcode: barcodeValue,
           barcodeImageUrl: url,
           updatedAt: new Date(),
         })
@@ -287,36 +411,35 @@ export class BarcodeService {
           inArray(productVariants.id, variantIds),
         ),
       )
+      // By name, so a shop can find a product's labels in a long print.
+      .orderBy(
+        asc(products.name),
+        asc(productVariants.title),
+        asc(productVariants.id),
+      )
       .execute();
 
     if (!rows.length) throw new NotFoundException('No variants found');
 
-    // Always render fresh at the requested format — a variant's saved
-    // barcodeImageUrl may have been baked at a different format earlier,
-    // and there's no column tracking which format it's actually in.
-    const labels: BarcodeLabelData[] = await Promise.all(
-      rows.map(async (v) => {
-        const barcodeValue = this.generateBarcodeValue(v);
-        const png = await this.renderBarcodePng(barcodeValue, format);
-        const key = `companies/${companyId}/barcodes/variants/${v.id}/${format}-${barcodeValue}.png`;
-        const { url } = await this.aws.uploadPublicObject({
-          key,
-          body: png,
-          contentType: 'image/png',
-        });
+    const barcodes = await this.ensureBarcodes(companyId, rows);
 
-        return {
-          variantId: v.id,
-          productName: v.productName ?? 'Product',
-          variantTitle: v.title ?? null,
-          sku: v.sku ?? null,
-          barcode: barcodeValue,
-          barcodeImageUrl: url,
-          regularPrice: v.regularPrice ?? null,
-          currency: v.currency ?? null,
-        };
-      }),
-    );
+    // The bars plus the blank margin a scanner needs either side of them,
+    // inside a 40mm thermal label or a third of an A4 page.
+    const maxWidthMm = layout === 'thermal_40x30' ? 34 : 50;
+
+    const labels: BarcodeLabelData[] = rows.map((v) => {
+      const barcode = barcodes.get(v.id)!;
+      return {
+        variantId: v.id,
+        productName: v.productName ?? 'Product',
+        variantTitle: v.title ?? null,
+        sku: v.sku ?? null,
+        barcode,
+        barcodeSvg: this.renderLabelBarcode(barcode, format, maxWidthMm),
+        regularPrice: v.regularPrice ?? null,
+        currency: v.currency ?? null,
+      };
+    });
 
     const html =
       layout === 'thermal_40x30'
@@ -348,7 +471,7 @@ export class BarcodeService {
         <div class="label">
           <div class="product-name">${this.escape(l.productName)}</div>
           ${l.variantTitle ? `<div class="variant-title">${this.escape(l.variantTitle)}</div>` : ''}
-          <img class="barcode-img" src="${l.barcodeImageUrl}" alt="${l.barcode}" />
+          ${l.barcodeSvg}
           <div class="barcode-value">${this.escape(l.barcode)}</div>
           ${l.sku ? `<div class="sku">SKU: ${this.escape(l.sku)}</div>` : ''}
           ${l.regularPrice ? `<div class="price">${l.currency ?? ''} ${Number(l.regularPrice).toLocaleString('en-NG', { minimumFractionDigits: 2 })}</div>` : ''}
@@ -402,10 +525,7 @@ export class BarcodeService {
             margin-bottom: 4px;
           }
 
-          .barcode-img {
-            width: 100%;
-            max-width: 140px;
-            height: auto;
+          .barcode {
             display: block;
             margin: 4px auto;
           }
@@ -459,7 +579,7 @@ export class BarcodeService {
         <div class="label">
           <div class="product-name">${this.escape(l.productName)}</div>
           ${l.variantTitle ? `<div class="variant-title">${this.escape(l.variantTitle)}</div>` : ''}
-          <img class="barcode-img" src="${l.barcodeImageUrl}" alt="${l.barcode}" />
+          ${l.barcodeSvg}
           <div class="barcode-value">${this.escape(l.barcode)}</div>
           ${l.regularPrice ? `<div class="price">${l.currency ?? ''} ${Number(l.regularPrice).toLocaleString('en-NG', { minimumFractionDigits: 2 })}</div>` : ''}
         </div>
@@ -517,10 +637,9 @@ export class BarcodeService {
             color: #555;
           }
 
-          .barcode-img {
-            width: 34mm;
-            height: auto;
+          .barcode {
             display: block;
+            flex-shrink: 0;
             margin: 0.5mm 0;
           }
 
@@ -574,22 +693,8 @@ export class BarcodeService {
       const context = await browser.newContext();
       const page = await context.newPage();
 
-      await page.setContent(html, { waitUntil: 'networkidle' });
-
-      // wait for barcode images
-      await page.evaluate(async () => {
-        const imgs = Array.from(document.images);
-        await Promise.all(
-          imgs.map((img) =>
-            img.complete
-              ? Promise.resolve(true)
-              : new Promise((res) => {
-                  img.addEventListener('load', () => res(true));
-                  img.addEventListener('error', () => res(true));
-                }),
-          ),
-        );
-      });
+      // Nothing to download: the barcodes are drawn in the HTML.
+      await page.setContent(html, { waitUntil: 'load' });
 
       // The thermal layout sets its own @page size (40x30mm, one label per
       // page) in the HTML itself — passing a `format`/`width`/`height` here
@@ -679,7 +784,8 @@ export class BarcodeService {
 
   // ─────────────────────────────────────────────────────────────
   // 9. Bulk generate barcodes for ALL variants in a store
-  //    Skips variants that already have a barcode
+  //    Skips variants that already have a barcode, deleted products, and
+  //    bundles (a scan at the till never finds one)
   // ─────────────────────────────────────────────────────────────
 
   async bulkGenerateForStore(
@@ -697,11 +803,21 @@ export class BarcodeService {
         productId: productVariants.productId,
       })
       .from(productVariants)
+      .innerJoin(
+        products,
+        and(
+          eq(products.companyId, productVariants.companyId),
+          eq(products.id, productVariants.productId),
+        ),
+      )
       .where(
         and(
           eq(productVariants.companyId, companyId),
           eq(productVariants.storeId, storeId),
           eq(productVariants.isActive, true),
+          isNull(productVariants.deletedAt),
+          isNull(products.deletedAt),
+          ne(products.productType, 'bundle'),
         ),
       );
 

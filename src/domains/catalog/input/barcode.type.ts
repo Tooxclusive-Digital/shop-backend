@@ -20,7 +20,8 @@ export type BarcodeLabelData = {
   variantTitle: string | null;
   sku: string | null;
   barcode: string;
-  barcodeImageUrl: string;
+  /** The bars, as SVG markup drawn straight into the label. */
+  barcodeSvg: string;
   regularPrice: string | null;
   currency: string | null;
 };

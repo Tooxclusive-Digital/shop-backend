@@ -76,7 +76,8 @@ export class BarcodeController extends BaseController {
 
   // Generate PDF label sheet for multiple variants
   // POST /api/catalog/barcodes/labels/pdf
-  // Printing labels changes nothing, so it doesn't need products.update.
+  // Printing changes nothing but giving a barcode to a variant that has
+  // none, so it doesn't need products.update.
   @Post('labels/pdf')
   @SetMetadata('permissions', ['products.read'])
   @RequirePlanFeature('barcodes')

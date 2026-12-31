@@ -46,6 +46,7 @@ import { StoreVariantQueryInput } from '../input/variants/store-variants.type';
 import { CategoriesService } from './categories.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { BarcodeService } from './barcode.service';
+import { barcodeStartsWith } from '../barcode-search';
 import { POSVariant, POSVariantQuery } from '../input/pos-variant.type';
 import { BundleAvailabilityService } from './bundle-availability.service';
 
@@ -333,10 +334,14 @@ export class VariantsService {
       }
 
       if (normalizedSearch) {
-        // sku OR title
+        // sku, title or barcode
         const q = `%${normalizedSearch}%`;
         where.push(
-          or(ilike(productVariants.sku, q), ilike(productVariants.title, q)),
+          or(
+            ilike(productVariants.sku, q),
+            ilike(productVariants.title, q),
+            barcodeStartsWith(normalizedSearch),
+          ),
         );
       }
 
@@ -425,7 +430,8 @@ export class VariantsService {
       // summed store-wide, so a distinct key is needed once a caller
       // starts asking for a single location's stock.
       // v4: deleted variants and products left out; v3 rows may hold them.
-      'store-combobox-v4',
+      // v5: search matches the barcode too.
+      'store-combobox-v5',
       'store',
       storeId,
       'location',
@@ -470,6 +476,7 @@ export class VariantsService {
           const q = `%${token}%`;
           return or(
             ilike(productVariants.sku, q),
+            barcodeStartsWith(token),
             ilike(productVariants.title, q),
             ilike(products.name, q),
             sql`concat_ws(' ', ${products.name}, ${productVariants.title}, ${productVariants.sku}) ILIKE ${q}`,

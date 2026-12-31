@@ -42,13 +42,15 @@ import {
   type AdjustmentReason,
 } from '../adjustment-reasons';
 import { stockLinesOf } from 'src/domains/catalog/utils/bundle-selections';
+import { barcodeStartsWith } from 'src/domains/catalog/barcode-search';
 
 /**
  * The fewest rows the inventory list returns. Admin and the app read a
  * location's whole list in one go, and every variant has a row at every
- * location, so a smaller request would quietly drop products.
+ * location, so a smaller request would quietly drop products. Clients ask
+ * for 1,000, and a shop has passed that (1,020 variants, 2026-12-31).
  */
-export const MIN_OVERVIEW_ROWS = 1000;
+export const MIN_OVERVIEW_ROWS = 5000;
 
 type SetInventoryOptions = {
   tx?: db;
@@ -520,30 +522,6 @@ export class InventoryStockService {
         return [];
       }
 
-      const whereClauses: any[] = [
-        eq(productVariants.companyId, companyId),
-        eq(products.storeId, storeId), // ✅ product scope
-        eq(inventoryLocations.id, locationId), // single chosen location
-        eq(inventoryLocations.storeId, storeId), // ✅ location scope
-      ];
-
-      if (status) whereClauses.push(eq(products.status, status));
-
-      if (search && search.trim()) {
-        const q = `%${search.trim()}%`;
-        whereClauses.push(
-          or(
-            ilike(products.name, q),
-            ilike(productVariants.title, q),
-            ilike(productVariants.sku, q),
-            // Barcode was selected in the result but never searched, so
-            // the mobile stock-adjust scanner could not find a variant
-            // by the code it had just scanned.
-            ilike(productVariants.barcode, q),
-          ),
-        );
-      }
-
       const rows = await this.db
         .select({
           locationId: inventoryLocations.id,
@@ -614,6 +592,7 @@ export class InventoryStockService {
                     ilike(products.name, `%${search.trim()}%`),
                     ilike(productVariants.title, `%${search.trim()}%`),
                     ilike(productVariants.sku, `%${search.trim()}%`),
+                    barcodeStartsWith(search.trim()),
                   ),
                 ]
               : []),

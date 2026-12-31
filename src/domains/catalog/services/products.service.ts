@@ -63,6 +63,7 @@ import { BarcodeService } from './barcode.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
 import { BundleAvailabilityService } from './bundle-availability.service';
 import { shopperSearchSql } from './shopper-search-sql';
+import { staffProductSearch } from '../barcode-search';
 import { InventoryAvailabilityService } from 'src/domains/commerce/inventory/services/inventory-availability.service';
 import { trackVariantsAtLocations } from 'src/domains/commerce/inventory/stock-rows';
 import {
@@ -817,7 +818,7 @@ export class ProductsService {
 
     const baseWhere = [eq(products.companyId, companyId)];
     if (storeId) baseWhere.push(eq(products.storeId, storeId));
-    if (search) baseWhere.push(ilike(products.name, `%${search}%`));
+    if (search) baseWhere.push(staffProductSearch(search));
 
     const [nonArchivedRows, [{ count: archivedCount }]] = await Promise.all([
       this.db
@@ -954,7 +955,7 @@ export class ProductsService {
         else if (status !== 'all')
           whereClauses.push(sql`${products.deletedAt} IS NULL`);
 
-        if (search) whereClauses.push(ilike(products.name, `%${search}%`));
+        if (search) whereClauses.push(staffProductSearch(search));
         if (categoryIds) whereClauses.push(inAnyCategory(categoryIds));
 
         // count + items are independent — run in parallel. (The
@@ -1102,14 +1103,14 @@ export class ProductsService {
 
         // A shopper's search reads words, synonyms and more than the
         // name (shopper-search-sql.ts). Admin and POS keep matching the
-        // name as typed, which is what a merchant looking up their own
-        // product expects.
+        // name as typed, or a SKU or barcode, which is what a merchant
+        // looking up their own product expects.
         const shopperSearch =
           search && query.channel === 'storefront'
             ? shopperSearchSql({ companyId, storeId, search })
             : null;
         if (shopperSearch) whereClauses.push(shopperSearch.where);
-        else if (search) whereClauses.push(ilike(products.name, `%${search}%`));
+        else if (search) whereClauses.push(staffProductSearch(search));
         if (query.categoryIds?.length) {
           whereClauses.push(inAnyCategory(query.categoryIds));
         }

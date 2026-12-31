@@ -10,6 +10,7 @@ import {
 } from 'src/infrastructure/drizzle/schema';
 import { and, desc, eq, gte, ilike, inArray, lte, or, sql } from 'drizzle-orm';
 import { ListInventoryMovementsInput } from '../input/list-inventory-movements.type';
+import { barcodeStartsWith } from 'src/domains/catalog/barcode-search';
 
 type Ref =
   | { refType: 'order'; refId: string }
@@ -183,6 +184,7 @@ export class InventoryLedgerService {
             ilike(products.name, `%${q.q}%`),
             ilike(productVariants.title, `%${q.q}%`),
             ilike(productVariants.sku, `%${q.q}%`),
+            barcodeStartsWith(q.q.trim()),
           )
         : undefined,
     );

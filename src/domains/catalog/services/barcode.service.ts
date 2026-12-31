@@ -18,6 +18,7 @@ import {
   BarcodeLabelData,
   LabelSheetLayout,
 } from '../input/barcode.type';
+import { barcodeBeforeSku, scannedVariant } from '../barcode-search';
 
 const LABEL_BAR_HEIGHT_MM = 11;
 
@@ -275,11 +276,9 @@ export class BarcodeService {
       where: and(
         eq(productVariants.companyId, companyId),
         eq(productVariants.storeId, storeId),
-        or(
-          eq(productVariants.barcode, trimmed),
-          eq(productVariants.sku, trimmed),
-        ),
+        scannedVariant(trimmed),
       ),
+      orderBy: barcodeBeforeSku(trimmed),
     });
 
     if (!variant)
@@ -319,11 +318,9 @@ export class BarcodeService {
       where: and(
         eq(productVariants.companyId, companyId),
         eq(productVariants.storeId, storeId),
-        or(
-          eq(productVariants.barcode, trimmed),
-          eq(productVariants.sku, trimmed),
-        ),
+        scannedVariant(trimmed),
       ),
+      orderBy: barcodeBeforeSku(trimmed),
     });
 
     if (!variant)

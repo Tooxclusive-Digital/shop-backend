@@ -13,7 +13,6 @@ import {
   JobKey,
 } from 'src/infrastructure/schedule/job-catalogue';
 import { JobRunsService } from 'src/infrastructure/schedule/job-runs.service';
-import { scheduledJobsEnabled } from 'src/infrastructure/schedule/scheduled-jobs';
 import { HealthReportEmailService } from 'src/domains/notification/email/services/health-report-email.service';
 import type { HealthReportProblem } from 'src/domains/notification/email/templates/health-report.html';
 import { HEALTH_CHECKS, HealthCheck, HealthGroup } from './health-checks';
@@ -48,8 +47,6 @@ export type HealthJobView = {
 };
 
 export type HealthView = {
-  /** False where scheduled jobs are switched off (anywhere but live). */
-  jobsOn: boolean;
   checkedAt: Date | null;
   checks: HealthCheckView[];
   jobs: HealthJobView[];
@@ -146,7 +143,6 @@ export class PlatformHealthService {
     // The oldest, so "checked at" is true of every check on the page.
     const times = checks.flatMap((c) => (c.checkedAt ? [+c.checkedAt] : []));
     return {
-      jobsOn: scheduledJobsEnabled(),
       checkedAt: times.length ? new Date(Math.min(...times)) : null,
       checks,
       jobs,
@@ -352,7 +348,7 @@ export class PlatformHealthService {
     });
   }
 
-  private async ownerEmails(): Promise<string[]> {
+  async ownerEmails(): Promise<string[]> {
     const rows = await this.db
       .select({ email: adminUsers.email })
       .from(adminUsers)

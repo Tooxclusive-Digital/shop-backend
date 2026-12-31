@@ -78,6 +78,13 @@ describe('email templates', () => {
     expect(html).toContain('https://support.salescenta.com/admin/health');
   });
 
+  it('the worker email says when jobs last ran, in Lagos time', () => {
+    const { html, text } = extractPlainText(EMAIL_FIXTURES.workerStopped());
+    expect(html).toContain('The worker has stopped');
+    expect(text).toContain('since 15:23 on 31 December');
+    expect(html).toContain('https://support.salescenta.com/admin/health');
+  });
+
   it('the sign-in code email says how long the code lasts', () => {
     const { html, text } = extractPlainText(EMAIL_FIXTURES.verifyLogin());
     expect(html).toContain('482913');

@@ -18,6 +18,7 @@ import { FxModule } from 'src/domains/fx/fx.module';
 import { JobRunsModule } from 'src/infrastructure/schedule/job-runs.module';
 import { PlatformHealthService } from './health/platform-health.service';
 import { PlatformHealthCronService } from './health/platform-health.cron.service';
+import { WorkerWatchService } from './health/worker-watch.service';
 
 /**
  * Platform-level concerns: content and admins that belong to the platform
@@ -49,6 +50,7 @@ import { PlatformHealthCronService } from './health/platform-health.cron.service
     PlatformBillingService,
     PlatformHealthService,
     PlatformHealthCronService,
+    WorkerWatchService,
   ],
   exports: [
     PlatformContentService,

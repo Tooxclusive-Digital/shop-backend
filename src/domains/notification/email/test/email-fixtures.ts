@@ -55,6 +55,7 @@ import { subscriptionTrialEndedHtml } from '../templates/subscription-trial-ende
 import { subscriptionTrialEndingHtml } from '../templates/subscription-trial-ending.html';
 import { supportAccessConsentHtml } from '../templates/support-access-consent.html';
 import { supportAccessDecidedHtml } from '../templates/support-access-decided.html';
+import { workerStoppedHtml } from '../templates/worker-stopped.html';
 import { verifyLoginHtml } from '../templates/verify-login.html';
 
 const STORE: EmailBrand = {
@@ -519,6 +520,9 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       confirmLink: 'https://ivorylane.example/opt-in/abc',
       brand: STORE,
     }),
+
+  workerStopped: () =>
+    workerStoppedHtml({ lastRun: new Date('2026-12-31T14:23:00Z') }),
 
   healthReport: () =>
     healthReportHtml({

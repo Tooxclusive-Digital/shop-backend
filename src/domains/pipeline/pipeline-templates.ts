@@ -2,7 +2,6 @@ import type {
   PipelineStageTrigger,
   PipelineStageType,
 } from 'src/infrastructure/drizzle/schema/enum.schema';
-import type { AfterWonFollowUp } from 'src/infrastructure/drizzle/schema/pipeline/pipeline.schema';
 
 export type TemplateStage = {
   name: string;
@@ -11,7 +10,6 @@ export type TemplateStage = {
   followUpOnNeededBy?: boolean;
   trigger?: PipelineStageTrigger | null;
   winProbability: number;
-  afterWonFollowUps?: AfterWonFollowUp[];
 };
 
 export type PipelineTemplate = {
@@ -35,13 +33,12 @@ const LOST: TemplateStage = {
   winProbability: 0,
 };
 // A deal is won when its order is fulfilled: delivered, installed, done.
-const won = (name: string, after: AfterWonFollowUp[] = []): TemplateStage => ({
+const won = (name: string): TemplateStage => ({
   name,
   type: 'won',
   followUpDays: null,
   winProbability: 100,
   trigger: 'order_fulfilled',
-  afterWonFollowUps: after,
 });
 const open = (
   name: string,
@@ -72,7 +69,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
       open('Quote sent', 3, 50, { trigger: 'quote_sent' }),
       open('Negotiation', 2, 70),
       ON_HOLD,
-      won('Won', [{ days: 14, title: 'Ask for a review' }]),
+      won('Won'),
       LOST,
     ],
   },
@@ -89,10 +86,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
         trigger: 'deposit_paid',
       }),
       ON_HOLD,
-      won('Delivered', [
-        { days: 14, title: 'Ask for a review' },
-        { days: 60, title: 'Check in' },
-      ]),
+      won('Delivered'),
       LOST,
     ],
   },
@@ -110,7 +104,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
         trigger: 'deposit_paid',
       }),
       ON_HOLD,
-      won('Delivered', [{ days: 60, title: 'Restock check' }]),
+      won('Delivered'),
       LOST,
     ],
   },
@@ -129,10 +123,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
         trigger: 'deposit_paid',
       }),
       ON_HOLD,
-      won('Delivered', [
-        { days: 14, title: 'Ask for a testimonial' },
-        { days: 270, title: 'Next season check-in' },
-      ]),
+      won('Delivered'),
       LOST,
     ],
   },
@@ -149,7 +140,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
       }),
       open('In production', 7, 95, { followUpOnNeededBy: true }),
       ON_HOLD,
-      won('Delivered', [{ days: 14, title: 'Ask for a review' }]),
+      won('Delivered'),
       LOST,
     ],
   },
@@ -166,7 +157,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
         trigger: 'deposit_paid',
       }),
       ON_HOLD,
-      won('Installed', [{ days: 30, title: 'Check the system is working' }]),
+      won('Installed'),
       LOST,
     ],
   },
@@ -182,7 +173,7 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
         trigger: 'deposit_paid',
       }),
       ON_HOLD,
-      won('Event done', [{ days: 3, title: 'Ask for a review' }]),
+      won('Event done'),
       LOST,
     ],
   },

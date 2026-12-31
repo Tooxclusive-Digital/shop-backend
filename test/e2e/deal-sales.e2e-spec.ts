@@ -1,7 +1,7 @@
 /**
  * Deals connected to sales, against a real database: quotes linked to a
  * deal, the events that move it (quote sent, converted, deposit, invoice
- * paid), after-sale follow-ups on won, and the deal page's sales section.
+ * paid), what winning leaves on a deal, and the deal page's sales section.
  *
  * The quote service itself is stubbed where a quote is started from a
  * deal (its own tests cover it); quotes and invoices the triggers read
@@ -184,7 +184,7 @@ describe('deals connected to sales', () => {
     );
 
     // Home furnishings: Quote sent carries quote_sent, Confirmed carries
-    // deposit_paid, Delivered (won) has two after-sale follow-ups.
+    // deposit_paid, Delivered is the won stage.
     const p = await pipeline.setupFromTemplate(
       { ...rep, permissions: [...SALES_PERMS, 'deals.settings'] },
       storeId,
@@ -398,17 +398,14 @@ describe('deals connected to sales', () => {
         trigger: 'order_fulfilled',
         source: { orderNumber: 'ORD-000777' },
       });
-      // Won: the after-sale follow-ups are set.
+      // Won: nothing is left to do on it.
       const { rows: after } = await pool.query(
         `SELECT body FROM deal_activities
          WHERE deal_id = $1 AND type = 'follow_up' AND done_at IS NULL
            AND cancelled_at IS NULL`,
         [deal],
       );
-      expect(after.map((r) => r.body).sort()).toEqual([
-        'Ask for a review',
-        'Check in',
-      ]);
+      expect(after).toEqual([]);
     });
 
     it('leaves won and archived deals, and companies without Follow-ups', async () => {
@@ -592,7 +589,7 @@ describe('deals connected to sales', () => {
   });
 
   describe('won', () => {
-    it('sets the after-sale follow-ups, and Undo takes them away', async () => {
+    it('leaves no follow-ups, and Undo brings back the one it closed', async () => {
       const deal = await newDeal('Confirmed');
       const { version } = (await deals.getDetail(rep, deal)).deal;
       const moved = await moves.move(rep, deal, {
@@ -611,16 +608,12 @@ describe('deals connected to sales', () => {
             [deal],
           )
         ).rows;
-      expect(await open()).toEqual([
-        { body: 'Ask for a review', day: addDays(today, 14) },
-        { body: 'Check in', day: addDays(today, 60) },
-      ]);
+      expect(await open()).toEqual([]);
+      expect((await deals.getDetail(rep, deal)).deal.nextFollowUpAt).toBeNull();
 
       await moves.undoMove(rep, deal, moved.moveId!);
       expect(await stageOf(deal)).toBe('Confirmed');
-      expect((await open()).map((f) => f.body)).not.toContain(
-        'Ask for a review',
-      );
+      expect(await open()).toEqual([{ body: null, day: addDays(today, 1) }]);
     });
   });
 

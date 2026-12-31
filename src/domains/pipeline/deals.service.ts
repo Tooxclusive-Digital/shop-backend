@@ -364,7 +364,7 @@ export class DealsService {
    * Every deal that matches, across stages, a page at a time: the live
    * ones by default, the won and lost with `closed`, one stage of any
    * kind with `stageId`, or what's been archived. Asked for by follow-up,
-   * the won ones too: a restock check is due whatever the stage.
+   * the won ones too: one someone set there is due whatever the stage.
    */
   async list(actor: DealActor, query: DealListQueryInput) {
     await this.access.assertStoreAccess(actor, query.storeId);
@@ -638,7 +638,7 @@ export class DealsService {
           .execute()
       : [];
 
-    // Whatever the stage: a won deal keeps its after-sale follow-ups.
+    // Whatever the stage: someone can still set a follow-up on a won deal.
     const [due] = await this.db
       .select({
         today: sql<number>`(count(*) filter (where ${deals.nextFollowUpAt} >= ${start}::timestamptz))::int`,

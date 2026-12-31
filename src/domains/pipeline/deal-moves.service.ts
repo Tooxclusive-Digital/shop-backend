@@ -266,8 +266,9 @@ export class DealMovesService {
   /**
    * The move itself, inside the caller's transaction, once the deal is
    * locked and the move allowed: the follow-up it leaves the deal with,
-   * a won stage's after-sale follow-ups, and a stage_change entry
-   * carrying what Undo needs. People and events both come through here.
+   * and a stage_change entry carrying what Undo needs. A won deal is left
+   * with none: thanking and checking in on customers is an automation's
+   * job. People and events both come through here.
    */
   private async applyMove(
     tx: TxOrDb,
@@ -321,21 +322,6 @@ export class DealMovesService {
         createdByUserId: by.userId,
       });
       createdIds.push(row.id);
-    }
-    // Won: the stage's after-sale follow-ups (a restock check, next
-    // season, a testimonial), each on its day.
-    if (target.type === 'won') {
-      for (const f of target.afterWonFollowUps ?? []) {
-        const row = await createFollowUp(tx, {
-          companyId: deal.companyId,
-          dealId: deal.id,
-          day: addDays(today, f.days),
-          body: f.title,
-          assignedToUserId: deal.ownerUserId,
-          createdByUserId: by.userId,
-        });
-        createdIds.push(row.id);
-      }
     }
 
     const snapshot: MoveSnapshot = {
@@ -456,7 +442,7 @@ export class DealMovesService {
         | {
             before: MoveSnapshot;
             cancelledFollowUpIds: string[];
-            // One id before stage 4; a list since (after-sale follow-ups).
+            // One id before stage 4; a list since.
             createdFollowUpId?: string | null;
             createdFollowUpIds?: string[];
             version: number;

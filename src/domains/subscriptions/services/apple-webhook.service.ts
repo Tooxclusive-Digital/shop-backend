@@ -6,6 +6,7 @@ import {
   type JWSTransactionDecodedPayload,
 } from '@apple/app-store-server-library';
 import { AppleIapService } from './apple-iap.service';
+import { AppleSubscriptionPaymentService } from './apple-subscription-payment.service';
 import { CompanySubscriptionsService } from './company-subscriptions.service';
 import { SubscriptionPlansService } from './subscription-plans.service';
 import { CreditService } from 'src/domains/subscriptions/credits/credits.service';
@@ -33,6 +34,7 @@ export class AppleWebhookService {
     private readonly subscriptions: CompanySubscriptionsService,
     private readonly plans: SubscriptionPlansService,
     private readonly credits: CreditService,
+    private readonly payments: AppleSubscriptionPaymentService,
   ) {}
 
   async processWebhook(
@@ -91,17 +93,29 @@ export class AppleWebhookService {
     const companyId = sub.companyId;
 
     switch (notificationType) {
-      // Initial buy/resubscribe is normally already handled by Phase 2's
-      // direct confirmPurchase() call — this arrives redundantly as
-      // reconciliation. The invoice insert's unique index on
-      // appleTransactionId means confirmPurchase() itself is idempotent,
-      // but this handler doesn't re-run activation at all here since
-      // there's no new transaction to confirm — just log for visibility.
-      case NotificationTypeV2.SUBSCRIBED:
-        this.logger.debug(
-          `[AppleWebhook] SUBSCRIBED — company ${companyId}, likely already handled by confirmPurchase()`,
+      // A lapsed plan paid for again. The app confirms it too, but only
+      // once it's next opened, which left a merchant who had paid locked
+      // out for hours. confirmPurchase() counts a transaction once, so
+      // whichever of the two comes second changes nothing. If it throws,
+      // Apple gets a non-2xx and sends this again later.
+      case NotificationTypeV2.SUBSCRIBED: {
+        // Apple can deliver this days late. By then the period may be over
+        // or refunded, and it mustn't switch a plan back on.
+        const over =
+          !!transaction.revocationDate ||
+          (!!transaction.expiresDate && transaction.expiresDate <= Date.now());
+        if (over) {
+          this.logger.warn(
+            `[AppleWebhook] SUBSCRIBED — company ${companyId}, period already over or refunded, no state change`,
+          );
+          break;
+        }
+        await this.payments.confirmPurchase(
+          companyId,
+          data.signedTransactionInfo,
         );
         break;
+      }
 
       case NotificationTypeV2.DID_RENEW: {
         await this.subscriptions.renew(companyId, {

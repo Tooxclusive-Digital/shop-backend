@@ -56,6 +56,7 @@ describe('AppleSubscriptionPaymentService', () => {
 
     let mode: 'insert' | 'select' = 'insert';
     const chain: any = {
+      transaction: jest.fn((run) => run(chain)),
       insert: jest.fn(() => ((mode = 'insert'), chain)),
       select: jest.fn(() => ((mode = 'select'), chain)),
       values: jest.fn(() => chain),

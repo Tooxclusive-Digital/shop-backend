@@ -224,7 +224,9 @@ export class BarcodeService {
 
     if (!variant) throw new NotFoundException('Variant not found');
 
-    const barcodes = await this.ensureBarcodes(companyId, [variant]);
+    const barcodes = await this.ensureBarcodes(companyId, [
+      { id: variantId, barcode: variant.barcode },
+    ]);
     const barcodeValue = barcodes.get(variantId)!;
     const png = await this.renderBarcodePng(barcodeValue, format);
 

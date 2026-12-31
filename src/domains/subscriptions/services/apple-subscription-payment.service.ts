@@ -49,8 +49,13 @@ export class AppleSubscriptionPaymentService {
     const transaction =
       await this.appleIap.verifyTransaction(signedTransactionJWS);
 
-    const { productId, originalTransactionId, transactionId, purchaseDate } =
-      transaction;
+    const {
+      productId,
+      originalTransactionId,
+      transactionId,
+      purchaseDate,
+      expiresDate,
+    } = transaction;
 
     if (!productId || !originalTransactionId || !transactionId) {
       throw new BadRequestException(
@@ -184,6 +189,7 @@ export class AppleSubscriptionPaymentService {
         appleOriginalTransactionId: originalTransactionId,
         appleTransactionId: transactionId,
       },
+      { periodEnd: expiresDate ? new Date(expiresDate) : null },
     );
 
     if (hasActivePaystackSub) {

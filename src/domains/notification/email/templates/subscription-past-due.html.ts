@@ -1,3 +1,4 @@
+import type { BillingProvider } from 'src/infrastructure/drizzle/schema/enum.schema';
 import { PLATFORM_BRAND, esc, renderEmail, strong } from '../layout';
 
 export interface SubscriptionPastDueTemplateData {
@@ -9,7 +10,26 @@ export interface SubscriptionPastDueTemplateData {
   /** Paystack auto-renew couldn't charge the card. Sent once, when the
    *  renewal fails; the reminders that follow use the plain version. */
   cardDeclined?: boolean;
+  /** Who charges them. Paystack unless said otherwise. */
+  billedBy?: BillingProvider;
 }
+
+/**
+ * Bought in the phone app: the store charges the card, and the web refuses
+ * a second payment, so the only thing to do is check it over there.
+ */
+const APP_STORES = {
+  apple: {
+    name: 'the App Store',
+    button: 'Check in the App Store',
+    href: 'https://apps.apple.com/account/subscriptions',
+  },
+  google: {
+    name: 'Google Play',
+    button: 'Check in Google Play',
+    href: 'https://play.google.com/store/account/subscriptions',
+  },
+};
 
 /**
  * Enterprise pays by transfer against an invoice; every other plan
@@ -22,6 +42,29 @@ export const subscriptionPastDueHtml = (
 ): string => {
   const enterprise = d.planName === ENTERPRISE_PLAN_NAME;
   const days = `${d.daysUntilExpiry} day${d.daysUntilExpiry === 1 ? '' : 's'}`;
+
+  if (d.billedBy === 'apple' || d.billedBy === 'google') {
+    const store = APP_STORES[d.billedBy];
+    return renderEmail({
+      brand: PLATFORM_BRAND,
+      title: 'Your renewal hasn’t come through',
+      preheader: `We haven't had your SalesCenta renewal from ${store.name} yet. Your account will be suspended in ${days} unless it's sorted.`,
+      eyebrow: d.companyName,
+      headline: 'Your renewal hasn’t come through',
+      intro: `${esc(d.ownerName)}, we haven't had this period's payment for the ${strong(d.planName)} plan on ${strong(d.companyName)} from ${store.name}.`,
+      blocks: [
+        {
+          type: 'callout',
+          tone: 'critical',
+          title: `Your account will be suspended in ${days}`,
+          html: `Your plan is billed through ${store.name}, so check your payment method there. There's nothing to pay on SalesCenta.`,
+        },
+        { type: 'button', label: store.button, href: store.href },
+      ],
+      footerNote:
+        'You’re getting this because a payment for your SalesCenta subscription hasn’t come through.',
+    });
+  }
 
   return renderEmail({
     brand: PLATFORM_BRAND,

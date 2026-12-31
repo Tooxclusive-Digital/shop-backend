@@ -181,6 +181,9 @@ export class CompanySubscriptionsService {
       googlePurchaseToken?: string;
       googleOrderId?: string;
     },
+    // Apple and Google say when what was paid for runs out, and charge
+    // again then. Our own month arithmetic drifts from it, so theirs wins.
+    options?: { periodEnd?: Date | null },
   ): Promise<void> {
     const now = new Date();
 
@@ -210,7 +213,8 @@ export class CompanySubscriptionsService {
       existingEnd && (existingEnd < now || isSamePlanAndCycle)
         ? existingEnd
         : now;
-    const periodEnd = addBillingCycle(baseDate, billingCycle);
+    const periodEnd =
+      options?.periodEnd ?? addBillingCycle(baseDate, billingCycle);
 
     await this.db
       .update(companySubscriptions)
@@ -246,12 +250,13 @@ export class CompanySubscriptionsService {
   }
 
   // ── Renew subscription ────────────────────────────────────
-  // `periodEnd` is for Paystack auto-renewal: the next period ends when
-  // Paystack next charges (its next_payment_date), which drifts from our
-  // own month arithmetic (Paystack caps the billing day at the 28th).
+  // `periodEnd` is when whoever charges the card next does so: Paystack's
+  // next_payment_date, or the expiry Apple or Google gives. Our own month
+  // arithmetic drifts from it (Paystack caps the billing day at the 28th;
+  // a lapsed App Store plan restarts on the day it's paid for again).
   async renew(
     companyId: string,
-    options?: { periodEnd?: Date },
+    options?: { periodEnd?: Date | null },
   ): Promise<void> {
     const sub = await this.getByCompanyOrThrow(companyId);
     const now = new Date();

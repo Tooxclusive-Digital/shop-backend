@@ -104,6 +104,18 @@ describe('GoogleSubscriptionPaymentService', () => {
     expect(subscriptions.activate).not.toHaveBeenCalled();
   });
 
+  it("activates to Google's own end date", async () => {
+    const svc = build();
+    const expiryTime = new Date('2026-08-10T09:39:00.000Z');
+    googleIap.getPurchase.mockResolvedValue(purchase({ expiryTime }));
+
+    await svc.confirmPurchase('company-a', 'token-1');
+
+    expect(subscriptions.activate.mock.calls[0][5]).toEqual({
+      periodEnd: expiryTime,
+    });
+  });
+
   describe('ownership', () => {
     /**
      * The incident this guards against: a phone signed into company A
@@ -223,6 +235,7 @@ describe('GoogleSubscriptionPaymentService', () => {
           googlePurchaseToken: 'token-1',
           googleOrderId: 'GPA.0000-0000-0000-00001',
         },
+        { periodEnd: null },
       );
       expect(credits.topUp).toHaveBeenCalledWith(
         'company-a',

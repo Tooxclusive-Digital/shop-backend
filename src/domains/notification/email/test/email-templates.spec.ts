@@ -49,6 +49,15 @@ describe('email templates', () => {
     expect(platform).not.toContain('Powered by SalesCenta');
   });
 
+  it('a plan bought in the phone app is never asked to pay on the web', () => {
+    const { html, text } = extractPlainText(
+      EMAIL_FIXTURES.subscriptionPastDueAppStore(),
+    );
+    expect(html).toContain('https://apps.apple.com/account/subscriptions');
+    expect(html).not.toContain('app.salescenta.com/billing');
+    expect(text).not.toContain('Renew now');
+  });
+
   it('the AI Assistant review lists the cards and each flagged conversation', () => {
     const { html, text } = extractPlainText(EMAIL_FIXTURES.assistantReview());
     expect(html).toContain('3 conversations to look at');

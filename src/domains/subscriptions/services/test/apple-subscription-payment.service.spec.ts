@@ -79,6 +79,18 @@ describe('AppleSubscriptionPaymentService', () => {
     );
   };
 
+  it("activates to Apple's own end date", async () => {
+    const svc = build();
+    const expiresDate = Date.parse('2026-08-10T09:39:00.000Z');
+    appleIap.verifyTransaction.mockResolvedValue(txn({ expiresDate }));
+
+    await svc.confirmPurchase('company-a', 'signed-jws');
+
+    expect(subscriptions.activate.mock.calls[0][5]).toEqual({
+      periodEnd: new Date(expiresDate),
+    });
+  });
+
   describe('verification', () => {
     it('verifies the JWS before touching any other state', async () => {
       const svc = build();
@@ -307,6 +319,7 @@ describe('AppleSubscriptionPaymentService', () => {
           appleOriginalTransactionId: 'orig-123',
           appleTransactionId: 'txn-456',
         },
+        { periodEnd: null },
       );
     });
   });
@@ -325,6 +338,7 @@ describe('AppleSubscriptionPaymentService', () => {
           appleOriginalTransactionId: 'orig-123',
           appleTransactionId: 'txn-456',
         },
+        { periodEnd: null },
       );
       expect(credits.topUp).toHaveBeenCalledTimes(1);
       expect(credits.topUp).toHaveBeenCalledWith(
@@ -399,6 +413,7 @@ describe('AppleSubscriptionPaymentService', () => {
           appleOriginalTransactionId: 'orig-123',
           appleTransactionId: 'txn-456',
         },
+        { periodEnd: null },
       );
       expect(credits.topUp).toHaveBeenCalled();
     });

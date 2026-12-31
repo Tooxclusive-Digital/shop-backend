@@ -194,7 +194,9 @@ export class GoogleWebhookService {
       case GoogleNotificationType.SUBSCRIPTION_RENEWED:
       case GoogleNotificationType.SUBSCRIPTION_RECOVERED:
       case GoogleNotificationType.SUBSCRIPTION_RESTARTED: {
-        await this.subscriptions.renew(companyId);
+        await this.subscriptions.renew(companyId, {
+          periodEnd: purchase.expiryTime,
+        });
         const renewed = await this.subscriptions.getByCompany(companyId);
         if (renewed) {
           await this.topUpPlanCredits(

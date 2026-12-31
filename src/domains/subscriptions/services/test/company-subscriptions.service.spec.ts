@@ -295,6 +295,32 @@ describe('CompanySubscriptionsService', () => {
       );
     });
 
+    // A lapsed App Store plan paid for again on the 10th runs to the 10th.
+    // Counted from our own old date it ended on the 30th, and a paid-up
+    // merchant was billed and on the way to being locked out.
+    it("takes the store's own end date over our month arithmetic", async () => {
+      mockDb.execute.mockResolvedValueOnce([
+        makeSubscription({
+          currentPeriodEnd: new Date('2026-06-30T10:00:00.000Z'),
+        }),
+      ]);
+      mockDb.execute.mockResolvedValue([]);
+      const periodEnd = new Date('2026-08-10T09:39:00.000Z');
+
+      await service.activate(
+        COMPANY_ID,
+        PLAN_ID,
+        'monthly',
+        'apple',
+        undefined,
+        {
+          periodEnd,
+        },
+      );
+
+      expect(mockDb.set.mock.calls[0][0].currentPeriodEnd).toEqual(periodEnd);
+    });
+
     it('busts cache after activation', async () => {
       mockDb.execute.mockResolvedValue([]);
 
@@ -324,6 +350,29 @@ describe('CompanySubscriptionsService', () => {
         expectedPeriodEnd.getTime(),
       );
       expect(setArgs.status).toBe('active');
+    });
+
+    it.each([
+      [
+        'given',
+        new Date('2026-08-10T09:39:00.000Z'),
+        '2026-08-10T09:39:00.000Z',
+      ],
+      ['missing', null, '2026-07-01T00:00:00.000Z'],
+    ])('uses the end date it was told, when %s', async (_, periodEnd, end) => {
+      mockDb.execute.mockResolvedValueOnce([
+        makeSubscription({
+          currentPeriodEnd: new Date('2026-06-01T00:00:00.000Z'),
+          billingCycle: 'monthly',
+        }),
+      ]);
+      mockDb.execute.mockResolvedValue([]);
+
+      await service.renew(COMPANY_ID, { periodEnd });
+
+      expect(mockDb.set.mock.calls[0][0].currentPeriodEnd.toISOString()).toBe(
+        end,
+      );
     });
 
     it('busts cache after renewal', async () => {

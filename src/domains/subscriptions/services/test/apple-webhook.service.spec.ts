@@ -139,11 +139,18 @@ describe('AppleWebhookService', () => {
   });
 
   describe('renewal', () => {
-    it('renews and tops up credits on DID_RENEW', async () => {
+    it("renews to Apple's own end date and tops up credits on DID_RENEW", async () => {
       const svc = build();
+      const expiresDate = Date.parse('2026-08-10T09:39:00.000Z');
+      appleIap.verifyTransaction.mockResolvedValue({
+        originalTransactionId: 'orig-123',
+        expiresDate,
+      });
       await svc.handleEvent(notification(NotificationTypeV2.DID_RENEW) as any);
 
-      expect(subscriptions.renew).toHaveBeenCalledWith('company-a');
+      expect(subscriptions.renew).toHaveBeenCalledWith('company-a', {
+        periodEnd: new Date(expiresDate),
+      });
       expect(credits.topUp).toHaveBeenCalledWith(
         'company-a',
         500,

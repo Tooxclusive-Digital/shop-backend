@@ -104,7 +104,11 @@ export class AppleWebhookService {
         break;
 
       case NotificationTypeV2.DID_RENEW: {
-        await this.subscriptions.renew(companyId);
+        await this.subscriptions.renew(companyId, {
+          periodEnd: transaction.expiresDate
+            ? new Date(transaction.expiresDate)
+            : null,
+        });
         const renewed = await this.subscriptions.getByCompany(companyId);
         if (renewed) {
           await this.topUpPlanCredits(

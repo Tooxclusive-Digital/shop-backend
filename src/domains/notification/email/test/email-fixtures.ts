@@ -753,6 +753,16 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       cardDeclined: true,
     }),
 
+  subscriptionPastDueAppStore: () =>
+    subscriptionPastDueHtml({
+      companyName: 'Ivory Lane',
+      ownerName: 'Amaka',
+      planName: 'Starter',
+      fixPaymentUrl: 'https://app.salescenta.com/billing',
+      daysUntilExpiry: 5,
+      billedBy: 'apple',
+    }),
+
   subscriptionTrialEnded: () =>
     subscriptionTrialEndedHtml({
       companyName: 'Ivory Lane',

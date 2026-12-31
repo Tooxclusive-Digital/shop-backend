@@ -76,7 +76,10 @@ export class SubscriptionCronService {
           eq(companySubscriptions.status, 'active'),
           sql`${companySubscriptions.currentPeriodEnd}::date = (now() - interval '1 day')::date`,
           // Auto-renewing: Paystack charges the card, so there's nothing to
-          // ask them to pay. A failed charge makes the row past due.
+          // ask them to pay. A failed charge makes the row past due. The
+          // App Store and Google Play charge theirs too, and they can't
+          // pay us on the web as well.
+          eq(companySubscriptions.billingProvider, 'paystack'),
           isNull(companySubscriptions.paystackSubscriptionCode),
         ),
       )
@@ -322,6 +325,7 @@ export class SubscriptionCronService {
         .select({
           companyId: companySubscriptions.companyId,
           currentPeriodEnd: companySubscriptions.currentPeriodEnd,
+          billingProvider: companySubscriptions.billingProvider,
           planName: subscriptionPlans.name,
         })
         .from(companySubscriptions)
@@ -352,6 +356,7 @@ export class SubscriptionCronService {
             companyName: recipient.companyName,
             planName: row.planName,
             daysUntilExpiry,
+            billedBy: row.billingProvider,
           });
         }
 

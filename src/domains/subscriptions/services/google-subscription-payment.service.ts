@@ -178,6 +178,7 @@ export class GoogleSubscriptionPaymentService {
         googlePurchaseToken: purchaseToken,
         googleOrderId: orderId,
       },
+      { periodEnd: purchase.expiryTime },
     );
 
     if (hasActivePaystackSub) {

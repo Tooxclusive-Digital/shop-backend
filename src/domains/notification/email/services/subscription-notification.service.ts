@@ -5,6 +5,7 @@ import { subscriptionTrialEndingHtml } from '../templates/subscription-trial-end
 import { subscriptionTrialEndedHtml } from '../templates/subscription-trial-ended.html';
 import { subscriptionPastDueHtml } from '../templates/subscription-past-due.html';
 import { subscriptionInvoiceHtml } from '../templates/subscription-invoice.html';
+import type { BillingProvider } from 'src/infrastructure/drizzle/schema/enum.schema';
 import { format } from 'date-fns';
 
 const FROM = 'SalesCenta <billing@salescenta.com>';
@@ -133,6 +134,8 @@ export class SubscriptionNotificationService {
     daysUntilExpiry: number;
     /** An automatic Paystack renewal was declined. */
     cardDeclined?: boolean;
+    /** Who charges them: Apple and Google payers sort it out over there. */
+    billedBy?: BillingProvider;
   }): Promise<void> {
     try {
       await this.resend.client.emails.send({
@@ -148,6 +151,7 @@ export class SubscriptionNotificationService {
           fixPaymentUrl: BILLING_URL,
           daysUntilExpiry: input.daysUntilExpiry,
           cardDeclined: input.cardDeclined,
+          billedBy: input.billedBy,
         }),
       });
 

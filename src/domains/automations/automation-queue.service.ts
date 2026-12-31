@@ -589,7 +589,12 @@ export class AutomationQueueService {
     return [
       this.item(
         'stock',
-        { id: storeId, since: now, name: `${lines.length} top sellers` },
+        {
+          id: storeId,
+          since: now,
+          name:
+            lines.length === 1 ? '1 top seller' : `${lines.length} top sellers`,
+        },
         {
           step: today,
           dedupeKey: `stock:${storeId}:${today}`,

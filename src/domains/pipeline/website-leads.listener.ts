@@ -4,6 +4,7 @@ import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  automationActions,
   dealActivities,
   deals,
   pipelineStages,
@@ -14,6 +15,7 @@ import {
 import type { DomainEventPayloads } from 'src/infrastructure/events/domain-events';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { CompanySettingsService } from 'src/domains/company-settings/company-settings.service';
+import { AutomationSettingsService } from 'src/domains/automations/automation-settings.service';
 import { DealAccessService, TxOrDb } from './deal-access.service';
 import { DealsService } from './deals.service';
 import { PipelineService } from './pipeline.service';
@@ -81,6 +83,7 @@ export class WebsiteLeads {
     private readonly access: DealAccessService,
     private readonly companySettings: CompanySettingsService,
     private readonly cache: CacheService,
+    private readonly automations: AutomationSettingsService,
   ) {}
 
   @OnEvent('quote.requested', { async: true })
@@ -305,7 +308,8 @@ export class WebsiteLeads {
       tx,
     );
     const stage = stages.find((s) => s.type === 'open')!;
-    const ownerUserId = await this.owner(lead, setting.ownerUserId);
+    const inTurn = await this.nextInTurn(tx, lead);
+    const ownerUserId = inTurn ?? (await this.owner(lead, setting.ownerUserId));
 
     const [store] = await tx
       .select({ currency: stores.defaultCurrency })
@@ -350,6 +354,25 @@ export class WebsiteLeads {
       })
       .execute();
 
+    if (inTurn) {
+      await tx
+        .insert(automationActions)
+        .values({
+          companyId: lead.companyId,
+          storeId: lead.storeId,
+          rule: 'deals',
+          subjectId: deal.id,
+          step: 'owner',
+          dedupeKey: `deals:owner:${deal.id}`,
+          status: 'done',
+          dealId: deal.id,
+          name: lead.name,
+          data: { userId: inTurn },
+        })
+        .onConflictDoNothing()
+        .execute();
+    }
+
     // The stage's own first follow-up; a stage without a default gets
     // tomorrow, as nobody is there to pick a date.
     const today = lagosToday();
@@ -370,6 +393,46 @@ export class WebsiteLeads {
    * Otherwise nobody: a lead waiting to be handed out beats one lost
    * because its owner left.
    */
+  /**
+   * Whose turn it is, where "Keep deals up to date" names people to share
+   * new deals between: whoever was given one longest ago. Null when it's
+   * off, names nobody, or nobody it names still works in the store.
+   */
+  private async nextInTurn(tx: TxOrDb, lead: Lead): Promise<string | null> {
+    const { mode, config } = await this.automations.get(
+      lead.storeId,
+      'deals',
+      tx,
+    );
+    const people = (config.people as string[]) ?? [];
+    if (mode === 'off' || !people.length) return null;
+    const able = new Set(
+      (
+        await this.access
+          .assignableQuery(lead.companyId, lead.storeId)
+          .execute()
+      ).map((u) => u.id),
+    );
+    const here = people.filter((id) => able.has(id));
+    if (!here.length) return null;
+    const given = (await tx
+      .select({
+        userId: sql<string>`${automationActions.data}->>'userId'`,
+        at: sql<string>`max(${automationActions.createdAt})`,
+      })
+      .from(automationActions)
+      .where(
+        and(
+          eq(automationActions.storeId, lead.storeId),
+          eq(automationActions.rule, 'deals'),
+          eq(automationActions.step, 'owner'),
+        ),
+      )
+      .groupBy(sql`${automationActions.data}->>'userId'`)
+      .execute()) as { userId: string; at: string }[];
+    return longestWaiting(here, given);
+  }
+
   private async owner(lead: Lead, ownerUserId: string | null) {
     if (!ownerUserId) return null;
     try {
@@ -394,4 +457,16 @@ export class WebsiteLeads {
       );
     }
   }
+}
+
+/** Of these people, who was given a deal longest ago; the first of them
+ *  never given one, in the order they were named. */
+export function longestWaiting(
+  people: string[],
+  given: { userId: string; at: string | Date }[],
+): string {
+  const last = new Map(given.map((g) => [g.userId, new Date(g.at).getTime()]));
+  return people.reduce((best, id) =>
+    (last.get(id) ?? 0) < (last.get(best) ?? 0) ? id : best,
+  );
 }

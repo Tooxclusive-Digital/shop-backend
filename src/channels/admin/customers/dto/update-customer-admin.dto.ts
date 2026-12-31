@@ -65,6 +65,7 @@ export class UpdateCustomerAdminDto {
   @IsBoolean()
   marketingOptIn?: boolean;
 
+  @IsOptional()
   @IsBoolean()
-  isActive: boolean;
+  isActive?: boolean;
 }

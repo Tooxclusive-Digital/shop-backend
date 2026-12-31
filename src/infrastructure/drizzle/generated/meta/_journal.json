@@ -1401,6 +1401,13 @@
       "when": 1798470820750,
       "tag": "0199_sample_shops_and_paused_storefronts",
       "breakpoints": true
+    },
+    {
+      "idx": 200,
+      "version": "7",
+      "when": 1798673444985,
+      "tag": "0200_automations",
+      "breakpoints": true
     }
   ]
 }

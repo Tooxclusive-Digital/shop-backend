@@ -1,7 +1,17 @@
-import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { dealActivities, deals } from 'src/infrastructure/drizzle/schema';
 import type { TxOrDb } from './deal-access.service';
-import { lagosDayStart } from './follow-up-rules';
+import {
+  addDays,
+  decideFollowUp,
+  lagosDayStart,
+  lagosToday,
+  needsFollowUp,
+  type StageForFollowUp,
+} from './follow-up-rules';
+
+/** The next follow-up when the stage has no default of its own. */
+const TICKED_OFF_NEXT_DAYS = 7;
 
 /**
  * Follow-ups are timeline rows; deals.next_follow_up_at mirrors the
@@ -109,4 +119,87 @@ export async function syncNextFollowUp(tx: TxOrDb, dealId: string) {
     })
     .where(eq(deals.id, dealId))
     .execute();
+}
+
+/**
+ * Someone has just been in touch on this deal: the owner's follow-ups due
+ * by today are done, and a live deal left without one gets its next, on
+ * the stage's own number of days. Returns how many it ticked off.
+ *
+ * A follow-up planned for a later day, or handed to someone else, stands.
+ */
+export async function tickOffDueFollowUps(
+  tx: TxOrDb,
+  params: {
+    deal: {
+      id: string;
+      companyId: string;
+      ownerUserId: string | null;
+      neededBy: string | null;
+    };
+    stage: StageForFollowUp | null;
+    /** Who was in touch; null when SalesCenta sent the message. */
+    userId: string | null;
+    /** When they were in touch, for one logged after the fact. */
+    contactAt?: Date;
+    now?: Date;
+  },
+): Promise<number> {
+  const { deal, stage, userId } = params;
+  const now = params.now ?? new Date();
+  const today = lagosToday(now);
+  const contactDay = lagosToday(params.contactAt ?? now);
+  const mine = [deal.ownerUserId, userId].filter((id): id is string => !!id);
+
+  const done = await tx
+    .update(dealActivities)
+    .set({
+      doneAt: now,
+      occurredAt: now,
+      updatedAt: now,
+      meta: sql`coalesce(${dealActivities.meta}, '{}'::jsonb) || ${JSON.stringify(
+        { ...(userId ? { doneBy: userId } : {}), automatic: true },
+      )}::jsonb`,
+    })
+    .where(
+      and(
+        eq(dealActivities.dealId, deal.id),
+        isOpenFollowUp,
+        lt(dealActivities.dueAt, lagosDayStart(addDays(today, 1))),
+        // Last week's call can't settle a follow-up set since.
+        lt(dealActivities.createdAt, lagosDayStart(addDays(contactDay, 1))),
+        mine.length
+          ? or(
+              inArray(dealActivities.assignedToUserId, mine),
+              isNull(dealActivities.assignedToUserId),
+            )
+          : isNull(dealActivities.assignedToUserId),
+      ),
+    )
+    .returning({ id: dealActivities.id })
+    .execute();
+
+  if (done.length && stage && needsFollowUp(stage.type)) {
+    const left = await openFollowUps(tx, deal.id);
+    if (!left.length) {
+      const next =
+        stage.type === 'open'
+          ? decideFollowUp({ stage, today, neededBy: deal.neededBy })
+          : null;
+      const day =
+        // A needed-by date of today would come straight back.
+        next?.kind === 'date' && next.day > today
+          ? next.day
+          : addDays(today, TICKED_OFF_NEXT_DAYS);
+      await createFollowUp(tx, {
+        companyId: deal.companyId,
+        dealId: deal.id,
+        day,
+        assignedToUserId: deal.ownerUserId,
+        createdByUserId: null,
+      });
+    }
+  }
+  await syncNextFollowUp(tx, deal.id);
+  return done.length;
 }

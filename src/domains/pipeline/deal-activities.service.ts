@@ -19,14 +19,21 @@ import { alias } from 'drizzle-orm/pg-core';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  automationActions,
   dealActivities,
   deals,
+  pipelineStages,
   users,
 } from 'src/infrastructure/drizzle/schema';
 import type { DealAttachment } from 'src/infrastructure/drizzle/schema/pipeline/pipeline.schema';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { DealAccessService, DealActor } from './deal-access.service';
-import { createFollowUp, syncNextFollowUp } from './deal-follow-ups';
+import { AutomationSettingsService } from 'src/domains/automations/automation-settings.service';
+import {
+  createFollowUp,
+  syncNextFollowUp,
+  tickOffDueFollowUps,
+} from './deal-follow-ups';
 import {
   addCollaborator,
   isCollaborator,
@@ -56,6 +63,15 @@ const LOGGABLE = [
   'visit',
   'follow_up',
 ] as const;
+
+/** Being in touch with the customer: anything logged but a note. */
+const CONTACTS: readonly string[] = [
+  'call',
+  'whatsapp',
+  'instagram',
+  'email',
+  'visit',
+];
 
 /** What each of the timeline's tabs holds. */
 const TABS: Record<TimelineTab, SQL> = {
@@ -87,6 +103,7 @@ export class DealActivitiesService {
     private readonly access: DealAccessService,
     private readonly aws: AwsService,
     private readonly notifier: DealNotifier,
+    private readonly automations: AutomationSettingsService,
   ) {}
 
   private prefix(companyId: string, dealId: string) {
@@ -257,6 +274,9 @@ export class DealActivitiesService {
           .returning({ id: dealActivities.id })
           .execute();
         id = row.id;
+        if (CONTACTS.includes(input.type)) {
+          await this.tickOff(tx, actor.id, deal, id, occurredAt);
+        }
       }
 
       await syncNextFollowUp(tx, deal.id);
@@ -279,6 +299,102 @@ export class DealActivitiesService {
       });
     }
     return { id: created.id, version: created.version };
+  }
+
+  /**
+   * A message that went to the customer from Automations: sent by a
+   * person, or (with no user) by SalesCenta itself. On the timeline like
+   * one logged by hand, and the follow-up it answers is ticked off.
+   */
+  async recordMessage(params: {
+    dealId: string;
+    type: 'whatsapp' | 'email';
+    body: string;
+    userId: string | null;
+    rule: string;
+  }): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const [deal] = await tx
+        .select()
+        .from(deals)
+        .where(eq(deals.id, params.dealId))
+        .for('update')
+        .limit(1)
+        .execute();
+      if (!deal || deal.archivedAt) return;
+      const now = new Date();
+      const [row] = await tx
+        .insert(dealActivities)
+        .values({
+          companyId: deal.companyId,
+          dealId: deal.id,
+          type: params.type,
+          body: params.body,
+          occurredAt: now,
+          createdByUserId: params.userId,
+          meta: { automation: params.rule },
+        })
+        .returning({ id: dealActivities.id })
+        .execute();
+      await this.tickOff(tx, params.userId, deal, row.id, now);
+      await syncNextFollowUp(tx, deal.id);
+      await tx
+        .update(deals)
+        .set({ version: deal.version + 1, updatedAt: now })
+        .where(eq(deals.id, deal.id))
+        .execute();
+    });
+  }
+
+  /**
+   * Logging a call or a message ticks off the follow-up it was for, where
+   * the store has "Keep deals up to date" on, so nobody has to do both.
+   */
+  private async tickOff(
+    tx: any,
+    userId: string | null,
+    deal: typeof deals.$inferSelect,
+    activityId: string,
+    contactAt: Date,
+  ) {
+    const { mode, config } = await this.automations.get(
+      deal.storeId,
+      'deals',
+      tx,
+    );
+    if (mode === 'off' || config.tick === 'never') return;
+    const [stage] = await tx
+      .select({
+        type: pipelineStages.type,
+        followUpDays: pipelineStages.followUpDays,
+        followUpOnNeededBy: pipelineStages.followUpOnNeededBy,
+      })
+      .from(pipelineStages)
+      .where(eq(pipelineStages.id, deal.stageId))
+      .limit(1)
+      .execute();
+    const ticked = await tickOffDueFollowUps(tx, {
+      deal,
+      stage: stage ?? null,
+      userId,
+      contactAt,
+    });
+    if (!ticked) return;
+    await tx
+      .insert(automationActions)
+      .values({
+        companyId: deal.companyId,
+        storeId: deal.storeId,
+        rule: 'deals',
+        subjectId: deal.id,
+        step: 'tick',
+        dedupeKey: `deals:tick:${activityId}`,
+        status: 'done',
+        dealId: deal.id,
+        data: { count: ticked },
+      })
+      .onConflictDoNothing()
+      .execute();
   }
 
   /**

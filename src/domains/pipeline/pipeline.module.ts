@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AutomationSettingsModule } from 'src/domains/automations/automation-settings.module';
 import { AwsService } from 'src/infrastructure/aws/aws.service';
 import { AuditModule } from 'src/domains/audit/audit.module';
 import { QuoteModule } from 'src/domains/commerce/quote/quote.module';
@@ -17,7 +18,7 @@ import { DealTriggers } from './deal-triggers.listener';
 import { WebsiteLeads } from './website-leads.listener';
 
 @Module({
-  imports: [AuditModule, QuoteModule],
+  imports: [AuditModule, QuoteModule, AutomationSettingsModule],
   // AwsService is provided rather than imported, like every other domain
   // module that touches S3: there is no AwsModule.
   providers: [

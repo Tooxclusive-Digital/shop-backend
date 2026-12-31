@@ -25,6 +25,8 @@ import { FeedbackNotificationService } from './email/services/feedback-notificat
 import { SubscriptionNotificationService } from './email/services/subscription-notification.service';
 import { AbandonedCartNotificationService } from './email/services/abandoned-cart-notification.service';
 import { ReviewRequestNotificationService } from './email/services/review-request-notification.service';
+import { StoreMessageService } from './email/services/store-message.service';
+import { WeeklySummaryEmailService } from './email/services/weekly-summary.service';
 import { OrderPaymentConfirmedNotificationService } from './email/services/order-payment-confirmed.service';
 import { BankTransferEvidenceUploadedNotificationService } from './email/services/bank-transfer-evidence-uploaded.service';
 import { BookingConfirmedNotificationService } from './email/services/booking-confirmed.service';
@@ -88,6 +90,8 @@ const emailServices = [
   AssistantReviewEmailService,
   DeliveryEmailsService,
   ReturnEmailsService,
+  StoreMessageService,
+  WeeklySummaryEmailService,
 ];
 
 const inAppServices = [NotificationsService];

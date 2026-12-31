@@ -46,6 +46,8 @@ import { quoteNotificationHtml } from '../templates/quote-notification.html';
 import { quoteSentHtml } from '../templates/quote-sent.html';
 import { requestDispatchHtml } from '../templates/request-dispatch.html';
 import { reviewRequestHtml } from '../templates/review-request.html';
+import { storeMessageHtml } from '../templates/store-message.html';
+import { weeklySummaryHtml } from '../templates/weekly-summary.html';
 import { subscriptionInvoiceHtml } from '../templates/subscription-invoice.html';
 import { subscriptionPastDueHtml } from '../templates/subscription-past-due.html';
 import { subscriptionTrialEndedHtml } from '../templates/subscription-trial-ended.html';
@@ -783,6 +785,43 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       reason: 'Fix the delivery fees on your Lagos zone.',
       approved: true,
       expiresAt: '14 Oct 2026, 10:24',
+    }),
+
+  storeMessageQuote: () =>
+    storeMessageHtml({
+      storeName: 'Ivory Lane',
+      subject: 'Your quote from Ivory Lane',
+      message:
+        'Hello Adaeze, did you get a chance to look at the quote for Silk pillowcase, Ivory and Satin bonnet, Black? The price holds until 10 January. Reply here if you’d like anything changed.',
+      because: 'Ivory Lane sent you a quote',
+      brand: STORE,
+    }),
+
+  storeMessageInvoice: () =>
+    storeMessageHtml({
+      storeName: 'Ivory Lane',
+      subject: 'Invoice INV-0231 from Ivory Lane',
+      message:
+        'Hello Tolu, a quick reminder that ₦42,500 was due on 27 December for invoice INV-0231. If you’ve already paid, please ignore this.',
+      button: {
+        label: 'View invoice',
+        href: 'https://ivorylane.example/i/abc123',
+      },
+      because: 'Ivory Lane sent you an invoice',
+      brand: STORE,
+    }),
+
+  weeklySummary: () =>
+    weeklySummaryHtml({
+      storeName: 'Ivory Lane',
+      firstName: 'Amaka',
+      won: { count: 4, value: '₦1,250,000' },
+      quiet: 3,
+      waiting: [
+        { name: 'Tobi Adeyemi', count: 7 },
+        { name: 'Ngozi Udeh', count: 2 },
+      ],
+      automationsUrl: 'https://app.salescenta.com/automations',
     }),
 
   verifyLogin: () => verifyLoginHtml({ verificationCode: '482913' }),

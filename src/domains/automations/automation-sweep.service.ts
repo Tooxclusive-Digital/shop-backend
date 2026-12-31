@@ -7,9 +7,7 @@ import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
   automationActions,
   companies,
-  companyRolePermissions,
   companyRoles,
-  permissions,
   users,
   userStoreAccess,
 } from 'src/infrastructure/drizzle/schema';
@@ -19,6 +17,7 @@ import { WeeklySummaryEmailService } from 'src/domains/notification/email/servic
 import { DealMovesService } from 'src/domains/pipeline/deal-moves.service';
 import { lagosToday } from 'src/domains/pipeline/follow-up-rules';
 import { isReviewEmailHour } from 'src/domains/reviews/review-email-hours';
+import { AUTOMATION_ROLES } from './automation-access';
 import { money } from './automation-messages';
 import {
   AutomationQueueService,
@@ -344,17 +343,6 @@ export class AutomationSweepService {
       .from(users)
       .innerJoin(companyRoles, eq(companyRoles.id, users.companyRoleId))
       .innerJoin(
-        companyRolePermissions,
-        eq(companyRolePermissions.companyRoleId, users.companyRoleId),
-      )
-      .innerJoin(
-        permissions,
-        and(
-          eq(permissions.id, companyRolePermissions.permissionId),
-          eq(permissions.key, 'deals.read_all'),
-        ),
-      )
-      .innerJoin(
         userStoreAccess,
         and(
           eq(userStoreAccess.userId, users.id),
@@ -366,7 +354,8 @@ export class AutomationSweepService {
         and(
           eq(users.companyId, on.companyId),
           eq(users.isActive, true),
-          owners ? eq(companyRoles.name, 'owner') : undefined,
+          // It links to Automations, so only to people who can open it.
+          inArray(companyRoles.name, owners ? ['owner'] : AUTOMATION_ROLES),
         ),
       )
       .execute();

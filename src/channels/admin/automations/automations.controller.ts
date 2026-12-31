@@ -11,6 +11,7 @@ import {
   PipeTransform,
   Post,
   Query,
+  SetMetadata,
   UseGuards,
 } from '@nestjs/common';
 import { BaseController } from 'src/infrastructure/interceptor/base.controller';
@@ -19,6 +20,7 @@ import {
   isRuleKey,
   type RuleKey,
 } from 'src/domains/automations/automation-rules';
+import { AUTOMATION_ROLES } from 'src/domains/automations/automation-access';
 import { AutomationsService } from 'src/domains/automations/automations.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorator/current-user.decorator';
@@ -42,12 +44,12 @@ export class RulePipe implements PipeTransform<string, RuleKey> {
 }
 
 /**
- * Which automations someone may see and use depends on their role, their
- * store and each automation's own permission, so AutomationsService
- * decides rather than one permission here.
+ * Owners and managers only. Which automations they see also depends on
+ * the store and what's turned on, which AutomationsService works out.
  */
 @Controller('automations')
 @UseGuards(JwtAuthGuard)
+@SetMetadata('roles', AUTOMATION_ROLES)
 export class AutomationsController extends BaseController {
   constructor(private readonly automations: AutomationsService) {
     super();

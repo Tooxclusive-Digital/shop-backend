@@ -33,6 +33,7 @@ describe('AppleWebhookService', () => {
   };
   let plans: { getById: jest.Mock };
   let credits: { topUp: jest.Mock };
+  let payments: { confirmPurchase: jest.Mock };
 
   const build = () => {
     appleIap = {
@@ -64,12 +65,14 @@ describe('AppleWebhookService', () => {
       }),
     };
     credits = { topUp: jest.fn().mockResolvedValue(undefined) };
+    payments = { confirmPurchase: jest.fn().mockResolvedValue(undefined) };
 
     return new AppleWebhookService(
       appleIap as any,
       subscriptions as any,
       plans as any,
       credits as any,
+      payments as any,
     );
   };
 
@@ -246,12 +249,52 @@ describe('AppleWebhookService', () => {
       expect(subscriptions.markPastDue).not.toHaveBeenCalled();
     });
 
-    it('makes no state change on SUBSCRIBED (handled by confirmPurchase)', async () => {
+    // Left to the app, a lapsed merchant who paid Apple again stayed
+    // locked out until they next opened it.
+    it('confirms the purchase itself on SUBSCRIBED', async () => {
       const svc = build();
+      appleIap.verifyTransaction.mockResolvedValue({
+        originalTransactionId: 'orig-123',
+        expiresDate: Date.now() + 86_400_000,
+      });
       await svc.handleEvent(notification(NotificationTypeV2.SUBSCRIBED) as any);
 
-      expect(subscriptions.renew).not.toHaveBeenCalled();
+      expect(payments.confirmPurchase).toHaveBeenCalledTimes(1);
+      expect(payments.confirmPurchase).toHaveBeenCalledWith(
+        'company-a',
+        'signed-txn',
+      );
+      // confirmPurchase adds the credits; adding them here doubles them.
       expect(credits.topUp).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['whose period is over', { expiresDate: Date.now() - 1000 }],
+      [
+        'that was refunded',
+        {
+          expiresDate: Date.now() + 86_400_000,
+          revocationDate: Date.now() - 1000,
+        },
+      ],
+    ])('ignores a late SUBSCRIBED %s', async (_, over) => {
+      const svc = build();
+      appleIap.verifyTransaction.mockResolvedValue({
+        originalTransactionId: 'orig-123',
+        ...over,
+      });
+      await svc.handleEvent(notification(NotificationTypeV2.SUBSCRIBED) as any);
+
+      expect(payments.confirmPurchase).not.toHaveBeenCalled();
+    });
+
+    it('lets a failed SUBSCRIBED fail, so Apple sends it again', async () => {
+      const svc = build();
+      payments.confirmPurchase.mockRejectedValue(new Error('db down'));
+
+      await expect(
+        svc.handleEvent(notification(NotificationTypeV2.SUBSCRIBED) as any),
+      ).rejects.toThrow('db down');
     });
 
     it('makes no state change on PRICE_INCREASE', async () => {

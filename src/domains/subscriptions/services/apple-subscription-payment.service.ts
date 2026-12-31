@@ -6,7 +6,8 @@ import {
   Injectable,
   Logger,
 } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
+import type { JWSTransactionDecodedPayload } from '@apple/app-store-server-library';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { subscriptionInvoices } from 'src/infrastructure/drizzle/schema';
@@ -49,6 +50,22 @@ export class AppleSubscriptionPaymentService {
     const transaction =
       await this.appleIap.verifyTransaction(signedTransactionJWS);
 
+    // The app and Apple's SUBSCRIBED notification report the same purchase
+    // within moments of each other. One at a time per company: the second
+    // waits, finds the plan active for this transaction, and stops, so the
+    // credits are added once.
+    await this.db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`apple-confirm:${companyId}`}))`,
+      );
+      await this.recordPurchase(companyId, transaction);
+    });
+  }
+
+  private async recordPurchase(
+    companyId: string,
+    transaction: JWSTransactionDecodedPayload,
+  ): Promise<void> {
     const {
       productId,
       originalTransactionId,

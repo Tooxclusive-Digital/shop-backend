@@ -10,5 +10,5 @@ export type UpdateCustomerAdminInput = {
   /** Optional: tax identity (VAT/TIN/etc) */
   taxId?: string | null;
   marketingOptIn?: boolean;
-  isActive: boolean;
+  isActive?: boolean;
 };

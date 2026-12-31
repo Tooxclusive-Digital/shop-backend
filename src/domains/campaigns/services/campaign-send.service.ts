@@ -6,6 +6,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { campaignEvents } from 'src/infrastructure/drizzle/schema';
@@ -303,6 +304,7 @@ export class CampaignSendService {
   private scheduledRunActive = false;
 
   @Cron(CronExpression.EVERY_MINUTE, { name: 'campaign-scheduled-sends' })
+  @TrackJob('campaign-sends')
   async runScheduledSends() {
     if (this.scheduledRunActive) return;
     this.scheduledRunActive = true;

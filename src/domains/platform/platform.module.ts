@@ -15,6 +15,9 @@ import { PlatformBillingService } from './services/platform-billing.service';
 import { SubscriptionsModule } from 'src/domains/subscriptions/subscriptions.module';
 import { CreditModule } from 'src/domains/subscriptions/credits/credits.module';
 import { FxModule } from 'src/domains/fx/fx.module';
+import { JobRunsModule } from 'src/infrastructure/schedule/job-runs.module';
+import { PlatformHealthService } from './health/platform-health.service';
+import { PlatformHealthCronService } from './health/platform-health.cron.service';
 
 /**
  * Platform-level concerns: content and admins that belong to the platform
@@ -30,6 +33,7 @@ import { FxModule } from 'src/domains/fx/fx.module';
     FxModule,
     CreditModule,
     SubscriptionsModule,
+    JobRunsModule,
   ],
   providers: [
     AwsService,
@@ -43,6 +47,8 @@ import { FxModule } from 'src/domains/fx/fx.module';
     PlatformMetricsService,
     PlatformUsageService,
     PlatformBillingService,
+    PlatformHealthService,
+    PlatformHealthCronService,
   ],
   exports: [
     PlatformContentService,
@@ -55,6 +61,7 @@ import { FxModule } from 'src/domains/fx/fx.module';
     PlatformMetricsService,
     PlatformUsageService,
     PlatformBillingService,
+    PlatformHealthService,
   ],
 })
 export class PlatformModule {}

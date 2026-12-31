@@ -1,6 +1,7 @@
 // src/domains/integration/zoho/zoho-polling.cron.ts
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import axios from 'axios';
 import { and, desc, eq, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
 import { Inject } from '@nestjs/common';
@@ -41,6 +42,7 @@ export class ZohoPollingCron {
   ) {}
 
   @Cron(CronExpression.EVERY_MINUTE)
+  @TrackJob('zoho-invoices')
   async pollZohoInvoiceStatuses() {
     const candidates = await this.db
       .select({

@@ -10,6 +10,7 @@ import { PlatformMerchantsController } from './platform-merchants.controller';
 import { PlatformAdminsController } from './platform-admins.controller';
 import { PlatformMetricsController } from './platform-metrics.controller';
 import { PlatformBillingController } from './platform-billing.controller';
+import { PlatformHealthController } from './platform-health.controller';
 
 @Module({
   imports: [PlatformModule, SupportAccessModule],
@@ -21,6 +22,7 @@ import { PlatformBillingController } from './platform-billing.controller';
     PlatformAdminsController,
     PlatformMetricsController,
     PlatformBillingController,
+    PlatformHealthController,
     PlatformSupportAccessController,
     // Unauthenticated (the merchant's consent link) but lives here
     // because it is the other half of the same feature — splitting it

@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { and, eq, inArray, lte, ne, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -37,6 +38,7 @@ export class SampleBasketCronService {
   ) {}
 
   @Cron('40 3 * * *', { timeZone: 'Africa/Lagos' })
+  @TrackJob('sample-baskets')
   async run(): Promise<void> {
     try {
       const cleared = await this.clearSamples();

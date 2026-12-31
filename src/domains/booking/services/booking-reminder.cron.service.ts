@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { BookingRemindersService } from './booking-reminders.service';
 
 // Every 15 minutes, so a reminder lands between 23¾ and 24 hours before
@@ -11,6 +12,7 @@ export class BookingReminderCronService {
   constructor(private readonly reminders: BookingRemindersService) {}
 
   @Cron('*/15 * * * *')
+  @TrackJob('booking-reminders')
   async runReminderSweep(): Promise<void> {
     try {
       const sent = await this.reminders.sendDueReminders();

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { AbandonedCartService } from './abandoned-cart.service';
 
 @Injectable()
@@ -10,6 +11,7 @@ export class AbandonedCartCronService {
 
   // Run every 30 minutes
   @Cron('0,30 * * * *')
+  @TrackJob('abandoned-carts')
   async runAbandonedCartCheck(): Promise<void> {
     this.logger.log('[AbandonedCartCron] Running abandoned cart sweep...');
     try {

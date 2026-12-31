@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { and, desc, eq, gte, lte } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db as DbType } from 'src/infrastructure/drizzle/types/drizzle';
@@ -25,6 +26,7 @@ export class BookingPaymentReconcileCronService {
   ) {}
 
   @Cron('*/15 * * * *')
+  @TrackJob('booking-payments')
   async runSweep(): Promise<void> {
     try {
       await this.sweep(new Date());

@@ -1,5 +1,6 @@
 import { HttpException, Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { and, eq, lt } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -118,6 +119,7 @@ export class CentahrIdempotencyService {
     name: 'centahr-idempotency-cleanup',
     timeZone: 'Africa/Lagos',
   })
+  @TrackJob('centahr-keys')
   async cleanUp() {
     try {
       await this.db

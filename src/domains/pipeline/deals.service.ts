@@ -363,7 +363,8 @@ export class DealsService {
   /**
    * Every deal that matches, across stages, a page at a time: the live
    * ones by default, the won and lost with `closed`, one stage of any
-   * kind with `stageId`, or what's been archived.
+   * kind with `stageId`, or what's been archived. Asked for by follow-up,
+   * the won ones too: a restock check is due whatever the stage.
    */
   async list(actor: DealActor, query: DealListQueryInput) {
     await this.access.assertStoreAccess(actor, query.storeId);
@@ -379,7 +380,7 @@ export class DealsService {
     const stages = await this.pipeline.listStages(actor.companyId, pipeline.id);
     const stageIds = query.stageId
       ? stages.filter((s) => s.id === query.stageId).map((s) => s.id)
-      : query.archived
+      : query.archived || (query.followUp && query.closed === undefined)
         ? stages.map((s) => s.id)
         : stages
             .filter((s) => needsFollowUp(s.type) === !query.closed)
@@ -621,8 +622,6 @@ export class DealsService {
             count: sql<number>`count(*)::int`,
             totalMinor: sql<string>`coalesce(sum(${deals.valueMinor}), 0)`,
             weightedMinor: sql<string>`coalesce(round(sum(${deals.valueMinor} * ${pipelineStages.winProbability} / 100.0)), 0)`,
-            dueToday: sql<number>`(count(*) filter (where ${deals.nextFollowUpAt} >= ${start}::timestamptz and ${deals.nextFollowUpAt} < ${end}::timestamptz))::int`,
-            overdue: sql<number>`(count(*) filter (where ${deals.nextFollowUpAt} < ${start}::timestamptz))::int`,
           })
           .from(deals)
           .innerJoin(customers, eq(customers.id, deals.customerId))
@@ -638,6 +637,17 @@ export class DealsService {
           )
           .execute()
       : [];
+
+    // Whatever the stage: a won deal keeps its after-sale follow-ups.
+    const [due] = await this.db
+      .select({
+        today: sql<number>`(count(*) filter (where ${deals.nextFollowUpAt} >= ${start}::timestamptz))::int`,
+        overdue: sql<number>`(count(*) filter (where ${deals.nextFollowUpAt} < ${start}::timestamptz))::int`,
+      })
+      .from(deals)
+      .innerJoin(customers, eq(customers.id, deals.customerId))
+      .where(and(where, sql`${deals.nextFollowUpAt} < ${end}::timestamptz`))
+      .execute();
 
     const wonStageIds = closed.filter((s) => s.type === 'won').map((s) => s.id);
     const [won] = wonStageIds.length
@@ -674,8 +684,8 @@ export class DealsService {
       openCount: Number(open?.count ?? 0),
       openTotalMinor: Number(open?.totalMinor ?? 0),
       weightedMinor: Number(open?.weightedMinor ?? 0),
-      dueToday: Number(open?.dueToday ?? 0),
-      overdue: Number(open?.overdue ?? 0),
+      dueToday: Number(due?.today ?? 0),
+      overdue: Number(due?.overdue ?? 0),
       wonThisMonthCount: Number(won?.count ?? 0),
       wonThisMonthMinor: Number(won?.totalMinor ?? 0),
     };

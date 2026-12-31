@@ -7,6 +7,7 @@ describe('ManualOrdersService.syncInvoiceAfterItems', () => {
     createDraftFromOrder: jest.Mock;
     syncFromOrder: jest.Mock;
     voidAndRecreateDraft: jest.Mock;
+    issueInvoice: jest.Mock;
   };
   let cache: { bumpCompanyVersion: jest.Mock };
   let companySettings: { getSetting: jest.Mock };
@@ -29,6 +30,9 @@ describe('ManualOrdersService.syncInvoiceAfterItems', () => {
       createDraftFromOrder: jest.fn().mockResolvedValue({ id: 'inv-new' }),
       syncFromOrder: jest.fn().mockResolvedValue({ id: 'inv-1' }),
       voidAndRecreateDraft: jest.fn().mockResolvedValue({ id: 'inv-2' }),
+      issueInvoice: jest
+        .fn()
+        .mockResolvedValue({ id: 'inv-1', status: 'partially_paid' }),
     };
     cache = { bumpCompanyVersion: jest.fn().mockResolvedValue(undefined) };
     companySettings = { getSetting: jest.fn().mockResolvedValue(false) };
@@ -139,6 +143,73 @@ describe('ManualOrdersService.syncInvoiceAfterItems', () => {
 
     expect(invoice).toBeNull();
     expect(recalc).not.toHaveBeenCalled();
+  });
+
+  // A paid order edited twice while it owed was left with a draft invoice,
+  // even once it was paid in full again (seen 2026-12-31).
+  describe('an invoice with money on it', () => {
+    const paidSomething = { id: 'inv-1', number: 'INV-7', paidMinor: 50_000 };
+    const sync = () =>
+      service.syncInvoiceAfterItems('company-1', 'order-1', {
+        tx,
+        skipPlanGate: true,
+        actorUserId: 'user-1',
+      });
+
+    it.each(['paid', 'partially_paid'])(
+      'goes back out after an edit when it was %s',
+      async (status) => {
+        results = [[{ ...paidSomething, status }], [{ id: 'line-1' }]];
+
+        const invoice = await sync();
+
+        expect(invoiceService.issueInvoice).toHaveBeenCalledWith(
+          'inv-1',
+          {},
+          'company-1',
+          'user-1',
+          { tx },
+          { autoSyncZoho: false },
+        );
+        expect(
+          invoiceService.issueInvoice.mock.invocationCallOrder[0],
+        ).toBeGreaterThan(
+          invoiceService.voidAndRecreateDraft.mock.invocationCallOrder[0],
+        );
+        runsAfter(invoiceService.issueInvoice);
+        expect(invoice).toEqual({ id: 'inv-1', status: 'partially_paid' });
+      },
+    );
+
+    it('goes back out when an earlier edit had left it a draft', async () => {
+      results = [[{ ...paidSomething, status: 'draft' }], [{ id: 'line-1' }]];
+
+      await sync();
+
+      expect(invoiceService.syncFromOrder).toHaveBeenCalledTimes(1);
+      expect(invoiceService.issueInvoice).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays a draft when every line came off', async () => {
+      results = [[{ ...paidSomething, status: 'partially_paid' }], []];
+
+      await sync();
+
+      expect(invoiceService.issueInvoice).not.toHaveBeenCalled();
+      expect(recalc).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['issued with nothing paid', { status: 'issued', paidMinor: 0 }],
+      ['never sent out', { status: 'draft', number: null }],
+      ['void', { status: 'void' }],
+    ])('leaves one that is %s a draft', async (_, invoice) => {
+      results = [[{ ...paidSomething, ...invoice }]];
+
+      await sync();
+
+      expect(invoiceService.issueInvoice).not.toHaveBeenCalled();
+    });
   });
 
   it('busts the order cache only when it owns the write', async () => {

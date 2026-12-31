@@ -195,8 +195,11 @@ export class OrderEditsService {
       // difference kept as credit, higher needs it accepted that it'll owe.
       // Either refusal rolls the edit back.
       const result = await edit(tx, { allowPaid: true });
+      // An invoice with money on it comes back from this re-issued at the
+      // new total, whatever is still owed.
       await this.manualOrders.syncInvoiceAfterItems(companyId, orderId, {
         tx,
+        actorUserId: actor.id,
       });
 
       const [after] = await tx

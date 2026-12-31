@@ -150,6 +150,38 @@ describe('applyOrderPaymentsToInvoiceTx', () => {
     });
   });
 
+  // ₦104,500 paid on a ₦100,000 order, the ₦4,500 kept as store credit, and
+  // the order then grows: the ₦4,500 is the customer's, not the order's.
+  it('leaves out money already kept as store credit', async () => {
+    const grown = {
+      ...issued,
+      status: 'partially_paid',
+      total_minor: 12_000_000,
+      paid_minor: 10_000_000,
+    };
+    const extra = {
+      id: 'p1',
+      method: 'bank_transfer',
+      confirmed_at: '2026-12-04T10:00:00Z',
+      unapplied_minor: 450_000,
+    };
+    const apply = (tx: any) =>
+      applyOrderPaymentsToInvoiceTx(tx, { companyId: 'co', invoiceId: 'inv' });
+
+    const kept = fakeTx([[grown], [extra], [{ kept_minor: '450000' }]]);
+    expect((await apply(kept)).appliedMinor).toBe(0);
+    expect(kept.writes).toEqual([]);
+
+    // A later payment on the order still counts in full.
+    const later = { ...extra, id: 'p2', unapplied_minor: 1_000_000 };
+    const paidMore = fakeTx([
+      [grown],
+      [extra, later],
+      [{ kept_minor: '450000' }],
+    ]);
+    expect((await apply(paidMore)).appliedMinor).toBe(1_000_000);
+  });
+
   it('leaves drafts, void invoices and credit notes alone', async () => {
     for (const inv of [
       { ...issued, status: 'draft' },

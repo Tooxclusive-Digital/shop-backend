@@ -525,7 +525,9 @@ export class OrdersController extends BaseController {
       ip,
     );
     if (feeChanged) {
-      await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id);
+      await this.manualOrdersService.syncInvoiceAfterItems(user.companyId, id, {
+        actorUserId: user.id,
+      });
     }
     return order;
   }

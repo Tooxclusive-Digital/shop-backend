@@ -69,6 +69,11 @@ export function periodAfterPayment(
  * A subscription carried to a new end date without a payment: a free
  * month, goodwill, or a longer trial. A trial (running or lapsed) stays a
  * trial; anything else becomes active until that date.
+ *
+ * A trial runs through its last day: it's locked by the first daily check
+ * after it ends, so ending at midnight as the day began cost the merchant
+ * that day. A subscription's end is the day the next payment is due, with
+ * days of grace after it, so it stays at midnight.
  */
 export function extendTo(
   sub: SubscriptionDates,
@@ -87,7 +92,18 @@ export function extendTo(
     (sub.trialEndsAt !== null &&
       (sub.status === 'expired' || sub.status === 'past_due'));
 
-  return onTrial
-    ? { status: 'trialing', trialEndsAt: newEnd, currentPeriodEnd: newEnd }
-    : { status: 'active', currentPeriodEnd: newEnd };
+  if (!onTrial) return { status: 'active', currentPeriodEnd: newEnd };
+
+  const lastMoment = endOfTrialDay(newEnd);
+  return {
+    status: 'trialing',
+    trialEndsAt: lastMoment,
+    currentPeriodEnd: lastMoment,
+  };
+}
+
+/** One second before midnight in Lagos (UTC+1), so the date reads the same
+ * in Nigeria, in the UK and in the support app, which shows UTC. */
+function endOfTrialDay(day: Date): Date {
+  return new Date(day.getTime() + 23 * 60 * 60 * 1000 - 1000);
 }

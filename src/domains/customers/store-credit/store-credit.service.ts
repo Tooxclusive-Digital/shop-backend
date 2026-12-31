@@ -21,6 +21,7 @@ import { AuditLogService } from 'src/infrastructure/audit/audit-log.service';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import { User } from 'src/domains/iam/types/user.type';
 import { StoreCreditIssuedNotificationService } from 'src/domains/notification/email/services/store-credit-issued.service';
+import { MOVED_OFF_ORDER } from './moved-off-order';
 
 type Tx = db;
 
@@ -33,14 +34,6 @@ export const MONEY_RECEIVED_METHODS = [
   'other',
 ] as const;
 export type MoneyReceivedMethod = (typeof MONEY_RECEIVED_METHODS)[number];
-
-/** Credit kinds that move money paid on an order onto the customer's
- * balance, so it no longer counts toward the order. */
-export const MOVED_OFF_ORDER = [
-  'overpaid',
-  'dropped_item',
-  'order_reduced',
-] as const satisfies readonly StoreCreditKind[];
 
 export type WriteEntryInput = {
   companyId: string;

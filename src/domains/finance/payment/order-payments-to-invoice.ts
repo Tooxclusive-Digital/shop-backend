@@ -5,6 +5,7 @@ import {
   paymentAllocations,
   payments,
 } from 'src/infrastructure/drizzle/schema';
+import { MOVED_OFF_ORDER } from 'src/domains/customers/store-credit/moved-off-order';
 import { paymentMethodInSentence } from './payment-method-label';
 
 /**
@@ -21,6 +22,9 @@ import { paymentMethodInSentence } from './payment-method-label';
  * the order's unapplied payments are applied to it first: oldest first, up
  * to its balance. A payment linked only to a void invoice counts as
  * unapplied (its invoice was replaced).
+ *
+ * Money already kept as the customer's store credit stays out of it: it
+ * looks unapplied, but applying it would give it to them twice.
  */
 
 export type UnappliedOrderPayment = {
@@ -154,7 +158,40 @@ export async function applyOrderPaymentsToInvoiceTx(
     }))
     .filter((p) => p.unappliedMinor > 0);
 
-  const applied = planOrderPaymentAllocations(candidates, remaining);
+  if (!candidates.length) return none;
+
+  // What went to store credit from this order, less the part this invoice's
+  // allocations still count (lowering a paid order leaves them as they were).
+  const [credit] = rowsOf(
+    await tx.execute(sql`
+      SELECT GREATEST(
+        COALESCE((
+          SELECT SUM(e.amount_minor)
+          FROM store_credit_entries e
+          WHERE e.company_id = ${companyId}
+            AND e.order_id = ${inv.order_id}
+            AND e.kind IN (${sql.join(
+              MOVED_OFF_ORDER.map((kind) => sql`${kind}`),
+              sql`, `,
+            )})
+        ), 0) - GREATEST(COALESCE((
+          SELECT SUM(a.amount_minor)
+          FROM payment_allocations a
+          WHERE a.invoice_id = ${invoiceId}
+            AND a.status = 'applied'
+        ), 0) - ${paidMinor}, 0),
+        0
+      ) AS kept_minor
+    `),
+  );
+  const available =
+    candidates.reduce((s, p) => s + p.unappliedMinor, 0) -
+    Number(credit?.kept_minor ?? 0);
+
+  const applied = planOrderPaymentAllocations(
+    candidates,
+    Math.min(remaining, available),
+  );
   if (!applied.length) return none;
 
   for (const p of applied) {

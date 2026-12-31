@@ -88,7 +88,8 @@ export interface DealListQueryInput extends Omit<
   BoardQueryInput,
   'sort' | 'perStage'
 > {
-  /** One stage, of any type. Left out, the live stages (or the closed). */
+  /** One stage, of any type. Left out, the live stages (or the closed), or
+   *  every stage when it's asked for by follow-up. */
   stageId?: string;
   /** Archived deals instead, whatever their stage. */
   archived?: boolean;

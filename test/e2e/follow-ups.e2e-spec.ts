@@ -347,6 +347,58 @@ describe('follow-ups lists and activity', () => {
       expect(board.summary.overdue + board.summary.dueToday).toBe(shown.length);
     });
 
+    it('counts a deal with two due once, as Needs attention does', async () => {
+      const [first] = (await followUps.list(owner, { storeId })).followUps;
+      const before = await followUps.dueCount(owner, { storeId });
+      const { rows } = await pool.query(
+        `INSERT INTO deal_activities (id, company_id, deal_id, type, body, due_at, assigned_to_user_id)
+         VALUES (gen_random_uuid(), $1, $2, 'follow_up', 'Another one', $3, $4) RETURNING id`,
+        [companyId, first.dealId, lagosDayStart(today), ids.repA],
+      );
+      try {
+        expect(await followUps.dueCount(owner, { storeId })).toEqual(before);
+      } finally {
+        await pool.query(`DELETE FROM deal_activities WHERE id = $1`, [
+          rows[0].id,
+        ]);
+      }
+    });
+
+    it("keeps a won deal's follow-up in what needs attention", async () => {
+      const due = { storeId, followUp: 'due' as const };
+      const before = await deals.list(owner, due);
+      const id = before.deals[0].id;
+      const {
+        rows: [was],
+      } = await pool.query(`SELECT stage_id FROM deals WHERE id = $1`, [id]);
+      await pool.query(
+        `UPDATE deals SET stage_id = (
+           SELECT s.id FROM pipeline_stages s
+           WHERE s.pipeline_id = deals.pipeline_id AND s.type = 'won' LIMIT 1
+         ) WHERE id = $1`,
+        [id],
+      );
+      try {
+        const after = await deals.list(owner, due);
+        expect(after.deals.map((d) => d.id).sort()).toEqual(
+          before.deals.map((d) => d.id).sort(),
+        );
+        const board = await deals.board(owner, { storeId });
+        if (!board.isSetUp) throw new Error('No pipeline');
+        expect(board.summary.overdue + board.summary.dueToday).toBe(
+          before.deals.length,
+        );
+        // Without the filter, the list is still only what's open.
+        const open = await deals.list(owner, { storeId });
+        expect(open.deals.map((d) => d.id)).not.toContain(id);
+      } finally {
+        await pool.query(`UPDATE deals SET stage_id = $2 WHERE id = $1`, [
+          id,
+          was.stage_id,
+        ]);
+      }
+    });
+
     it("puts the next step's words on the card, when it has any", async () => {
       const board = await deals.board(owner, { storeId });
       if (!board.isSetUp) throw new Error('No pipeline');

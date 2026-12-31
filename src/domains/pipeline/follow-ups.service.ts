@@ -198,9 +198,10 @@ export class FollowUpsService {
   }
 
   /**
-   * What's due today, overdue included: the nav badge. It counts what the
-   * list opens on, so everyone's for those who see every deal, in the
-   * store the admin's switcher is on.
+   * Deals with something due today, overdue included: the nav badge. It
+   * counts deals, not follow-ups, so it matches "Needs attention" on the
+   * Pipeline when one deal has two due. Everyone's for those who see every
+   * deal, in the store the admin's switcher is on.
    */
   async dueCount(
     actor: DealActor,
@@ -211,7 +212,7 @@ export class FollowUpsService {
     }
     const days = followUpDays();
     const [row] = await this.db
-      .select({ count: sql<number>`count(*)::int` })
+      .select({ count: sql<number>`count(distinct ${deals.id})::int` })
       .from(dealActivities)
       .innerJoin(deals, eq(deals.id, dealActivities.dealId))
       .where(

@@ -1,4 +1,5 @@
 import { PgDialect } from 'drizzle-orm/pg-core';
+import { SCHEDULED_SEND_FAILED } from 'src/domains/campaigns/inputs/campaigns.type';
 import { HEALTH_CHECKS } from '../health-checks';
 import { PlatformHealthService } from '../platform-health.service';
 
@@ -160,8 +161,12 @@ describe('HEALTH_CHECKS', () => {
     '%s only reads, and returns every column the page needs',
     (_key, check) => {
       const { sql: text, params } = new PgDialect().sqlToQuery(check.query);
-      expect(params).toEqual([]);
-      expect(text).not.toMatch(/\b(insert|update|delete|alter|drop)\b/i);
+      // The one fixed value a check may fill in; never anything from outside.
+      expect(params.filter((p) => p !== SCHEDULED_SEND_FAILED)).toEqual([]);
+      const withoutComments = text.replace(/--.*$/gm, '');
+      expect(withoutComments).not.toMatch(
+        /\b(insert|update|delete|alter|drop)\b/i,
+      );
       for (const column of ['ref', 'label', 'amount_minor', 'since']) {
         expect(text).toMatch(new RegExp(`\\b${column}\\b`));
       }

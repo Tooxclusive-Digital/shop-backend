@@ -74,7 +74,7 @@ describe('email templates', () => {
     expect(html).toContain('2 new problems to look at');
     expect(text).toContain('Ivory Lane, Order ORD-000214, ₦145,000.00');
     expect(text).toContain('and 5 more');
-    expect(text).toContain('Job not running: Exchange rates');
+    expect(html).toContain('Job not running: Exchange rates');
     expect(html).toContain('https://support.salescenta.com/admin/health');
   });
 

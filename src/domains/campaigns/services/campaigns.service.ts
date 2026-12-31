@@ -8,11 +8,16 @@ import {
 import { and, desc, eq, ilike, inArray, lte, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
-import { campaignEvents, campaigns } from 'src/infrastructure/drizzle/schema';
+import {
+  auditLogs,
+  campaignEvents,
+  campaigns,
+} from 'src/infrastructure/drizzle/schema';
 import { CacheService } from 'src/infrastructure/cache/cache.service';
 import {
   CreateCampaignInput,
   ListCampaignsInput,
+  SCHEDULED_SEND_FAILED,
   UpdateCampaignInput,
 } from '../inputs/campaigns.type';
 
@@ -298,10 +303,16 @@ export class CampaignService {
 
   // -----------------------
   // A scheduled campaign that could not start goes back to draft. Only
-  // while still scheduled: never pulls one another send has claimed.
+  // while still scheduled: never pulls one another send has claimed. The
+  // activity log keeps why: a draft on its own looks like it was never due,
+  // and the health checks read it from there.
   // -----------------------
-  async returnScheduledToDraft(companyId: string, campaignId: string) {
-    await this.db
+  async returnScheduledToDraft(
+    companyId: string,
+    campaignId: string,
+    reason: string,
+  ) {
+    const returned = await this.db
       .update(campaigns)
       .set({ status: 'draft', scheduledAt: null, updatedAt: new Date() })
       .where(
@@ -311,7 +322,21 @@ export class CampaignService {
           eq(campaigns.status, 'scheduled'),
         ),
       )
+      .returning({ id: campaigns.id })
       .execute();
+
+    if (returned.length) {
+      await this.db
+        .insert(auditLogs)
+        .values({
+          companyId,
+          entity: 'campaign',
+          entityId: campaignId,
+          action: SCHEDULED_SEND_FAILED,
+          details: `Scheduled email not sent: ${reason}`,
+        })
+        .execute();
+    }
 
     await this.bumpCompany(companyId);
   }

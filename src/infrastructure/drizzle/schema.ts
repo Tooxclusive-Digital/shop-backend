@@ -242,3 +242,6 @@ export * from './schema/pipeline/pipeline.schema';
 
 // Automations (what each store has SalesCenta do by itself)
 export * from './schema/automations/automations.schema';
+
+// Platform health (how the scheduled jobs and daily checks last went)
+export * from './schema/platform-health/platform-health.schema';

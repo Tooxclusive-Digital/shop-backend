@@ -1,6 +1,7 @@
 // src/domains/commerce/orders/order-invoice.cron.service.ts
 import { Injectable, Logger, Inject } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { and, eq, lte } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -22,6 +23,7 @@ export class OrderInvoiceCronService {
 
   // ── Run every 6 hours ─────────────────────────────────────
   @Cron('0 */6 * * *')
+  @TrackJob('order-invoices')
   async processStaleInvoices() {
     const now = new Date();
     const twelveHoursAgo = new Date(now.getTime() - 12 * 60 * 60 * 1000);

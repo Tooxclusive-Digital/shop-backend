@@ -35,6 +35,7 @@ import { lowCreditHtml } from '../templates/low-credit.html';
 import { marketingOptInHtml } from '../templates/marketing-opt-in.html';
 import { newSignupAdminHtml } from '../templates/new-signup-notification.html';
 import { assistantReviewHtml } from '../templates/assistant-review.html';
+import { healthReportHtml } from '../templates/health-report.html';
 import {
   onboardingGettingStartedHtml,
   onboardingWelcomeHtml,
@@ -517,6 +518,38 @@ export const EMAIL_FIXTURES: Record<string, () => string> = {
       companyName: 'Ivory Lane',
       confirmLink: 'https://ivorylane.example/opt-in/abc',
       brand: STORE,
+    }),
+
+  healthReport: () =>
+    healthReportHtml({
+      problems: [
+        {
+          title: 'Paid orders still waiting for payment',
+          means:
+            'The money has come in, but the order still says it is waiting, so it may never be sent.',
+          count: 7,
+          items: [
+            {
+              company: 'Ivory Lane',
+              label: 'Order ORD-000214',
+              amountMinor: 14_500_000,
+              currency: 'NGN',
+            },
+            {
+              company: 'Ivory Lane',
+              label: 'Order ORD-000219',
+              amountMinor: 6_250_050,
+              currency: 'NGN',
+            },
+          ],
+        },
+        {
+          title: 'Job not running: Exchange rates',
+          means: "Refreshes the rates behind prices in a shopper's currency.",
+          count: 1,
+          items: [],
+        },
+      ],
     }),
 
   assistantReview: () =>

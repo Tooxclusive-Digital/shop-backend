@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { ExchangeRatesService } from './exchange-rates.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -25,6 +26,7 @@ export class ExchangeRatesCronService implements OnApplicationBootstrap {
   constructor(private readonly rates: ExchangeRatesService) {}
 
   @Cron('15 6 * * *')
+  @TrackJob('exchange-rates')
   async refreshDaily() {
     await this.rates.refresh();
   }

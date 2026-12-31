@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -11,6 +12,7 @@ export class ExportCleanupService {
   private readonly MAX_FILE_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 
   @Cron(CronExpression.EVERY_WEEKEND)
+  @TrackJob('export-files')
   handleExportFileCleanup() {
     const now = Date.now();
     try {
@@ -37,6 +39,7 @@ export class ExportCleanupService {
   }
 
   @Cron(CronExpression.EVERY_WEEKEND)
+  @TrackJob('temp-files')
   handleTempFileCleanup() {
     const now = Date.now();
 

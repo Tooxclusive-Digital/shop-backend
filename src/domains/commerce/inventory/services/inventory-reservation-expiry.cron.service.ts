@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { InventoryStockService } from './inventory-stock.service';
 
 @Injectable()
@@ -13,6 +14,7 @@ export class InventoryReservationExpiryCronService {
   // Run every 15 minutes — tighter than the 48h WhatsApp TTL needs, but
   // cheap, and keeps any future shorter-TTL caller well covered too.
   @Cron('*/15 * * * *')
+  @TrackJob('stock-holds')
   async runExpirySweep(): Promise<void> {
     this.logger.log(
       '[InventoryReservationExpiryCron] Running reservation expiry sweep...',

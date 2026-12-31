@@ -69,6 +69,15 @@ describe('email templates', () => {
     expect(text).toContain('And 1 more flagged conversation');
   });
 
+  it('the health email lists what is new and how many more there are', () => {
+    const { html, text } = extractPlainText(EMAIL_FIXTURES.healthReport());
+    expect(html).toContain('2 new problems to look at');
+    expect(text).toContain('Ivory Lane, Order ORD-000214, ₦145,000.00');
+    expect(text).toContain('and 5 more');
+    expect(html).toContain('Job not running: Exchange rates');
+    expect(html).toContain('https://support.salescenta.com/admin/health');
+  });
+
   it('the sign-in code email says how long the code lasts', () => {
     const { html, text } = extractPlainText(EMAIL_FIXTURES.verifyLogin());
     expect(html).toContain('482913');

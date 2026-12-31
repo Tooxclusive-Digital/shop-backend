@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { AssistantReviewEmailService } from 'src/domains/notification/email/services/assistant-review-email.service';
 import { AssistantReviewService } from './assistant-review.service';
 import { plainText, triedLines } from './assistant-review.rules';
@@ -49,6 +50,7 @@ export class AssistantReviewCronService {
 
   // 06:00 UTC is 07:00 in Lagos.
   @Cron('0 6 * * *')
+  @TrackJob('assistant-review')
   async sendDailyReview(): Promise<void> {
     try {
       await this.run(new Date());

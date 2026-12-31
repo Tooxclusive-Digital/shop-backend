@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { and, eq, gt } from 'drizzle-orm';
 import { sameEmail } from '../email-match';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
@@ -30,6 +31,7 @@ export class CampaignBounceSuppressionCronService {
   constructor(@Inject(DRIZZLE) private readonly db: db) {}
 
   @Cron('0 */6 * * *')
+  @TrackJob('campaign-bounces')
   async runBounceSuppressionSweep(): Promise<void> {
     this.logger.log(
       '[CampaignBounceSuppressionCron] Running bounce suppression sweep...',

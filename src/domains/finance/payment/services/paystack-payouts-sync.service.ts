@@ -6,6 +6,7 @@ import {
   OnApplicationBootstrap,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
 import {
@@ -238,6 +239,7 @@ export class PaystackPayoutsSyncService implements OnApplicationBootstrap {
     name: 'paystack-payouts-sync',
     timeZone: 'Africa/Lagos',
   })
+  @TrackJob('paystack-payouts')
   async runSync(): Promise<void> {
     try {
       const result = await this.sync(new Date());

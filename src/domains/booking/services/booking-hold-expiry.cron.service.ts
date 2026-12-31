@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { BookingCheckoutService } from './booking-checkout.service';
 
 // Same pattern as InventoryReservationExpiryCronService — a TTL-backed
@@ -12,6 +13,7 @@ export class BookingHoldExpiryCronService {
   constructor(private readonly bookingCheckout: BookingCheckoutService) {}
 
   @Cron('*/15 * * * *')
+  @TrackJob('booking-holds')
   async runExpirySweep(): Promise<void> {
     try {
       const count = await this.bookingCheckout.sweepExpiredHolds();

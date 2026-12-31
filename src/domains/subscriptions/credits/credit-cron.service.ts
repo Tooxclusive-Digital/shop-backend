@@ -2,6 +2,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { NotificationPreferencesService } from 'src/domains/notification/preferences/notification-preferences.service';
 import { Cron } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { and, eq, gt, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -33,6 +34,7 @@ export class CreditCronService {
 
   // ── Daily at 9am, same slot as the subscription reminders ──
   @Cron('0 9 * * *')
+  @TrackJob('low-credits')
   async notifyLowCreditCompanies() {
     this.logger.log('[CreditCron] Checking for low credit balances...');
 

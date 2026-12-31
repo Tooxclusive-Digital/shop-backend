@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { BillingRecipientsService } from './billing-recipients.service';
 import { SubscriptionInvoicingService } from '../invoices/subscription-invoicing.service';
 import { Cron } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { Inject } from '@nestjs/common';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -35,6 +36,7 @@ export class SubscriptionCronService {
 
   // ── Run daily at midnight ─────────────────────────────────
   @Cron('0 9 * * *')
+  @TrackJob('plan-endings')
   async processExpiredSubscriptions() {
     const now = new Date();
     this.logger.log('[SubscriptionCron] Checking expired subscriptions...');
@@ -229,6 +231,7 @@ export class SubscriptionCronService {
    * invoice for it, not just the date.
    */
   @Cron('0 9 * * *')
+  @TrackJob('plan-invoices')
   async issueUpcomingInvoices() {
     const issued = await this.invoicing.issueUpcoming();
     if (issued) {
@@ -238,6 +241,7 @@ export class SubscriptionCronService {
 
   // ── Run daily at 9am WAT (8am UTC) ───────────────────────
   @Cron('0 9 * * *')
+  @TrackJob('plan-reminders')
   async sendSubscriptionReminders() {
     const now = new Date();
     this.logger.log('[SubscriptionCron] Sending subscription reminders...');

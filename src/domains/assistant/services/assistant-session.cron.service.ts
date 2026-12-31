@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { AssistantSessionService } from './assistant-session.service';
 
 /**
@@ -14,6 +15,7 @@ export class AssistantSessionCronService {
   constructor(private readonly sessions: AssistantSessionService) {}
 
   @Cron('20 3 * * *')
+  @TrackJob('assistant-chats')
   async purgeExpiredChats(): Promise<void> {
     try {
       const deleted = await this.sessions.purgeExpired();

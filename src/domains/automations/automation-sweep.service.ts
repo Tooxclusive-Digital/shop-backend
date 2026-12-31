@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
+import { TrackJob } from 'src/infrastructure/schedule/track-job';
 import { and, eq, gte, inArray, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -83,6 +84,7 @@ export class AutomationSweepService {
   // Away from the cart reminders (on the half hours) and the review
   // requests (a quarter past).
   @Cron('40 * * * *')
+  @TrackJob('automations')
   async run(): Promise<void> {
     await this.sweep(new Date());
   }

@@ -47,6 +47,7 @@ import { ChatWaitingEmailService } from './email/services/chat-waiting.service';
 import { DeliveryEmailsService } from './email/services/delivery-emails.service';
 import { ReturnEmailsService } from './email/services/return-emails.service';
 import { AssistantReviewEmailService } from './email/services/assistant-review-email.service';
+import { HealthReportEmailService } from './email/services/health-report-email.service';
 
 import { PushSenderService } from './push/push-sender.service';
 import { NotificationPreferencesService } from './preferences/notification-preferences.service';
@@ -88,6 +89,7 @@ const emailServices = [
   NewSignupAdminNotificationService,
   ChatWaitingEmailService,
   AssistantReviewEmailService,
+  HealthReportEmailService,
   DeliveryEmailsService,
   ReturnEmailsService,
   StoreMessageService,

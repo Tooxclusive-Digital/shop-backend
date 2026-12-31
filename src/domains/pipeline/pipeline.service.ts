@@ -54,7 +54,6 @@ export type StageRow = {
   followUpDays: number | null;
   followUpOnNeededBy: boolean;
   winProbability: number;
-  afterWonFollowUps: { days: number; title: string }[];
   dealCount: number;
 };
 
@@ -237,7 +236,6 @@ export class PipelineService {
         followUpDays: pipelineStages.followUpDays,
         followUpOnNeededBy: pipelineStages.followUpOnNeededBy,
         winProbability: pipelineStages.winProbability,
-        afterWonFollowUps: pipelineStages.afterWonFollowUps,
         // Spelled out with an alias: in a single-table select drizzle
         // leaves column names unqualified, and "id" inside the subquery
         // would then mean the deal's id, not the stage's.
@@ -379,7 +377,6 @@ export class PipelineService {
             followUpDays: s.followUpDays,
             followUpOnNeededBy: s.followUpOnNeededBy,
             winProbability: s.winProbability,
-            afterWonFollowUps: s.afterWonFollowUps,
           }),
         );
       }
@@ -1202,7 +1199,6 @@ export class PipelineService {
           followUpDays: s.followUpDays,
           followUpOnNeededBy: s.followUpOnNeededBy ?? false,
           winProbability: s.winProbability,
-          afterWonFollowUps: s.afterWonFollowUps ?? [],
         })),
       )
       .returning()

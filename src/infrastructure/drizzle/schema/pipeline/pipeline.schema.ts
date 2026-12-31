@@ -140,7 +140,7 @@ export const pipelineStages = pgTable(
     // Whole percent, for the weighted pipeline total.
     winProbability: integer('win_probability').notNull().default(0),
 
-    // Won stages only. Used from stage 4, set by the template now.
+    // No longer read or written: won deals get no follow-ups of their own.
     afterWonFollowUps: jsonb('after_won_follow_ups')
       .$type<AfterWonFollowUp[]>()
       .notNull()

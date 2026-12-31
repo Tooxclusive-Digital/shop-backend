@@ -80,11 +80,26 @@ describe('billing rules', () => {
         status: 'trialing' as const,
         trialEndsAt: dayToDate('2026-11-04'),
       };
+      // The end of the 18th in Lagos, not the start of it.
+      const end = new Date('2026-11-18T22:59:59Z');
       expect(extendTo(trial, dayToDate('2026-11-18'), now)).toEqual({
         status: 'trialing',
-        trialEndsAt: dayToDate('2026-11-18'),
-        currentPeriodEnd: dayToDate('2026-11-18'),
+        trialEndsAt: end,
+        currentPeriodEnd: end,
       });
+    });
+
+    it('leaves a trial running when the daily check runs on its last day', () => {
+      const trial = {
+        ...lsa,
+        status: 'trialing' as const,
+        trialEndsAt: dayToDate('2026-11-04'),
+      };
+      const { trialEndsAt } = extendTo(trial, dayToDate('2026-11-18'), now);
+
+      const checkOn = (day: string) => new Date(`${day}T09:00:00Z`);
+      expect(trialEndsAt! > checkOn('2026-11-18')).toBe(true);
+      expect(trialEndsAt! > checkOn('2026-11-19')).toBe(false);
     });
 
     it('reopens a trial that ran out', () => {

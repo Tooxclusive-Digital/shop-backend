@@ -873,7 +873,9 @@ export class EditOrderAction implements ActionKind {
     );
     if (p.discount && !p.discount.to) {
       await this.manualOrders.removeDiscount(companyId, p.orderId, user, ip);
-      await this.manualOrders.syncInvoiceAfterItems(companyId, p.orderId);
+      await this.manualOrders.syncInvoiceAfterItems(companyId, p.orderId, {
+        actorUserId: user.id,
+      });
     }
 
     const [after] = await this.db
@@ -1007,7 +1009,9 @@ export class EditOrderAction implements ActionKind {
     );
     if (p.discount && p.discount.before === 0) {
       await this.manualOrders.removeDiscount(companyId, p.orderId, user, ip);
-      await this.manualOrders.syncInvoiceAfterItems(companyId, p.orderId);
+      await this.manualOrders.syncInvoiceAfterItems(companyId, p.orderId, {
+        actorUserId: user.id,
+      });
     }
     return {
       restored: p.lines.length + p.custom.length + (p.discount ? 1 : 0),

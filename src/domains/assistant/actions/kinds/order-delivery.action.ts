@@ -387,7 +387,9 @@ export class OrderDeliveryAction implements ActionKind {
         actor.ip,
       );
       if (feeChanged) {
-        await this.manualOrders.syncInvoiceAfterItems(companyId, p.orderId);
+        await this.manualOrders.syncInvoiceAfterItems(companyId, p.orderId, {
+          actorUserId: actor.user.id,
+        });
       }
     }
 
@@ -464,7 +466,9 @@ export class OrderDeliveryAction implements ActionKind {
     });
     await this.cache.bumpCompanyVersion(companyId);
     if (feeChanged) {
-      await this.manualOrders.syncInvoiceAfterItems(companyId, p.orderId);
+      await this.manualOrders.syncInvoiceAfterItems(companyId, p.orderId, {
+        actorUserId: actor.user.id,
+      });
     }
     if (p.address) {
       await this.manualOrders.syncInvoiceCustomer(companyId, p.orderId);

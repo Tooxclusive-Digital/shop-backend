@@ -17,6 +17,7 @@ import {
   inventoryItems,
   inventoryLocations,
   inventoryReservations,
+  invoiceLines,
   invoices,
   orderCustomItems,
   orderEvents,
@@ -39,6 +40,7 @@ import { AddManualOrderServiceItemInput } from './input/add-manual-order-service
 import { UpdateManualOrderItemInput } from './input/update-manual-order-item.type';
 import { InvoiceService } from 'src/domains/finance/invoice/invoice.service';
 import { InvoiceTotalsService } from 'src/domains/finance/invoice/invoice-totals.service';
+import { hasMoneyOnIt } from 'src/domains/finance/invoice/has-money-on-it';
 import { effectiveFulfillmentModel } from './fulfillment-model';
 import {
   assertOrderTotalsEditable,
@@ -2496,7 +2498,12 @@ export class ManualOrdersService {
   async syncInvoiceAfterItems(
     companyId: string,
     orderId: string,
-    ctx?: { tx?: TxOrDb; skipPlanGate?: boolean },
+    ctx?: {
+      tx?: TxOrDb;
+      skipPlanGate?: boolean;
+      /** Who made the edit, for the invoice's history if it's re-issued. */
+      actorUserId?: string;
+    },
   ) {
     // POS checkout uses the invoice as its internal payment backbone on
     // every plan (skipPlanGate: true) — separate from customer-facing
@@ -2530,6 +2537,8 @@ export class ManualOrdersService {
         status: invoices.status,
         storeId: invoices.storeId,
         currency: invoices.currency,
+        number: invoices.number,
+        paidMinor: invoices.paidMinor,
       })
       .from(invoices)
       .where(
@@ -2610,11 +2619,60 @@ export class ManualOrdersService {
       );
     }
 
+    if (existingInvoice && hasMoneyOnIt(existingInvoice)) {
+      invoice = await this.reissueAfterEditInTx(
+        tx,
+        companyId,
+        existingInvoice.id,
+        invoice,
+        ctx?.actorUserId,
+      );
+    }
+
     // The order's total is copied from its invoice, so it was one edit behind until the invoice caught up just now.
     await this.recalculateTotalsInTx(tx, companyId, orderId);
     if (!ctx?.tx) await this.cache.bumpCompanyVersion(companyId);
 
     return invoice;
+  }
+
+  /**
+   * An invoice the customer has paid something on goes straight back out
+   * after an edit, at its new total and with its payments kept: part paid
+   * while it still owes, paid once it doesn't. Left as the draft the sync
+   * makes it, it was missing from Money owed and the invoice reports, and
+   * nothing put it back: the next edit found a draft and left it one, even
+   * once the order was paid in full.
+   */
+  private async reissueAfterEditInTx<T>(
+    tx: TxOrDb,
+    companyId: string,
+    invoiceId: string,
+    draft: T,
+    actorUserId?: string,
+  ) {
+    // Every line came off: there's nothing to bill, and issuing refuses it.
+    const [line] = await tx
+      .select({ id: invoiceLines.id })
+      .from(invoiceLines)
+      .where(
+        and(
+          eq(invoiceLines.companyId, companyId),
+          eq(invoiceLines.invoiceId, invoiceId),
+        ),
+      )
+      .limit(1)
+      .execute();
+    if (!line) return draft;
+
+    return this.invoiceService.issueInvoice(
+      invoiceId,
+      {},
+      companyId,
+      actorUserId,
+      { tx },
+      { autoSyncZoho: false },
+    );
   }
 
   /**

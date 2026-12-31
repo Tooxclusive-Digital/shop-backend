@@ -31,6 +31,8 @@ export class NavController extends BaseController {
     const context = await this.nav.getContext(user.companyId);
     return {
       ...context,
+      // For rows that go by role, as Automations does.
+      role: user.role,
       plugins: pluginMapForClient(context.plugins, userAgent),
     };
   }

@@ -109,9 +109,8 @@ export class AutomationsService {
   }
 
   /**
-   * The automations this person sees. A salesperson sees the ones that
-   * work on deals, and only their own deals in them; the shop's own
-   * (orders, invoices, stock) are for whoever looks after everyone's.
+   * The automations this person sees here. The routes let in owners and
+   * managers only (AUTOMATION_ROLES); this is what their store has on.
    */
   private async visible(user: User, storeId: string) {
     await this.access.assertStoreAccess(user, storeId);

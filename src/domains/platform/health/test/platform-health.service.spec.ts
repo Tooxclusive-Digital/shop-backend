@@ -124,6 +124,21 @@ describe('PlatformHealthService.runAndNotify', () => {
     expect(again.send).not.toHaveBeenCalled();
   });
 
+  it('puts several stopped jobs in one entry', async () => {
+    const jobs = ['a', 'b', 'c', 'd', 'e', 'f'].map((key) => ({
+      key,
+      label: `Job ${key}`,
+      does: '',
+      state: 'late',
+    }));
+    const { service, send } = setup({ found: [], jobs });
+    await service.runAndNotify(NOW);
+    const { problems } = (send.mock.calls[0] as any)[1];
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatchObject({ title: 'Jobs not running', count: 6 });
+    expect(problems[0].items).toHaveLength(5);
+  });
+
   it('remembers nothing when the email fails, so it tries again', async () => {
     const { service } = setup({
       found: [found(first, ['a'])],

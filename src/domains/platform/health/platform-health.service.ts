@@ -75,6 +75,38 @@ const COULD_NOT_RUN = 'could-not-run';
 // The row that remembers which jobs the owners were told about.
 const JOBS_ROW = 'scheduled-jobs';
 
+/** Jobs in trouble, for the email. Several stopping at once is usually one
+ * cause, so they're one entry. */
+function jobProblems(jobs: HealthJobView[]): HealthReportProblem[] {
+  return (['late', 'error'] as const).flatMap((state) => {
+    const some = jobs.filter((j) => j.state === state);
+    if (!some.length) return [];
+    const late = state === 'late';
+    if (some.length === 1) {
+      const [job] = some;
+      return {
+        title: `${late ? 'Job not running' : 'Job had an error'}: ${job.label}`,
+        means: late ? job.does : (job.lastError ?? job.does),
+        count: 1,
+        items: [],
+      };
+    }
+    return {
+      title: late ? 'Jobs not running' : 'Jobs that had an error',
+      means: late
+        ? 'These should have run by now.'
+        : 'Open Health to see what each one said.',
+      count: some.length,
+      items: some.slice(0, EMAIL_ITEMS).map((job) => ({
+        company: null,
+        label: job.label,
+        amountMinor: null,
+        currency: null,
+      })),
+    };
+  });
+}
+
 /**
  * Watches SalesCenta itself for the support app's Health page: checks the
  * data for things that should never be there, and that every scheduled job
@@ -187,18 +219,7 @@ export class PlatformHealthService {
         rows.get(JOBS_ROW)?.emailedRefs ?? [],
       ),
     );
-    for (const job of troubled.filter((j) => newJobs.has(j.key))) {
-      problems.push({
-        title:
-          job.state === 'late'
-            ? `Job not running: ${job.label}`
-            : `Job had an error: ${job.label}`,
-        means:
-          job.state === 'error' && job.lastError ? job.lastError : job.does,
-        count: 1,
-        items: [],
-      });
-    }
+    problems.push(...jobProblems(troubled.filter((j) => newJobs.has(j.key))));
 
     if (problems.length) {
       const owners = await this.ownerEmails();

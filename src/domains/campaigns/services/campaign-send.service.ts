@@ -1,6 +1,7 @@
 // src/domains/campaigns/services/campaign-send.service.ts
 import {
   BadRequestException,
+  HttpException,
   Inject,
   Injectable,
   Logger,
@@ -336,6 +337,11 @@ export class CampaignSendService {
         await this.campaignService.returnScheduledToDraft(
           campaign.companyId,
           campaign.id,
+          // Ours are written to be read; anything else may be a database
+          // error, and the merchant sees this.
+          err instanceof HttpException
+            ? err.message
+            : 'something went wrong on our side',
         );
       }
     }

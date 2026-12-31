@@ -1,3 +1,6 @@
+/** In the activity log when a scheduled email couldn't start. */
+export const SCHEDULED_SEND_FAILED = 'schedule_failed';
+
 export type CreateCampaignInput = {
   storeId: string;
   templateType: 'new_arrival' | 'promotion' | 'newsletter';

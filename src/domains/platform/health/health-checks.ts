@@ -1,4 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm';
+import { SCHEDULED_SEND_FAILED } from 'src/domains/campaigns/inputs/campaigns.type';
 import { MOVED_OFF_ORDER } from 'src/domains/customers/store-credit/moved-off-order';
 
 /**
@@ -367,6 +368,12 @@ export const HEALTH_CHECKS: HealthCheck[] = [
               AND c.scheduled_at < now() - interval '30 minutes')
          OR (c.status = 'sending' AND c.updated_at < now() - interval '2 hours')
          OR (c.status = 'failed' AND c.updated_at > now() - interval '14 days')
+         -- One that couldn't start goes back to draft; the log says so.
+         OR (c.status = 'draft' AND EXISTS (
+              SELECT 1 FROM audit_logs a
+              WHERE a.entity = 'campaign' AND a.entity_id = c.id
+                AND a.action = ${SCHEDULED_SEND_FAILED}
+                AND a.timestamp > now() - interval '14 days'))
     `,
   },
 
@@ -382,7 +389,8 @@ export const HEALTH_CHECKS: HealthCheck[] = [
              'Exchange rates' AS label, NULL::bigint AS amount_minor,
              NULL::text AS currency, max(fetched_at) AS since
       FROM exchange_rates
-      HAVING max(fetched_at) < now() - interval '2 days'
+      HAVING max(fetched_at) IS NULL
+          OR max(fetched_at) < now() - interval '2 days'
     `,
   },
   {

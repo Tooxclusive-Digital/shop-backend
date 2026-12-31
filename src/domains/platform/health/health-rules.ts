@@ -37,6 +37,15 @@ export function jobState(
   return run.errorsInARow >= allowed ? 'error' : 'ok';
 }
 
+/**
+ * Whether the worker looks stopped: some jobs run each minute, so the latest
+ * run of any job is seldom more than a minute old. Null is nothing recorded
+ * yet, which says nothing either way.
+ */
+export function workerIsQuiet(lastRun: Date | null, now: Date): boolean {
+  return !!lastRun && now.getTime() - lastRun.getTime() > 15 * MINUTE;
+}
+
 /** What the owners haven't been told about yet. */
 export function notYetEmailed(found: string[], emailed: string[]): string[] {
   const told = new Set(emailed);

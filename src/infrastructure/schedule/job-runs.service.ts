@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { desc, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { scheduledJobRuns } from 'src/infrastructure/drizzle/schema';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -59,6 +59,17 @@ export class JobRunsService implements OnModuleInit {
         this.warned = true;
       }
     }
+  }
+
+  /** When any job last finished; null before the first is recorded. */
+  async latestRunAt(): Promise<Date | null> {
+    const [row] = await this.db
+      .select({ at: scheduledJobRuns.lastRunAt })
+      .from(scheduledJobRuns)
+      .orderBy(desc(scheduledJobRuns.lastRunAt))
+      .limit(1)
+      .execute();
+    return row?.at ?? null;
   }
 
   list() {

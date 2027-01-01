@@ -19,6 +19,7 @@ import { JobRunsModule } from 'src/infrastructure/schedule/job-runs.module';
 import { PlatformHealthService } from './health/platform-health.service';
 import { PlatformHealthCronService } from './health/platform-health.cron.service';
 import { WorkerWatchService } from './health/worker-watch.service';
+import { HealthReporterService } from './health/health-reporter.service';
 
 /**
  * Platform-level concerns: content and admins that belong to the platform
@@ -51,6 +52,7 @@ import { WorkerWatchService } from './health/worker-watch.service';
     PlatformHealthService,
     PlatformHealthCronService,
     WorkerWatchService,
+    HealthReporterService,
   ],
   exports: [
     PlatformContentService,

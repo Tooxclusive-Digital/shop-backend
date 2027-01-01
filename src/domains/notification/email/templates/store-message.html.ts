@@ -12,8 +12,8 @@ export interface StoreMessageTemplateData {
 }
 
 /**
- * A short message from a store to one customer: a word about their quote,
- * an invoice that's late, a thank-you. Written to read as the store
+ * A short message from a store to one customer: a word about their quote
+ * or an invoice that's late. Written to read as the store
  * writing to them, so it's the message and little else.
  */
 export const storeMessageHtml = (d: StoreMessageTemplateData): string => {

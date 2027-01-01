@@ -35,9 +35,9 @@ import { AutomationSenderService } from './automation-sender.service';
 import { AutomationSettingsService } from './automation-settings.service';
 
 /** The ones that email customers when they're set to do it themselves. */
-const EMAILS: readonly RuleKey[] = ['reply', 'quote', 'invoice', 'after'];
+const EMAILS: readonly RuleKey[] = ['reply', 'quote', 'invoice'];
 /** What a store's people have waiting, for the weekly summary. */
-const PEOPLE_RULES: readonly RuleKey[] = ['reply', 'quote', 'after', 'quiet'];
+const PEOPLE_RULES: readonly RuleKey[] = ['reply', 'quote', 'quiet'];
 /** Per store and automation, each hour. */
 const SWEEP_LIMIT = 100;
 /** Lagos hour the weekly summary goes, and quiet deals close. */

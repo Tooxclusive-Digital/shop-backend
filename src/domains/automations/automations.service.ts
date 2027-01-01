@@ -67,7 +67,6 @@ const ACTIONS: Partial<Record<RuleKey, readonly ActInput['action'][]>> = {
   reply: ['email', 'sent', 'skip'],
   quote: ['email', 'sent', 'skip'],
   invoice: ['email', 'sent', 'skip'],
-  after: ['email', 'sent', 'skip'],
   quiet: ['close', 'keep'],
   orders: ['mark_sent', 'skip'],
   stock: ['sent', 'skip'],

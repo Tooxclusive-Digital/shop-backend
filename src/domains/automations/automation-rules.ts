@@ -13,7 +13,6 @@ export const RULE_KEYS = [
   'weekly',
   'invoice',
   'orders',
-  'after',
   'review',
   'cart',
   'stock',
@@ -125,16 +124,6 @@ export const RULES: Record<RuleKey, RuleDefinition> = {
     fields: {
       wait: choice([1, 2, 3], 1),
       old: choice([30, 60, 90], 30),
-    },
-  },
-  after: {
-    modes: ['auto', 'ask', 'off'],
-    mode: 'ask',
-    crm: true,
-    permission: 'deals.read',
-    fields: {
-      thanks: choice([7, 14, 21], 14),
-      check: choice([30, 60, 90], 60),
     },
   },
   // These two are switches that already exist: the Reviews plugin's

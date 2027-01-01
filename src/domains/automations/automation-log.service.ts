@@ -3,7 +3,7 @@ import { SQL, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import { addDays, lagosToday } from 'src/domains/pipeline/follow-up-rules';
-import type { RuleKey } from './automation-rules';
+import { RULE_KEYS, type RuleKey } from './automation-rules';
 
 export type LogEntry = {
   rule: RuleKey;
@@ -77,10 +77,6 @@ export function describe(
       return wrote(
         n === 1 ? 'about a late invoice' : 'about their late invoices',
       );
-    case 'after:sent':
-      return auto
-        ? `Thanked ${customers(n)} for buying`
-        : `${who} thanked ${customers(n)}`;
     case 'quiet:closed':
       return auto
         ? `Closed ${many(n, 'deal')} that went quiet`
@@ -153,6 +149,11 @@ export class AutomationLogService {
         LEFT JOIN users u ON u.id = a.by_user_id
         WHERE a.store_id = ${storeId} AND a.status = 'done'
           AND a.created_at >= ${since}
+          -- Not one that has since been taken away.
+          AND a.rule IN (${sql.join(
+            RULE_KEYS.map((key) => sql`${key}`),
+            sql`, `,
+          )})
           ${userId ? sql`AND (a.by_user_id = ${userId} OR (true ${mine(sql`a.deal_id`)}))` : sql``}
         GROUP BY 1, 2, 3, 4`,
       sql`

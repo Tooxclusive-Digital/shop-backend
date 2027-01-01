@@ -59,8 +59,8 @@ export const CONTACT_TYPES = [
 ] as const;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** A thank-you or an invoice reminder this late isn't sent at all. */
-const LATE_DAYS = { after: 14, invoice: 30, reply: 30 };
+/** An invoice reminder or a first reply this late isn't sent at all. */
+const LATE_DAYS = { invoice: 30, reply: 30 };
 const REPLY_AUTO_DAYS = 7;
 const TOP_SELLERS = 20;
 const STOCK_WINDOW_DAYS = 30;
@@ -142,8 +142,6 @@ export class AutomationQueueService {
         return this.quotes(storeId, setting, scope, now);
       case 'quiet':
         return this.quiet(storeId, setting, scope, now);
-      case 'after':
-        return this.after(storeId, setting, scope, now);
       case 'invoice':
         return this.invoices(storeId, setting, now);
       case 'orders':
@@ -387,64 +385,6 @@ export class AutomationQueueService {
         item: r.title,
         amountMinor: Number(r.value_minor) || null,
         data: { stage: r.stage_name },
-      }),
-    );
-  }
-
-  /** Won deals whose goods arrived a while ago: a thank-you, then a check-in. */
-  private async after(
-    storeId: string,
-    { config }: RuleSetting,
-    scope: QueueScope,
-    now: Date,
-  ) {
-    const window = (days: number) =>
-      sql`BETWEEN ${daysAgo(now, days + LATE_DAYS.after)} AND ${daysAgo(now, days)}`;
-    const thanks = Number(config.thanks);
-    const check = Number(config.check);
-    const rows = await this.rows(sql`
-      SELECT * FROM (
-        SELECT d.id, d.id AS deal_id, d.title, d.value_minor, d.currency,
-          d.owner_user_id AS owner_id, ${ownerName} AS owner_name,
-          c.display_name AS name, c.first_name, c.type::text AS customer_type,
-          c.billing_email AS email, c.email_bounced, c.phone, c.id AS customer_id, o.items,
-          CASE WHEN o.id IS NULL THEN d.won_at
-            WHEN o.status = 'fulfilled' THEN coalesce(o.delivered_at, o.fulfilled_at)
-          END AS since
-        FROM deals d
-        JOIN pipeline_stages st ON st.id = d.stage_id
-        JOIN customers c ON c.id = d.customer_id
-        LEFT JOIN users u ON u.id = d.owner_user_id
-        LEFT JOIN LATERAL (
-          SELECT ord.id, ord.status, ord.fulfilled_at, od.delivered_at,
-            (SELECT array_agg(oi.name ORDER BY oi.created_at)
-              FROM order_items oi WHERE oi.order_id = ord.id) AS items
-          FROM quote_requests q
-          JOIN orders ord ON ord.id = q.converted_order_id
-          LEFT JOIN order_deliveries od ON od.order_id = ord.id
-          WHERE q.deal_id = d.id AND q.deleted_at IS NULL
-          ORDER BY ord.created_at DESC LIMIT 1
-        ) o ON true
-        WHERE d.store_id = ${storeId} AND d.archived_at IS NULL
-          AND st.type = 'won'
-          AND ${scoped(scope)}
-      ) w
-      CROSS JOIN LATERAL (
-        SELECT CASE WHEN w.since ${window(check)} THEN 'check'
-          WHEN w.since ${window(thanks)} THEN 'thanks' END AS step
-      ) s
-      WHERE s.step IS NOT NULL AND ${untouched('after', sql`w.id`, sql`s.step`)}
-      ORDER BY w.value_minor DESC, w.since
-      LIMIT ${LIMIT}`);
-    return rows.map((r) =>
-      this.item('after', r, {
-        step: r.step,
-        dedupeKey: `after:${r.id}:${r.step}`,
-        item: r.title,
-        amountMinor: Number(r.value_minor) || null,
-        // What they bought, off the order: a deal's title is the team's
-        // own words, and never goes in a message.
-        data: { items: itemsPhrase(r.items ?? []) },
       }),
     );
   }

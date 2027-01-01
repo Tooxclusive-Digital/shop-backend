@@ -72,7 +72,7 @@ export const automationActions = pgTable(
     rule: varchar('rule', { length: 20 }).notNull(),
     /** The quote, deal, order, invoice or store it was about. */
     subjectId: uuid('subject_id').notNull(),
-    /** Which of the automation's messages: 'first', 'second', 'thanks'. */
+    /** Which of the automation's messages: 'first', 'second'. */
     step: varchar('step', { length: 16 }).notNull(),
 
     // One per message and subject. Written before an email goes, so two

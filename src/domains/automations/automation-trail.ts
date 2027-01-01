@@ -56,14 +56,6 @@ export function trailFor(
       on(item.since, 'It was due');
       say(`${amount} still not paid, ${waited} late`);
       break;
-    case 'after':
-      on(item.since, 'Their order reached them');
-      say(
-        item.step === 'check'
-          ? `${waited} on, time to check in`
-          : `${waited} on, nobody has thanked them`,
-      );
-      break;
     case 'quiet':
       on(item.since, 'The last thing anyone logged');
       say(`Nothing logged for ${waited}`);

@@ -6,13 +6,7 @@ import { DEFAULT_QUOTE_MESSAGE } from './automation-rules';
  * the store's own template with the blanks filled, so nothing AI wrote
  * reaches a customer unread.
  */
-export type MessageKind =
-  | 'reply'
-  | 'quote'
-  | 'invoice'
-  | 'thanks'
-  | 'check'
-  | 'stock';
+export type MessageKind = 'reply' | 'quote' | 'invoice' | 'stock';
 
 export type MessageBlanks = {
   'first name'?: string | null;
@@ -77,16 +71,6 @@ export const TEMPLATES: Record<
     email:
       'Hello [first name], a quick reminder that [amount] was due on [date] for invoice [number]. If you’ve already paid, please ignore this.',
   },
-  thanks: {
-    whatsapp: `${HELLO} Thank you for buying [items] from us. How are you finding it? If anything isn’t right, just tell me here.`,
-    email:
-      'Hello [first name], thank you for buying [items] from us. How are you finding it? If anything isn’t right, reply to this email and we’ll put it right.',
-  },
-  check: {
-    whatsapp: `${HELLO} It’s been a while since you bought [items]. Is everything still as it should be? If you need anything else, just tell me here.`,
-    email:
-      'Hello [first name], it’s been a while since you bought [items] from us. Is everything still as it should be? If you need anything else, reply to this email.',
-  },
 };
 
 /** The subject line of each email. */
@@ -104,10 +88,6 @@ export function subjectFor(
       return number
         ? `Invoice ${number} from ${store}`
         : `Your invoice from ${store}`;
-    case 'thanks':
-      return `Thank you from ${store}`;
-    case 'check':
-      return `Is everything still as it should be?`;
   }
 }
 
@@ -123,8 +103,6 @@ export function becauseFor(
       return `${store} sent you a quote`;
     case 'invoice':
       return `${store} sent you an invoice`;
-    default:
-      return `you bought from ${store}`;
   }
 }
 

@@ -49,15 +49,13 @@ const DRAFT_TTL_SECONDS = 6 * 60 * 60;
 /** A send that never reported back is put in front of a person. */
 const STUCK_MS = 60 * 60 * 1000;
 
-export function kindOf(item: Pick<QueueItem, 'rule' | 'step'>): MessageKind {
+export function kindOf(item: Pick<QueueItem, 'rule'>): MessageKind {
   switch (item.rule) {
     case 'reply':
     case 'quote':
     case 'invoice':
     case 'stock':
       return item.rule;
-    case 'after':
-      return item.step === 'check' ? 'check' : 'thanks';
     default:
       throw new BadRequestException("This one isn't a message");
   }

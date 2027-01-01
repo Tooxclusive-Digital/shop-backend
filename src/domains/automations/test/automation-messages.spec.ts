@@ -38,9 +38,9 @@ describe('automation messages', () => {
     expect(fillMessage(DEFAULT_QUOTE_MESSAGE, {})).toBe(
       'Hello, did you get a chance to look at the quote? Reply here if you’d like anything changed.',
     );
-    expect(
-      fillMessage(TEMPLATES.thanks.email, { store: 'Ivory Lane' }),
-    ).toMatch(/^Hello, thank you for buying from us\./);
+    expect(fillMessage(TEMPLATES.reply.email, { store: 'Ivory Lane' })).toMatch(
+      /^Hello, thank you for your enquiry\./,
+    );
     expect(
       fillMessage(TEMPLATES.reply.whatsapp, {
         store: 'Ivory Lane',

@@ -1,6 +1,7 @@
 import {
   RULES,
   RULE_KEYS,
+  isRuleKey,
   resolveSetting,
   settingProblem,
   waitHours,
@@ -8,7 +9,7 @@ import {
 
 describe('automation rules', () => {
   it('emails no customer until someone says so', () => {
-    for (const key of ['reply', 'quote', 'invoice', 'after'] as const) {
+    for (const key of ['reply', 'quote', 'invoice'] as const) {
       expect(RULES[key].mode).toBe('ask');
     }
     expect(RULES.quiet.mode).toBe('ask');
@@ -43,6 +44,11 @@ describe('automation rules', () => {
       'Write the message',
     );
     expect(settingProblem('quote', { config: { second: 0 } })).toBeNull();
+  });
+
+  it('no longer writes to customers after a sale', () => {
+    // Review requests ask how it went; a second message repeated them.
+    expect(isRuleKey('after')).toBe(false);
   });
 
   it('reads the reply wait in hours', () => {

@@ -59,6 +59,13 @@ export class InboxController extends BaseController {
       this.settings.get(user.companyId, query.storeId),
       this.conversations.usesInstagram(user.companyId, query.storeId),
     ]);
+    // Where the agent answers now.
+    const answersOn =
+      agent && !agent.paused
+        ? agent.channels.filter(
+            (c) => c === 'web' || (c === 'instagram' && instagram),
+          )
+        : [];
     return {
       ...counts,
       // Where the store's chats come from, for the channel filter.
@@ -68,10 +75,8 @@ export class InboxController extends BaseController {
         ? {
             name: agent.name,
             persona: agent.persona,
-            live:
-              !agent.paused &&
-              (agent.channels.includes('web') ||
-                (instagram && agent.channels.includes('instagram'))),
+            live: answersOn.length > 0,
+            channels: answersOn,
           }
         : null,
     };

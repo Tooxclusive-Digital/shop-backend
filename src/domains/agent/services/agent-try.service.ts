@@ -28,6 +28,8 @@ export type TryTurnInput = {
   message: string;
   /** The customer the merchant is playing. Null or absent plays a guest. */
   customerId?: string | null;
+  /** Where the customer would be writing from; the website if absent. */
+  channel?: 'web' | 'instagram';
 };
 
 // The turns of a chat the model sees. Enough to follow a conversation
@@ -113,6 +115,7 @@ export class AgentTryService {
           firstName: customer?.firstName ?? null,
         },
         cart,
+        channel: input.channel,
         conversationContext: signConversationContext(
           { ...scope, tools: allowedAgentTools(agent, shop.offer) },
           key,

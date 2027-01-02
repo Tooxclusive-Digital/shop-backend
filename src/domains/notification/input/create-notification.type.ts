@@ -24,6 +24,8 @@ export type NotificationType =
   // reply in a chat someone has taken (docs/temi/handover-alerts.md).
   | 'chat_needs_you'
   | 'chat_customer_replied'
+  // Meta stopped accepting a store's Instagram connection.
+  | 'instagram_disconnected'
   // Deliveries by the store's own riders, each addressed to a person
   // (docs/deliveries/plan.md).
   | 'delivery_new'

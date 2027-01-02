@@ -43,6 +43,7 @@ function setup(
     id: 'conv1',
     companyId: 'c1',
     storeId: 's1',
+    channel: 'web',
     status: 'open',
     handledBy: 'team',
     handedOverAt: HANDED,
@@ -91,7 +92,7 @@ function setup(
       : opts.agent;
   const settings = { get: jest.fn(async () => agent) };
   const live = {
-    liveOnWeb: jest.fn(async () => (opts.live === false ? null : agent)),
+    liveOn: jest.fn(async () => (opts.live === false ? null : agent)),
   };
   const queue = { add: jest.fn(async () => ({})) };
   const service = new ChatAlertsService(
@@ -107,7 +108,15 @@ function setup(
     live as never,
     queue as never,
   );
-  return { service, conversations, notifications, preferences, email, queue };
+  return {
+    service,
+    conversations,
+    notifications,
+    preferences,
+    email,
+    queue,
+    live,
+  };
 }
 
 describe('ChatAlertsService', () => {
@@ -197,6 +206,23 @@ describe('ChatAlertsService', () => {
     await service.stillWaiting('conv1', HANDED);
     expect(email.send).toHaveBeenCalled();
     expect(conversations.addMessage).not.toHaveBeenCalled();
+  });
+
+  it("asks about the chat's own channel, and keeps to Instagram's 24 hours", async () => {
+    const hoursAgo = (n: number) => new Date(Date.now() - n * 60 * 60 * 1000);
+    const open = setup({
+      chat: { channel: 'instagram', lastInboundAt: hoursAgo(1) },
+    });
+    await open.service.stillWaiting('conv1', HANDED);
+    expect(open.live.liveOn).toHaveBeenCalledWith('c1', 's1', 'instagram');
+    expect(open.conversations.addMessage).toHaveBeenCalled();
+
+    const late = setup({
+      chat: { channel: 'instagram', lastInboundAt: hoursAgo(25) },
+    });
+    await late.service.stillWaiting('conv1', HANDED);
+    expect(late.email.send).toHaveBeenCalled();
+    expect(late.conversations.addMessage).not.toHaveBeenCalled();
   });
 
   it('tells whoever has the chat when the customer writes, not every time', async () => {

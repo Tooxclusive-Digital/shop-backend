@@ -89,7 +89,8 @@ export async function wipeStoreRows(
 /**
  * The store's files in the bucket. Uploads are keyed by company, not by
  * store, so they're found through the rows that hold them: the media
- * library, product photos, invoice PDFs and payment receipts.
+ * library, product photos, invoice PDFs, payment receipts and what
+ * customers sent in chats.
  */
 export async function storeFileKeys(
   tx: Executor,
@@ -109,6 +110,11 @@ export async function storeFileKeys(
     UNION
     SELECT pdf_storage_key FROM payment_receipts
       WHERE store_id = ${storeId}
+    UNION
+    SELECT a->>'key' FROM conversation_messages m
+      JOIN conversations c ON c.id = m.conversation_id
+      CROSS JOIN LATERAL jsonb_array_elements(m.attachments) a
+      WHERE c.store_id = ${storeId} AND m.attachments IS NOT NULL
   `);
   return (res.rows as { key: string | null }[])
     .map((r) => r.key)

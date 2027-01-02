@@ -18,7 +18,9 @@ import {
   type Conversation,
   type ConversationMessage,
 } from 'src/domains/inbox/conversations.service';
-import type { AgentSettings } from '../input/agent-settings.type';
+import { messageForAgent, wasUnsent } from 'src/domains/inbox/attachments';
+import { canReply } from 'src/domains/inbox/reply-window';
+import type { AgentChannel, AgentSettings } from '../input/agent-settings.type';
 import { AgentSettingsService } from './agent-settings.service';
 import { AgentCartService } from './agent-cart.service';
 import { handoverKindFor } from './agent-try.service';
@@ -43,12 +45,12 @@ const HISTORY = 20;
 const LOCK_MS = 60_000;
 
 /**
- * The agent answering real customers: the website chat now. A customer's
- * message queues a reply; the reply checks the agent is live (switched on
- * for the website, not paused, a paid plan), that the chat is still the
- * agent's, and that there are credits, then answers in live mode (real
- * carts), logs the turn and charges it. A handover passes the chat to the
- * team.
+ * The agent answering real customers, on the website and Instagram. A
+ * customer's message queues a reply; the reply checks the agent is live
+ * (switched on for that channel, not paused, a paid plan), that the chat is
+ * still the agent's, and that there are credits, then answers in live mode
+ * (real carts), logs the turn and charges it. A handover passes the chat to
+ * the team.
  */
 @Injectable()
 export class AgentLiveService {
@@ -68,16 +70,19 @@ export class AgentLiveService {
   ) {}
 
   /**
-   * The agent, when it answers on this store's website right now: set up,
-   * switched on for the website, not paused, and on a paid plan (trials
+   * The agent, when it answers the store's customers on this channel right
+   * now: set up, switched on for it, not paused, and on a paid plan (trials
    * count). Null otherwise: the chat still works, and the team answers.
    */
-  async liveOnWeb(
+  async liveOn(
     companyId: string,
     storeId: string,
+    channel: AgentChannel,
   ): Promise<AgentSettings | null> {
     const agent = await this.settings.get(companyId, storeId);
-    if (!agent || agent.paused || !agent.channels.includes('web')) return null;
+    if (!agent || agent.paused || !agent.channels.includes(channel)) {
+      return null;
+    }
     const sub = await this.subscriptions.getWithPlan(companyId);
     if (!isSubscriptionUsable(sub)) return null;
     const free =
@@ -98,7 +103,7 @@ export class AgentLiveService {
     storeId: string,
     { inChat }: { inChat: boolean },
   ): Promise<AgentSettings | null> {
-    const agent = await this.liveOnWeb(companyId, storeId);
+    const agent = await this.liveOn(companyId, storeId, 'web');
     if (!agent || inChat) return agent;
     return (await this.creditProblem(companyId, storeId, agent)) ? null : agent;
   }
@@ -162,11 +167,19 @@ export class AgentLiveService {
     const answered = lastIndexWhere(recent, (m) => m.direction === 'out');
     const pending = recent
       .slice(answered + 1)
-      .filter((m) => m.author === 'customer');
+      .filter((m) => m.author === 'customer' && !wasUnsent(m));
     if (!pending.length) return;
 
     const { companyId, storeId } = conversation;
-    const agent = await this.liveOnWeb(companyId, storeId);
+    const channel = conversation.channel as AgentChannel;
+    const agent = await this.liveOn(companyId, storeId, channel);
+    if (!agent && channel !== 'web') {
+      // Instagram brings in every DM the shop gets, whether the agent is
+      // on there or not. So nothing's wrong: it waits in Needs you, and
+      // nobody is alerted.
+      await this.conversations.leaveToTeam(conversationId);
+      return;
+    }
     if (!agent) {
       // Not answering here (paused, off for the website, not on the plan):
       // the chat goes to the team, which is told, instead of waiting on a
@@ -179,6 +192,10 @@ export class AgentLiveService {
       );
       return;
     }
+
+    // Instagram's 24 hours are up (the team handed the chat back late):
+    // there's no way to reply until the customer writes again.
+    if (!canReply(conversation)) return;
 
     const short = await this.creditProblem(companyId, storeId, agent);
     if (short) {
@@ -214,7 +231,7 @@ export class AgentLiveService {
         : null,
       this.chatCart.lines(scope),
     ]);
-    const message = pending.map((m) => m.body).join('\n');
+    const message = pending.map(messageForAgent).join('\n');
     const started = Date.now();
     let result: AgentTurnResult;
     try {
@@ -230,6 +247,7 @@ export class AgentLiveService {
             firstName: customer?.firstName ?? null,
           },
           cart,
+          channel: channel === 'instagram' ? 'instagram' : 'web',
           conversationContext: signConversationContext(
             { ...scope, tools: allowedAgentTools(agent, shop.offer) },
             key,
@@ -388,9 +406,10 @@ function lastIndexWhere<T>(list: T[], test: (item: T) => boolean): number {
 export function historyOf(messages: ConversationMessage[]) {
   return messages
     .filter((m) => m.direction === 'in' || m.direction === 'out')
+    .filter((m) => !wasUnsent(m))
     .slice(-HISTORY)
     .map((m) => ({
       role: m.direction === 'in' ? ('user' as const) : ('assistant' as const),
-      content: m.body,
+      content: messageForAgent(m),
     }));
 }

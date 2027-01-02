@@ -203,7 +203,7 @@ export class StorefrontChatController extends BaseController {
       await this.conversations.recentMessages(conversation.id, 1)
     ).slice(-1);
     if (!last || last.author !== 'customer') return false;
-    return !!(await this.live.liveOnWeb(companyId, storeId));
+    return !!(await this.live.liveOn(companyId, storeId, 'web'));
   }
 }
 

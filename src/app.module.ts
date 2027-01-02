@@ -60,6 +60,17 @@ import { PhotoSizesModule } from './infrastructure/photo-sizes/photo-sizes.modul
         // boots; AI writing then answers 503 and refunds the credits.
         AI_SERVICE_URL: Joi.string().uri().optional(),
         AI_SERVICE_KEY: Joi.string().optional(),
+        // Instagram DMs in Chats (domains/inbox/instagram). Optional so a
+        // deployment without them still boots: nobody can connect an
+        // account, and the worker leaves the queue alone.
+        META_APP_ID: Joi.string().allow('').optional(),
+        META_APP_SECRET: Joi.string().allow('').optional(),
+        META_INSTAGRAM_CONFIG_ID: Joi.string().allow('').optional(),
+        META_INSTAGRAM_REDIRECT_URI: Joi.string().allow('').optional(),
+        META_WEBHOOK_VERIFY_TOKEN: Joi.string().allow('').optional(),
+        // 32 bytes, base64: openssl rand -base64 32.
+        MESSAGING_TOKEN_KEY: Joi.string().allow('').optional(),
+        INSTAGRAM_PILOT_COMPANIES: Joi.string().allow('').optional(),
         // Paystack subaccounts: our own integration's keys, used for every
         // merchant except Enterprise (who keep their own). Optional so a
         // deployment without them still boots.

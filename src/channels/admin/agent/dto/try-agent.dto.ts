@@ -31,6 +31,11 @@ export class TryAgentDto {
   @IsOptional()
   @IsUUID()
   customerId?: string | null;
+
+  /** Where the customer would be writing from; the website if absent. */
+  @IsOptional()
+  @IsIn(['web', 'instagram'])
+  channel?: 'web' | 'instagram';
 }
 
 export class RateAgentReplyDto {

@@ -9,14 +9,21 @@ import {
   MaxLength,
 } from 'class-validator';
 import {
+  INBOX_CHANNELS,
   INBOX_TABS,
   MESSAGE_MAX_CHARS,
+  type InboxChannel,
   type InboxTab,
 } from 'src/domains/inbox/conversations.service';
 
 export class InboxStoreQueryDto {
   @IsUUID()
   storeId!: string;
+
+  /** One channel's chats; all of them without it. */
+  @IsOptional()
+  @IsIn(INBOX_CHANNELS)
+  channel?: InboxChannel;
 }
 
 export class InboxListQueryDto extends InboxStoreQueryDto {

@@ -19,6 +19,7 @@ import {
   type ConversationMessage,
 } from 'src/domains/inbox/conversations.service';
 import { messageForAgent, wasUnsent } from 'src/domains/inbox/attachments';
+import { unanswered } from 'src/domains/inbox/unanswered';
 import { canReply } from 'src/domains/inbox/reply-window';
 import type { AgentChannel, AgentSettings } from '../input/agent-settings.type';
 import { AgentSettingsService } from './agent-settings.service';
@@ -123,9 +124,9 @@ export class AgentLiveService {
   }
 
   /**
-   * Answers whatever the customer has said since the last reply. One reply
-   * at a time per chat: a second job waits its turn, then usually finds
-   * nothing left to answer.
+   * Answers whatever the customer has said that nobody has answered. One
+   * reply at a time per chat: a second job waits its turn, then answers
+   * what came in meanwhile, if anything did.
    */
   async respond(conversationId: string) {
     // The queue's own Redis connection: SET NX with an expiry is the lock.
@@ -164,10 +165,7 @@ export class AgentLiveService {
       conversationId,
       HISTORY + 10,
     );
-    const answered = lastIndexWhere(recent, (m) => m.direction === 'out');
-    const pending = recent
-      .slice(answered + 1)
-      .filter((m) => m.author === 'customer' && !wasUnsent(m));
+    const pending = unanswered(recent);
     if (!pending.length) return;
 
     const { companyId, storeId } = conversation;
@@ -241,7 +239,7 @@ export class AgentLiveService {
           agent,
           shop,
           message,
-          history: historyOf(recent.slice(0, answered + 1)),
+          history: historyOf(recent.filter((m) => !pending.includes(m))),
           customer: {
             signedIn: !!conversation.customerId,
             firstName: customer?.firstName ?? null,
@@ -317,6 +315,13 @@ export class AgentLiveService {
         kind ?? 'needs_person',
       );
     }
+    // Only what this reply read. Last, as a reply whose messages aren't
+    // marked answers everything before it: at worst one is missed, and
+    // never answered or charged twice.
+    await this.conversations.markAnswered(
+      pending.map((m) => m.id),
+      log.id,
+    );
   }
 
   /**
@@ -392,11 +397,6 @@ export class AgentLiveService {
       .limit(1);
     return row ?? null;
   }
-}
-
-function lastIndexWhere<T>(list: T[], test: (item: T) => boolean): number {
-  for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) return i;
-  return -1;
 }
 
 /**

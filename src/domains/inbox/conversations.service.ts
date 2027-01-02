@@ -1,5 +1,17 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, asc, desc, eq, gt, gte, isNull, lt, ne, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  sql,
+} from 'drizzle-orm';
 import { createHash, randomBytes } from 'node:crypto';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
@@ -19,6 +31,7 @@ import {
   type ChatAttachment,
 } from './attachments';
 import { canReply, replyClosesAt } from './reply-window';
+import { unanswered } from './unanswered';
 
 export type Conversation = typeof conversations.$inferSelect;
 export type ConversationMessage = typeof conversationMessages.$inferSelect;
@@ -430,6 +443,19 @@ export class ConversationsService {
     return rows.reverse();
   }
 
+  /** The customer's messages a turn of the agent's answered. */
+  async markAnswered(messageIds: string[], agentLogId: string) {
+    await this.db
+      .update(conversationMessages)
+      .set({ agentLogId })
+      .where(inArray(conversationMessages.id, messageIds));
+  }
+
+  /** Whether the customer has said something nobody has answered. */
+  async awaitsReply(conversationId: string) {
+    return unanswered(await this.recentMessages(conversationId)).length > 0;
+  }
+
   async setContact(
     conversationId: string,
     contact: {
@@ -785,7 +811,13 @@ export class ConversationsService {
       })
       .from(conversationMessages)
       .leftJoin(users, eq(users.id, conversationMessages.sentByUserId))
-      .leftJoin(agentLogs, eq(agentLogs.id, conversationMessages.agentLogId))
+      .leftJoin(
+        agentLogs,
+        and(
+          eq(agentLogs.id, conversationMessages.agentLogId),
+          eq(conversationMessages.author, 'agent'),
+        ),
+      )
       .where(eq(conversationMessages.conversationId, conversationId))
       .orderBy(asc(conversationMessages.createdAt))
       .limit(500);
@@ -903,22 +935,6 @@ export class ConversationsService {
       .update(conversations)
       .set({ status, updatedAt: new Date() })
       .where(eq(conversations.id, conversationId));
-  }
-
-  /** Whether the customer spoke last (events left out). */
-  async customerSpokeLast(conversationId: string) {
-    const [last] = await this.db
-      .select({ author: conversationMessages.author })
-      .from(conversationMessages)
-      .where(
-        and(
-          eq(conversationMessages.conversationId, conversationId),
-          ne(conversationMessages.direction, 'event'),
-        ),
-      )
-      .orderBy(desc(conversationMessages.createdAt))
-      .limit(1);
-    return last?.author === 'customer';
   }
 
   /** The newest customer message, for queueing the agent's reply to it. */

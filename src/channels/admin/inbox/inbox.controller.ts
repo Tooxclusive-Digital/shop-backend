@@ -181,7 +181,7 @@ export class InboxController extends BaseController {
       body: `${user.firstName ?? 'The team'} handed the chat back to ${agent?.name ?? 'the assistant'}.`,
       sentByUserId: user.id,
     });
-    if (await this.conversations.customerSpokeLast(id)) {
+    if (await this.conversations.awaitsReply(id)) {
       const last = await this.conversations.lastCustomerMessageId(id);
       if (last) await this.live.queueReply(id, `${last}-back-${Date.now()}`);
     }

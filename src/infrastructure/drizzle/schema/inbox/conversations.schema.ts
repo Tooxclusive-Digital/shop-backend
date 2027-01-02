@@ -162,7 +162,8 @@ export const conversationMessages = pgTable(
     sentByUserId: uuid('sent_by_user_id').references(() => users.id, {
       onDelete: 'set null',
     }),
-    // The agent turn that wrote it (agent_logs), for author 'agent'.
+    // The agent turn (agent_logs) that wrote it, for author 'agent', or
+    // that answered it, for 'customer' (domains/inbox/unanswered.ts).
     agentLogId: uuid('agent_log_id'),
 
     // The channel's own id for it. Once per chat, so a message Meta sends

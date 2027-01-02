@@ -120,6 +120,34 @@ describe('StorefrontChatController messages', () => {
     });
   });
 
+  it('shows it typing while something is unanswered, and only then', async () => {
+    for (const [chat, waiting, live, typing] of [
+      [{}, true, true, true],
+      [{}, false, true, false],
+      [{}, true, false, false],
+      [{ handledBy: 'team' }, true, true, false],
+    ] as const) {
+      const conversations = {
+        findByVisitorToken: jest.fn(async () => ({
+          id: 'conv1',
+          status: 'open',
+          handledBy: 'agent',
+          ...chat,
+        })),
+        messagesAfter: jest.fn(async () => []),
+        awaitsReply: jest.fn(async () => waiting),
+      };
+      const controller = new StorefrontChatController(
+        conversations as never,
+        { liveOn: jest.fn(async () => (live ? {} : null)) } as never,
+        { emit: jest.fn() } as never,
+      );
+      expect(
+        await controller.messages('c1', 's1', 'tok', {} as never),
+      ).toMatchObject({ typing });
+    }
+  });
+
   it('tells nobody again while a handover waits for anyone to take it', async () => {
     const { controller, events } = setup({ handledBy: 'team' });
     await controller.send('s1', 'tok', { text: 'hello?' } as never);

@@ -189,7 +189,7 @@ export class StorefrontChatController extends BaseController {
 
   /**
    * The agent is about to answer: it handles the chat, it's live, and the
-   * customer spoke last.
+   * customer has said something it hasn't answered.
    */
   private async replyComing(
     companyId: string,
@@ -199,10 +199,7 @@ export class StorefrontChatController extends BaseController {
     if (conversation.handledBy !== 'agent' || conversation.status !== 'open') {
       return false;
     }
-    const [last] = (
-      await this.conversations.recentMessages(conversation.id, 1)
-    ).slice(-1);
-    if (!last || last.author !== 'customer') return false;
+    if (!(await this.conversations.awaitsReply(conversation.id))) return false;
     return !!(await this.live.liveOn(companyId, storeId, 'web'));
   }
 }

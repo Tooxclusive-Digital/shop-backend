@@ -51,10 +51,12 @@ function setup(
   } = {},
 ) {
   const inserted: any[] = [];
-  const selects: unknown[] = [
-    // loadShop: the store and its company.
-    [{ storeName: 'Ivory Lane', currency: 'NGN', timezone: 'Africa/Lagos' }],
+  // loadShop reads the store with its company, then whether it has a product
+  // on the website. Twice, for the tests where the agent answers twice.
+  const shop = [
+    { storeName: 'Ivory Lane', currency: 'NGN', timezone: 'Africa/Lagos' },
   ];
+  const selects: unknown[] = [shop, [], shop, []];
   const db = {
     select: jest.fn(() => query(selects.shift() ?? [])),
     insert: jest.fn(() => {
@@ -123,6 +125,7 @@ function setup(
     addMessage: jest.fn(async () => ({ id: 'out1' })),
     handOver: jest.fn(async () => undefined),
     leaveToTeam: jest.fn(async () => undefined),
+    markAnswered: jest.fn(async () => undefined),
   };
   const credits = {
     getBalance: jest.fn(async () => ({ balance: opts.balance ?? 100 })),
@@ -214,7 +217,100 @@ describe('AgentLiveService', () => {
         agentLogId: 'log1',
       },
     );
+    // And only those are marked as answered by it.
+    expect(conversations.markAnswered).toHaveBeenCalledWith(
+      ['m3', 'm4'],
+      'log1',
+    );
     expect(redis.del).toHaveBeenCalled();
+  });
+
+  describe('a message that comes in while it writes a reply', () => {
+    // The chat as the database keeps it. `during` arrives while the first
+    // reply is being written, so it's saved ahead of that reply.
+    function chat(during: any[], opts: Parameters<typeof setup>[0] = {}) {
+      const messages = [message('m1', 'customer', 'how much is the bed', 1)];
+      const made = setup({ recent: messages, ...opts });
+      const { post, conversations, service } = made;
+      const answer = post.getMockImplementation()!;
+      post.mockImplementationOnce(async () => {
+        messages.push(...during);
+        return answer();
+      });
+      let n = 0;
+      const turns = ['log1', 'log2'];
+      conversations.addMessage.mockImplementation((async (
+        _: unknown,
+        m: { author: string; body: string; agentLogId?: string },
+      ) => {
+        const row = message(`r${++n}`, m.author, m.body, 10 * n);
+        row.agentLogId = m.agentLogId ? turns[n - 1] : null;
+        messages.push(row);
+        return row;
+      }) as never);
+      conversations.markAnswered.mockImplementation((async (ids: string[]) => {
+        for (const m of messages) {
+          if (ids.includes(m.id)) m.agentLogId = turns[n - 1];
+        }
+      }) as never);
+      const sent = (turn: number) =>
+        (post.mock.calls[turn] as unknown as [string, any])[1];
+      return { ...made, service, messages, sent };
+    }
+
+    it('gets its own answer, once', async () => {
+      const { service, post, credits, sent } = chat([
+        message('m2', 'customer', 'do you deliver to Ibadan?', 2),
+      ]);
+      await service.respond(CONV);
+      expect(sent(0).message).toBe('how much is the bed');
+
+      // Its own job, which waited for the first reply.
+      await service.respond(CONV);
+      expect(sent(1).message).toBe('do you deliver to Ibadan?');
+      expect(sent(1).history).toEqual([
+        { role: 'user', content: 'how much is the bed' },
+        { role: 'assistant', content: 'The Oak bed frame is ₦450,000.' },
+      ]);
+
+      await service.respond(CONV);
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(credits.debit).toHaveBeenCalledTimes(2);
+    });
+
+    it('is answered together with any others', async () => {
+      const { service, post, sent } = chat([
+        message('m2', 'customer', 'do you deliver?', 2),
+        message('m3', 'customer', 'to Ibadan', 3),
+      ]);
+      await service.respond(CONV);
+      await service.respond(CONV);
+      expect(sent(1).message).toBe('do you deliver?\nto Ibadan');
+      await service.respond(CONV);
+      expect(post).toHaveBeenCalledTimes(2);
+    });
+
+    it("isn't answered when the customer took it back", async () => {
+      const { service, post } = chat([
+        {
+          ...message('m2', 'customer', '', 2),
+          attachments: [{ kind: 'unsent' }],
+        },
+      ]);
+      await service.respond(CONV);
+      await service.respond(CONV);
+      expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    it("isn't answered when the team replied since", async () => {
+      const { service, post, messages } = chat([
+        message('m2', 'customer', 'do you deliver?', 2),
+      ]);
+      await service.respond(CONV);
+      messages.push(message('s1', 'staff', 'Yes, everywhere.', 20));
+      await service.respond(CONV);
+      expect(post).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("doesn't charge a rule's reply", async () => {

@@ -51,10 +51,12 @@ function setup(
   } = {},
 ) {
   const inserted: any[] = [];
-  const selects: unknown[] = [
-    // loadShop: the store and its company.
-    [{ storeName: 'Ivory Lane', currency: 'NGN', timezone: 'Africa/Lagos' }],
+  // loadShop reads the store with its company, then whether it has a product
+  // on the website. Twice, for the tests where the agent answers twice.
+  const shop = [
+    { storeName: 'Ivory Lane', currency: 'NGN', timezone: 'Africa/Lagos' },
   ];
+  const selects: unknown[] = [shop, [], shop, []];
   const db = {
     select: jest.fn(() => query(selects.shift() ?? [])),
     insert: jest.fn(() => {

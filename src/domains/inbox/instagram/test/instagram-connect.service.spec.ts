@@ -117,6 +117,8 @@ describe('InstagramConnectService', () => {
     expect(url.searchParams.get('redirect_uri')).toBe(
       'https://api.example.com/callback',
     );
+    expect(url.searchParams.get('response_type')).toBe('code');
+    expect(url.searchParams.get('override_default_response_type')).toBe('true');
     expect(url.searchParams.get('scope')).toBeNull();
     expect(url.toString()).not.toContain('app-secret');
   });

@@ -226,6 +226,28 @@ describe('InstagramConnectService', () => {
     expect(refused.db.writes).toEqual([]);
   });
 
+  it('disconnecting deletes the token and switches the agent off there', async () => {
+    const { service, db, channels, graph } = setup();
+    channels.forStore.mockResolvedValue({
+      id: 'ch1',
+      companyId: 'c1',
+      storeId: 's1',
+      externalAccountId: '1784',
+      username: 'ivorylane',
+      tokenEnc: 'sealed',
+    } as never);
+    // Meta being down doesn't keep the account connected.
+    graph.unsubscribe.mockRejectedValue(new Error('down'));
+    expect(await service.disconnect(user, 's1')).toEqual({
+      disconnected: true,
+    });
+    expect(db.writes[0]).toMatchObject({
+      status: 'disconnected',
+      tokenEnc: null,
+    });
+    expect(Object.keys(db.writes[1])).toContain('channels');
+  });
+
   it("doesn't take an account that works in another store", async () => {
     const other = setup({
       elsewhere: {

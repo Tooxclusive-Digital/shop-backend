@@ -8,10 +8,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE } from 'src/infrastructure/drizzle/drizzle.module';
 import { db } from 'src/infrastructure/drizzle/types/drizzle';
 import {
+  agentSettings,
   messagingChannels,
   stores,
   users,
@@ -217,12 +218,14 @@ export class InstagramConnectService {
 
   /**
    * Disconnects the store's account: no more DMs come in, and the token is
-   * deleted. Its chats stay in Chats, to read.
+   * deleted. Its chats stay in Chats, to read. The agent is switched off
+   * for Instagram too, so connecting again never starts it by itself.
    */
   async disconnect(user: User, storeId: string) {
     const channel = await this.channels.forStore(user.companyId, storeId);
     if (!channel) return { disconnected: false };
     await this.letGo(channel);
+    await this.agentOff(channel);
     await this.audit.logAction({
       action: 'delete',
       entity: 'messaging_channel',
@@ -341,6 +344,7 @@ export class InstagramConnectService {
     if (!elsewhere || elsewhere.storeId === storeId) return;
     if (elsewhere.status !== 'connected') {
       await this.letGo(elsewhere, { unsubscribe: false });
+      await this.agentOff(elsewhere);
       return;
     }
     const handle = nameOf(account.username);
@@ -384,6 +388,21 @@ export class InstagramConnectService {
         updatedAt: new Date(),
       })
       .where(eq(messagingChannels.id, channel.id));
+  }
+
+  private async agentOff({ companyId, storeId }: MessagingChannel) {
+    await this.db
+      .update(agentSettings)
+      .set({
+        channels: sql`array_remove(${agentSettings.channels}, 'instagram')`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(agentSettings.companyId, companyId),
+          eq(agentSettings.storeId, storeId),
+        ),
+      );
   }
 
   private mayConnect(companyId: string) {

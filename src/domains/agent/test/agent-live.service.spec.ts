@@ -563,16 +563,18 @@ describe('AgentLiveService.shownOnWeb', () => {
 });
 
 describe('historyOf', () => {
-  it("is the customer's messages and the shop's replies, without events", () => {
+  it("is the customer's messages and the shop's replies, the team's marked, without events", () => {
     expect(
       historyOf([
         message('a', 'customer', 'hi', 1),
         message('b', 'system', 'Handed over', 2),
         message('c', 'staff', 'Hello, Ada here.', 3),
+        message('d', 'agent', 'The queen is ₦450,000.', 4),
       ]),
     ).toEqual([
       { role: 'user', content: 'hi' },
-      { role: 'assistant', content: 'Hello, Ada here.' },
+      { role: 'assistant', content: 'Hello, Ada here.', by: 'team' },
+      { role: 'assistant', content: 'The queen is ₦450,000.' },
     ]);
   });
 });

@@ -94,7 +94,12 @@ export function turnBody(input: {
   agent: AgentSettings;
   shop: AgentShop;
   message: string;
-  history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  /** `by` marks a reply someone on the team wrote, not the agent. */
+  history: Array<{
+    role: 'user' | 'assistant';
+    content: string;
+    by?: 'team';
+  }>;
   customer: { signedIn: boolean; firstName: string | null };
   /** What's in the chat's cart; empty before anything is chosen. */
   cart: ChatCartLine[];

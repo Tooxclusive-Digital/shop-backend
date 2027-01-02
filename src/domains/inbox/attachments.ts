@@ -54,6 +54,11 @@ export function messageForAgent(m: Said): string {
   return [`[${inWords(m.attachments)}]`, body].filter(Boolean).join(' ');
 }
 
+/** Whether the customer took it back: nothing of it is left to answer. */
+export function wasUnsent(m: Said): boolean {
+  return !!m.attachments?.some((a) => a.kind === 'unsent');
+}
+
 /** What the admin gets: our copy and its kind, never the channel's link. */
 export function shownAttachments(list: ChatAttachment[] | null | undefined) {
   return (list ?? []).map((a) => ({

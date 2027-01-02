@@ -333,6 +333,25 @@ describe('AgentLiveService', () => {
       }
     });
 
+    it("doesn't answer a message the customer took back", async () => {
+      const gone = {
+        ...message('m1', 'customer', '', 1),
+        attachments: [{ kind: 'unsent' }],
+      };
+      const only = setup({ conversation: chat(), agent: on, recent: [gone] });
+      await only.service.respond(CONV);
+      expect(only.post).not.toHaveBeenCalled();
+
+      const more = setup({
+        conversation: chat(),
+        agent: { ...on, selling: { checkoutLinks: true } },
+        recent: [gone, message('m2', 'customer', 'do you deliver?', 2)],
+      });
+      await more.service.respond(CONV);
+      const [, body] = more.post.mock.calls[0] as unknown as [string, any];
+      expect(body.message).toBe('do you deliver?');
+    });
+
     it("doesn't spend credits on a reply Instagram won't take", async () => {
       const { service, post, conversations } = setup({
         conversation: chat(25),

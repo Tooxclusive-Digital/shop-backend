@@ -18,7 +18,7 @@ import {
   type Conversation,
   type ConversationMessage,
 } from 'src/domains/inbox/conversations.service';
-import { messageForAgent } from 'src/domains/inbox/attachments';
+import { messageForAgent, wasUnsent } from 'src/domains/inbox/attachments';
 import { canReply } from 'src/domains/inbox/reply-window';
 import type { AgentChannel, AgentSettings } from '../input/agent-settings.type';
 import { AgentSettingsService } from './agent-settings.service';
@@ -167,7 +167,7 @@ export class AgentLiveService {
     const answered = lastIndexWhere(recent, (m) => m.direction === 'out');
     const pending = recent
       .slice(answered + 1)
-      .filter((m) => m.author === 'customer');
+      .filter((m) => m.author === 'customer' && !wasUnsent(m));
     if (!pending.length) return;
 
     const { companyId, storeId } = conversation;
@@ -406,6 +406,7 @@ function lastIndexWhere<T>(list: T[], test: (item: T) => boolean): number {
 export function historyOf(messages: ConversationMessage[]) {
   return messages
     .filter((m) => m.direction === 'in' || m.direction === 'out')
+    .filter((m) => !wasUnsent(m))
     .slice(-HISTORY)
     .map((m) => ({
       role: m.direction === 'in' ? ('user' as const) : ('assistant' as const),

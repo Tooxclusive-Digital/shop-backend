@@ -401,7 +401,9 @@ export class AgentLiveService {
 
 /**
  * The chat so far as the model sees it: the customer's messages, and every
- * reply to them (the agent's and the team's, both the shop speaking).
+ * reply to them (the agent's and the team's, both the shop speaking). The
+ * team's are marked, so the agent says who it is when it takes over from a
+ * person on Instagram.
  */
 export function historyOf(messages: ConversationMessage[]) {
   return messages
@@ -411,5 +413,6 @@ export function historyOf(messages: ConversationMessage[]) {
     .map((m) => ({
       role: m.direction === 'in' ? ('user' as const) : ('assistant' as const),
       content: messageForAgent(m),
+      ...(m.author === 'staff' ? { by: 'team' as const } : {}),
     }));
 }

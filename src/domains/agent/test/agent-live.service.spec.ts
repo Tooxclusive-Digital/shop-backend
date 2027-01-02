@@ -122,6 +122,7 @@ function setup(
     ),
     addMessage: jest.fn(async () => ({ id: 'out1' })),
     handOver: jest.fn(async () => undefined),
+    leaveToTeam: jest.fn(async () => undefined),
   };
   const credits = {
     getBalance: jest.fn(async () => ({ balance: opts.balance ?? 100 })),
@@ -287,6 +288,60 @@ describe('AgentLiveService', () => {
         'needs_person',
       );
     }
+  });
+
+  describe('on Instagram', () => {
+    const chat = (hoursAgo = 1) => ({
+      channel: 'instagram',
+      lastInboundAt: new Date(Date.now() - hoursAgo * 60 * 60 * 1000),
+    });
+    const on = { name: 'Temi', channels: ['instagram'], paused: false };
+
+    it('answers, and tells shop-ai where the customer is', async () => {
+      const { service, post, inserted } = setup({
+        conversation: chat(),
+        agent: { ...on, selling: { checkoutLinks: true } },
+        recent: [
+          {
+            ...message('m1', 'customer', 'how much is this?', 1),
+            attachments: [{ kind: 'image' }],
+          },
+        ],
+      });
+      await service.respond(CONV);
+      const [, body] = post.mock.calls[0] as unknown as [string, any];
+      expect(body.channel).toBe('instagram');
+      // It can't see a photo, so it's told there was one.
+      expect(body.message).toBe('[Photo] how much is this?');
+      expect(inserted[0]).toMatchObject({ channel: 'instagram' });
+    });
+
+    it('switched off there, leaves the chat to the team and alerts nobody', async () => {
+      for (const agent of [
+        { ...on, channels: ['web'] },
+        { ...on, paused: true },
+        null,
+      ]) {
+        const { service, post, conversations } = setup({
+          conversation: chat(),
+          agent,
+        });
+        await service.respond(CONV);
+        expect(post).not.toHaveBeenCalled();
+        expect(conversations.leaveToTeam).toHaveBeenCalledWith(CONV);
+        expect(conversations.handOver).not.toHaveBeenCalled();
+      }
+    });
+
+    it("doesn't spend credits on a reply Instagram won't take", async () => {
+      const { service, post, conversations } = setup({
+        conversation: chat(25),
+        agent: on,
+      });
+      await service.respond(CONV);
+      expect(post).not.toHaveBeenCalled();
+      expect(conversations.addMessage).not.toHaveBeenCalled();
+    });
   });
 
   it("doesn't pass a chat on when it isn't the agent's, or nothing's new", async () => {

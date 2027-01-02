@@ -112,6 +112,9 @@ export class InstagramConnectService {
     url.searchParams.set('config_id', app.configId);
     url.searchParams.set('redirect_uri', app.redirectUri);
     url.searchParams.set('response_type', 'code');
+    // Makes Meta use the response type above over the configuration's own.
+    // The login link on Meta's dashboard has it too.
+    url.searchParams.set('override_default_response_type', 'true');
     // Asks which account every time, so someone signed in to another
     // Instagram account doesn't connect the wrong one.
     url.searchParams.set('prompt', 'login');

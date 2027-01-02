@@ -1,6 +1,7 @@
 import {
   index,
   integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -12,11 +13,43 @@ import { companies } from '../companies/companies.schema';
 import { stores } from '../commerce/stores/stores.schema';
 import { customers } from '../customers/customers.schema';
 import { users } from '../iam/users.schema';
+import { messagingChannels } from './messaging-channels.schema';
 
-// One chat with one customer on one channel: the website chat now,
-// Instagram and WhatsApp later (workspace/docs/social-inbox/plan.md). The
-// agent answers it until it hands over or someone takes over; Chats in the
-// admin shows every one.
+/**
+ * Something that came with a message. Files are copied to our own storage
+ * as soon as they arrive, because the channel's links expire.
+ */
+export type ChatAttachment = {
+  kind:
+    | 'image'
+    | 'video'
+    | 'audio'
+    | 'file'
+    // A post, reel or link they shared.
+    | 'share'
+    // Their reply to one of the shop's stories, or a story naming it.
+    | 'story_reply'
+    | 'story_mention'
+    // A photo that can be seen once, in the Instagram app only.
+    | 'view_once'
+    // Something the channel doesn't pass on.
+    | 'unsupported'
+    // They took the message back.
+    | 'unsent';
+  /** Our copy's address, and its key in the bucket. */
+  url?: string | null;
+  key?: string | null;
+  contentType?: string | null;
+  /** The channel's own link, until the copy is made. */
+  sourceUrl?: string | null;
+  /** The copy couldn't be made: expired, too big, or not a kind we keep. */
+  failed?: boolean;
+};
+
+// One chat with one customer on one channel: the website chat or Instagram,
+// WhatsApp later (workspace/docs/social-inbox/plan.md). The agent answers it
+// until it hands over or someone takes over; Chats in the admin shows every
+// one.
 export const conversations = pgTable(
   'conversations',
   {
@@ -29,8 +62,16 @@ export const conversations = pgTable(
       .notNull()
       .references(() => stores.id, { onDelete: 'cascade' }),
 
-    // 'web' (the storefront chat). Instagram and WhatsApp join later.
+    // 'web' (the storefront chat) | 'instagram'. WhatsApp joins later.
     channel: text('channel').notNull().default('web'),
+
+    // The connected account a chat came in on, the customer's id there and
+    // their @handle (without the @). Null for the website chat.
+    channelId: uuid('channel_id').references(() => messagingChannels.id, {
+      onDelete: 'set null',
+    }),
+    externalContactId: text('external_contact_id'),
+    contactHandle: text('contact_handle'),
 
     // The website visitor's token, hashed (sha256). The browser holds the
     // token; it's the only way back into the chat.
@@ -72,6 +113,8 @@ export const conversations = pgTable(
     lastMessageAt: timestamp('last_message_at', { mode: 'date' })
       .notNull()
       .defaultNow(),
+    // When the customer last wrote. On Instagram, by Meta's own clock: the
+    // 24 hours to reply run from here (reply-window.ts).
     lastInboundAt: timestamp('last_inbound_at', { mode: 'date' }),
     // Customer messages the team hasn't seen.
     unreadCount: integer('unread_count').notNull().default(0),
@@ -87,6 +130,11 @@ export const conversations = pgTable(
     ),
     uniqueIndex('conversations_visitor_token_unique').on(t.visitorTokenHash),
     index('conversations_customer_idx').on(t.customerId),
+    // One chat per customer on a connected account.
+    uniqueIndex('conversations_channel_contact_unique').on(
+      t.channelId,
+      t.externalContactId,
+    ),
   ],
 );
 
@@ -117,12 +165,28 @@ export const conversationMessages = pgTable(
     // The agent turn that wrote it (agent_logs), for author 'agent'.
     agentLogId: uuid('agent_log_id'),
 
+    // The channel's own id for it. Once per chat, so a message Meta sends
+    // again (it retries for up to 36 hours) is saved once, and one between
+    // two connected accounts is saved for both.
+    externalId: text('external_id'),
+    // Photos, voice notes, story replies and the rest (attachments.ts).
+    attachments: jsonb('attachments').$type<ChatAttachment[]>(),
+    // For a reply on a channel we send to: 'sending' | 'sent' | 'failed',
+    // and why it failed, in words for the team. Null on the website chat,
+    // where the visitor's page reads the reply itself.
+    deliveryStatus: text('delivery_status'),
+    deliveryError: text('delivery_error'),
+
     createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
   },
   (t) => [
     index('conversation_messages_conversation_idx').on(
       t.conversationId,
       t.createdAt,
+    ),
+    uniqueIndex('conversation_messages_external_unique').on(
+      t.externalId,
+      t.conversationId,
     ),
   ],
 );

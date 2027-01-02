@@ -12,8 +12,13 @@ import { NotificationPreferencesService } from 'src/domains/notification/prefere
 import { ChatWaitingEmailService } from 'src/domains/notification/email/services/chat-waiting.service';
 import { AgentSettingsService } from 'src/domains/agent/services/agent-settings.service';
 import { AgentLiveService } from 'src/domains/agent/services/agent-live.service';
-import type { AgentSettings } from 'src/domains/agent/input/agent-settings.type';
-import { ConversationsService } from '../conversations.service';
+import type {
+  AgentChannel,
+  AgentSettings,
+} from 'src/domains/agent/input/agent-settings.type';
+import { ConversationsService, contactLabel } from '../conversations.service';
+import { messageText } from '../attachments';
+import { canReply } from '../reply-window';
 
 export const CHAT_ALERTS_QUEUE = 'chatAlertsQueue';
 
@@ -171,9 +176,7 @@ export class ChatAlertsService {
         await this.email.send(to, {
           storeName,
           agentName,
-          customerName: thread.customer
-            ? String(thread.customer.name ?? '') || null
-            : chat.contactName,
+          customerName: nameOf(thread),
           contactEmail:
             (thread.customer?.email as string | null) ?? chat.contactEmail,
           contactPhone:
@@ -189,9 +192,16 @@ export class ChatAlertsService {
       });
     }
 
-    // Not while the agent isn't answering here (paused, off for the
-    // website, not on the plan): the merchant may be answering themselves.
-    const answering = await this.live.liveOnWeb(chat.companyId, chat.storeId);
+    // Not while the agent isn't answering here (paused, off for this
+    // channel, not on the plan): the merchant may be answering themselves.
+    // Nor once Instagram's 24 hours to reply are up.
+    const answering =
+      canReply(chat) &&
+      (await this.live.liveOn(
+        chat.companyId,
+        chat.storeId,
+        chat.channel as AgentChannel,
+      ));
     if (
       answering &&
       (await this.conversations.claimAlert(chat.id, handedOverAt, 'quietReply'))
@@ -266,12 +276,17 @@ export class ChatAlertsService {
   }
 }
 
+/** The customer's name, or their @handle on Instagram. */
+function nameOf(thread: Thread): string | null {
+  return contactLabel({
+    ...thread.conversation,
+    customerName: thread.customer?.name as string | null | undefined,
+  });
+}
+
 /** The customer as the team knows them, or "A visitor". */
 function whoIs(thread: Thread): string {
-  const name =
-    (thread.customer?.name as string | null | undefined) ??
-    thread.conversation.contactName;
-  return name?.trim() || 'A visitor';
+  return nameOf(thread) ?? 'A visitor';
 }
 
 /** What the customer said last. */
@@ -279,7 +294,7 @@ function lastSaid(thread: Thread): string | null {
   const last = [...thread.messages]
     .reverse()
     .find((m) => m.author === 'customer');
-  return last?.body?.trim() || null;
+  return last ? messageText(last) || null : null;
 }
 
 /** The last few messages, oldest first, with who wrote each. */
@@ -295,6 +310,6 @@ function lastMessages(thread: Thread, agentName: string, count: number) {
           : m.author === 'agent'
             ? agentName
             : m.staffName || 'The team',
-      text: clip(m.body, 500),
+      text: clip(messageText(m), 500),
     }));
 }

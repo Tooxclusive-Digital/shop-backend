@@ -124,6 +124,7 @@ const TYPE_CATEGORY: Record<string, NotificationCategory> = {
 
   chat_needs_you: 'chats',
   chat_customer_replied: 'chats',
+  instagram_disconnected: 'chats',
 
   delivery_new: 'deliveries',
   delivery_ready: 'deliveries',

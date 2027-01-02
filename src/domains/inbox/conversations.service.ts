@@ -9,13 +9,29 @@ import {
   conversationMessages,
   conversations,
   customers,
+  messagingChannels,
   orders,
   users,
 } from 'src/infrastructure/drizzle/schema';
+import {
+  messageText,
+  shownAttachments,
+  type ChatAttachment,
+} from './attachments';
+import { canReply, replyClosesAt } from './reply-window';
 
 export type Conversation = typeof conversations.$inferSelect;
 export type ConversationMessage = typeof conversationMessages.$inferSelect;
 export type MessageAuthor = 'customer' | 'agent' | 'staff' | 'system';
+/** An account a store has connected, as its chats need it. */
+export type ChatChannel = Pick<
+  typeof messagingChannels.$inferSelect,
+  'id' | 'companyId' | 'storeId' | 'kind'
+>;
+
+/** Where chats come in, for the channel filter. */
+export const INBOX_CHANNELS = ['web', 'instagram'] as const;
+export type InboxChannel = (typeof INBOX_CHANNELS)[number];
 
 /**
  * Chats' tabs in the admin. Needs you: the team has the chat and owes the
@@ -33,10 +49,26 @@ const PAGE = 50;
 const hash = (token: string) =>
   createHash('sha256').update(token).digest('hex');
 
+// Drizzle writes these columns as UTC without a zone; the same by hand.
+const at = (date: Date) => sql`${date.toISOString()}::timestamp`;
+
+/** The customer as the team sees them: a name, or their @handle. */
+export function contactLabel(c: {
+  customerName?: string | null;
+  contactName?: string | null;
+  contactHandle?: string | null;
+}): string | null {
+  return (
+    c.customerName?.trim() ||
+    c.contactName?.trim() ||
+    (c.contactHandle ? `@${c.contactHandle}` : null)
+  );
+}
+
 /**
- * Conversations with customers, and their messages: the website chat now,
- * other channels later. Who may see or answer them is decided by the
- * caller (the storefront's visitor token, or a staff member's access).
+ * Conversations with customers, and their messages: the website chat and
+ * Instagram. Who may see or answer them is decided by the caller (the
+ * storefront's visitor token, or a staff member's access).
  */
 @Injectable()
 export class ConversationsService {
@@ -101,19 +133,114 @@ export class ConversationsService {
   }
 
   /**
+   * This customer's chat on a connected account, started if it's their
+   * first message. Two messages arriving together find the same one.
+   */
+  async channelChat(
+    channel: ChatChannel,
+    contactId: string,
+    handledBy: 'agent' | 'team',
+  ): Promise<{ conversation: Conversation; started: boolean }> {
+    const [started] = await this.db
+      .insert(conversations)
+      .values({
+        companyId: channel.companyId,
+        storeId: channel.storeId,
+        channel: channel.kind,
+        channelId: channel.id,
+        externalContactId: contactId,
+        handledBy,
+      })
+      .onConflictDoNothing({
+        target: [conversations.channelId, conversations.externalContactId],
+      })
+      .returning();
+    if (started) return { conversation: started, started: true };
+    const [found] = await this.db
+      .select()
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.channelId, channel.id),
+          eq(conversations.externalContactId, contactId),
+        ),
+      )
+      .limit(1);
+    if (!found) throw new NotFoundException('Conversation not found');
+    return { conversation: found, started: false };
+  }
+
+  /**
    * Adds a message and moves the conversation along: its last activity,
-   * and for a customer's message, the time and the unread count.
+   * and for a customer's message, the time and the unread count. A reply
+   * on Instagram is saved as 'sending' and announced, for its sender to
+   * deliver; on the website the visitor's page reads it.
    */
   async addMessage(
-    conversation: Pick<Conversation, 'id' | 'companyId'>,
+    conversation: Pick<Conversation, 'id' | 'companyId' | 'channel'>,
     message: {
       author: MessageAuthor;
       body: string;
       sentByUserId?: string | null;
       agentLogId?: string | null;
     },
-  ) {
+  ): Promise<ConversationMessage> {
+    const send =
+      conversation.channel === 'instagram' &&
+      (message.author === 'agent' || message.author === 'staff');
+    const row = (await this.insertMessage(conversation, {
+      ...message,
+      deliveryStatus: send ? 'sending' : null,
+    }))!;
+    if (send) {
+      this.events.emit('chat.message_out', {
+        companyId: conversation.companyId,
+        conversationId: conversation.id,
+        messageId: row.id,
+      });
+    }
+    return row;
+  }
+
+  /**
+   * A message that already happened on the channel: the customer's, or one
+   * the shop sent from the Instagram app. Null when it's saved already,
+   * since the channel sends the same message again until we answer.
+   */
+  addExternal(
+    conversation: Pick<Conversation, 'id' | 'companyId'>,
+    message: {
+      author: 'customer' | 'staff';
+      body: string;
+      externalId: string;
+      attachments: ChatAttachment[];
+      /** When we received it; now if not given. */
+      receivedAt?: Date;
+      /** When it was sent, by the channel's clock. */
+      sentAt: Date;
+    },
+  ): Promise<ConversationMessage | null> {
+    return this.insertMessage(conversation, message);
+  }
+
+  private async insertMessage(
+    conversation: Pick<Conversation, 'id' | 'companyId'>,
+    message: {
+      author: MessageAuthor;
+      body: string;
+      sentByUserId?: string | null;
+      agentLogId?: string | null;
+      externalId?: string;
+      attachments?: ChatAttachment[];
+      deliveryStatus?: 'sending' | null;
+      receivedAt?: Date;
+      sentAt?: Date;
+    },
+  ): Promise<ConversationMessage | null> {
     const now = new Date();
+    // Ordered by when we got it, so a message that comes in just after a
+    // reply, but was written just before it, still counts as unanswered.
+    const createdAt = message.receivedAt ?? now;
     const direction =
       message.author === 'customer'
         ? 'in'
@@ -130,23 +257,137 @@ export class ConversationsService {
         body: message.body.slice(0, MESSAGE_MAX_CHARS * 4),
         sentByUserId: message.sentByUserId ?? null,
         agentLogId: message.agentLogId ?? null,
-        createdAt: now,
+        externalId: message.externalId ?? null,
+        attachments: message.attachments?.length ? message.attachments : null,
+        deliveryStatus: message.deliveryStatus ?? null,
+        createdAt,
+      })
+      .onConflictDoNothing({
+        target: [
+          conversationMessages.externalId,
+          conversationMessages.conversationId,
+        ],
       })
       .returning();
+    if (!row) return null;
+    const sentAt =
+      message.sentAt && message.sentAt < now ? message.sentAt : now;
     await this.db
       .update(conversations)
       .set({
-        lastMessageAt: now,
+        lastMessageAt: sql`greatest(${conversations.lastMessageAt}, ${at(createdAt)})`,
         updatedAt: now,
         ...(direction === 'in'
           ? {
-              lastInboundAt: now,
+              lastInboundAt: sql`greatest(${conversations.lastInboundAt}, ${at(sentAt)})`,
               unreadCount: sql`${conversations.unreadCount} + 1`,
             }
           : {}),
       })
       .where(eq(conversations.id, conversation.id));
     return row;
+  }
+
+  /** A message on a connected account, by the channel's own id for it. */
+  async byExternalId(channelId: string, externalId: string) {
+    const [row] = await this.db
+      .select({ message: conversationMessages })
+      .from(conversationMessages)
+      .innerJoin(
+        conversations,
+        eq(conversations.id, conversationMessages.conversationId),
+      )
+      .where(
+        and(
+          eq(conversationMessages.externalId, externalId),
+          eq(conversations.channelId, channelId),
+        ),
+      )
+      .limit(1);
+    return row?.message ?? null;
+  }
+
+  // ── Sending on a channel ────────────────────────────────────────────
+
+  /** Replies still to be sent, in the order they were written. */
+  unsentReplies(conversationId: string) {
+    return this.db
+      .select()
+      .from(conversationMessages)
+      .where(
+        and(
+          eq(conversationMessages.conversationId, conversationId),
+          eq(conversationMessages.deliveryStatus, 'sending'),
+        ),
+      )
+      .orderBy(asc(conversationMessages.createdAt));
+  }
+
+  async markSent(messageId: string, externalId: string | null) {
+    await this.db
+      .update(conversationMessages)
+      .set({ deliveryStatus: 'sent', deliveryError: null })
+      .where(eq(conversationMessages.id, messageId));
+    if (!externalId) return;
+    // On its own: if the id was somehow saved already, the reply still
+    // counts as sent.
+    await this.db
+      .update(conversationMessages)
+      .set({ externalId })
+      .where(eq(conversationMessages.id, messageId))
+      .catch(() => undefined);
+  }
+
+  async markFailed(messageId: string, reason: string) {
+    await this.db
+      .update(conversationMessages)
+      .set({ deliveryStatus: 'failed', deliveryError: reason })
+      .where(eq(conversationMessages.id, messageId));
+  }
+
+  // ── Attachments ─────────────────────────────────────────────────────
+
+  async getMessage(messageId: string) {
+    const [row] = await this.db
+      .select()
+      .from(conversationMessages)
+      .where(eq(conversationMessages.id, messageId))
+      .limit(1);
+    return row ?? null;
+  }
+
+  /**
+   * Saves the copies made of a message's files. False when the customer
+   * took the message back in the meantime, so the copies can go too.
+   */
+  async setAttachments(messageId: string, attachments: ChatAttachment[]) {
+    const rows = await this.db
+      .update(conversationMessages)
+      .set({ attachments })
+      .where(
+        and(
+          eq(conversationMessages.id, messageId),
+          sql`not (${conversationMessages.attachments} @> '[{"kind":"unsent"}]'::jsonb)`,
+        ),
+      )
+      .returning({ id: conversationMessages.id });
+    return rows.length > 0;
+  }
+
+  /**
+   * The customer took a message back: what it said goes, and only that
+   * there was one stays. Returns the keys of its files, to delete.
+   */
+  async unsend(channelId: string, externalId: string): Promise<string[]> {
+    const message = await this.byExternalId(channelId, externalId);
+    if (!message) return [];
+    await this.db
+      .update(conversationMessages)
+      .set({ body: '', attachments: [{ kind: 'unsent' }] })
+      .where(eq(conversationMessages.id, message.id));
+    return (message.attachments ?? [])
+      .map((a) => a.key)
+      .filter((k): k is string => !!k);
   }
 
   /** Messages after one (by id), oldest first; all of them without one. */
@@ -195,6 +436,7 @@ export class ConversationsService {
       name?: string | null;
       phone?: string | null;
       email?: string | null;
+      handle?: string | null;
     },
   ) {
     const [row] = await this.db
@@ -203,6 +445,9 @@ export class ConversationsService {
         ...(contact.name !== undefined ? { contactName: contact.name } : {}),
         ...(contact.phone !== undefined ? { contactPhone: contact.phone } : {}),
         ...(contact.email !== undefined ? { contactEmail: contact.email } : {}),
+        ...(contact.handle !== undefined
+          ? { contactHandle: contact.handle }
+          : {}),
         updatedAt: new Date(),
       })
       .where(eq(conversations.id, conversationId))
@@ -238,6 +483,80 @@ export class ConversationsService {
       storeId: conversation.storeId,
       conversationId: conversation.id,
     });
+  }
+
+  /**
+   * Leaves the chat to the team without telling anyone: the agent doesn't
+   * answer this channel, so a new message is nothing unusual. It waits in
+   * "Needs you" like any other.
+   */
+  async leaveToTeam(conversationId: string) {
+    await this.db
+      .update(conversations)
+      .set({ handledBy: 'team', updatedAt: new Date() })
+      .where(eq(conversations.id, conversationId));
+  }
+
+  /**
+   * Starts the chat afresh: open, with nobody's name on it. For a customer
+   * writing again in a chat that was closed, or one nobody has answered.
+   */
+  async restart(conversationId: string, handledBy: 'agent' | 'team') {
+    const [row] = await this.db
+      .update(conversations)
+      .set({
+        status: 'open',
+        handledBy,
+        assignedUserId: null,
+        handoverReason: null,
+        handoverKind: null,
+        handedOverAt: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(conversations.id, conversationId))
+      .returning();
+    return row;
+  }
+
+  /**
+   * Someone answered from the Instagram app: the chat is the team's, and
+   * they've seen it.
+   */
+  async answeredElsewhere(conversationId: string) {
+    await this.db
+      .update(conversations)
+      .set({ handledBy: 'team', unreadCount: 0, updatedAt: new Date() })
+      .where(eq(conversations.id, conversationId));
+  }
+
+  /**
+   * Whether the team can reply now, until when, and why not: Instagram's
+   * 24 hours are up, or the account isn't connected any more.
+   */
+  async replyState(
+    conversation: Pick<Conversation, 'channel' | 'channelId' | 'lastInboundAt'>,
+  ): Promise<{
+    open: boolean;
+    closesAt: Date | null;
+    reason: 'window' | 'disconnected' | null;
+  }> {
+    if (conversation.channel === 'web') {
+      return { open: true, closesAt: null, reason: null };
+    }
+    const [channel] = conversation.channelId
+      ? await this.db
+          .select({ status: messagingChannels.status })
+          .from(messagingChannels)
+          .where(eq(messagingChannels.id, conversation.channelId))
+          .limit(1)
+      : [];
+    const closesAt = replyClosesAt(conversation);
+    if (channel?.status !== 'connected') {
+      return { open: false, closesAt, reason: 'disconnected' };
+    }
+    return canReply(conversation)
+      ? { open: true, closesAt, reason: null }
+      : { open: false, closesAt, reason: 'window' };
   }
 
   /** Whether someone on the team has written since then. */
@@ -313,11 +632,19 @@ export class ConversationsService {
     }
   }
 
-  /** How many chats are in each tab, and how many are unread. */
-  async counts(companyId: string, storeId: string) {
+  /**
+   * How many chats are in each tab, and how many are unread: all of them,
+   * or one channel's.
+   */
+  async counts(
+    companyId: string,
+    storeId: string,
+    channel?: InboxChannel | null,
+  ) {
     const scope = and(
       eq(conversations.companyId, companyId),
       eq(conversations.storeId, storeId),
+      channel ? eq(conversations.channel, channel) : undefined,
     );
     const [row] = await this.db
       .select({
@@ -338,6 +665,22 @@ export class ConversationsService {
     };
   }
 
+  /** Whether the store has, or has had, an Instagram account connected. */
+  async usesInstagram(companyId: string, storeId: string) {
+    const [row] = await this.db
+      .select({ id: messagingChannels.id })
+      .from(messagingChannels)
+      .where(
+        and(
+          eq(messagingChannels.companyId, companyId),
+          eq(messagingChannels.storeId, storeId),
+          eq(messagingChannels.kind, 'instagram'),
+        ),
+      )
+      .limit(1);
+    return !!row;
+  }
+
   /**
    * One tab's chats, newest first, each with its last message and who the
    * customer is. Older pages by `before` (a last-message time).
@@ -346,7 +689,11 @@ export class ConversationsService {
     companyId: string,
     storeId: string,
     tab: InboxTab,
-    opts: { before?: Date | null; limit?: number } = {},
+    opts: {
+      before?: Date | null;
+      limit?: number;
+      channel?: InboxChannel | null;
+    } = {},
   ) {
     const rows = await this.db
       .select({
@@ -361,12 +708,16 @@ export class ConversationsService {
         contactName: conversations.contactName,
         contactPhone: conversations.contactPhone,
         contactEmail: conversations.contactEmail,
+        contactHandle: conversations.contactHandle,
         customerId: conversations.customerId,
         customerName: customers.displayName,
         lastAuthor: this.lastAuthor(),
         lastBody: sql<
           string | null
         >`(select m.body from ${conversationMessages} m where m.conversation_id = ${conversations.id} and m.direction <> 'event' order by m.created_at desc limit 1)`,
+        lastAttachments: sql<
+          ChatAttachment[] | null
+        >`(select m.attachments from ${conversationMessages} m where m.conversation_id = ${conversations.id} and m.direction <> 'event' order by m.created_at desc limit 1)`,
       })
       .from(conversations)
       .leftJoin(customers, eq(customers.id, conversations.customerId))
@@ -375,6 +726,7 @@ export class ConversationsService {
           eq(conversations.companyId, companyId),
           eq(conversations.storeId, storeId),
           this.tabWhere(tab),
+          opts.channel ? eq(conversations.channel, opts.channel) : undefined,
           opts.before
             ? lt(conversations.lastMessageAt, opts.before)
             : undefined,
@@ -382,10 +734,14 @@ export class ConversationsService {
       )
       .orderBy(desc(conversations.lastMessageAt))
       .limit(Math.min(opts.limit ?? PAGE, PAGE));
-    return rows.map((r) => ({
+    return rows.map(({ lastAttachments, ...r }) => ({
       ...r,
-      name: r.customerName || r.contactName || null,
-      lastBody: r.lastBody ? r.lastBody.slice(0, 160) : null,
+      name: contactLabel(r),
+      lastBody:
+        messageText({
+          body: r.lastBody ?? '',
+          attachments: lastAttachments,
+        }).slice(0, 160) || null,
     }));
   }
 
@@ -419,6 +775,11 @@ export class ConversationsService {
         author: conversationMessages.author,
         body: conversationMessages.body,
         createdAt: conversationMessages.createdAt,
+        attachments: conversationMessages.attachments,
+        deliveryStatus: conversationMessages.deliveryStatus,
+        deliveryError: conversationMessages.deliveryError,
+        sentByUserId: conversationMessages.sentByUserId,
+        externalId: conversationMessages.externalId,
         staffName: users.firstName,
         toolCalls: agentLogs.toolCalls,
       })
@@ -473,19 +834,30 @@ export class ConversationsService {
     return {
       conversation,
       customer,
-      messages: messages.map(({ toolCalls, ...m }) => ({
-        ...m,
-        // What the agent looked up for this reply, by tool.
-        lookedUp: Array.isArray(toolCalls)
-          ? [
-              ...new Set(
-                (toolCalls as Array<{ name?: string }>)
-                  .map((t) => t?.name)
-                  .filter((n): n is string => !!n && n !== 'hand_over'),
-              ),
-            ]
-          : [],
-      })),
+      // Whether the team can reply here now, and until when.
+      reply: await this.replyState(conversation),
+      messages: messages.map(
+        ({ toolCalls, sentByUserId, externalId, ...m }) => ({
+          ...m,
+          attachments: shownAttachments(m.attachments),
+          // The team's, but not written in Chats: sent from the Instagram app.
+          fromApp:
+            m.author === 'staff' &&
+            !sentByUserId &&
+            !!externalId &&
+            !m.deliveryStatus,
+          // What the agent looked up for this reply, by tool.
+          lookedUp: Array.isArray(toolCalls)
+            ? [
+                ...new Set(
+                  (toolCalls as Array<{ name?: string }>)
+                    .map((t) => t?.name)
+                    .filter((n): n is string => !!n && n !== 'hand_over'),
+                ),
+              ]
+            : [],
+        }),
+      ),
     };
   }
 

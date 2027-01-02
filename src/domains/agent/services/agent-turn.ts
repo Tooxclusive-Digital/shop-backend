@@ -98,6 +98,8 @@ export function turnBody(input: {
   customer: { signedIn: boolean; firstName: string | null };
   /** What's in the chat's cart; empty before anything is chosen. */
   cart: ChatCartLine[];
+  /** Where the customer is: what a reply may look like differs. */
+  channel?: 'web' | 'instagram';
   conversationContext: string;
 }) {
   const { agent } = input;
@@ -116,6 +118,7 @@ export function turnBody(input: {
     },
     shop,
     customer: input.customer,
+    channel: input.channel ?? 'web',
     // The cart is kept per chat, so what was chosen is never lost to a
     // long chat: the model sees it every turn.
     cart: input.cart.length

@@ -1,5 +1,6 @@
 import {
   Body,
+  ConflictException,
   Controller,
   ForbiddenException,
   Get,
@@ -29,8 +30,8 @@ import {
 } from './dto/inbox.dto';
 
 /**
- * Chats: every conversation with customers in the store (the website
- * chat now), the agent's and the team's. Reading takes inbox.read;
+ * Chats: every conversation with customers in the store, from the website
+ * and Instagram, the agent's and the team's. Reading takes inbox.read;
  * replying, taking over and handing back take inbox.reply; closing takes
  * inbox.manage.
  */
@@ -53,18 +54,24 @@ export class InboxController extends BaseController {
   @Get('counts')
   @SetMetadata('permissions', ['inbox.read'])
   async counts(@CurrentUser() user: User, @Query() query: InboxStoreQueryDto) {
-    const [counts, agent] = await Promise.all([
-      this.conversations.counts(user.companyId, query.storeId),
+    const [counts, agent, instagram] = await Promise.all([
+      this.conversations.counts(user.companyId, query.storeId, query.channel),
       this.settings.get(user.companyId, query.storeId),
+      this.conversations.usesInstagram(user.companyId, query.storeId),
     ]);
     return {
       ...counts,
+      // Where the store's chats come from, for the channel filter.
+      channels: instagram ? ['web', 'instagram'] : ['web'],
       // Not "agent": that's the count of chats the agent is answering.
       agentProfile: agent
         ? {
             name: agent.name,
             persona: agent.persona,
-            live: agent.channels.includes('web') && !agent.paused,
+            live:
+              !agent.paused &&
+              (agent.channels.includes('web') ||
+                (instagram && agent.channels.includes('instagram'))),
           }
         : null,
     };
@@ -77,7 +84,7 @@ export class InboxController extends BaseController {
       user.companyId,
       query.storeId,
       query.tab ?? 'all',
-      { before: query.before ?? null },
+      { before: query.before ?? null, channel: query.channel ?? null },
     );
   }
 
@@ -108,6 +115,14 @@ export class InboxController extends BaseController {
     @Body() dto: InboxReplyDto,
   ) {
     const conversation = await this.open(user, id);
+    const reply = await this.conversations.replyState(conversation);
+    if (!reply.open) {
+      throw new ConflictException(
+        reply.reason === 'window'
+          ? "Instagram only allows replies for 24 hours after the customer's last message. You can reply when they write again."
+          : 'Instagram needs connecting again. Do that in Settings, then reply.',
+      );
+    }
     // Whoever replies first has the chat, after a handover too: they're the
     // one told when the customer writes again.
     if (conversation.handledBy !== 'team' || !conversation.assignedUserId) {

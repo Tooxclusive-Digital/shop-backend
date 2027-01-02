@@ -65,6 +65,12 @@ export type DomainEventPayloads = {
     storeId: string;
     conversationId: string;
   };
+  /** A reply was written on a channel we send to (Instagram). */
+  'chat.message_out': {
+    companyId: string;
+    conversationId: string;
+    messageId: string;
+  };
   /** A customer wrote in a chat someone on the team has taken. */
   'chat.customer_replied': {
     companyId: string;

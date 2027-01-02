@@ -43,6 +43,8 @@ const TYPE_PERMISSION: Record<string, string> = {
   // A chat the sales agent passed to the team. A reply in a chat someone
   // has taken goes to that person only, so it needs no entry.
   chat_needs_you: 'inbox.read',
+  // Whoever can connect the account again.
+  instagram_disconnected: 'inbox.manage',
 };
 
 /** The permission needed to see a company-wide notification of this
